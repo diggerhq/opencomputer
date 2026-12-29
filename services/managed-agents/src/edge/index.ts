@@ -1,3 +1,4 @@
+import { TEMPORARY } from "../actors/relocate.js";
 import type {
   ManagedAgentIdentity,
   AgentInputValue,
@@ -45,6 +46,7 @@ import {
   resolveModelRoute as resolveConfiguredModelRoute,
   managedResponsesModel,
 } from "./model-route.js";
+import { cronProblem } from "../cron.js";
 import { OUTCOME_EVENT_TYPES } from "../protocol.js";
 import {
   parseDeploymentRegion,
@@ -65,7 +67,6 @@ import {
   admitDeploymentModels,
   parseModelSelections,
 } from "./deployment-admission.js";
-import { Cron } from "croner";
 import {
   GITHUB_REPOSITORY_PAGE_LIMIT,
   GitHubMintError,
@@ -164,6 +165,7 @@ import {
 } from "./linear-webhook-route.js";
 import {
   renderConnectionCallback,
+  renderSlackConnectPage,
   type ConnectionCallbackOptions,
 } from "./connection-callback.js";
 import {
@@ -309,6 +311,7 @@ import {
   routeTemplateTaskRequest,
 } from "./template-service.js";
 import { automationRepositoryCredential } from "./automation-repository.js";
+import { memoryRepositoryCredential } from "./memory-repository.js";
 import { egressIpsResponse, fixedIpsRegions, egressPolicyResponse, parseFixedIps } from "./egress-exits.js";
 import {
   receiveGitHubWebhook,
@@ -321,14 +324,28 @@ import {
   COMPUTER_GRANT_HINT,
   computerGrantedConnections,
   computerReachableConnections,
+  grantAudience,
 } from "./computer-grants.js";
+import { openingPage } from "./connectors/connect-page.js";
+import { submitHeaderForm } from "./connectors/header-form.js";
+import { handleMcpRoute } from "./connectors/mcp-route.js";
+import { clientDocument } from "./connectors/oauth.js";
+import { personOf, routeConnectors } from "./connectors/routes.js";
+import { finishSignIn, submitSignIn } from "./connectors/sign-in.js";
+import type { RemoteConnectorStore } from "./connectors/store.js";
+import { connectionCallSucceeded } from "./connection-use.js";
 import { SessionLogDurableObject } from "../actors/session-log/durable-object.js";
 // Kept for the class that exists in production; removed with a deleted_classes migration (org/work-index.ts).
 import { WorkIndexDurableObject } from "../actors/org/work-index.js";
 import { OrgDurableObject } from "../actors/org/durable-object.js";
+import type { OrgRpc } from "../actors/org/contract.js";
+import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
-import type { ComputerEdgeEnv } from "../actors/computer/config.js";
+import { ThreadWriterDurableObject } from "../actors/thread-writer/durable-object.js";
+import { publicOrigin, type ComputerEdgeEnv } from "../actors/computer/config.js";
+import { computerOf, reservedName } from "../http/computer-objects.js";
+import { isPoolId } from "../ids/computer-names.js";
 import {
   type Latency,
   latencyTelemetry,
@@ -337,9 +354,12 @@ import {
 } from "./latency.js";
 import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboard/routes.js";
 import { routeAttachmentObject } from "../http/api/attachment-objects.js";
+import { API_SURFACE_HEADER, notePerson, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
-import { routeComputerServiceConnections } from "./computer-service-connections.js";
-import { COMPUTER_PRINCIPAL, isComputerGrantRoute } from "./computer-principal.js";
+import { grantorNames, routeComputerServiceConnections, threadNames } from "./computer-service-connections.js";
+import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
+import { isComputerGrantRoute } from "./computer-principal.js";
+import { sessionKeyDoor } from "./session-key-door.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../http/slack/webhooks.js";
 
 export {
@@ -353,6 +373,7 @@ export {
   SessionDurableObject,
   SessionLogDurableObject,
   SlackDurableObject,
+  ThreadWriterDurableObject,
   WorkIndexDurableObject,
 };
 
@@ -870,9 +891,9 @@ async function operatorComputer(
 ): Promise<Response> {
   const admin = await operatorAdminAccount(request, env);
   if (admin instanceof Response) return admin;
-  const namespace = env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject> | undefined;
-  if (!namespace) return problem(503, "not_configured", "Computers are not configured");
-  const computer = namespace.getByName(admin.accountId);
+  if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
+  // Through `computerOf`: asking after an organization that has no computer yet is its object's first `get`.
+  const computer = computerOf(env, admin.accountId);
   if (action === "status") {
     const status = await computer.operatorStatus(admin.accountId);
     return status ? json(status) : problem(404, "no_computer", "This organization has no computer");
@@ -883,6 +904,35 @@ async function operatorComputer(
     return json({ ...woken.status, error: woken.reply.error ?? "wake failed" }, { status: woken.reply.status });
   }
   return json(woken.status, { status: woken.reply.status });
+}
+
+/**
+ * An operator reads one organization's Org store whole (work 174), to rehearse the things migration
+ * on a copy: `{schema, tables}`, the statements that made the store and every row. It holds what
+ * the organization's people wrote and read (names, emails, thread titles, agent text), so it is
+ * behind the operator secret, refused when that is unset, and GET only: it writes nothing. To be
+ * removed with the old UI.
+ */
+async function operatorOrgExport(
+  request: Request,
+  env: Env & PlatformEnv,
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return problem(405, "method_not_allowed", "Method not allowed");
+  }
+  const refused = await operatorRefusal(request, env);
+  if (refused) return refused;
+  const accountId = new URL(request.url).searchParams.get("account_id");
+  if (!accountId || accountId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(accountId)) {
+    return problem(400, "invalid_account_id", "A valid account_id is required");
+  }
+  const orgs = (env as unknown as Partial<ActorEnv>).ORGS;
+  if (!orgs) return problem(503, "not_configured", "Organizations are not configured");
+  const dump = await (orgs.getByName(accountId) as unknown as OrgRpc).exportStore();
+  if ("error" in dump) {
+    return problem(413, "too_large", `This organization's store is more than one export carries (${dump.limit} characters); nothing was returned`);
+  }
+  return json(dump, { headers: { "cache-control": "no-store" } });
 }
 
 async function backfillSessionIndex(
@@ -1458,6 +1508,38 @@ function projectArchived(project: Project): Response | null {
   return project.archivedAt
     ? problem(409, "project_archived", "Restore the project before starting new work")
     : null;
+}
+
+/**
+ * Where a person gives a connector's connection its credential, and where a service sends them back to. The public edge
+ * says who is signed in to the dashboard: only who started a connection may finish it. Null for a path that is no page.
+ */
+async function routeConnectPages(request: Request, env: Env, url: URL, caller: RequestIdentity | null): Promise<Response | null> {
+  const person = caller && !caller.apiKey ? personOf(caller) : null;
+  const deps = {
+    sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
+    visitor: caller && person && {
+      ...person, accountId: caller.accountId, name: caller.userName, email: caller.userEmail, organization: caller.organizationName,
+    },
+    origin: publicOrigin(env as Env & ComputerEdgeEnv),
+    storeOf: (accountId: string) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
+  };
+  const [, connectorId = "", page] = /^\/v1\/connect\/(?:(cn_[0-9a-f]{32})\/(?=callback$|client\.json$))?([a-z.-]+)$/.exec(url.pathname) ?? [];
+  switch (`${request.method} ${connectorId && "{connector}/"}${page}`) {
+    case "GET header":
+      return openingPage("Enter a key");
+    case "POST header":
+      return await submitHeaderForm(request, deps);
+    case "GET sign-in":
+      return openingPage("Sign in");
+    case "POST sign-in":
+      return await submitSignIn(request, deps);
+    case "GET {connector}/callback":
+      return await finishSignIn(request, connectorId, deps);
+    case "GET {connector}/client.json":
+      return Response.json(clientDocument({ origin: deps.origin, connectorId }));
+  }
+  return null;
 }
 
 async function listManagedConnections(
@@ -4310,13 +4392,19 @@ async function composioConnectionCallback(
   // Record the outcome while we are being told about it. Verified with the
   // provider rather than taken from the query string, so this is safe on an
   // unauthenticated route; the worst a forged call achieves is a re-check.
+  let slackOwned = false;
   if (accountId && connectionId && url.searchParams.get("status") === "success") {
     try {
       const stored = await env.ACCOUNTS.getByName(accountId).getConnection(
         connectionId,
       );
       if (stored) {
-        await reconcileToolConnection(env, accountId, stored, request.url);
+        const reconciled = await reconcileToolConnection(env, accountId, stored, request.url);
+        // Work 080, Slack-native: a connection a Slack user started from a Connect link is granted now.
+        if (reconciled.status === "connected" && reconciled.ownerUserId.startsWith("slack:")) {
+          slackOwned = true;
+          await computerOf(env as Env & ComputerEdgeEnv, accountId).connectionSlackConnected(accountId, connectionId);
+        }
       }
     } catch (error) {
       // The page still renders: the person authorized successfully, and the
@@ -4352,10 +4440,64 @@ async function composioConnectionCallback(
       provider,
       status:
         url.searchParams.get("status") === "success" ? "success" : "error",
-      ...(appUrl ? { dashboardUrl: new URL("/", appUrl).toString() } : {}),
+      ...(slackOwned
+        ? { message: SLACK_CONNECTED_MESSAGE }
+        : appUrl
+          ? { dashboardUrl: new URL("/", appUrl).toString() }
+          : {}),
     }),
     url.searchParams.get("status") === "success" ? 200 : 400,
   );
+}
+
+/**
+ * Work 080, Slack-native: a Connect link from a Slack thread's Grant button, opened with no
+ * OpenComputer sign-in. The link (one-time, the clicker's alone) is the only credential: the
+ * connection it starts is owned by that Slack user, and the provider's callback grants it.
+ *
+ * The link's token is in the URL fragment, which no server, proxy or log sees. Opening the page
+ * (`GET`, which link scanners and unfurlers do too) changes nothing; its button posts the token,
+ * and that first post spends the link.
+ */
+const SLACK_CONNECTED_MESSAGE = "Connected and granted. Go back to Slack: the thread continues on its own.";
+const SLACK_LINK_GONE = "This link has expired or was used. Click Grant in the thread again for a new one.";
+
+function computerSlackConnectPage(): Response {
+  const nonce = oauthNonce();
+  const response = html(renderSlackConnectPage(nonce, SLACK_LINK_GONE));
+  response.headers.set(
+    "content-security-policy",
+    `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+  );
+  return response;
+}
+
+async function computerSlackConnect(request: Request, env: Env): Promise<Response> {
+  const page = (provider: string, status: "success" | "error", code: number, message?: string) =>
+    html(renderConnectionCallback({ provider, status, ...(message ? { message } : {}) }), code);
+  const raw = await request.text().catch(() => "");
+  const form = new URLSearchParams(raw.length <= 2048 ? raw : "");
+  const accountId = form.get("org") ?? "";
+  const token = form.get("link") ?? "";
+  if (!accountId || !/^[A-Za-z0-9_-]{43}$/.test(token) || reservedName(accountId) || isPoolId(accountId)) {
+    return page("the service", "error", 404, SLACK_LINK_GONE);
+  }
+  const computer = computerOf(env as Env & ComputerEdgeEnv, accountId);
+  const start = await computer.connectionSlackStart(accountId, token);
+  if (!start.ok) return page("the service", "error", start.status, start.error);
+  const { service, name, ownerUserId } = start.connect;
+  const linked = await linkManagedConnectionAs(env, { kind: "user", accountId, userId: ownerUserId }, service, service, false, request.url);
+  if (!linked.ok) return page(name, "error", linked.status);
+  const body = (await linked.json()) as { connectionId: string; status: string; authorizationUrl?: string };
+  await computer.connectionSlackPending(accountId, token, body.connectionId);
+  if (body.status === "connected") {
+    await computer.connectionSlackConnected(accountId, body.connectionId);
+    return page(name, "success", 200, SLACK_CONNECTED_MESSAGE);
+  }
+  if (!body.authorizationUrl?.startsWith("https://")) return page(name, "error", 502);
+  // Not a 303: the form page's `form-action 'self'` also covers where its post redirects. A
+  // `Refresh` is a new navigation, which it does not.
+  return new Response(null, { headers: { refresh: `0;url=${body.authorizationUrl}`, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 }
 
 const GITHUB_CONNECT_STATE_TTL_SECONDS = 1800;
@@ -5867,8 +6009,8 @@ function parseProjectDeployment(
       ) ||
       scheduleKeys.has(`${schedule.agentId}:${schedule.id}`) ||
       typeof schedule.cron !== "string" ||
-      schedule.cron.trim().split(/\s+/).length !== 5 ||
       typeof schedule.timezone !== "string" ||
+      cronProblem(schedule.cron, schedule.timezone) !== null ||
       !Array.isArray(schedule.enabled) ||
       !schedule.enabled.length ||
       !schedule.enabled.every(isProjectEnvironmentName) ||
@@ -5878,17 +6020,6 @@ function parseProjectDeployment(
         schedule.dispatch.payload === undefined) ||
       JSON.stringify(schedule.dispatch).length > 32 * 1024
     ) {
-      return null;
-    }
-    try {
-      new Intl.DateTimeFormat("en-US", {
-        timeZone: schedule.timezone,
-      }).format();
-      new Cron(schedule.cron, {
-        timezone: schedule.timezone,
-        paused: true,
-      });
-    } catch {
       return null;
     }
     scheduleKeys.add(`${schedule.agentId}:${schedule.id}`);
@@ -8175,6 +8306,18 @@ async function linkManagedConnection(
   const service = typeof body?.service === "string" ? body.service : "";
   const reconnect = body?.reconnect === true;
   const label = connectionLabel(body?.label);
+  return linkManagedConnectionAs(env, identity, service, label, reconnect, request.url);
+}
+
+/** Starts (or restarts) a managed connection for the identity's user: the dashboard's, or a Slack user's (work 080). */
+async function linkManagedConnectionAs(
+  env: Env,
+  identity: RequestIdentity,
+  service: string,
+  label: string | null,
+  reconnect: boolean,
+  requestUrl: string,
+): Promise<Response> {
   if (!label) {
     return problem(
       400,
@@ -8186,7 +8329,7 @@ async function linkManagedConnection(
   const configuration = composioConfigForService(
     env as Env & PlatformEnv,
     service,
-    request.url,
+    requestUrl,
   );
   if (!configuration) {
     return problem(
@@ -8371,6 +8514,7 @@ async function proxyManagedConnection(
   request: Request,
   env: Env,
   identity: RequestIdentity,
+  context: ExecutionContext,
 ): Promise<Response> {
   const body = await readJson(request);
   const input: ConnectionRequestInput | null =
@@ -8460,7 +8604,7 @@ async function proxyManagedConnection(
   }
   const stored = selection.connection;
   try {
-    return json(
+    const result =
       provider === "github"
         ? await proxyManagedGithubAccountRequest(
             configuration,
@@ -8477,8 +8621,12 @@ async function proxyManagedConnection(
               configuration,
               stored.externalAccountId,
               input,
-            ),
-    );
+            );
+    // Reached and not refused: what the provider itself turned down was not used.
+    if (computer && result.status < 400) {
+      context.waitUntil(connectionCallSucceeded(env, identity, { service: input.service, connection: stored }));
+    }
+    return json(result);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Connection request failed";
@@ -10709,6 +10857,10 @@ export default {
     context: ExecutionContext,
   ): Promise<Response> {
     try {
+      // A request of the API surface (the opencomputer edge forwards every
+      // `/computer/*` call as it came) reaches only the route table's rows.
+      const offTable = offApiTable(request, new URL(request.url));
+      if (offTable) return withCors(offTable);
       // An attachment's bytes on a deployment without an S3 endpoint (work 126):
       // the URL's signature is the credential, and any origin may call it, so
       // it answers its own preflight and keeps its CORS headers.
@@ -10759,6 +10911,9 @@ export default {
           env as Env & PlatformEnv & ComputerEdgeEnv,
           url.pathname.endsWith("/wake") ? "wake" : "status",
         );
+      }
+      if (url.pathname === "/internal/org/export") {
+        return await operatorOrgExport(request, env as Env & PlatformEnv);
       }
       if (url.pathname === "/internal/ci-overflow/images") {
         return await operatorCiOverflowImages(request, env as Env & PlatformEnv & CiImageBuilderEnv);
@@ -10977,6 +11132,12 @@ export default {
         return await composioConnectionCallback(request, env);
       }
 
+      if (url.pathname === "/v1/computer/connect" && request.method === "GET") {
+        return computerSlackConnectPage();
+      }
+      if (url.pathname === "/v1/computer/connect" && request.method === "POST") {
+        return await computerSlackConnect(request, env);
+      }
       const connectionProxyMatch = url.pathname.match(
         /^\/v1\/sessions\/([^/]+)\/connections\/([^/]+)\/fetch$/,
       );
@@ -11330,9 +11491,13 @@ export default {
         );
       }
 
+      const connecting = url.pathname.startsWith("/v1/connect/");
       const identity = url.pathname.startsWith("/v1/")
         ? await authenticateRequest(request, env as Env & ManagedAgentAuthEnv, url)
         : null;
+      // Someone signed in nowhere is shown a page that says so.
+      const signedOut = connecting && !identity ? await routeConnectPages(request, env, url, null) : null;
+      if (signedOut) return signedOut;
       if (url.pathname.startsWith("/v1/") && !identity) {
         return withCors(
           problem(401, "unauthorized", "OpenComputer authentication required"),
@@ -11352,6 +11517,40 @@ export default {
             "The computer cannot connect, attach or grant credentials; a person does that from Slack or the dashboard.",
           ),
         );
+      }
+      const refused = await sessionKeyDoor(request, env as Env & ActorEnv, identity, url);
+      if (refused) return withCors(refused);
+
+      const page = connecting ? await routeConnectPages(request, env, url, identity) : null;
+      if (page) return page;
+
+      if (url.pathname === "/v1/mcp") {
+        const account = env.ACCOUNTS.getByName(identity.accountId);
+        return withCors(
+          await handleMcpRoute(request, identity, {
+            connectors: account.connectors() as unknown as RemoteConnectorStore,
+            audience: () => grantAudience(env, identity),
+            succeeded: (call) => connectionCallSucceeded(env, identity, call),
+            waitUntil: (promise) => context.waitUntil(promise),
+          }),
+        );
+      }
+
+      if (/^\/v1\/connect(?:ors|ions)(?:\/|$)/.test(url.pathname)) {
+        // These routes are not the session API's, and a grant made here is looked up by who the person is all the same.
+        await notePerson(env as Env & ComputerEdgeEnv, identity, identity.accountId);
+        const account = env.ACCOUNTS.getByName(identity.accountId);
+        const response = await routeConnectors(request, identity, {
+          store: account.connectors() as unknown as RemoteConnectorStore,
+          origin: publicOrigin(env as Env & ComputerEdgeEnv),
+          sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
+          disconnect: (connectionId) => account.disconnectConnection(connectionId),
+          threadAudience: (sessionId) => grantAudience(env, { ...identity, sessionKey: sessionId }),
+          threadNames: (sessionId) => threadNames(env, identity.accountId, sessionId),
+          grantorNames: (userId) => grantorNames(env, identity.accountId, userId),
+          services: account,
+        });
+        if (response) return withCors(response);
       }
 
       if (
@@ -11416,7 +11615,10 @@ export default {
         return withCors(await claimChannelConnection(request, env, identity));
       }
 
-      const computerGrants = await routeComputerServiceConnections(request, env, identity);
+      // The API surface's `/service-connections` rows go through dispatch.
+      const computerGrants = request.headers.get(API_SURFACE_HEADER) === "api"
+        ? null
+        : await routeComputerServiceConnections(request, env, identity);
       if (computerGrants) return withCors(computerGrants);
 
       const slackResponse = await routeSlackDashboard(
@@ -11575,6 +11777,42 @@ export default {
         return withCors(
           json(
             await automationRepositoryCredential(platform, {
+              accountId: identity.accountId,
+              userId: identity.userId,
+            }),
+          ),
+        );
+      }
+
+      // A one-hour git credential for the organization's memory repository
+      // (work 170), for `opencomputer computer memory` and Dreaming. It holds
+      // what every session learned, so a key scoped to one project gets none.
+      if (
+        url.pathname === "/v1/memory/repository/credentials" &&
+        request.method === "POST"
+      ) {
+        if (identity.projectId) {
+          return withCors(
+            problem(
+              403,
+              "forbidden",
+              "A project-scoped key cannot reach the memory repository",
+            ),
+          );
+        }
+        const platform = env as Env & PlatformEnv;
+        if (!platform.CODE_STORAGE_ORG || !platform.PIERRE_PRIVATE_KEY) {
+          return withCors(
+            problem(
+              503,
+              "memory_repository_unavailable",
+              "Memory repositories are not configured",
+            ),
+          );
+        }
+        return withCors(
+          json(
+            await memoryRepositoryCredential(platform, {
               accountId: identity.accountId,
               userId: identity.userId,
             }),
@@ -12648,7 +12886,7 @@ export default {
           url.pathname === "/v1/connections/linear/fetch") &&
         request.method === "POST"
       ) {
-        return withCors(await proxyManagedConnection(request, env, identity));
+        return withCors(await proxyManagedConnection(request, env, identity, context));
       }
 
       if (url.pathname.startsWith("/v1/openrouter/")) {
@@ -14020,6 +14258,12 @@ export default {
           message: error instanceof Error ? error.message : String(error),
         }),
       );
+      // A log being moved, asked in the moment between its source's commit and its own word of it: the one bounded temporary answer (design 029).
+      if (error instanceof Error && error.message === TEMPORARY) {
+        const response = problem(503, "temporarily_unavailable", "Try again in a moment");
+        response.headers.set("retry-after", "1");
+        return withCors(response);
+      }
       return withCors(
         problem(500, "internal_error", "The request could not be completed"),
       );

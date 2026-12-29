@@ -12,7 +12,11 @@
 //
 // Protocol 7 (work 168, CI runners) only adds the `ci-*` frames (CalvinGatewayToHostCi): the gateway
 // takes a hello from CALVIN_PROTOCOL_MIN, welcomes with the lower of the host's number and its own,
-// and sends the CI frames only to a host at CALVIN_CI_PROTOCOL or more (calvin src/protocol-ci.ts).
+// and sends the CI frames only to a host at CALVIN_CI_PROTOCOL or more.
+//
+// Protocol 9 (design 029) names a session by its id alone. Its frames are in computer/contracts/host/, and only the
+// socket's edge reads and writes them (actors/computer/host-bridge.ts): the shapes below, 6 to 8, are what this service
+// speaks inside.
 
 import type { CalvinApiActor, CalvinApiError, CalvinDelta, CalvinJournalEvent, CalvinJournalReport } from "./api-shapes.js";
 import type { CalvinGitHubToken, CalvinHostCredentials } from "./credentials.js";
@@ -21,15 +25,26 @@ import type { CalvinPerson } from "./person.js";
 import type { CalvinPreviewConfig, CalvinPreviewRequest, CalvinPreviewResult } from "./previews.js";
 import type { SecretRequest, SessionSecret } from "./secrets.js";
 import type { CalvinApiSessionStatus, CalvinHarness, CalvinRoleSpec, CalvinSessionAccess, CalvinSessionReport, CalvinSessionSpec } from "./session.js";
-import type { WorkspaceDefinition } from "./workspace.js";
+import type { PublishedBot, WorkspaceDefinition } from "./workspace.js";
 
-export const CALVIN_PROTOCOL_VERSION = 7;
-/** The oldest protocol a host may say in its hello; welcomed with min(its number, CALVIN_PROTOCOL_VERSION). */
+/**
+ * The newest protocol this gateway takes, which is ahead of the hosts' while a new one is on its way: it ships here
+ * first, and a host that says more is refused. test/computer-calvin-contract.test.ts holds the order against
+ * computer/src/protocol.ts.
+ */
+export const CALVIN_PROTOCOL_VERSION = 9;
+/** The oldest protocol a host may say in its hello; a host is welcomed with the number it said. */
 export const CALVIN_PROTOCOL_MIN = 6;
 /** The first protocol with the `ci-*` frames. */
 export const CALVIN_CI_PROTOCOL = 7;
+/** The first protocol whose host runs a person's actor (role `actor`, work 182): an older one would run it as a thread, with a shell. */
+export const CALVIN_ACTOR_PROTOCOL = 8;
+/** The first protocol whose frames are computer/contracts/host/'s. */
+export const SESSION_PROTOCOL = 9;
 /** The close code of a host below CALVIN_PROTOCOL_MIN: it runs its self-update at once. */
 export const UPGRADE_REQUIRED = 4426;
+/** The close code of a host above CALVIN_PROTOCOL_VERSION: this gateway is the old one, and an update would not help the host. It dials again. */
+export const GATEWAY_TOO_OLD = 4012;
 
 export type CalvinGatewayToHost =
   | {
@@ -55,6 +70,13 @@ export type CalvinGatewayToHost =
   /** `models` replaces the whole map of the `welcome`. */
   | { t: "credentials"; credentials: CalvinHostCredentials; models?: Partial<Record<CalvinHarness, ModelRoute>> }
   | { t: "secrets"; sessionKey: string; secrets: SessionSecret[] }
+  /** Work 080: a connection was granted to a session from the app; its runner closes the matching connection ask. */
+  | { t: "connection-granted"; sessionKey: string; service: string }
+  /**
+   * Work 184: someone is typing a new thread's first message; the host fetches the clones of `person` (a person's
+   * `dir`) so the thread's start need not. A hint: a host that does not know it ignores it, and nothing answers.
+   */
+  | { t: "refresh-clones"; person: string }
   /** Work 077: a live session's model route changed. The host ignores sessions it does not run. */
   | { t: "model"; sessionKey: string; model: ModelRoute }
   /**
@@ -100,14 +122,22 @@ export type CalvinHostToGateway =
   /**
    * `kind` "opencomputer" asks for a one-hour OpenComputer key, "automation-repo"
    * for a one-hour push credential to the organization's automations
-   * repository (work 067); GitHub otherwise.
+   * repository (work 067), "memory-repo" for one to its memory repository
+   * (work 170), "thread-mirror" for one to the organization's private mirror
+   * of the one repository `repos` names (work 183), "thread-history" for
+   * presigned URLs of one object of a thread's history, `history` =
+   * `<person>/<thread>/<name>`, in the organization's Tigris bucket (work 183);
+   * GitHub otherwise.
    */
   | {
       t: "token";
       id: string;
       sessionKey?: string;
+      /** The published bot whose folder the token is for, where no one session asks. */
+      bot?: string;
       repos?: string[];
-      kind?: "github" | "opencomputer" | "automation-repo";
+      history?: string;
+      kind?: "github" | "opencomputer" | "automation-repo" | "memory-repo" | "thread-mirror" | "thread-history";
     }
   /** Work 074: register a port's public URL (`preview` tool), or release a name (`unpreview`). */
   | { t: "preview"; id: string; from: string; req: CalvinPreviewRequest }
@@ -151,12 +181,22 @@ export interface CalvinApiAttachment {
   bytes: number;
 }
 
+/** One of a session's surfaces (design 022 3.1), as the API's `SessionSurface`: the runner's `ApiSurface`. */
+export interface CalvinApiSurface {
+  id: string;
+  kind: string;
+  link: { slack: { team: string; channel: string; ts: string } | null; client: string | null };
+  since: string;
+}
+
 export type CalvinGatewayToHostV4 =
   /** Claim and fork for `session` with no input; answered by `started`. */
   | {
       t: "start";
       id: string;
       session: CalvinSessionSpec;
+      /** Set for every session beneath a published bot, whose spec's owner is the bot. Only to a host that names `published-bots`. */
+      bot?: PublishedBot;
       role?: CalvinRoleSpec | null;
       epoch: number;
       lastSeq: number;
@@ -178,11 +218,19 @@ export type CalvinGatewayToHostV4 =
       idempotencyKey?: string;
       requestId?: string;
       session?: CalvinSessionSpec;
+      /** With `session`, as in `start`. */
+      bot?: PublishedBot;
       epoch?: number;
       lastSeq?: number;
       credentials?: CalvinHostCredentials;
       secrets?: SessionSecret[];
       model?: ModelRoute;
+      /** Design 022 3.1: the surface the message came from; absent when none did (the runner writes null). */
+      surfaceId?: string;
+      /** Design 022 3.1: the session's surfaces, as Org last gave them. */
+      surfaces?: CalvinApiSurface[];
+      /** Passes to a Slack message's files, by file id (slack-api/file-pass.ts): the bridge's, which puts them in `input`. No host reads this. */
+      filePasses?: Record<string, string>;
     }
   /** Protocol 6: someone watches the session until `until` (ms): its deltas come up as `delta` frames until then. */
   | { t: "watch"; sessionId: string; until: number }
@@ -203,6 +251,8 @@ export type CalvinGatewayToHostV4 =
 export type CalvinHostToGatewayV4 =
   | { t: "started"; id: string; sessionId: string; status: CalvinApiSessionStatus; error?: CalvinApiError }
   | { t: "api-result"; id: string; result?: unknown; error?: CalvinApiError }
+  /** A session checked repositories out: `owner/name` of each that is at GitHub. Answered by nothing. */
+  | { t: "checked-out"; sessionId: string; repos: string[] }
   /** The mirror: the next events of `sessionId` under `epoch`, in seq order, at least once. */
   | { t: "journal"; sessionId: string; epoch: number; events: CalvinJournalEvent[] }
   /**

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudResource, CloudResourceKind, CloudTarget } from "../src/actors/computer/machine/cloud-contract.js";
 import { CloudError, type ComputerCloud } from "../src/actors/computer/machine/cloud.js";
 import { failureMessage } from "../src/actors/computer/machine/failure.js";
-import { ComputerLifecycle, type LifecycleDeps, POLL_MS, backoffMs, readAttempt } from "../src/actors/computer/machine/lifecycle.js";
+import { ComputerLifecycle, type LifecycleDeps, PARKED_DISKS_KEEP_MS, POLL_MS, backoffMs, readAttempt } from "../src/actors/computer/machine/lifecycle.js";
 import { sqlStorage } from "./fixtures/computer-sql.js";
 
 const ORG = "org_test";
@@ -683,6 +683,58 @@ describe("computer lifecycle", () => {
     expect(cloud.calls.filter((c) => c.startsWith("PUT"))).toEqual(["PUT nic", "PUT vm attach"]);
     expect(cloud.vmPuts.at(-1)).not.toHaveProperty("hostToken");
     expect(readyCalls).toBe(2);
+  });
+
+  it("a computer parked for a day loses its disks, and wakes as a new one", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    await settle();
+    lifecycle.noteHostSeen();
+    await lifecycle.park();
+    alarms = [];
+    await settle();
+    expect(alarms.at(-1)).toBe(now + PARKED_DISKS_KEEP_MS);
+
+    // An alarm early changes nothing but when it is looked at again.
+    now += PARKED_DISKS_KEEP_MS / 2;
+    cloud.calls = [];
+    await lifecycle.tick();
+    expect(lifecycle.row()?.state).toBe("parked");
+    expect(cloud.calls).toEqual([]);
+
+    now += PARKED_DISKS_KEEP_MS;
+    await lifecycle.tick();
+    expect(lifecycle.row()).toMatchObject({ state: "parking", disksDropped: 1 });
+    expect(lifecycle.view()?.state).toBe("parked");
+    await settle();
+    expect(lifecycle.row()).toMatchObject({ state: "parked", disksDropped: 1, osInitialized: 0, dataUsed: 0 });
+    expect([...cloud.resources.keys()]).toEqual([]);
+    expect(cloud.calls.filter((c) => c.startsWith("DELETE"))).toEqual(["DELETE osDisk", "DELETE dataDisk"]);
+    alarms = [];
+    await lifecycle.tick();
+    expect(alarms).toEqual([]);
+
+    cloud.calls = [];
+    await lifecycle.wake();
+    await settle();
+    expect(lifecycle.row()).toMatchObject({ state: "ready", disksDropped: 0 });
+    expect(cloud.calls.filter((c) => c.startsWith("PUT"))).toEqual(["PUT dataDisk", "PUT nic", "PUT vm create"]);
+    expect(cloud.vmPuts.at(-1)?.hostToken).toBe(`sph_token_for_${ORG}`);
+  });
+
+  it("a wake while its disks are being deleted builds them again once they are gone", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    await settle();
+    lifecycle.noteHostSeen();
+    await lifecycle.park();
+    await settle();
+    now += PARKED_DISKS_KEEP_MS;
+    await lifecycle.tick();
+    await lifecycle.tick();
+    expect(await lifecycle.wake()).toBe(true);
+    await settle();
+    expect(lifecycle.row()).toMatchObject({ state: "ready", disksDropped: 0 });
+    expect(cloud.vmPuts.at(-1)?.mode).toBe("create");
+    expect([...cloud.resources.keys()].sort()).toEqual(["dataDisk", "nic", "osDisk", "vm"]);
   });
 
   it("a wake asked for while parking happens once parked", async () => {

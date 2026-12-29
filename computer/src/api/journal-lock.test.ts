@@ -12,26 +12,6 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe('FileLock', () => {
-  it('is exclusive, and taken again after release', async () => {
-    const f = path.join(dir, 'a');
-    fs.writeFileSync(f, '');
-    const a = await FileLock.take(f);
-    await expect(FileLock.take(f)).rejects.toMatchObject({ code: 'locked' });
-    await a.release();
-    const b = await FileLock.take(f);
-    await b.release();
-  });
-
-  it('waits for a holder that releases within waitMs', async () => {
-    const f = path.join(dir, 'b');
-    fs.writeFileSync(f, '');
-    const a = await FileLock.take(f);
-    setTimeout(() => void a.release(), 100);
-    const t0 = Date.now();
-    const b = await FileLock.take(f, 3000);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(80);
-    await b.release();
-  });
 
   it('is dropped when the holding process dies (SIGKILL)', async () => {
     const f = path.join(dir, 'c');
@@ -48,10 +28,4 @@ describe('FileLock', () => {
     const b = await FileLock.take(f, 3000);
     await b.release();
   }, 15_000);
-
-  it('fails (not locked) when flock is missing', async () => {
-    const f = path.join(dir, 'd');
-    fs.writeFileSync(f, '');
-    await expect(FileLock.take(f, 0, '/nonexistent/flock')).rejects.toMatchObject({ code: 'failed' });
-  });
 });

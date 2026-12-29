@@ -14,12 +14,20 @@
 // nothing can be connected, and the Slack commands are not commands at all
 // (the text goes to the agent like any other).
 //
+// An organization's subscription fallbacks (org-fallbacks.ts) come in by a
+// code too: `codes.mintOrgFallback`, when present, mints one that adds the
+// login it brings to the organization's list (`ModelAccessDeps.orgFallbacks`),
+// and `orgCodex` keeps the ChatGPT ones refreshed. Both are hosted only: the
+// public build has neither, so there an admin pastes a Claude setup token.
+//
 // Every data type the object or routes.ts needs is defined here, once; the
 // six modules import them from here and re-export them from their old paths.
 
 import { sha256Hex } from "../../../../crypto/seal.js";
 import { DEFAULT_HARNESS } from "./harnesses.js";
 import { MANAGED_MODEL_NAME } from "./model-key.js";
+import type { ChatgptFallbackTokens, OrgFallbackView, OrgKeyProvider } from "./org-model-key.js";
+import type { ChatgptFallback } from "./org-fallbacks.js";
 import type { PoolProbeResult } from "../../../computer-pool/pool.js";
 import type { CalvinGatewayToHost } from "../../../../host-protocol/frames.js";
 import type { ModelObserved, ModelProfile, ModelProvider, ModelResponse, ModelRoute, ModelUsage } from "../../../../host-protocol/model.js";
@@ -240,8 +248,13 @@ export type Person = { dashboard: string } | { slack: string };
 
 /** Where a code was minted. */
 export type ConnectCodeVia = "dashboard" | "slack";
-/** What a code does: store a login (`connect`), or link a Slack user to the dashboard user who minted it (`link`). */
-export type ConnectCodePurpose = "connect" | "link";
+/**
+ * What a code does: store a login (`connect`), link a Slack user to the dashboard user who minted it (`link`),
+ * or add the login as one of the organization's fallbacks (`org_fallback`, minted by `mintOrgFallback`).
+ */
+export type ConnectCodePurpose = "connect" | "link" | "org_fallback";
+/** What an `org_fallback` code adds: a subscription of `provider` under `label`, credited to the admin who minted it. */
+export type OrgFallbackTarget = { provider: OrgKeyProvider; label: string; addedBy?: string };
 /** The CLI names the harness (harnesses.ts HARNESSES) whose login it brings. */
 export type RedeemInput = { provider: CalvinHarness; token?: unknown; authJson?: unknown };
 export type RedeemResult = { ok: true; provider: CalvinHarness } | ({ ok: false } & AgentError);
@@ -339,6 +352,33 @@ export interface ModelAccessCodes {
   redeem(code: string, input: RedeemInput): Promise<RedeemResult>;
   /** `!link <code>` from a Slack user. */
   link(code: string, slackUserId: string): Promise<LinkResult>;
+  /**
+   * A code whose login becomes an organization fallback (`target`), for dashboard user `minter`, an admin (the
+   * object checks). It never replaces the minter's own connect code. Absent: subscriptions can't be added by a code.
+   */
+  mintOrgFallback?(minter: string, target: OrgFallbackTarget): Promise<MintResult>;
+}
+
+/** The organization's ChatGPT fallbacks' tokens, kept fresh (hosted only, as members' are). */
+export interface ModelAccessOrgCodex {
+  /** The object's "org-codex" alarm: refresh the logins about to expire, and arm the next. */
+  expire(): Promise<void>;
+  /** ChatGPT refused a fallback's access token (a 401): refresh it now; a refused refresh invalidates it. */
+  unauthorized(id: string): Promise<void>;
+}
+
+/** The organization's fallbacks as the implementation may change them; the object tells the sessions. */
+export interface OrgFallbackStore {
+  /** A Claude subscription's setup token, appended to the Anthropic list. */
+  addClaude(label: string, token: string, addedBy: string | undefined): Promise<{ ok: true; fallback: OrgFallbackView } | ({ ok: false } & AgentError)>;
+  /** A ChatGPT login, appended to the OpenAI list. */
+  addChatgpt(label: string, tokens: ChatgptFallbackTokens, addedBy: string | undefined): Promise<{ ok: true; fallback: OrgFallbackView } | ({ ok: false } & AgentError)>;
+  /** Every ChatGPT fallback not yet invalid. */
+  chatgptLogins(): Promise<ChatgptFallback[]>;
+  /** A refreshed login; false when the fallback is gone. */
+  updateChatgpt(id: string, tokens: ChatgptFallbackTokens): Promise<boolean>;
+  /** A login that can't be refreshed: invalid until an admin removes it. */
+  invalidate(id: string): Promise<void>;
 }
 
 /** A subscription command in Slack: the command, its connect modal, the modal's submission, the disconnect button. */
@@ -361,6 +401,8 @@ export interface ModelAccess {
   codes: ModelAccessCodes;
   /** Undefined: `!claude`, `!codex` and `!link` are not commands; their modals and buttons are not handled. */
   slack?: ModelAccessSlack;
+  /** Undefined: the organization's ChatGPT fallbacks are never refreshed (and can't be added: no `mintOrgFallback`). */
+  orgCodex?: ModelAccessOrgCodex;
 }
 
 /** What the Durable Object gives the implementation: its storage, its Slack and host, and its alarms. */
@@ -385,10 +427,13 @@ export interface ModelAccessDeps {
    */
   managedRoute(): Promise<ModelRoute>;
   /**
-   * A Codex session's route when its owner's ChatGPT seat cannot serve it: the `openai-key` profile route with
-   * the organization's OpenAI key (org-model-key.ts), or undefined when none is set or the host cannot take it.
+   * A Codex session's route when its owner's ChatGPT seat cannot serve it: the organization's serving OpenAI
+   * fallback (org-model-key.ts), an API key on `openai-key` or a ChatGPT login on `chatgpt`; undefined when none
+   * is set or the host cannot take it.
    */
   orgCodexRoute(): Promise<ModelRoute | undefined>;
+  /** The organization's fallbacks, for an `org_fallback` code and the ChatGPT refresh. */
+  orgFallbacks: OrgFallbackStore;
   /**
    * A Claude session's route on the organization's Anthropic key alone (org-model-key.ts), never the platform's:
    * what an organization that does not fall back to the platform's models (`!claude fallback none`) still runs
@@ -398,7 +443,7 @@ export interface ModelAccessDeps {
   /** A frame to the host; false when none is connected. */
   send(frame: CalvinGatewayToHost): boolean;
   /** The object's alarm for one purpose: `at` arms it, null disarms it. */
-  schedule(purpose: "model" | "agent"): (at: number | null) => Promise<void>;
+  schedule(purpose: "model" | "agent" | "org-codex"): (at: number | null) => Promise<void>;
   /** Sessions running now (`starting`, `idle`, `busy`). */
   liveSessions(): ModelSession[];
   /** A runner key of this workspace → its session, if known. */

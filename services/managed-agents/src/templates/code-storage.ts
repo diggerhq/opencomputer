@@ -198,23 +198,80 @@ export async function forkTemplateForProject(input: {
 
 /** An organization's automations repository (work 067). */
 export function automationRepoId(accountId: string): string {
-  const normalized = accountId
+  return `automations-${accountRepoSuffix(accountId)}`;
+}
+
+/** An organization's memory repository (Agent Memory Repo format, work 170). */
+export function memoryRepoId(accountId: string): string {
+  return `memory-${accountRepoSuffix(accountId)}`;
+}
+
+/**
+ * The private mirror of one of an organization's repositories (work 183): it
+ * holds each thread's last snapshot of that repository under
+ * `refs/threads/<thread>`, so a thread pruned from the computer can be put
+ * back. Created on first use and kept, so a push after the first only sends
+ * what the mirror lacks. Never a branch of the repository itself.
+ */
+export async function threadMirrorRepoId(accountId: string, fullName: string): Promise<string> {
+  const name = fullName.toLowerCase().replace(/\.git$/, "");
+  if (!/^[a-z0-9-]+\/[a-z0-9_.-]+$/.test(name)) throw new Error("Not an owner/name repository");
+  // Readable, and unique by the hash: `a.b` and `a-b` read the same.
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)));
+  const hash = [...digest.slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const readable = name.replace(/[^a-z0-9_-]+/g, "-").slice(0, 60);
+  return `threads-${accountRepoSuffix(accountId)}-${readable}-${hash}`;
+}
+
+function accountRepoSuffix(id: string): string {
+  const normalized = id
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
   if (!normalized) throw new Error("Account ID cannot name a repository");
-  return `automations-${normalized}`;
+  return normalized;
 }
 
-/** Creates the automation repository on first use; an empty repository until the first push. */
+/** A first commit for a repository that must not start empty (a memory repository's MEMORY.md). */
+export interface RepositorySeed {
+  path: string;
+  contents: string;
+  message: string;
+}
+
+/**
+ * Creates an organization repository (automations, memory) on first use;
+ * empty until the first push, or with `seed` holding that one file, so hosts
+ * can branch worktrees from `main` at once. A repository whose seeding failed
+ * is seeded on the next call.
+ */
 export async function ensureAutomationRepository(input: {
   repoId: string;
   configuration: CodeStorageConfiguration;
+  seed?: RepositorySeed;
 }): Promise<void> {
   const storage = client(input.configuration);
-  if (await storage.findOne({ id: input.repoId })) return;
-  await storage.createRepo({ id: input.repoId, defaultBranch: "main" });
+  let repository = await storage.findOne({ id: input.repoId });
+  if (repository && (!input.seed || (await hasCommits(repository)))) return;
+  repository ??= await storage.createRepo({ id: input.repoId, defaultBranch: "main" });
+  if (!input.seed) return;
+  await repository
+    .createCommit({
+      targetBranch: "main",
+      commitMessage: input.seed.message,
+      author: { name: "OpenComputer", email: "computer@opencomputer.dev" },
+    })
+    .addFileFromString(input.seed.path, input.seed.contents)
+    .send();
+}
+
+async function hasCommits(repository: Repo): Promise<boolean> {
+  try {
+    return (await repository.listCommits({ branch: "main", limit: 1 })).commits.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**

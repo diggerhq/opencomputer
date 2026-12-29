@@ -15,19 +15,22 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { log } from '../log.js';
 import type { CheckoutResult, Person } from '../protocol.js';
-import { isKnowledge, isLazy, loadDefinition, type RepoDef, repoSlug } from './definition.js';
+import { definitionOf } from './bot-definition.js';
+import { isKnowledge, isLazy, type RepoDef, repoSlug } from './definition.js';
 import { knowledgeSection } from './knowledge.js';
+import { memorySection } from './memory.js';
 import { repoIndex } from './repo-index.js';
 import { appendFile, mkdir, touch, writeFile } from './as-runner.js';
 import {
-  cloneRepo, copyRootFiles, defaultBranch, errText, fetchedAt, fetchErrorType, fetchLane, fetchTimeout, forkDir, forkFetchFresh, forkFetchTimeout,
-  freshness, isClone, observe, observed, prepareInBackground, safeKey, scriptsFor, serial, workspaceDir, workspacePrepared,
+  cloneRepo, copyRootFiles, defaultBranch, errText, fetchErrorType, fetchLane, fetchSucceeded, fetchTimeout, forkDir, forkFetchFresh, forkFetchTimeout,
+  freshness, isClone, observe, observed, personRoot, prepareInBackground, scriptsFor, serial, storageNames, workspaceDir, workspacePrepared,
+  type DiskKey,
 } from './clones.js';
 import { FORK_FILE } from './idle.js';
+import { refsForStart } from './refresh.js';
 import { row } from './script-runner.js';
 
-export interface ForkInfo {
-  key: string;
+export interface ForkInfo extends DiskKey {
   owner: string;
   createdAt: string;
   ms: number;
@@ -40,11 +43,12 @@ export interface ForkInfo {
  * unless the clone's refs are fresh (fetch-schedule.ts).
  * Returns the fork path (the runner's cwd). Idempotent: an existing fork is returned as is.
  */
-export async function forkSession(person: Person, sessionKey: string): Promise<string> {
-  const fork = forkDir(person, sessionKey);
+export async function forkSession(person: Person, names: DiskKey): Promise<string> {
+  const { key } = names;
+  const fork = forkDir(person, key);
   if (existsSync(path.join(fork, FORK_FILE))) return fork;
   const t0 = Date.now();
-  const def = loadDefinition();
+  const def = definitionOf(person);
   const ws = workspaceDir(person);
   // Nothing here waits on a clone (work 056): the fork gets the clones that
   // exist. Eager repositories still missing (a first session, or ones the
@@ -55,18 +59,18 @@ export async function forkSession(person: Person, sessionKey: string): Promise<s
   const repos = def.repos.filter((r) => isClone(path.join(ws, r.name)));
   await mkdir(fork, { recursive: true });
   await copyRootFiles(def, fork);
-  const branch = `sp/${safeKey(sessionKey)}`;
+  const branch = `sp/${storageNames(names).dir}`;
   // A repository that cannot be forked (a partial clone whose remote is unreachable) is left out, not fatal to the session.
   const forked = await Promise.all(
     repos.map((r) =>
       forkRepo(path.join(ws, r.name), r, path.join(fork, r.name), branch).then(
         (f) => [r.name, f] as const,
-        (e) => (log.warn(`workspaces: ${r.name} left out of ${sessionKey}: ${errText(e)}`), undefined),
+        (e) => (log.warn(`workspaces: ${r.name} left out of ${key}: ${errText(e)}`), undefined),
       ),
     ),
   );
   const info: ForkInfo = {
-    key: sessionKey,
+    ...names,
     owner: person.dir,
     createdAt: new Date().toISOString(),
     ms: Date.now() - t0,
@@ -76,11 +80,13 @@ export async function forkSession(person: Person, sessionKey: string): Promise<s
   const knowledge = def.repos.find(isKnowledge);
   const tracking = knowledgeSection(def.repos, here, knowledge && info.repos[knowledge.name]?.from.replace(/^origin\//, ''));
   if (tracking) await appendFile(path.join(fork, 'AGENTS.md'), `\n${tracking}`);
+  const memory = memorySection(def.repos, here);
+  if (memory) await appendFile(path.join(fork, 'AGENTS.md'), `\n${memory}`);
   const index = repoIndex(def.repos, here);
   if (index) await appendFile(path.join(fork, 'AGENTS.md'), `\n${index}`);
   await writeFile(path.join(fork, FORK_FILE), JSON.stringify(info, null, 2) + '\n');
   const stale = Object.entries(info.repos).filter(([, r]) => r.fetchError);
-  log.info(`workspaces: forked ${Object.keys(info.repos).length} repos for ${sessionKey} (${person.dir}) in ${info.ms} ms`);
+  log.info(`workspaces: forked ${Object.keys(info.repos).length} repos for ${key} (${person.dir}) in ${info.ms} ms`);
   for (const [name, r] of stale) log.warn(`workspaces: ${name} forked from cached ${r.from} (${r.base.slice(0, 8)}); fetch failed: ${r.fetchError}`);
   return fork;
 }
@@ -88,7 +94,7 @@ export async function forkSession(person: Person, sessionKey: string): Promise<s
 async function forkRepo(clone: string, repo: RepoDef, dest: string, branch: string) {
   const queued = Date.now();
   const b = await defaultBranch(clone, repo);
-  const fetch = await forkFetch(clone, b);
+  const fetch = await forkFetch(clone, repo.remote, b);
   const fetched = Date.now();
   return serial(clone, async () => {
     const locked = Date.now();
@@ -110,17 +116,19 @@ async function forkRepo(clone: string, repo: RepoDef, dest: string, branch: stri
  * clone's fetch lane. Waiting in the lane and the fetch together are bounded
  * by SP_FORK_FETCH_TIMEOUT; past it the fork uses the cached ref.
  */
-async function forkFetch(clone: string, b: string): Promise<{ skipped: boolean; error?: string; kind?: string }> {
+async function forkFetch(clone: string, remote: string, b: string): Promise<{ skipped: boolean; error?: string; kind?: string }> {
   if (freshness.fresh(clone, forkFetchFresh())) return { skipped: true };
   const timeout = forkFetchTimeout();
   const run = fetchLane(clone, async () => {
-    // A fetch that finished while this one waited (housekeeping's, another fork's) may be enough.
-    if (freshness.fresh(clone, forkFetchFresh())) return { skipped: true };
+    // A fetch that finished while this one waited (housekeeping's, another fork's, the one its person's typing started) may be enough.
+    const { stale, cached } = await refsForStart(path.dirname(clone), [clone]);
+    const error = cached.get(clone);
+    if (error) return { skipped: false, error, kind: 'git_fetch' };
+    if (!stale.length) return { skipped: true };
     const started = Date.now();
     const { s, repo } = scriptsFor(clone);
-    row(await s.run('ws-fetch.sh', [s.clones, repo, b], { timeoutMs: timeout }), repo);
-    fetchedAt.set(clone, new Date().toISOString());
-    freshness.fetchedFrom(clone, started);
+    row(await s.run('ws-fetch.sh', [s.clones, repo, remote, b], { timeoutMs: timeout }), repo);
+    fetchSucceeded(clone, started);
     return { skipped: false };
   });
   let timer: NodeJS.Timeout | undefined;
@@ -146,11 +154,13 @@ async function forkFetch(clone: string, b: string): Promise<{ skipped: boolean; 
 export async function checkoutRepos(forkPath: string, wanted: string[]): Promise<CheckoutResult[]> {
   const info = forkInfo(forkPath);
   if (!info) throw new Error(`not a session fork: ${forkPath}`);
-  const person = { dir: info.owner } as Person;
-  if (forkDir(person, info.key) !== path.resolve(forkPath)) throw new Error(`fork ${forkPath} is not where its record says`);
-  const def = loadDefinition();
+  const person = { dir: info.owner };
+  // The fork is named by its directory, not by the key its record holds (storageNames); the owner must still be the one it is under.
+  const dir = path.basename(path.resolve(forkPath));
+  if (path.join(personRoot(person), 'sessions', dir) !== path.resolve(forkPath)) throw new Error(`fork ${forkPath} is not where its record says`);
+  const def = definitionOf(person);
   const ws = workspaceDir(person);
-  const branch = `sp/${safeKey(info.key)}`;
+  const branch = `sp/${dir}`;
   const results = await Promise.all(
     [...new Set(wanted.map((w) => w.trim()).filter(Boolean))].map(async (want): Promise<CheckoutResult> => {
       const repo = findRepo(def.repos, want);

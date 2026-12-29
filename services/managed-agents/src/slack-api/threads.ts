@@ -13,6 +13,7 @@
 // or a reply to the host. Calvin's runner frames it (src/links.ts
 // `linkedBlock`) in a delimited block marked as other people's data.
 
+import type { CalvinSlackFile } from "../host-protocol/slack-file.js";
 import type { SlackResult } from "./web-api.js";
 import { decodeSlack } from "./web-api.js";
 
@@ -22,6 +23,13 @@ export interface LinkedMessage {
   ts: string;
   text: string;
   files?: string[];
+  /**
+   * A held message's files as Slack gave them (`context` only; design 022, 5.3), for the runner to give each an entry
+   * and copy it when the agent takes the turn. `files` keeps their names for the model's text.
+   */
+  slackFiles?: CalvinSlackFile[];
+  /** A held message's poster as `by` (`user:<member>` or `user:slack:<team>:<user>`): the author of its copied files. */
+  by?: string;
   /** The message the link points at, when it is a reply in a thread. */
   linked?: boolean;
   /** Replies left out just before this one (a trailing entry with only this set ends the list). */
@@ -183,6 +191,8 @@ class Refused extends Error {}
 
 /** The answer to a click or a modal when `member` could not ask Slack: a click has nobody to retry it but the person. */
 export const LOOKUP_FAILED_TEXT = "Slack could not be asked about the people involved just now; try again.";
+/** To someone who may not drive the session a command changes. */
+export const driversCommandText = (word: string) => `Only people who can drive this session can use \`!${word}\`.`;
 
 interface User {
   at: number;
@@ -212,6 +222,8 @@ interface Channel {
 export class ThreadAccess {
   private own?: { host: string; teamId: string };
   private readonly users = new Map<string, User>();
+  /** Being asked now: two that need the same person ask once. */
+  private readonly asking = new Map<string, Promise<User>>();
 
   constructor(
     private readonly slack: Slack,
@@ -267,6 +279,41 @@ export class ThreadAccess {
     return { ts: posted.ts, url: `https://${host}/archives/${ref.channel}/p${posted.ts.replace(".", "")}?thread_ts=${root}&cid=${ref.channel}` };
   }
 
+  /**
+   * A new message at the top level of a channel (no thread), for the person a
+   * session runs for: a public channel of this workspace the app is in, not
+   * shared with another organization, that the person can see (D6, steps 2
+   * and 3). Ends with who it was posted for and a link back. Throws the
+   * refusal or Slack's error.
+   */
+  async postInChannel(channel: string, audience: ThreadAudience, input: { text: string; sessionUrl: string | null }): Promise<PostedReply> {
+    const body = stripAttribution(input.text).trim();
+    if (!body) throw new Error("the text is empty");
+    if (body.length > MAX_POST_CHARS) throw new Error(`the text is longer than ${MAX_POST_CHARS} characters`);
+    try {
+      const c = await this.channel(channel, "that channel was not found, or it is not a public channel");
+      if (!c.isPublic) throw new Refused("it is not a public channel; only public channels can be posted in");
+      if (!c.isMember) throw new Refused("the app is not in that channel; someone can invite it there");
+      if (c.extShared) throw new Refused("that channel is shared with another organization");
+      const person = await this.user(audience.owner).catch(() => undefined);
+      if (!person || person.unknown) throw new Refused("could not confirm who asked can see that channel");
+      if (person.guest && !(await this.members(channel, audience.deadline)).has(audience.owner)) throw new Refused("a guest who asked is not in that channel");
+    } catch (error) {
+      throw new Error(`not posted: ${reasonFor(error)}`);
+    }
+    const back = input.sessionUrl ? ` from <${input.sessionUrl}|this thread>` : "";
+    const posted = await this.slack("chat.postMessage", {
+      channel,
+      text: `${neutralizeBroadcasts(body)}\n_Posted for <@${audience.owner}>${back}._`,
+      unfurl_links: false,
+      unfurl_media: false,
+      link_names: false,
+    });
+    if (!posted.ok || !posted.ts) throw new Error(`Slack post failed: ${posted.error ?? "unknown_error"}`);
+    const { host } = await this.workspace();
+    return { ts: posted.ts, url: `https://${host}/archives/${channel}/p${posted.ts.replace(".", "")}` };
+  }
+
   /** A person's display name from the cached lookup, or their id when Slack does not say (work 112: held context). */
   async name(id: string): Promise<string> {
     try {
@@ -287,6 +334,7 @@ export class ThreadAccess {
 
   /** Drop what is cached about a person: they left, or changed (Slack's team_leave, user_change). */
   forget(id: string): void {
+    this.asking.delete(id);
     this.users.delete(id);
   }
 
@@ -342,6 +390,20 @@ export class ThreadAccess {
   private async user(id: string): Promise<User> {
     const cached = this.users.get(id);
     if (cached && Date.now() - cached.at < USERS_TTL_MS) return cached;
+    let asked = this.asking.get(id);
+    if (!asked) {
+      asked = this.askUser(id).then((user) => {
+        if (this.asking.get(id) === asked) this.users.set(id, user);
+        return user;
+      }).finally(() => {
+        if (this.asking.get(id) === asked) this.asking.delete(id);
+      });
+      this.asking.set(id, asked);
+    }
+    return asked;
+  }
+
+  private async askUser(id: string): Promise<User> {
     const r = await this.slack("users.info", { user: id });
     const u = r.ok ? r.user : undefined;
     if (!u) throw new Error(`users.info failed: ${r.error ?? "no user"}`);
@@ -353,7 +415,6 @@ export class ThreadAccess {
       guest,
       member: !u.deleted && !u.is_bot && !guest && (!u.team_id || u.team_id === this.teamId),
     };
-    this.users.set(id, user);
     return user;
   }
 

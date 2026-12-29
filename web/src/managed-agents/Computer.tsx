@@ -26,7 +26,6 @@ import {
   ChevronRight,
   Copy,
   GitBranch,
-  Loader2,
   MessagesSquare,
   Plug,
   RotateCcw,
@@ -37,10 +36,12 @@ import {
   UsersRound,
   X,
 } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { EmptyState } from '@/components/empty-state'
 import { GithubMark } from '@/components/github-mark'
 import { CopyRow } from '@/components/copy-row'
 import { Panel } from '@/components/panel'
+import { LoadingPage } from '@/components/loading'
 import { ResourceTable, type Column } from '@/components/resource-table'
 import { StatusBadge } from '@/components/status-badge'
 import {
@@ -50,6 +51,8 @@ import {
   AlertTitle,
 } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Pressable } from '@/components/ui/pressable'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -124,7 +127,7 @@ import {
 
 export default function ComputerPage() {
   // Behind the rollout flag (work 052): an organization without its computer
-  // goes to its projects. Rendered outside an AuthProvider (tests), no gate.
+  // goes home. Rendered outside an AuthProvider (tests), no gate.
   const auth = useContext(AuthContext)
   if (auth?.user && !auth.user.computerEnabled)
     return <Navigate to="/" replace />
@@ -235,11 +238,7 @@ function ComputerPageContent() {
 
   if (status.isLoading) {
     return (
-      <div role="status" aria-label="Loading" className="flex flex-col gap-3">
-        <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
-        <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
-        <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
-      </div>
+      <LoadingPage />
     )
   }
 
@@ -283,11 +282,7 @@ function ComputerPageContent() {
   // work, so wait for the sessions rather than flash one and then the other.
   if (sessionsLoading && step === null) {
     return (
-      <div role="status" aria-label="Loading" className="flex flex-col gap-3">
-        <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
-        <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
-        <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
-      </div>
+      <LoadingPage />
     )
   }
 
@@ -300,7 +295,7 @@ function ComputerPageContent() {
       !firstTaskDismissed &&
       (waitedForFirstTask || sessionIsLive(first))
     return (
-      <WithDeveloperFooter>
+      <div className="flex flex-1 flex-col">
         <div className="space-y-8">
           <Overview
             status={status.data}
@@ -327,7 +322,7 @@ function ComputerPageContent() {
           <AgentCard status={status.data} />
           <IdeasToTry repoConnected={status.data.github.connected} />
         </div>
-      </WithDeveloperFooter>
+      </div>
     )
   }
 
@@ -343,35 +338,6 @@ function ComputerPageContent() {
       creating={create.isPending}
       onRetry={() => create.mutate()}
     />
-  )
-}
-
-/**
- * The page with its footer pinned to the bottom of the viewport. Projects are
- * for developers building agents of their own: a separate track, so it sits
- * below everything, set apart, and says who it is for.
- */
-function WithDeveloperFooter({ children }: { children: ReactNode }) {
-  return (
-    // Takes the rest of the shell's full-height column; the footer then runs
-    // into main's bottom padding so it sits on the window's edge.
-    <div className="flex flex-1 flex-col">
-      <div className="flex flex-1 flex-col">{children}</div>
-      {/* Built like the sidebar's profile block (border, py-3, a 40px row)
-          so the two rules line up. */}
-      <footer className="text-muted-foreground mt-8 -mb-6 border-t py-3 text-xs">
-        <p className="flex h-10 items-center gap-1">
-          Building your own agent?
-          <Link
-            to="/new"
-            className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex items-center gap-1 underline underline-offset-4 transition-colors"
-          >
-            Set it up on OpenComputer infrastructure
-            <ArrowRight className="size-3" aria-hidden />
-          </Link>
-        </p>
-      </footer>
-    </div>
   )
 }
 
@@ -392,17 +358,17 @@ function PulseDot({ tone, className }: { tone: DotTone; className?: string }) {
   return (
     <span className={cn('relative flex size-2', className)} aria-hidden>
       {tone === 'busy' ? (
-        <span className="absolute inline-flex size-full rounded-full bg-amber-500 opacity-75 motion-safe:animate-ping" />
+        <span className="absolute inline-flex size-full rounded-full bg-status-pending opacity-75 motion-safe:animate-ping" />
       ) : null}
       <span
         className={cn(
           'relative inline-flex size-full rounded-full',
           tone === 'alive'
-            ? 'bg-emerald-500'
+            ? 'bg-status-running'
             : tone === 'busy'
-              ? 'bg-amber-500'
+              ? 'bg-status-pending'
               : tone === 'failed'
-                ? 'bg-red-500'
+                ? 'bg-status-error'
                 : 'bg-muted-foreground',
         )}
       />
@@ -487,7 +453,7 @@ function BootProgress({
                 online && index === stage ? (
                   <PulseDot tone="alive" />
                 ) : (
-                  <Check className="size-3.5 text-emerald-600" aria-hidden />
+                  <Check className="size-3.5 text-status-running" aria-hidden />
                 )
               ) : current ? (
                 <PulseDot tone="busy" />
@@ -532,7 +498,7 @@ function RetryButton({
   return (
     <Button className={className} disabled={creating} onClick={onRetry}>
       {creating ? (
-        <Loader2 className="size-4 animate-spin" aria-hidden />
+        <Spinner />
       ) : (
         <RotateCcw className="size-4" aria-hidden />
       )}
@@ -669,7 +635,7 @@ function AlreadyLinked({
       <Button
         variant="ghost"
         size="icon"
-        className="text-muted-foreground absolute top-3 right-3"
+        className="absolute top-3 right-3"
         aria-label="Dismiss"
         onClick={onDismiss}
       >
@@ -721,13 +687,13 @@ function FirstTask({
     <section
       aria-labelledby="first-task-title"
       aria-live="polite"
-      className="bg-panel relative rounded-xl border px-6 py-5 shadow-sm"
+      className="bg-panel relative rounded-xl border px-6 py-5 shadow-raised"
     >
       {live ? null : (
         <Button
           variant="ghost"
           size="icon"
-          className="text-muted-foreground absolute top-3 right-3"
+          className="absolute top-3 right-3"
           aria-label="Dismiss"
           onClick={onDismiss}
         >
@@ -741,7 +707,7 @@ function FirstTask({
             session.status === 'error'
               ? 'bg-destructive/10 text-destructive'
               : live
-                ? 'bg-amber-500/10'
+                ? 'bg-status-pending-bg'
                 : 'bg-primary/15 text-primary',
           )}
           aria-hidden
@@ -807,7 +773,7 @@ function SlackInstallFailed({
       <Button
         variant="ghost"
         size="icon"
-        className="text-muted-foreground absolute top-3 right-3"
+        className="absolute top-3 right-3"
         aria-label="Dismiss"
         onClick={onDismiss}
       >
@@ -897,7 +863,7 @@ function Setup({
     trackSetupStepShown(step)
   }, [step])
   return (
-    <WithDeveloperFooter>
+    <div className="flex flex-1 flex-col">
       <div className="flex flex-1 flex-col gap-6">
         <header className="max-w-2xl">
           <div className="flex items-center justify-between gap-4">
@@ -966,7 +932,7 @@ function Setup({
               : "xl:[grid-template-areas:'steps_context'_'scene_scene']",
           )}
         >
-          <ol className="bg-panel divide-y self-start overflow-hidden rounded-xl border shadow-sm xl:[grid-area:steps]">
+          <ol className="bg-panel divide-y self-start overflow-hidden rounded-xl border shadow-raised xl:[grid-area:steps]">
             {agent ? (
               <SetupItem
                 number={number('agent')}
@@ -1098,7 +1064,7 @@ function Setup({
           </div>
         </div>
       </div>
-    </WithDeveloperFooter>
+    </div>
   )
 }
 
@@ -1140,7 +1106,7 @@ function FirstTaskComposer({ example }: { example: string }) {
         <div className="flex justify-end px-2 pb-2">
           <Button disabled={!input.trim() || start.isPending} onClick={send}>
             {start.isPending ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden />
+              <Spinner />
             ) : (
               <ArrowRight className="size-4" aria-hidden />
             )}
@@ -1175,7 +1141,7 @@ function PayStep() {
   if (returning) {
     return (
       <p role="status" className="inline-flex items-center gap-2">
-        <Loader2 className="size-4 animate-spin" aria-hidden />
+        <Spinner />
         Payment received. Activating Max, this takes a few seconds.
       </p>
     )
@@ -1183,8 +1149,8 @@ function PayStep() {
   if (!promo.settled) {
     return (
       <div role="status" aria-label="Loading" className="space-y-3">
-        <div className="bg-muted h-4 w-full max-w-sm animate-pulse rounded-md" />
-        <div className="bg-muted h-10 w-48 animate-pulse rounded-md" />
+        <Skeleton className="h-4 w-full max-w-sm" />
+        <Skeleton className="h-10 w-48" />
       </div>
     )
   }
@@ -1192,7 +1158,7 @@ function PayStep() {
   return (
     <>
       <p>
-        Max runs your computer and its automations, with{' '}
+        Max runs your computer, with{' '}
         {formatMinutes(PLAN_OFFERS.max.minutes)} of work a month. Your computer
         starts once it is on.
       </p>
@@ -1218,7 +1184,7 @@ function PayStep() {
           onClick={() => actions.subscribe.mutate('max')}
         >
           {actions.subscribe.isPending ? (
-            <Loader2 className="size-4 animate-spin" aria-hidden />
+            <Spinner />
           ) : null}
           Subscribe to Max
           {actions.subscribe.isPending ? null : (
@@ -1278,14 +1244,14 @@ function WebStart({ example }: { example: string }) {
           <FirstTaskComposer example={example} />
         </div>
       ) : (
-        <button
+        <Pressable
           type="button"
           onClick={() => setOpen(true)}
           className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex min-h-9 items-center gap-1 text-sm underline underline-offset-4 transition-colors"
         >
           Prefer to start on the web? Give it a first task here
           <ArrowRight className="size-3" aria-hidden />
-        </button>
+        </Pressable>
       )}
     </div>
   )
@@ -1296,7 +1262,7 @@ function SlackNudge() {
   return (
     <section
       aria-label="Connect Slack"
-      className="bg-panel text-muted-foreground flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border px-5 py-4 text-sm shadow-sm"
+      className="bg-panel text-muted-foreground flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border px-5 py-4 text-sm shadow-raised"
     >
       <div className="min-w-0">
         <p className="text-foreground font-medium">
@@ -1333,7 +1299,7 @@ function SetupContext({
       className={cn('relative self-start text-sm', className)}
     >
       {step === 'agent' ? (
-        <div className="bg-panel rounded-xl border p-5 shadow-sm">
+        <div className="bg-panel rounded-xl border p-5 shadow-raised">
           <h2 className="font-semibold">Your agent, in the cloud</h2>
           <p className="text-muted-foreground mt-2">
             {agentCard === 'codex'
@@ -1346,7 +1312,7 @@ function SetupContext({
           </p>
         </div>
       ) : step === 'pay' ? (
-        <div className="bg-panel rounded-xl border p-5 shadow-sm">
+        <div className="bg-panel rounded-xl border p-5 shadow-raised">
           <h2 className="font-semibold">What Max includes</h2>
           <ContextPoints
             points={[
@@ -1355,7 +1321,7 @@ function SetupContext({
                 `${formatMinutes(PLAN_OFFERS.max.minutes)} of work a month`,
               ],
               [MessagesSquare, 'Tasks from the web, Slack and the CLI'],
-              [RotateCcw, 'Automations that run on their own schedule'],
+              [RotateCcw, 'Work that runs on a schedule'],
             ]}
           />
         </div>
@@ -1425,7 +1391,7 @@ function TerminalPreview() {
         {'pnpm test cart'}
       </p>
       <p>
-        <span className="text-emerald-700 dark:text-emerald-400">{'✓ '}</span>
+        <span className="text-status-running">{'✓ '}</span>
         {'214 passed '}
         <span className="text-muted-foreground">{'· 50 runs · 3.1s'}</span>
       </p>
@@ -1441,7 +1407,7 @@ function AskItem({ ask }: { ask: string }) {
   const [copied, markCopied] = useTransientFlag(1500)
   return (
     <li>
-      <button
+      <Pressable
         type="button"
         className="group hover:bg-muted/60 focus-visible:ring-ring/50 -mx-2 flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-3"
         onClick={() => {
@@ -1460,7 +1426,7 @@ function AskItem({ ask }: { ask: string }) {
         </span>
         {copied ? (
           <Check
-            className="mt-0.5 size-3.5 shrink-0 text-emerald-600"
+            className="mt-0.5 size-3.5 shrink-0 text-status-running"
             aria-hidden
           />
         ) : (
@@ -1469,7 +1435,7 @@ function AskItem({ ask }: { ask: string }) {
             aria-hidden
           />
         )}
-      </button>
+      </Pressable>
     </li>
   )
 }
@@ -1567,7 +1533,6 @@ function ConnectionsMenu({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground"
             aria-label="Connection options"
           >
             <Ellipsis className="size-4" aria-hidden />
@@ -1629,7 +1594,7 @@ function GitHubAction({
       }}
     >
       {starting ? (
-        <Loader2 className="size-4 animate-spin" aria-hidden />
+        <Spinner />
       ) : (
         <GithubMark className="size-4" />
       )}
@@ -1678,12 +1643,7 @@ function sessionColumns(now: number): Column<ComputerSession>[] {
       align: 'right',
       cell: (session) =>
         session.slackUrl ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground"
-            asChild
-          >
+          <Button variant="ghost" size="icon-sm" asChild>
             <a
               href={session.slackUrl}
               target="_blank"

@@ -16,7 +16,7 @@
 //   A destination already mounted is left alone, so applying twice is safe.
 
 import path from 'node:path';
-import { safeKey } from '../../workspaces/clones.js';
+import { storageNames } from '../../workspaces/clones.js';
 import type { AsRunner } from './podman.js';
 import { type Bind, mountArgs } from './podman-args.js';
 import type { SandboxRecord } from './records.js';
@@ -38,7 +38,7 @@ export interface MountsDeps {
 export type Mounts = ReturnType<typeof mounts>;
 
 const named = (kind: string, name: string) => {
-  if (!NAME.test(name) || name === '.git') throw new Error(`bad ${kind} name: ${name}`);
+  if (!NAME.test(name)) throw new Error(`bad ${kind} name: ${name}`);
   return name;
 };
 
@@ -49,9 +49,9 @@ export function mounts(d: MountsDeps) {
   const clones = (person: string) => path.join(personDir(person), 'ws');
   const clone = (person: string, repo: string) => path.join(clones(person), named('repository', repo));
   /** The thread's files on the host: its `/workspace`. */
-  const workspace = (r: Pick<SandboxRecord, 'person' | 'key'>) => path.join(personDir(r.person), 'sessions', safeKey(r.key));
+  const workspace = (r: Pick<SandboxRecord, 'person' | 'key'>) => path.join(personDir(r.person), 'sessions', storageNames(r).dir);
   /** The thread's own worktree registry for one clone. */
-  const registry = (r: Pick<SandboxRecord, 'person' | 'key'>, repo: string) => path.join(personDir(r.person), 'wt', safeKey(r.key), named('repository', repo));
+  const registry = (r: Pick<SandboxRecord, 'person' | 'key'>, repo: string) => path.join(personDir(r.person), 'wt', storageNames(r).dir, named('repository', repo));
 
   /** The clone and the registry of each repository, clones first: what `checkout` adds to a running container. */
   const repoBinds = (r: Pick<SandboxRecord, 'person' | 'key'>, repos: string[]): Bind[] => [

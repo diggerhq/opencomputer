@@ -1,14 +1,17 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { capabilities, PLAN_EXIT_MODES } from "../src/api-objects/capabilities.js";
 import { decodeCursor, encodeCursor } from "../src/api-objects/list-cursor.js";
-import fixture from "./fixtures/calvin/capabilities.v1.json" with { type: "json" };
-import * as calvin from "./fixtures/calvin/list-cursor.js";
-import type { CursorKind } from "./fixtures/calvin/list-cursor.js";
+import { CALVIN_PROTOCOL_MIN, CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
+import fixture from "../../../computer/schema/capabilities.v1.json" with { type: "json" };
+import * as calvin from "../../../computer/src/api/list-cursor.js";
+import type { CursorKind } from "../../../computer/src/api/list-cursor.js";
 
 /**
  * Work 084 review r2 P2-5: blue serves capabilities over HTTP and checks create/PATCH against its own list;
- * calvin serves its list in `sessions.attached`. The vendored copy of calvin's exported list keeps them equal.
+ * calvin serves its list in `sessions.attached`. Read from calvin's exported list (computer/schema/), so the two stay equal.
  */
 describe("capabilities match calvin's", () => {
   it("models, modes and features are calvin's exactly", () => {
@@ -24,8 +27,8 @@ describe("capabilities match calvin's", () => {
 });
 
 /**
- * Review r2 P2-6: calvin's socket `asks.list`/`subagents.list` mint and read blue's cursor format. The vendored
- * calvin/src/api/list-cursor.ts (b9de827) and blue's list-cursor.ts must read each other's cursors.
+ * Review r2 P2-6: calvin's socket `asks.list`/`subagents.list` mint and read blue's cursor format. calvin's
+ * computer/src/api/list-cursor.ts and blue's list-cursor.ts must read each other's cursors.
  */
 describe("list cursors match calvin's", () => {
   const cases: Array<[CursorKind, number, string]> = [
@@ -55,5 +58,19 @@ describe("list cursors match calvin's", () => {
       expect(decode("a", "not a cursor!", "open")).toBeNull();
       expect(decode("a", calvin.encodeCursor("a", 7, "open") + "x", "open")).toBeNull();
     }
+  });
+});
+
+/**
+ * Read as text, not imported: protocol.ts brings the whole computer with it, and moving the number to a file of
+ * its own would change the host-runner wire's hash (computer/src/host/release.ts), which stops every running turn.
+ */
+describe("the host protocol's number against the computer's", () => {
+  const text = readFileSync(fileURLToPath(new URL("../../../computer/src/protocol.ts", import.meta.url).href), "utf8");
+  const host = Number(/^export const PROTOCOL_VERSION = (\d+);$/m.exec(text)?.[1]);
+
+  it("the gateway takes the host's protocol, and may be ahead of it but never behind: a new protocol ships here first", () => {
+    expect(host).toBeGreaterThanOrEqual(CALVIN_PROTOCOL_MIN);
+    expect(host).toBeLessThanOrEqual(CALVIN_PROTOCOL_VERSION);
   });
 });

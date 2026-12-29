@@ -19,25 +19,28 @@ import { Effect, Stream } from 'effect';
 import type { WebClient } from '@slack/web-api';
 import type { AgentsPanel } from './agents.js';
 import type { History, Segment, Task } from './segment.js';
-import { bashDetails, editStats, HIDDEN_TOOLS, fmtStatus, summarizeOutput, todoDetails, toolTitle } from './format.js';
+import { bashDetails, editStats, HIDDEN_TOOLS, fmtBytes, fmtStatus, summarizeOutput, todoDetails, toolTitle } from './format.js';
 import { gitDiff } from '../workspace.js';
-import { safeKey } from '../workspaces/index.js';
+import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
-import { labelled, type Mentioned } from './names.js';
+import { addresses, labelled, messageParts, type Mentioned, type Said } from './names.js';
+import type { WithLinked } from '../links.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
-import { prefaced } from './role-notes.js';
-import { appFilePosted, fileSender, type FileSender } from './send-file.js';
+import { attends, fromOther, senderOf } from './not-the-persons.js';
+import { fileSender, type FileSender, type FileUpload } from './send-file.js';
 import { cardSender } from './post-card.js';
-import { TIERS, takeTier } from '../tiers.js';
+import { TIERS } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
-import { ReminderFilter } from './stream.js';
+import { Display } from './display.js';
+import { TextTrail } from './text-source.js';
+import { Silence, Unmarking, unmarked } from './silence.js';
 import { SILENT } from './system-prompt.js';
 import { close, type Compactor, type Gate, type Harness, type HarnessEvent, type HarnessKind, type Running, type StartSpec, type TaskRecord } from './harness/types.js';
 import { claude } from './harness/claude/harness.js';
 import type { SessionStatus, ThreadInfo } from './thread.js';
 import { isSurface, SlackSurface, type Surface } from './api/surface.js';
-import type { SentFrom } from './api/tap.js';
+import type { By, SentFrom } from './api/tap.js';
 import { FOLD_AT, Timeline, tail } from './timeline.js';
 import { replyToPrompts } from './prompt-replies.js';
 import { permissionPrompt, prompts, questionPrompt } from './prompts.js';
@@ -59,7 +62,7 @@ const NO_COMPACTOR: Compactor = { running: false, cancel() {}, turnEnded() {} };
 
 export class Session {
   readonly thread: Surface;
-  private run?: Running;
+  run?: Running;
   /** Subagent panels of this session; the last one takes new agents while any of its agents run. */
   private panels: AgentsPanel[] = [];
   private seg?: Segment;
@@ -78,8 +81,8 @@ export class Session {
   });
   /** A message went into the current harness; until then a credential change may replace it (prewarm). */
   private used = false;
-  /** The role note (role-notes.ts) went into the current harness's context, and no compaction has summarised it since. */
-  private noted = false;
+  /** The harness conversation the session goes on in was adopted and has no message yet, so there is nothing to resume. */
+  private blank = false;
   private touched = false;
   private timeline = new Timeline(
     () => this.out,
@@ -91,23 +94,18 @@ export class Session {
   private thinking = new ThinkingCards(this.timeline, () => this.hooks.turns?.thinkingShown());
   readonly compaction = new Compaction(
     this.timeline,
-    (f) => ((this.noted = false), this.hooks.turns?.compacted(f)),
+    (f) => (this.hooks.start?.lost(), this.hooks.turns?.compacted(f)),
     () => this.busy,
   );
   readonly shadow: Compactor;
   private ticker?: NodeJS.Timeout;
-  private guard?: (text: string, end: boolean) => string;
-  private textFilter = new ReminderFilter((t, end) => {
-    this.guard ??= this.hooks.guard?.stream() ?? ((s) => s);
-    const g = this.guard(t, end);
-    return this.hooks.secrets?.filter(g, end) ?? g;
-  });
-  /** Start of the current text block, held back while it could still be SILENT. */
-  private held?: string;
-  /** When the oldest model text not yet passed to the segment was made (`performance.now()`): held text is timed from the model's delta, not its release (design 022, 8.2). */
-  private heldSince?: number;
-  /** This turn replied SILENT / showed something besides thinking. */
-  private silent = false;
+  readonly display: Display; // what every reader below gets of the harness's records
+  /** The current text block, less a SILENT at either end. */
+  private block?: Unmarking;
+  /** The model text not yet passed to the segment: held text is timed from the model's delta, not its release (design 022, 8.2). */
+  private trail = new TextTrail();
+  readonly silence = new Silence();
+  /** This turn showed something besides thinking. */
   private spoke = false;
   /** A message went into a running turn and no turn began since: the harness may start one on its own (shadow.ts). */
   private pending = false;
@@ -124,26 +122,39 @@ export class Session {
   private streamedText = false;
   readonly notes = new LateNotes(() => this.busy, (t) => ((this.pending = true), Effect.runSync(this.ensureHarness().send({ text: t, attachments: [] }, 'steer')))); // no person's message: unrecorded
   readonly sendFile: FileSender; // send_file and `calvin-send-file` (the runner serves it): one limit for both
-  readonly postCard = cardSender((text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))), (b) => this.hooks.secrets?.foundIn(b));
+  readonly postCard = cardSender({ slack: () => (this.thread.slack ? (text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))) : undefined), log: () => this.hooks.api?.cards, display: (s) => this.display.whole(s), leaks: (b) => this.hooks.secrets?.foundIn(b), posted: (at) => this.hooks.turns?.cardPosted(at) });
 
   constructor(
     public info: SessionInfo,
     client: WebClient | Surface,
-    public persist: () => void,
+    private save: () => void,
     public hooks: SessionHooks = {},
     /** What runs the model: the session spec's harness (work 082), Claude Code by default. */
     readonly kind: HarnessKind = claude,
   ) {
+    this.display = new Display(hooks);
     this.shadow = kind.compactor?.(this) ?? NO_COMPACTOR;
     this.thread = isSurface(client) ? client : new SlackSurface(client, info as ThreadInfo);
-    this.fresh = !info.sdkSessionId;
-    this.sendFile = fileSender(
-      info.cwd,
-      (f) => this.below((b) => this.thread.upload(f, b)),
-      (b) => this.hooks.secrets?.foundIn(b),
-      (p) => this.hooks.turns?.filePosted(p),
-      this.thread.slack ? undefined : appFilePosted,
-    );
+    this.fresh = !info.sdkSessionId && !info.began;
+    this.sendFile = fileSender({
+      cwd: info.cwd,
+      slack: this.thread.slack ? (f) => this.below((b) => this.thread.upload(f, b)) : undefined,
+      slackLink: this.thread.slack ? (f) => this.linkInSlack(f) : undefined,
+      log: () => this.hooks.api?.files,
+      api: () => this.hooks.work?.api,
+      leaks: () => this.hooks.secrets,
+      posted: (p) => this.hooks.turns?.filePosted(p),
+      late: (l) => this.notes.add(l),
+      uploading: (d) => this.hooks.uploading?.(d),
+    });
+  }
+
+  /** In Slack, a link to the app for a file Slack does not take (design 022 5.1). */
+  private async linkInSlack(f: FileUpload): Promise<boolean> {
+    const origin = await this.hooks.work?.api.origin?.();
+    const at = origin && this.hooks.api ? ` Open it in the app: ${origin}/computer/work/t/${this.hooks.api.files.sessionId}` : '';
+    await this.below(async (b) => void (await b, await this.thread.post(`${f.filename} is too large for Slack (${fmtBytes(f.bytes)}).${at}`, [])));
+    return !!at;
   }
 
   /** The Slack client; the runner replaces it when the bot token rotates. */
@@ -153,64 +164,71 @@ export class Session {
   get isBusy() { return this.busy; }
 
   /** The thread's id in a copyable form: the fork directory and branch suffix (`sp/<id>`). */
-  get threadId() { return safeKey(this.info.key); }
+  get threadId() { return sessionNames(this.info).dir; }
 
   private get out(): Segment {
     if (this.seg?.full) this.rotate();
     return (this.seg ??= this.segment());
   }
 
-  /** A new live message; it streams only after the intro and the last turn's message, so the thread reads in order. */
+  /** A new live message; it streams only after the intro, the last turn's message and what was echoed, so the thread reads in order. */
   private segment() {
-    return this.thread.segment(Promise.all([this.introducing, this.closer.settled]));
+    return this.thread.segment(this.silence.after(this.introducing, this.closer.settled, this.thread.echoed));
   }
 
   // ---------------------------------------------------------------- input
 
   /**
-   * A person's message. The intro, the names lookup and the attachments run
-   * side by side; the message goes to the model once names and attachments
-   * are in, and output waits for the intro only to be posted below it.
+   * Start the intro, names and attachments together. Only output waits for the intro.
+   * `written`: the message as the platform wrote it (contracts/host/input.ts): nothing is looked up.
    */
-  async send(raw: string, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant') {
+  async send(message: string | WithLinked, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant', written?: Said) {
     this.shadow.cancel();
     this.info.userId = userId ?? this.info.userId;
     if (role !== 'participant') this.driver = role === 'driver' ? userId : undefined;
-    const urgent = raw.startsWith('!!');
-    const { tier, rest: typed } = takeTier(urgent ? raw.slice(2).trim() : raw);
+    const { own: raw, linked } = typeof message === 'string' ? { own: message, linked: '' } : message;
+    const { bang, tier, words: typed, body: modelText } = messageParts(raw, linked);
+    const urgent = bang && !(this.busy && this.compaction.running); // a compaction is stopped by a stop only: the message steers
     const intro = this.intro();
     if (tier) {
       await intro; // the model switch answers below the intro
-      await switchModel(this, tier);
-      if (!typed && !(await files).length) return;
+      await switchModel(this, tier, from?.actor ?? userId);
+      if (!(written ? written.input : typed || linked) && !(await files).length) return;
     }
-    const named = mentioned === undefined ? typed : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned));
-    const [text, atts] = await Promise.all([named, files]);
-    if (await replyToPrompts(this, text, userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return;
+    const named = written ?? (mentioned === undefined ? { words: typed, input: modelText } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned, modelText)));
+    const [start, tools] = [this.hooks.start?.read(this.busy && !urgent), this.busy ? undefined : this.refreshTools(this.run)];
+    const [{ words, input: text }, atts] = await Promise.all([named, files]);
+    const person = !senderOf(from?.actor);
+    const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // what the model reads, read once `start` is; the log keeps the text as sent
+    if (await replyToPrompts(this, { words, input: input() }, userId ?? '', from, (closes) => this.hooks.api?.replied(text, userId, closes, from, mentioned) ?? 0)) return void (person && this.silence.joined());
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;
-    if (stopping) this.hooks.api?.sent(text, userId, false, from);
+    if (stopping) this.hooks.api?.sent(text, userId, false, from, mentioned);
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
-    else if (this.busy) this.rotate();
+    await (this.hooks.turns?.awaited(start) ?? start); // the same wait, reported (`start.read`)
+    if (!stopping && this.busy) this.rotate();
+    if (tools) await tools;
     const h = this.ensureHarness();
-    const body = this.notes.with(this.noted ? text : prefaced(this.hooks.work, text));
-    (this.used = true), (this.noted = true);
+    const body = this.notes.with(this.hooks.start?.before(input(), mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input());
+    this.used = true;
     if (this.busy) this.pending = true;
-    if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
+    if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from, mentioned);
     // Mid-turn messages land at the next tool boundary, like Claude Code's queue.
-    Effect.runSync(h.send({ text: body, attachments: atts }, this.busy && !urgent ? 'steer' : 'queue'));
-    this.hooks.turns?.pushed(this.busy && !urgent), this.busy && !urgent && this.heldSteer.arm();
-    if (!this.busy) this.addressed = mentioned === undefined || mentioned === true;
-    // An addressed turn's message opens now, before the model answers (work 068); a steer's output follows its turn's.
-    if (!this.busy && this.addressed) this.timeline.open();
+    Effect.runSync(h.send({ text: body, attachments: atts }, this.busy && !urgent ? 'steer' : 'queue', from?.turnId));
+    this.hooks.turns?.pushed(this.busy && !urgent, person ? 'person' : 'agent', from?.turnId);
+    this.silence.sent(attends(from?.actor, { first: this.fresh && !this.turnStart, actor: this.hooks.work?.role()?.name === 'actor' }), this.busy && !urgent, mentioned === false);
+    if (this.busy) return void (person && !urgent && this.heldSteer.arm());
+    this.addressed = addresses(mentioned);
     this.beginTurn();
+    // An addressed turn's message opens now, before the model answers (work 068); a steer's output follows its turn's.
+    if (this.addressed) this.timeline.open();
   }
 
-  async command(raw: string, _userId: string) {
+  async command(raw: string, userId: string) {
     this.shadow.cancel();
     const [cmd, ...rest] = raw.slice(1).trim().split(/\s+/);
     // A command that throws answers in the thread; otherwise the gateway would report it as "couldn't reach the session".
-    return runCommand(this, cmd, rest.join(' ')).catch((e) => this.say(`:warning: \`!${cmd}\` failed: ${e?.message ?? e}`));
+    return runCommand(this, cmd, rest.join(' '), userId).catch((e) => this.say(`:warning: \`!${cmd}\` failed: ${e?.message ?? e}`));
   }
 
   /** The session's model, else its harness's default tier (Claude's honours $MODEL). */
@@ -218,25 +236,30 @@ export class Session {
     return this.info.model ?? TIERS[this.kind.id].default;
   }
 
-  async interrupt() {
+  async interrupt(by?: By) {
     this.shadow.cancel();
+    if (by !== undefined) this.hooks.api?.stopping(by);
     for (const p of [...prompts.values()]) if (p.session === this) await p.cancel();
     if (this.busy) await (this.hooks.turns?.interrupting('cancelled'), this.stopTurn());
   }
 
+  /** Takes back the steer sent as `id` if the agent has not read it (the app's Edit and Remove): true when gone. */
+  async withdraw(id: string) { const h = this.busy ? this.run?.harness : undefined; return h?.withdraw ? Effect.runPromise(h.withdraw(id)).then((gone) => (gone && this.hooks.turns?.withdrawn(id), gone)) : false; }
   /** The harness would not stop (the API's 10 s): its process ends, and the pump ends the turn `crashed`. */
   kill() { this.run && close(this.run); }
   get asks() { return this.hooks.api?.asks; }
 
   /** Stop the running turn; never fails. */
-  private stopTurn() {
-    return this.run && Effect.runPromise(this.run.harness.interrupt);
-  }
+  private stopTurn() { return this.run && Effect.runPromise(this.run.harness.interrupt); }
 
-  async setMode(mode: PermissionMode) {
-    this.info.mode = mode;
-    this.persist();
+  persist(by?: By) { this.hooks.api?.syncSettings(by); this.save(); } // the one way `info` is kept, so no setting changes unlogged
+
+  async setMode(mode: PermissionMode, by?: By) {
     if (this.run) await Effect.runPromise(this.run.harness.setMode(mode));
+    if (mode !== 'plan') this.info.modeBeforePlan = undefined;
+    else if (this.info.mode !== 'plan') this.info.modeBeforePlan = this.info.mode;
+    this.info.mode = mode;
+    this.persist(by);
     if (this.info.kind === 'channel') void this.updateContextBar();
   }
 
@@ -250,26 +273,29 @@ export class Session {
    */
   prewarm(renew = false) {
     if (renew) this.shadow.cancel();
-    if (renew && this.run && !this.used) {
-      const run = this.run;
-      this.run = undefined;
-      close(run);
-      this.hooks.turns?.harnessEnded(); // the replacement reports its own start
-    }
+    if (renew && !this.used) this.drop();
     this.ensureHarness();
   }
 
-  /** The runner is quitting: the harness's scope closes now (its finalizers end its process), not at exit. */
-  end() {
+  /** `run` ends; the next harness resumes the conversation. */
+  private drop(run = this.run) { if (run && run === this.run) (this.run = undefined), close(run), this.hooks.turns?.harnessEnded(); }
+  /** Before a turn: a harness that cannot catch up with the connectors' tools as they are now is replaced (design 032, section 4). */
+  private refreshTools = (run?: Running) => run?.harness.refreshTools?.().then((kept) => void (kept || this.busy || this.drop(run)));
+
+  /** The runner is quitting: the harness's scope closes now (its finalizers end its process), not at exit. Settles once what a turn withheld is posted, one that just ended too. */
+  async end() {
     const run = this.run;
     (this.run = undefined), run && close(run);
+    if (this.silence.shown) this.tell(this.display.ended()), this.emit('', true), await Promise.all([this.silence.release(), this.seg?.close()]);
+    await this.closer.settled;
   }
 
   /** The harness, started if it is not up. */
   ensureHarness(): Harness {
     if (this.run) return this.run.harness;
-    (this.used = false), (this.noted = false);
-    const run = (this.run = this.kind.start(this.spec()));
+    const spec = this.spec();
+    (this.used = false), this.hooks.start?.lost(!spec.resume, () => this.silence.person);
+    const run = (this.run = this.kind.start(spec));
     // Up once its start-up handshake answers, before any turn when prewarmed.
     Effect.runPromise(run.harness.ready).then(
       () => this.run === run && this.hooks.turns?.harnessStarted(run.harness.startup),
@@ -282,18 +308,21 @@ export class Session {
   /** What a harness for this session starts with, now. */
   spec(): StartSpec {
     const { cwd, sdkSessionId, mode } = this.info;
-    return { cwd, resume: sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard } };
+    return { cwd, resume: this.blank ? undefined : sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, connectors: this.hooks.connectors, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard, remind: this.remind } };
   }
+
+  /** What a turn about to end with `last` is asked first (page.ts). */
+  readonly remind = (last?: string) => this.silence.asked(this.hooks.page?.reminder(last), last);
 
   /** A claimed spare's harness (work 069, harness/claude/spare.ts): already up, as a prewarmed one is. */
   claimed(run: Running, parkedMs?: number) {
-    (this.run = run), (this.used = false), (this.noted = false), this.hooks.turns?.harnessStarted({ parkedMs }), void this.pump(run);
+    (this.run = run), (this.used = false), this.hooks.start?.lost(true), this.hooks.turns?.harnessStarted({ parkedMs }), void this.pump(run);
   }
 
-  /** Continue on a compacted fork (harness/claude/shadow.ts): it replaces the harness as prewarm(true) does, and its id is persisted. */
-  adopt(run: Running, sdkSessionId: string, ctxTokens: number) {
+  /** Continue on a compacted fork, or on a new conversation (`anew`), of harness/claude/shadow.ts: it replaces the harness as prewarm(true) does, and its id is persisted. */
+  adopt(run: Running, sdkSessionId: string, ctxTokens: number, anew = false) {
     const old = this.run;
-    (this.run = run), (this.info.sdkSessionId = sdkSessionId), (this.ctxTokens = ctxTokens), (this.noted = false);
+    (this.run = run), (this.info.sdkSessionId = sdkSessionId), (this.ctxTokens = ctxTokens), (this.blank = anew), this.hooks.start?.lost(anew);
     old && close(old), this.persist();
     if (this.info.kind === 'channel') void this.updateContextBar();
     void this.pump(run);
@@ -305,23 +334,32 @@ export class Session {
   private async pump(run: Running) {
     const record = (e: HarnessEvent) => {
       if (e.t === 'live') e.at ??= Date.now(); // one stamp for the app's delta and Slack's write (design 022, 8.2)
-      this.hooks.turns?.event(e), this.hooks.event?.(e), this.hooks.api?.event(e), this.compaction.observe(e);
-      try { this.onEvent(e); } catch (err) { log.error('onEvent', err); }
+      this.hooks.turns?.event(e), this.hooks.event?.(e), this.compaction.observe(e);
+      if (e.t === 'live' && e.kind === 'text' && e.delta) (this.streamedText = true), this.trail.heard(e, this.hooks.api?.textItem?.(e.id)); // as the model wrote it
+      this.tell(this.display.shown(e));
     };
+    let last: string | undefined; // the process's last word, once it died
     try {
       await Effect.runPromise(Stream.runForEach(run.harness.events, (e) => Effect.sync(() => record(e))));
     } catch (e: any) {
       if (this.run !== run) return void log.info('replaced harness ended', e?.message ?? e); // prewarm(true) closed it
       log.error('harness died', e);
-      this.hooks.turns?.harnessDied();
-      await this.say(`:warning: agent process ended: ${e?.message ?? e}`);
+      this.hooks.turns?.harnessDied(), (last = this.display.reason(String(e?.message ?? e)));
     } finally {
-      // A harness replaced before its first message (prewarm) leaves the turn to its successor.
-      if (this.run === run) {
+      if (this.run === run) { // one replaced before its first message (prewarm) leaves the turn to its successor
         this.run = undefined;
         this.hooks.turns?.harnessEnded();
-        if (this.busy) this.endTurn('crashed'); // a turn the harness took down: its card shows why
+        if (this.busy) this.endTurn('crashed', last ?? ''); // a turn the harness took down: its card shows why
+        if (last !== undefined) this.closer.next(() => this.say(`:warning: agent process ended: ${last}`)); // below the turn's footer; not waited for: what is sent next finds no dead harness
       }
+    }
+  }
+
+  /** Records as they may be shown, to the API's tap and to Slack. */
+  private tell(records: HarnessEvent[]) {
+    for (const e of records) {
+      this.hooks.api?.event(e);
+      try { this.onEvent(e); } catch (err) { log.error('onEvent', err); }
     }
   }
 
@@ -333,16 +371,18 @@ export class Session {
     this.hooks.api?.began();
     this.turnStart = Date.now();
     this.touched = false;
-    this.silent = this.spoke = false;
+    this.spoke = false;
+    this.silence.began();
     void this.setStatus('processing');
     this.hooks.busy?.(true);
     this.ticker = setInterval(() => this.timeline.tick(), 3000);
   }
 
   private onEvent(e: HarnessEvent) {
+    this.silence.event(e);
     switch (e.t) {
       case 'session':
-        this.info.sdkSessionId = e.ref.id;
+        (this.info.sdkSessionId = e.ref.id), (this.blank = false);
         this.info.model = e.model;
         this.persist();
         if (e.note) void this.say(e.note);
@@ -362,7 +402,7 @@ export class Session {
         return;
       case 'block':
         this.output();
-        if (e.phase === 'end') return this.emit(this.textFilter.flush(), true), this.thinking.stop(e.id);
+        if (e.phase === 'end') return this.emit('', true), (this.block = undefined), this.thinking.stop(e.id);
         if (e.kind === 'thinking')
           this.thinking.start(e.id, this.timeline.opening ? OPENING_THINKING_CARD_MS : this.addressed && !this.seg && !this.spoke ? FIRST_THINKING_CARD_MS : THINKING_CARD_MS);
         else if (e.kind === 'tool' && e.name) {
@@ -371,13 +411,11 @@ export class Session {
             this.spoke = true;
             this.timeline.setTask({ id: e.id, name: e.name, title: `${e.name}…`, status: 'in_progress' });
           }
-        } else if (e.kind === 'text') this.held = '';
+        } else if (e.kind === 'text') (this.block = new Unmarking()), this.trail.began(e.id);
         return;
       case 'live':
         this.output();
-        if (e.kind === 'thinking') return this.thinking.delta(e.id, e.delta);
-        if (e.delta) (this.streamedText = true), (this.heldSince ??= performance.now());
-        return this.emit(this.textFilter.push(e.delta));
+        return e.kind === 'text' ? this.emit(e.delta) : this.thinking.delta(e.id, e.delta);
       case 'message':
         return this.output();
       // A message that never streamed (some SDK failures, notably external-auth
@@ -385,9 +423,6 @@ export class Session {
       // completion and hid the actionable error from the person.
       case 'text':
         if (!this.streamedText && e.delta) this.emit(e.delta, true);
-        return;
-      case 'limit':
-        if (e.kind === 'credits' && !this.streamedText) this.silent = true; // the gateway posts the paywall: no reply, no footer
         return;
       case 'tool':
         return this.onTool(e);
@@ -415,29 +450,20 @@ export class Session {
   }
 
   /**
-   * Model text → the live message. The start of each text block is held back
-   * while it could still be SILENT; SILENT itself is never shown.
+   * Model text → the live message, without a SILENT that begins or ends its
+   * block (silence.ts), which is never shown.
    */
   private emit(t: string, end = false) {
-    if (this.held !== undefined) {
-      const s = (this.held += t).trimStart();
-      if (!end && SILENT.startsWith(s)) return;
-      this.held = undefined;
-      if (s.startsWith(SILENT)) {
-        this.silent = true;
-        t = s.slice(SILENT.length).trimStart();
-      } else t = s;
-      if (t && this.seg?.endsWithText()) this.out.text('\n\n');
+    const first = this.block && !this.block.shown;
+    t = this.block ? this.block.push(t, end) : unmarked(t);
+    if (t) {
+      if (first && this.seg?.endsWithText()) this.out.text('\n\n');
+      if (t.trim()) this.spoke = true;
+      this.timeline.closeRun();
+      this.maybeFold();
+      this.out.text(t, this.trail.release(t.length));
     }
-    if (!t) {
-      if (end) this.heldSince = undefined; // a block that showed nothing (whitespace, SILENT, all filtered) leaves no stamp for the next
-      return;
-    }
-    if (t.trim()) this.spoke = true;
-    this.timeline.closeRun();
-    this.maybeFold();
-    this.out.text(t, this.heldSince);
-    this.heldSince = undefined;
+    if (end) this.trail.drop();
   }
 
   /** Subagent lifecycle → the agents panel. Arrives during and after turns. */
@@ -446,16 +472,19 @@ export class Session {
     if (owner) return void owner.onEvent(e);
     if (e.state !== 'started') return;
     let panel = this.panels.at(-1);
-    if (!panel?.running) {
-      panel = this.thread.panel((id) => this.stopTask(id));
-      // The panel is posted below what streamed so far; narration continues under it.
-      if (panel.onEvent(e)) {
-        this.panels.push(panel);
-        if (this.busy) this.rotate();
-      } else panel.dispose();
-      return;
+    if (!panel?.running || panel.dropped) {
+      if (this.busy) this.rotate(); // the panel is posted below what streamed so far; narration continues under it
+      panel = this.thread.panel((id) => this.stopTask(id), this.silence.shown && this.silence.after());
+      this.silence.closing(panel.posted);
+      this.panels.push(panel);
     }
     panel.onEvent(e);
+  }
+
+  /** `!stop agents`: every running subagent, as their Stop buttons would; how many. */
+  async stopAgents() {
+    const n = await Promise.all(this.panels.map((p) => p.stopAll()));
+    return n.reduce((a, b) => a + b, 0);
   }
 
   /** Stop one subagent (the panel's Stop button and `subagents.stop` alike); its `stopped` record ends it. */
@@ -483,24 +512,22 @@ export class Session {
     this.patchTask(e.id, { status: e.ok ? 'complete' : 'error', details, output: e.ok ? summarizeOutput(tool.name, e.output) : tail(e.output, 240) });
   }
 
-  private endTurn(failure?: string) {
+  private endTurn(failure?: string, detail = failure) {
     if (!this.busy) return;
-    // A stopped turn never sees its text block end: post what the filters still hold.
-    const rest = this.textFilter.flush();
-    if (rest) this.emit(rest, true);
+    this.tell(this.display.ended()), this.emit('', true); // a stopped turn never sees its text block end: what it holds back is shown
     this.shadow.turnEnded(this.ctxTokens, !this.pending); // a held-over message may start the next turn at once
-    const silent = this.silent && !this.spoke && !failure;
+    const { silent, hidden } = this.silence.ended(!!failure);
     const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure); // Claude Code's word for a stop (or a failure)
-    this.hooks.turns?.ended(silent, failure), this.hooks.api?.ended(failure);
+    this.hooks.turns?.ended(hidden, failure), this.hooks.api?.ended(failure, silent, detail);
     clearInterval(this.ticker), this.heldSteer.cancel();
     this.thinking.clear();
     this.timeline.endTurn(reason);
-    this.history = this.held = this.heldSince = undefined;
+    (this.history = this.block = undefined), this.trail.ended();
     const seg = this.seg;
     this.seg = undefined;
     this.busy = false;
     // Off the pump (turn-close.ts): the next turn's events don't wait for chat.stopStream.
-    if (silent) return (log.info(`${this.info.key}: stayed silent`), this.closer.discard(seg));
+    if (hidden) return (log.info(`${this.threadId}: stayed silent`), this.closer.discard(seg));
     const footer = (reason ? `⏹ ${reason} · ` : '') + this.statusLine(Date.now() - this.turnStart, false);
     const touched = this.touched;
     this.closer.finish(seg ?? this.segment(), footer, () => {
@@ -525,17 +552,17 @@ export class Session {
    */
   private maybeFold() {
     const seg = this.seg;
-    if (!seg || seg.endsWithText() || seg.openTasks().length || seg.cards < FOLD_AT) return;
+    if (!seg || this.silence.shown || seg.endsWithText() || seg.openTasks().length || seg.cards < FOLD_AT) return;
     this.seg = undefined;
     this.timeline.dropRun();
     (this.history ??= this.thread.history()).fold(seg);
   }
 
-  /** send_file and post_card: `post` lands below the current message (after its last text, or a fresh session's intro) once `before` settles; output continues under it. */
+  /** send_file and post_card: `post` lands below the current message (after its last text, or a fresh session's intro) once `before` settles; output continues under it. Of a turn withheld until it ends (silence.ts) only `post` shows, at once. */
   private async below(post: (before?: Promise<unknown>) => Promise<void>) {
-    const seg = this.seg;
+    const seg = this.silence.shown ? undefined : this.seg;
     this.rotate();
-    await post((seg?.close() ?? this.introducing)?.catch(() => {}));
+    await post(Promise.allSettled([seg?.close() ?? this.introducing, this.thread.echoed]));
   }
 
   /** Finalize the current message; the next output starts a new one below. */
@@ -548,14 +575,14 @@ export class Session {
     // Running steps continue in the next message; don't leave spinners behind.
     for (const t of seg.openTasks()) seg.task({ ...t, status: 'pending', details: 'continues below ↓', elapsed: undefined });
     this.timeline.dropRun(); // the run's card belongs to the old message
-    void seg.close({ sessionStatus: 'processing' });
+    this.silence.closing(seg.close({ sessionStatus: 'processing' }));
   }
 
   // ---------------------------------------------------------------- slack
 
   /** A brand-new session's first reply, above any output (thread.ts); posted once, never throws. */
   private intro() {
-    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, this.info.key));
+    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, sessionNames(this.info).buttonAddress));
     return this.introducing;
   }
 

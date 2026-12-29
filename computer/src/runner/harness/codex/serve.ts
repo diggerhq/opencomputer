@@ -1,5 +1,5 @@
 // What Codex asks of Calvin mid-turn (server requests): approvals for a
-// command or a file change, questions for the person, and calls to Calvin's
+// command, a file change or a connector's tool, questions for the person, and calls to Calvin's
 // own tools (served as dynamic tools). Each becomes a gate ask in the seam's
 // vocabulary (../types.ts) and its answer Codex's reply.
 //
@@ -14,11 +14,12 @@
 // - `account/chatgptAuthTokens/refresh` is refused: Calvin never holds a
 //   ChatGPT token (the proxy does, work 082);
 // - Calvin's tools run only after the gate allows them where Claude Code's
-//   would ask (default mode, everything but read_thread), and always through
+//   would ask (default mode, everything but read_thread and links), and always through
 //   `invoke` (schema-checked).
 
 import { log } from '../../../log.js';
-import { READ_THREAD_TOOL } from '../../threads.js';
+import { CONNECTORS } from '../../connectors.js';
+import { READ_TOOLS } from '../../threads.js';
 import { type CalvinTool, invoke, jsonSchema } from '../../tool.js';
 import { calvinTools } from '../../tools.js';
 import type { CalvinTools, Gate, GateDecision, GateKind, Mode } from '../types.js';
@@ -86,6 +87,8 @@ export class Served {
         return this.question(id, p);
       case 'item/tool/call':
         return this.call(id, p);
+      case 'mcpServer/elicitation/request':
+        return this.connector(id, p);
     }
     log.warn(`codex: refused server request ${method}`);
     throw new RpcError(METHOD_NOT_FOUND, `${method} is not supported by Calvin`, method);
@@ -107,6 +110,16 @@ export class Served {
     } finally {
       this.waiting.delete(String(id));
     }
+  }
+
+  /** Codex asks for a connector's tool as an elicitation. One a server sends is declined: the platform refuses them too. */
+  private async connector(id: string | number, p: Wire) {
+    const meta = p._meta ?? {};
+    if (meta.codex_approval_kind !== 'mcp_tool_call' || p.serverName !== CONNECTORS) return { action: 'decline' };
+    const input = (meta.tool_params ?? {}) as Record<string, unknown>;
+    const d = await this.ask(id, `mcp__${CONNECTORS}__${meta.tool_name}`, 'tool', input, p);
+    if (d.behavior === 'deny') return { action: d.interrupt ? 'cancel' : 'decline' };
+    return { action: 'accept', content: {}, ...(d.remember ? { _meta: { persist: 'session' } } : {}) };
   }
 
   private async question(id: string | number, p: Wire) {
@@ -133,7 +146,7 @@ export class Served {
     if (!t || p.namespace) return fail(`No such tool: ${p.tool}`);
     const name = CALVIN_TOOL_PREFIX + t.name;
     const args = (p.arguments && typeof p.arguments === 'object' ? p.arguments : {}) as Record<string, unknown>;
-    if (this.host.mode !== 'bypassPermissions' && name !== READ_THREAD_TOOL && !this.remembered.has(name)) {
+    if (this.host.mode !== 'bypassPermissions' && !READ_TOOLS.includes(name) && !this.remembered.has(name)) {
       const d = await this.ask(id, name, 'tool', args, { callId: p.callId });
       if (d.behavior === 'deny') return fail(d.message);
       if (d.remember) this.remembered.add(name);

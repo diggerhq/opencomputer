@@ -20,6 +20,11 @@ State persists under `/data`.
   own signed URLs (`/v1/computer/attachment-objects/…`, key `ATTACHMENTS_URL_KEY` in `keys.json`). With
   `ATTACHMENTS_S3_ENDPOINT`, `ATTACHMENTS_S3_BUCKET`, `ATTACHMENTS_S3_ACCESS_KEY_ID` and
   `ATTACHMENTS_S3_SECRET_ACCESS_KEY` set (optional `ATTACHMENTS_S3_REGION`), an S3-compatible store holds them instead.
+- For a test, not a deployment (`seams.mjs`, nothing added when unset): `SP_SLACK_API_URL` sends the gateway's calls
+  to Slack's Web API to that address (the base with its `/api/`), the name the host's `selfhost.env` takes for the
+  runner, so the same value in both points the whole stack at a stand-in. The launcher says so at every start, since
+  those calls carry the workspace's tokens, and stops on an address that is not a plain http(s) one. `TINYBIRD_API_URL` with
+  `TINYBIRD_APPEND_TOKEN` turns on the Worker's telemetry as the hosted deploy has it; one alone is refused.
 - `dev/stub-model.mjs`: an echo stand-in for the Anthropic Messages API, for tests without a model key.
   `slow:<seconds>` in a prompt delays its answer.
 

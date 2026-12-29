@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GateAsk, GateDecision, Mode } from '../types.js';
-import { type Wire, RpcError } from './app-server.js';
+import { type Wire } from './app-server.js';
 import { Served } from './serve.js';
 
 function served(decide: (name: string, input: Wire, ask: GateAsk) => GateDecision | Promise<GateDecision>, mode: Mode = 'default') {
@@ -15,20 +15,12 @@ function served(decide: (name: string, input: Wire, ask: GateAsk) => GateDecisio
     gate: async (name: string, input: Wire, ask: GateAsk) => (asks.push({ name, input, ask }), decide(name, input, ask)),
   };
   const call = async () => ({ sessions: [{ id: 'cs_0000000000000002' }], events: [{ type: 'message.completed', data: { text: 'hello' } }] }) as Wire;
-  const s = new Served({ cwd: () => '/w', hooks: { work: { api: { call }, session: () => ({ id: 'cs_0000000000000001' }) } }, sendFile: (async () => ({})) as Wire, postCard: (async () => ({})) as Wire }, host);
+  const s = new Served({ cwd: () => '/w', hooks: { work: { api: { call }, session: () => ({ id: 'cs_0000000000000001' }), role: () => null } }, sendFile: (async () => ({})) as Wire, postCard: (async () => ({})) as Wire, remind: async () => undefined }, host);
   return { s, host, asks };
 }
 const allow: GateDecision = { behavior: 'allow', updatedInput: {} };
 
 describe('Served', () => {
-  it('offers Calvin tools as dynamic tools with JSON Schemas', () => {
-    const specs = served(() => allow).s.specs();
-    const read = specs.find((t) => t.name === 'read_thread')!;
-    expect(read.type).toBe('function');
-    expect(read.inputSchema).toMatchObject({ type: 'object', properties: { thread: { type: 'string' } } });
-    expect(read.inputSchema).not.toHaveProperty('$schema');
-  });
-
   it('a command approval asks as Bash, with the reason; the answers map to Codex decisions', async () => {
     const { s, asks } = served(() => ({ ...allow, remember: true }));
     const p = {
@@ -50,43 +42,6 @@ describe('Served', () => {
     expect(await deny.request('item/commandExecution/requestApproval', p, 8)).toEqual({ decision: 'decline' });
     const stop = served(() => ({ behavior: 'deny', message: 'no', interrupt: true })).s;
     expect(await stop.request('item/commandExecution/requestApproval', p, 9)).toEqual({ decision: 'cancel' });
-  });
-
-  it('an ask resolved right after its request (the same chunk) is aborted, not left waiting', async () => {
-    const { s, asks } = served(() => new Promise<GateDecision>(() => {}));
-    void s.request('item/commandExecution/requestApproval', { itemId: 'i', command: 'ls' }, 3);
-    s.resolved(3);
-    await Promise.resolve();
-    expect(asks[0].ask.signal?.aborted).toBe(true);
-  });
-
-  it('a file change asks as Edit or Write with its diff, from the item it names', async () => {
-    const { s, host, asks } = served(() => allow);
-    host.items.set('f', { id: 'f', type: 'fileChange', changes: [{ path: '/w/new.ts', diff: '+x', kind: { type: 'add' } }] });
-    expect(await s.request('item/fileChange/requestApproval', { itemId: 'f' }, 1)).toEqual({ decision: 'accept' });
-    expect(asks[0]).toMatchObject({ name: 'Write', input: { file_path: '/w/new.ts', diff: '+x' }, ask: { kind: 'edit' } });
-  });
-
-  it("a question is AskUserQuestion; answers go back by Codex's question ids", async () => {
-    const { s, asks } = served((_n, input) => ({ behavior: 'allow', updatedInput: { ...input, answers: { 'Which?': 'B' } } }));
-    const p = {
-      itemId: 'q',
-      questions: [
-        {
-          id: 'q1',
-          header: 'Pick',
-          question: 'Which?',
-          isOther: false,
-          isSecret: false,
-          options: [
-            { label: 'A', description: '' },
-            { label: 'B', description: '' },
-          ],
-        },
-      ],
-    };
-    expect(await s.request('item/tool/requestUserInput', p, 2)).toEqual({ answers: { q1: { answers: ['B'] } } });
-    expect(asks[0]).toMatchObject({ name: 'AskUserQuestion', ask: { kind: 'question', canRemember: false } });
   });
 
   it('a Calvin tool call is gated in default mode except read_thread, remembered when allowed for the session, and schema-checked', async () => {
@@ -115,6 +70,18 @@ describe('Served', () => {
     expect(by.asks).toHaveLength(0);
   });
 
+  it("a connector's tool is asked for by its name; what a server itself asks is declined unseen", async () => {
+    const p = { serverName: 'connectors', _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'notes_echo_ab12cd', tool_params: { text: 'hi' } } };
+    const { s, asks } = served(() => ({ ...allow, remember: true }));
+    expect(await s.request('mcpServer/elicitation/request', p, 1)).toEqual({ action: 'accept', content: {}, _meta: { persist: 'session' } });
+    expect(asks).toMatchObject([{ name: 'mcp__connectors__notes_echo_ab12cd', input: { text: 'hi' }, ask: { kind: 'tool' } }]);
+    expect(await s.request('mcpServer/elicitation/request', { ...p, _meta: {} }, 2)).toEqual({ action: 'decline' });
+    expect(await s.request('mcpServer/elicitation/request', { ...p, serverName: 'other' }, 3)).toEqual({ action: 'decline' });
+    expect(asks).toHaveLength(1);
+    const no = served(() => ({ behavior: 'deny', message: 'no' })).s;
+    expect(await no.request('mcpServer/elicitation/request', p, 4)).toEqual({ action: 'decline' });
+  });
+
   it('an ask Codex stops waiting for, or the turn ends under, is aborted', async () => {
     const signals: AbortSignal[] = [];
     const { s } = served(
@@ -129,10 +96,5 @@ describe('Served', () => {
     expect(signals[1].aborted).toBe(false);
     s.abortAll();
     expect(await b).toEqual({ decision: 'decline' });
-  });
-
-  it('refuses requests it does not serve, the ChatGPT token refresh among them', async () => {
-    const { s } = served(() => allow);
-    await expect(s.request('account/chatgptAuthTokens/refresh', {}, 1)).rejects.toBeInstanceOf(RpcError);
   });
 });

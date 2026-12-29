@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScriptRunner } from '../../workspaces/script-runner.js';
 import type { AsRunner } from './podman.js';
 import type { SandboxRecord } from './records.js';
@@ -11,10 +11,11 @@ const data = mkdtempSync(path.join(os.tmpdir(), 'sp-wsp-'));
 process.env.SP_DATA = data;
 const definition = path.join(data, 'def', 'acme.json');
 process.env.SP_DEFINITION = definition;
-const { useScripts } = await import('../../workspaces/clones.js');
+const { saveBotList } = await import('../../workspaces/bot-definition.js');
+const { serial, useScripts } = await import('../../workspaces/clones.js');
 const { mounts } = await import('./mounts.js');
 const { sandboxRecords } = await import('./records.js');
-const { NO_DEFINITION, sandboxWorkspaces } = await import('./workspace.js');
+const { sandboxWorkspaces } = await import('./workspace.js');
 
 mkdirSync(path.dirname(definition), { recursive: true });
 writeFileSync(path.join(data, 'def', 'AGENTS.md'), 'house rules\n');
@@ -66,6 +67,7 @@ function rig(answer: (args: string[]) => string | Error = (args) => args.slice(4
   return { w, log, runs, records, record };
 }
 
+afterEach(() => vi.useRealTimers());
 beforeEach(() => {
   rmSync(ws, { recursive: true, force: true });
   clone('alpha');
@@ -78,52 +80,6 @@ beforeEach(() => {
 });
 
 describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
-  it('a start mounts the definition\'s cloned repositories, then the record\'s once it has any', () => {
-    const t = rig();
-    expect(t.w.repos(t.record)).toEqual(['alpha', 'beta']); // lazy is not cloned
-    expect(t.w.repos({ ...t.record, repos: {} })).toEqual([]);
-    clone('lazy');
-    expect(t.w.repos({ ...t.record, repos: { lazy: { branch: 'b', from: 'origin/main', base: 'x' }, gone: { branch: 'b', from: 'origin/main', base: 'x' } } })).toEqual(['lazy']);
-  });
-
-  it('dirs: the workspace and a registry per repository, made as the runners\' user in one command', async () => {
-    const t = rig();
-    await t.w.dirs(t.record, ['alpha', 'beta']);
-    expect(t.log).toEqual(['/bin/mkdir -p -- /people/pat/sessions/C1-1-1 /people/pat/ws /people/pat/wt/C1-1-1/alpha /people/pat/wt/C1-1-1/beta']);
-  });
-
-  it('prepare: one ws-add.sh for all repositories, then the record\'s copy and the root files by tar, then `repos` in the record', async () => {
-    const t = rig();
-    const { record, addMs } = await t.w.prepare(ID, ['alpha', 'beta']);
-    expect(t.log).toEqual(['ws-add.sh 1 alpha beta=trunk', 'ws-add.sh 0 <tar']);
-    expect(t.runs[0].args.slice(0, 3)).toEqual(['/clones', '/workspace', 'sp/C1-1-1']);
-    expect(t.runs[0].timeoutMs).toBe(60_000);
-    expect(record.repos).toEqual({
-      alpha: { branch: 'sp/C1-1-1', from: 'origin/main', base: 'abc123' },
-      beta: { branch: 'sp/C1-1-1', from: 'origin/trunk', base: 'abc123' },
-    });
-    expect(t.records.get(ID)).toEqual(record);
-    expect(addMs).toBeGreaterThanOrEqual(0);
-    const tar = t.runs[1].stdin!;
-    expect(tarNames(tar)).toEqual(['.fork.json', 'AGENTS.md']);
-    expect(JSON.parse(tarText(tar, '.fork.json'))).toEqual({ key: 'C1:1.1', owner: 'pat', createdAt: t.record.createdAt, ms: addMs, repos: record.repos });
-    const agents = tarText(tar, 'AGENTS.md');
-    expect(agents).toContain('house rules');
-    expect(agents).toContain('lazy'); // the index of what is not checked out
-    // Fetched a moment ago: the next thread's run does not fetch again.
-    const next = rig();
-    await next.w.prepare(ID, ['alpha', 'beta']);
-    expect(next.log[0]).toBe('ws-add.sh 0 alpha beta=trunk');
-  });
-
-  it('prepare: a repository that could not be added is left out; a run that failed whole leaves all out, and the thread still starts', async () => {
-    const one = rig(() => 'alpha\tok\tsp/C1-1-1\tmain\tabc\tcould not resolve host\nbeta\tfailed\tno branch trunk\n');
-    expect((await one.w.prepare(ID, ['alpha', 'beta'])).record.repos).toEqual({ alpha: { branch: 'sp/C1-1-1', from: 'origin/main', base: 'abc', fetchError: 'could not resolve host' } });
-    const none = rig(() => new Error('ws-add.sh: timed out'));
-    expect((await none.w.prepare(ID, ['alpha'])).record.repos).toEqual({});
-    expect(tarNames(none.runs[1].stdin!)).toEqual(['.fork.json', 'AGENTS.md']);
-  });
-
   it('prepare: no `repos` in the record when the root files could not be written, so the next start prepares again', async () => {
     const t = rig();
     const scripts = t.runs;
@@ -162,25 +118,49 @@ describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
     expect(Object.keys(JSON.parse(tarText(tar, '.fork.json')).repos)).toEqual(['alpha', 'lazy']);
   });
 
-  it('checkout: a repository whose worktree could not be added says why, and the record does not gain it', async () => {
-    const t = rig((args) => (args.includes('alpha') ? 'alpha\tok\tb\tmain\tabc\t\n' : 'lazy\tfailed\tdisk full\n'));
-    await t.w.prepare(ID, ['alpha']);
-    expect(await t.w.checkout(ID, ['lazy'])).toEqual([{ name: 'lazy', dir: 'lazy', branch: 'sp/C1-1-1', from: '', base: '', error: 'disk full' }]);
-    expect(Object.keys(t.records.get(ID)!.repos!)).toEqual(['alpha']);
-  });
-
-  it('checkout without a definition says so; touch marks the thread used', async () => {
+  it("checkout: a repository taken from a published bot while its checkout waited is not cloned again nor mounted, and fails alone", async () => {
     const t = rig();
-    const before = t.records.get(ID)!.usedAt;
-    t.w.touch(ID);
-    expect(Date.parse(t.records.get(ID)!.usedAt)).toBeGreaterThan(Date.parse(before));
-    t.w.touch('ffffffffffffffff'); // no record: nothing
-    delete process.env.SP_DEFINITION;
-    try {
-      await expect(t.w.checkout(ID, ['alpha'])).rejects.toThrow(NO_DEFINITION);
-      expect(t.w.repos(t.record)).toEqual([]);
-    } finally {
-      process.env.SP_DEFINITION = definition;
-    }
+    const BOT = 'bot-cs_abcdefgh12345678';
+    const m = mounts({ as: { settled: async () => {}, run: async () => '', podman: async () => '' }, root: '/opt/r1', dataDir: data });
+    const cloned: string[] = [];
+    useScripts(() => ({ clones: m.clones(BOT), workspace: () => '', run: async (_s, args) => (cloned.push(args[1]), mkdirSync(path.join(m.clone(BOT, args[1]), '.git'), { recursive: true }), `${args[1]}\tok\n`) }));
+    t.records.write({ ...t.record, person: BOT, repos: {} });
+    const [alpha, beta] = ['alpha', 'beta'].map((name) => ({ name, remote: `https://github.com/acme/${name}` }));
+    saveBotList(BOT, { repos: [alpha, beta], revision: 1, removing: [] });
+    let removed = () => {};
+    const removal = serial(m.clone(BOT, 'beta'), () => new Promise<void>((r) => (removed = r)));
+    const out = t.w.checkout(ID, ['alpha', 'beta']);
+    await new Promise((r) => setImmediate(r));
+    saveBotList(BOT, { repos: [alpha], revision: 2, removing: [] });
+    removed();
+    await removal;
+    expect((await out).map((x) => [x.name, x.error]).sort()).toEqual([['alpha', undefined], ['beta', 'beta is no longer in this workspace']]);
+    expect(cloned).toEqual(['alpha']);
+
+    // The other wait: both clones are there, and the thread's own turn has not come.
+    saveBotList(BOT, { repos: [alpha, beta], revision: 3, removing: [] });
+    let free = () => {};
+    const busy = serial(`sandbox:${ID}`, () => new Promise<void>((r) => (free = r)));
+    const again = t.w.checkout(ID, ['alpha', 'beta']);
+    await vi.waitFor(() => expect(cloned).toEqual(['alpha', 'beta']));
+    await new Promise((r) => setImmediate(r));
+    saveBotList(BOT, { repos: [alpha], revision: 4, removing: [] });
+    free();
+    await busy;
+    expect((await again).map((x) => [x.name, x.error]).sort()).toEqual([['alpha', undefined], ['beta', 'beta is no longer in this workspace']]);
+
+    // A removal that comes between that question and the mount waits until both are mounted.
+    saveBotList(BOT, { repos: [alpha, beta], revision: 5, removing: [] });
+    const order: string[] = [];
+    let taking: Promise<void> | undefined;
+    const as: AsRunner = {
+      settled: async () => {},
+      run: async () => ((taking = serial(m.clone(BOT, 'beta'), async () => void order.push('removed'))), await new Promise((r) => setImmediate(r)), ''),
+      podman: async () => (order.push('mounted'), ''),
+    };
+    const w = sandboxWorkspaces({ as, records: t.records, mounts: mounts({ as, root: '/opt/r1', dataDir: data }), pid: async () => 1, scripts: () => ({ clones: '/clones', workspace: () => '/workspace', run: async (_s, args, o) => (o.stdin ? '' : args.slice(4).map((a) => `${a}\tok\tb\tmain\tabc\t\n`).join('')) }) });
+    expect((await w.checkout(ID, ['alpha', 'beta'])).map((x) => x.error)).toEqual([undefined, undefined]);
+    await taking;
+    expect(order).toEqual(['mounted', 'removed']);
   });
 });

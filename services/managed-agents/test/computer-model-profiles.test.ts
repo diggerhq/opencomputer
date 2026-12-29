@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { harnessOnProfile, helloProfiles, profileHarnesses } from "../src/actors/computer/held-for-org/model-access/harnesses.js";
 import { noModelAccess } from "../src/actors/computer/held-for-org/model-access/model-access.js";
-import { NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, freePlanRefusal, listsProfile, managedModelRoute, modelKey, orgClaudeRoute, orgCodexRoute } from "../src/actors/computer/held-for-org/model-access/model-key.js";
+import { CHATGPT_PROFILE, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, chatgptFallbackKey, freePlanRefusal, listsProfile, managedModelRoute, modelKey, orgClaudeRoute, orgCodexRoute } from "../src/actors/computer/held-for-org/model-access/model-key.js";
 import type { ModelProfile } from "../src/host-protocol/model.js";
 
 /**
@@ -47,11 +47,11 @@ describe("managedModelRoute", () => {
   });
 
   it("refuses a free organization, with its key or the shared one, and says how to go on", async () => {
-    const free = { origin: "https://app.example" };
+    const free = freePlanRefusal("https://app.example");
     for (const key of ["sk-or-org", null]) {
-      expect(await managedModelRoute(key, env, LISTED, free)).toEqual({ route: { mode: "refuse", reason: freePlanRefusal(free.origin) }, fallback: false });
+      expect(await managedModelRoute(key, env, LISTED, free)).toEqual({ route: { mode: "refuse", reason: free }, fallback: false });
     }
-    expect(freePlanRefusal(free.origin)).toContain("https://app.example/billing");
+    expect(free).toContain("https://app.example/billing");
   });
 
   it("refuses, in the backend's words, a profile the host's hello does not list", async () => {
@@ -81,7 +81,7 @@ describe("managedModelRoute", () => {
     };
     expect(await managedModelRoute("sk-or-org", env, LISTED, undefined, org)).toEqual(expected);
     expect(await managedModelRoute(null, env, LISTED, undefined, org)).toEqual(expected);
-    expect(await managedModelRoute("sk-or-org", env, LISTED, { origin: "https://app.example" }, org)).toEqual(expected);
+    expect(await managedModelRoute("sk-or-org", env, LISTED, "no plan", org)).toEqual(expected);
     // Without one: what it was before.
     expect(await managedModelRoute("sk-or-org", env, LISTED, undefined, null)).toEqual(await managedModelRoute("sk-or-org", env, LISTED));
   });
@@ -107,6 +107,16 @@ describe("orgCodexRoute: the organization's OpenAI key for Codex threads", () =>
     expect(await orgCodexRoute([profile(OPENAI_KEY_PROFILE, "codex")], null)).toBeUndefined();
     expect(await orgCodexRoute([profile("anthropic-key", "claude")], KEY)).toBeUndefined();
     expect(await orgCodexRoute(undefined, KEY)).toBeUndefined();
+  });
+
+  it("routes a ChatGPT login on the hosted `chatgpt` profile, under a key that outlives its refreshes", async () => {
+    const login = { id: "fb_0123456789abcdef", token: "chatgpt-access", accountId: "acct_1" };
+    const route = await orgCodexRoute([profile(OPENAI_KEY_PROFILE, "codex"), profile(CHATGPT_PROFILE, "codex")], login);
+    expect(route).toEqual({ mode: "profile", profile: CHATGPT_PROFILE, vars: { token: "chatgpt-access", accountId: "acct_1" }, key: await chatgptFallbackKey(login.id) });
+    expect(await orgCodexRoute([profile(CHATGPT_PROFILE, "codex")], { ...login, token: "refreshed" })).toMatchObject({ vars: { token: "refreshed" }, key: await chatgptFallbackKey(login.id) });
+    // A host without the profile (the public build's) takes no ChatGPT login.
+    expect(await orgCodexRoute([profile(OPENAI_KEY_PROFILE, "codex")], login)).toBeUndefined();
+    expect(await orgCodexRoute(undefined, login)).toBeUndefined();
   });
 });
 

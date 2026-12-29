@@ -297,6 +297,10 @@ const SLACK_RETURN_REASONS = new Map<string, string>([
   ['cancelled', 'The Slack install was cancelled.'],
   ['invalid_state', 'The install link expired. Start the install again.'],
   ['state_expired', 'The install link expired. Start the install again.'],
+  [
+    'other_person',
+    "Nothing was added to Slack. Only the bot's owner can add it: open the bot where you're signed in as its owner, in the same organization, and start from there.",
+  ],
   ['oauth_failed', "Slack didn't confirm the install. Try again."],
   ['slack_error', 'Slack stopped the install. Try again.'],
   [
@@ -361,18 +365,19 @@ export const EXAMPLE_ASKS = [
   'why is the checkout test flaky?',
   'walk me through how billing works in our codebase.',
   'what would break if we moved to the latest React?',
-  "sketch a cleaner API for the cart service, then let's refine it.",
+  'every Monday at 9, summarize what was merged last week.',
 ] as const
 
 /**
  * Prompts that produce something visible with no repository: a page, a
- * script that runs, a small tool. Same shape as EXAMPLE_ASKS.
+ * script that runs, a small tool. Same shape as EXAMPLE_ASKS. The last of
+ * each says that work can repeat, which nothing else on a first screen does.
  */
 export const NO_REPO_ASKS = [
   'make a one-page site that says hello and open it.',
   'write a python script that prints a 7-day plan and run it.',
   'build a tiny tip calculator and show me how to use it.',
-  'draft a readme for a screenshot renamer, then scaffold it and run its help.',
+  'every weekday at 8, tell me the three biggest stories in tech.',
 ] as const
 
 /** What to suggest. Repo-specific prompts only once GitHub is connected. */

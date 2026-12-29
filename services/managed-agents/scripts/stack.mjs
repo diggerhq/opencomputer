@@ -516,6 +516,7 @@ function writeConfigs(stack, { bootstrap }) {
     compatibility_flags: ["nodejs_compat"],
     workers_dev: false,
     preview_urls: false,
+    ...(stack.computer ? { vars: { AZURE_COMPUTER_REGION: stack.computer.region } } : {}),
     durable_objects: {
       bindings: [
         { name: "LIVE", class_name: "LiveDurableObject" },
@@ -570,6 +571,7 @@ function writeConfigs(stack, { bootstrap }) {
       ...(stack.apiEdgeUrl ? { OPENCOMPUTER_APP_URL: stack.apiEdgeUrl } : {}),
       COMPUTER_HOST_GATEWAY_URL: `wss://${stack.edgeHost ?? `${names.edge}.${EDGE_DOMAIN}`}`,
       ...(stack.apiEdgeUrl ? { COMPUTER_PUBLIC_ORIGIN: stack.apiEdgeUrl } : {}),
+      ...(stack.computer ? { AZURE_COMPUTER_REGION: stack.computer.region } : {}),
       COMPUTER_DEFAULT_SIZE: stack.computer?.defaultSize ?? "Standard_D2as_v7",
       COMPUTER_PAID_SIZE: stack.computer?.paidSize ?? "",
       COMPUTER_DEFAULT_DISK_GIB: String(stack.computer?.diskGiB ?? 128),
@@ -616,6 +618,8 @@ function writeConfigs(stack, { bootstrap }) {
         // stack's own `live` Worker.
         { name: "ORGS", class_name: "OrgDurableObject" },
         { name: "SLACK", class_name: "SlackDurableObject" },
+        // Design 029 (S4): one per Slack thread, the platform's writer to it.
+        { name: "THREAD_WRITERS", class_name: "ThreadWriterDurableObject" },
         ...(full ? [{ name: "LIVE", class_name: "LiveDurableObject", script_name: names.live }] : []),
       ],
     },
@@ -634,6 +638,7 @@ function writeConfigs(stack, { bootstrap }) {
         tag: "v8",
         new_sqlite_classes: ["OrgDurableObject", "SlackDurableObject"],
       },
+      { tag: "v9", new_sqlite_classes: ["ThreadWriterDurableObject"] },
     ],
     observability,
   });

@@ -7,7 +7,7 @@
 // when it does not apply. Deltas are never journaled.
 
 import { Schema } from 'effect';
-import { Actor, Ask, AskId, Card, Count, EventId, open, Origin, SessionId, Settings, Subagent, SubagentId, SurfaceId, Time, TurnError, TurnId } from './schema-objects.js';
+import { Actor, Ask, AskId, Card, Count, EventId, open, Origin, ScheduleRunId, SessionId, Settings, Subagent, SubagentId, SurfaceId, Time, TurnError, TurnId } from './schema-objects.js';
 
 const NullString = Schema.NullOr(Schema.String);
 const Json = Schema.Unknown;
@@ -43,6 +43,11 @@ export const EVENT_DATA = {
   'session.created': Schema.Struct({ title: Schema.String, origin: Origin, settings: Settings }),
   'session.status_changed': Schema.Struct({ from: NullString, to: Schema.String }),
   'session.updated': Schema.Struct({ changes: Schema.Record(Schema.String, Schema.Struct({ from: Json, to: Json })) }),
+  /**
+   * A compaction began inside a turn, which waits for it. It is over at the turn's next `session.compacted`, or, when it
+   * failed or was stopped, at the turn's next block or tool call, or its end.
+   */
+  'session.compaction_started': Schema.Struct({}),
   'session.compacted': Schema.Struct({ beforeTokens: Schema.NullOr(Count), afterTokens: Schema.NullOr(Count), auto: Schema.Boolean }),
   'message.received': Schema.Struct({
     input: Schema.String,
@@ -51,26 +56,39 @@ export const EVENT_DATA = {
     interruptedTurnIds: Schema.Array(TurnId),
     /** The open asks a steer declined (each closes `declined`, its answer naming this event's seq); empty otherwise. */
     declinedAskIds: Schema.Array(AskId),
+    /** The question ask this message answered, typed as a reply in place of a press (it closes `answered` next). */
+    answeredAskId: Schema.optionalKey(AskId),
     /** A steer's own id, when its sender named one (`turns.send`'s `turnId`; the cloud's inbox entry): a redelivery of it is a duplicate. */
     messageId: Schema.optionalKey(TurnId),
     /** The message's attachments (work 126); empty when none. */
     attachments: Schema.Array(AttachmentRef),
     /** The surface it was typed on (design 022 3.1); null when no surface sent it (a wake, a subagent's end, another thread's agent) and before surfaces were recorded. */
     surfaceId: Schema.NullOr(SurfaceId),
+    /** False: said in a conversation the agent is in, but not to it (to others there, or naming it on the way). Absent: it speaks to the agent. */
+    addressed: Schema.optionalKey(Schema.Boolean),
+    /** An indirect mention joins a running turn immediately, unlike a message to others that never names the agent. */
+    inlineMention: Schema.optionalKey(Schema.Boolean),
   }),
-  /** `trigger` as on the Turn; `subagentId`: the background subagent whose end started the turn (`trigger` `subagent`), else null. */
-  'turn.queued': Schema.Struct({ position: Count, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId) }),
+  /** `trigger` as on the Turn; `subagentId`: the background subagent whose end started the turn (`trigger` `subagent`), else null; `runId`: the schedule's run it is (`trigger` `schedule`), else absent. */
+  'turn.queued': Schema.Struct({ position: Count, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId), runId: Schema.optionalKey(ScheduleRunId) }),
   /**
    * The agent took the steering message in (the harness consumed it), not when the server received it.
    * `messageSeq`: the seq of that message's `message.received`.
    */
   'turn.steered': Schema.Struct({ messageSeq: Count }),
-  'turn.started': Schema.Struct({ model: NullString, effort: NullString, mode: NullString, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId) }),
+  /**
+   * A steering message taken back before the agent read it (`turns.cancel` naming its `messageId`):
+   * it leaves its turn as if never sent. `messageSeq`: the seq of its `message.received`.
+   */
+  'message.withdrawn': Schema.Struct({ messageSeq: Count, messageId: TurnId }),
+  /** `cwd`: the session's working directory, which the turn's paths are shown from; absent on a turn recorded before it. */
+  'turn.started': Schema.Struct({ cwd: Schema.optionalKey(Schema.String), model: NullString, effort: NullString, mode: NullString, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId), runId: Schema.optionalKey(ScheduleRunId) }),
   'turn.status_changed': Schema.Struct({ from: Schema.String, to: Schema.String }),
-  /** `silent`: the agent chose not to reply (no text is shown for the turn, not even an end line). */
+  /** `silent`: the agent chose not to reply: nobody is notified, and Slack shows nothing of the turn. `text` may hold what it said on the way. */
   'turn.completed': Schema.Struct({ text: NullString, durationMs: Count, silent: Schema.Boolean }),
-  'turn.failed': Schema.Struct({ error: TurnError }),
-  'turn.cancelled': Schema.Struct({ reason: open(['interrupted', 'withdrawn']), forced: Schema.Boolean, input: NullString }),
+  /** `text`, here and on a cancelled turn: what the agent had said when it ended, which people were shown as it came; absent from a runner before it. */
+  'turn.failed': Schema.Struct({ error: TurnError, text: Schema.optionalKey(NullString) }),
+  'turn.cancelled': Schema.Struct({ reason: open(['interrupted', 'withdrawn']), forced: Schema.Boolean, input: NullString, text: Schema.optionalKey(NullString) }),
   'message.completed': Schema.Struct(Block),
   'reasoning.completed': Schema.Struct({ ...Block, redacted: Schema.Boolean, durationMs: Schema.NullOr(Count) }),
   'tool.started': Schema.Struct({
@@ -78,10 +96,12 @@ export const EVENT_DATA = {
   }),
   'tool.completed': Schema.Struct({
     ...InSubagent, toolName: Schema.String, callId: Schema.String, parentCallId: NullString, title: Schema.String, output: Json, outputTruncated: Schema.Boolean,
-    fileChanges: Schema.NullOr(Schema.Array(FileChange)), durationMs: Schema.NullOr(Count),
+    fileChanges: Schema.NullOr(Schema.Array(FileChange)).annotate({ description: 'Deprecated: always null' }),
+    durationMs: Schema.NullOr(Count),
   }),
   'tool.failed': Schema.Struct({
     ...InSubagent, toolName: Schema.String, callId: Schema.String, parentCallId: NullString, title: Schema.String, message: Schema.String,
+    messageTruncated: Schema.optionalKey(Schema.Boolean.annotate({ description: 'The message was cut at 64 KiB, as tool.completed\'s outputTruncated; absent from a runner before it' })),
     settledBy: NullString.annotate({ description: 'The turn-ending event type that settled a call still open, else null' }),
   }),
   'subagent.started': Schema.Struct({ subagent: Subagent }),
@@ -99,7 +119,20 @@ export const EVENT_DATA = {
   /** The agent posted a card (design 022 5.2). */
   'card.posted': Schema.Struct({ card: Card }),
   'ask.opened': Schema.Struct({ ask: Ask }),
+  /** A question ask with several questions got an answer to one and stays open: `ask.given` has every answer so far. */
+  'ask.updated': Schema.Struct({ ask: Ask }),
   'ask.closed': Schema.Struct({ ask: Ask }),
+  /**
+   * A surface could not show something of the session's, for good (design 029 S3). `item.id`: the turn whose reply it is,
+   * the attachment, the card or the ask; null when the log has none. `code`: the surface's own word for why, null when it
+   * gave none.
+   */
+  'delivery.failed': Schema.Struct({
+    surfaceId: SurfaceId,
+    item: Schema.Struct({ kind: open(['message', 'file', 'card', 'ask', 'notice']), id: NullString }),
+    code: NullString,
+    noSurface: Schema.optionalKey(Schema.Literal(true)),
+  }),
   'usage.recorded': Schema.Struct({
     model: NullString, inputTokens: Count, outputTokens: Count, reasoningTokens: Count, cachedTokens: Count, cacheWriteTokens: Count,
     costUsd: NullString, firstTokenMs: Schema.NullOr(Count), durationMs: Schema.NullOr(Count), usedTokens: Schema.NullOr(Count), windowTokens: Schema.NullOr(Count),
@@ -139,7 +172,14 @@ export const Event = Schema.Union([...known, Unknown]).annotate({ identifier: 'E
 
 /** `data` of every delta type. */
 export const DELTA_DATA = {
+  /**
+   * A model call began to answer; `contextTokens` is what it read, null when the harness says it only at the end. A call
+   * still being written (`tool.preparing`) then was broken off with the model call before, and never ran.
+   */
+  'model.responding': Schema.Struct({ contextTokens: Schema.NullOr(Count) }),
   'message.delta': Schema.Struct(Block),
+  /** A reasoning block opened, before its first word; one whose text is withheld has no other delta. */
+  'reasoning.started': Schema.Struct({ blockId: Schema.String, parentCallId: NullString }),
   'reasoning.delta': Schema.Struct(Block),
   /**
    * The model is writing a tool call's input (from the call's first streamed byte to `tool.started`), at most 4 a second:

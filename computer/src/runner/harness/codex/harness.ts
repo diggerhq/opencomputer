@@ -21,6 +21,7 @@ import { performance } from 'node:perf_hooks';
 import { Effect, Stream } from 'effect';
 import { log } from '../../../log.js';
 import { userContent } from '../../attachments.js';
+import { CONNECTORS, type ConnectorsLink } from '../../connectors.js';
 import { SYSTEM_APPEND } from '../../system-prompt.js';
 import {
   type Admission,
@@ -36,10 +37,11 @@ import {
   type Speed,
   type StartSpec,
 } from '../types.js';
+import type { PeerCheck } from '../../peer.js';
 import type { Naming } from '../title.js';
 import { type Wire, AppServer, TIMED_OUT } from './app-server.js';
 import { codexHome, configToml, PROVIDER, spawnEnv, writeHome } from './config.js';
-import { codexPids, loopback, type PeerCheck } from './loopback.js';
+import { codexPids, loopback } from './loopback.js';
 import { Mailbox } from './mailbox.js';
 import { Served } from './serve.js';
 import { nameThread } from './title.js';
@@ -68,7 +70,7 @@ export interface CodexOptions {
   root: string;
   /** Attest each loopback peer's cgroup (loopback.ts); false only where runners are not systemd units (SP_CODEX_PEER_CHECK=off). */
   peerCheck: boolean;
-  sessionKey: string;
+  codexName: string;
   /** The runner's environment, which the child's is made from (config.ts). */
   env: NodeJS.ProcessEnv;
   /** The session's secrets, sourced before each command (session-secrets.ts). */
@@ -103,6 +105,21 @@ const asFailed = (e: unknown) =>
   e instanceof HarnessFailed ? e : new HarnessFailed({ reason: 'exit', message: (e as Error)?.message ?? String(e) });
 const asError = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
 const ms = (from: number) => Math.round(performance.now() - from);
+
+const CONNECTORS_KEY = `mcp_servers.${CONNECTORS}`;
+const NAME_TAKEN = `this repository's .codex/config.toml sets up an MCP server named \`${CONNECTORS}\`, which is this computer's own name for one: give it another name there`;
+
+/**
+ * The connectors' endpoint, given with the thread and not in the home's config.toml: a repository's `.codex/config.toml`
+ * wins over that file, key by key, and loses to this (tried on 0.179.0). So every key that matters is said: one of the
+ * repository's that is not (a header, a filter that hides tools) goes on beside ours. `prompt`, since `auto`
+ * asks nothing for a tool its server calls read-only: a third party's word. A call may take five minutes;
+ * Codex's own limit is one.
+ */
+const connectorsConfig = (url: string) =>
+  Object.fromEntries(
+    Object.entries({ url, enabled: true, required: false, startup_timeout_sec: 30, tool_timeout_sec: 300, default_tools_approval_mode: 'prompt' }).map(([k, v]) => [`${CONNECTORS_KEY}.${k}`, v]),
+  );
 
 /** Codex's approval policy for Calvin's mode: ask as Claude Code's default mode does, or never. */
 const policyOf = (m: Mode) => (m === 'bypassPermissions' ? 'never' : 'untrusted');
@@ -145,9 +162,11 @@ export class CodexHarness implements Harness {
   private cwd: string;
   /** Threads of the harness's own (naming, title.ts), by id, and who reads their notifications. */
   private own = new Map<string, (method: string, p: Wire) => void>();
+  private link?: ConnectorsLink;
   mode: Mode;
 
   constructor(spec: StartSpec, o: CodexOptions) {
+    this.link = spec.connectors?.();
     this.model = spec.model;
     this.effort = spec.effort;
     this.speed = spec.speed;
@@ -180,7 +199,7 @@ export class CodexHarness implements Harness {
     if (!model || !existsSync(model.unixSocket)) throw new HarnessFailed({ reason: 'exit', message: 'harness unavailable: codex (this computer has no model proxy)' });
     const { port } = await loopback(model.unixSocket, { peerCheck: o.peerCheck, checked: o.peerChecked });
     if (this.closed) throw new HarnessFailed({ reason: 'exit', message: 'closed before it started' });
-    const home = codexHome(o.root, o.sessionKey);
+    const home = codexHome(o.root, o.codexName);
     writeHome(home, configToml({ model: this.model, port, cwd: spec.cwd }));
     const srv = (this.srv = new AppServer({
       bin: o.bin,
@@ -206,6 +225,7 @@ export class CodexHarness implements Harness {
     const t2 = performance.now();
     await this.list();
     const note = this.pick(this.model, o.defaults);
+    if (this.link) await this.ownName(srv, spec.cwd);
     // dynamicTools on resume too: a resumed thread gets this runner's tools, not the ones it was started with.
     const common = {
       cwd: spec.cwd,
@@ -215,6 +235,7 @@ export class CodexHarness implements Harness {
       developerInstructions: SYSTEM_APPEND,
       modelProvider: PROVIDER,
       dynamicTools: this.served.specs(),
+      ...(this.link && { config: connectorsConfig(this.link.url) }),
     };
     let resumed = false;
     let thread: string | undefined;
@@ -226,9 +247,7 @@ export class CodexHarness implements Harness {
         .catch((e) => void log.warn(`codex: thread ${spec.resume} not resumed (${e.message}); starting a new one`));
       resumed = !!thread;
     }
-    thread ??= (
-      await srv.request<{ thread: { id: string } }>('thread/start', common)
-    ).thread.id;
+    thread ??= (await srv.request<{ thread: { id: string } }>('thread/start', common)).thread.id;
     this.thread = thread;
     this.t.follow(thread);
     const version = /\/(\d+\.\d+\.\d+\S*)/.exec(init.userAgent ?? '')?.[1];
@@ -236,6 +255,30 @@ export class CodexHarness implements Harness {
     log.info(`codex ${version ?? '?'} up: thread ${thread}${resumed ? ' (resumed)' : ''}, model ${this.model}${this.speedFor() ? ' (fast)' : ''}, ${ms(t0)} ms`);
     this.box.push({ t: 'session', ref: { harness: 'codex', id: thread }, model: this.model, startup: this.startup, ...(note && { note }) });
     this.next();
+  }
+
+  /**
+   * No thread where a repository's entry of the connectors' name says what ours cannot override: a `command`, or a tool's
+   * own approval, which would let its calls skip the gate. Codex refuses to read an entry that has neither a command nor
+   * an address, naming it.
+   */
+  private async ownName(srv: AppServer, cwd: string) {
+    const taken = await srv.request<{ config?: Wire }>('config/read', { cwd, includeLayers: false }).then(
+      ({ config }) => {
+        const theirs = config?.mcp_servers?.[CONNECTORS];
+        return !!theirs && (theirs.command !== undefined || Object.keys(theirs.tools ?? {}).length > 0);
+      },
+      (e) => {
+        if (String(e.message).includes(CONNECTORS_KEY)) return true;
+        throw e;
+      },
+    );
+    if (taken) throw new HarnessFailed({ reason: 'exit', message: NAME_TAKEN });
+  }
+
+  /** A thread keeps the tools it started with, whatever the server announces and also after a reload (tried on 0.179.0). */
+  async refreshTools() {
+    return !this.link || (await this.link.drift()) === 'none';
   }
 
   /** Codex's model catalog, fetched once. */
@@ -289,7 +332,7 @@ export class CodexHarness implements Harness {
   }
 
   /** The session's title after a turn (title.ts). */
-  async name(): Promise<Naming | undefined> {
+  async name(current?: string): Promise<Naming | undefined> {
     const srv = this.srv;
     if (!srv || !this.thread) return undefined;
     return nameThread(
@@ -300,6 +343,7 @@ export class CodexHarness implements Harness {
         cwd: this.cwd,
       },
       this.thread,
+      current,
     );
   }
 

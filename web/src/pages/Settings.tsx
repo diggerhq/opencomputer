@@ -1,15 +1,9 @@
+import { Spinner } from '@/components/ui/spinner'
 import { SELFHOST } from '@/lib/selfhost'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Check,
-  Copy,
-  Loader2,
-  Mail,
-  MoreHorizontal,
-  UserPlus,
-} from 'lucide-react'
+import { Check, Copy, Mail, MoreHorizontal, UserPlus } from 'lucide-react'
 import { notifyError } from '@/lib/errors'
 import { useTransientFlag } from '@/lib/use-transient-flag'
 import { useAuth } from '@/hooks/useAuth'
@@ -41,18 +35,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Input } from '@/components/form'
+import { Input, Select } from '@/components/form'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { getManagedRuntimeProfile } from '@/managed-agents/api'
 import { KnowledgeRepositorySection } from '@/managed-agents/work/KnowledgeRepository'
 
 // The organization's settings, one calm column of sections in the settings
@@ -77,7 +61,6 @@ export default function Settings() {
           <KnowledgeRepositorySection id="work-repository" />
         ) : null}
         {user?.capabilities?.manageMembers !== false ? <Members /> : null}
-        <AgentEnvironment />
       </div>
     </div>
   )
@@ -169,9 +152,7 @@ function Organization() {
                     size="sm"
                     disabled={saveMutation.isPending}
                   >
-                    {saveMutation.isPending ? (
-                      <Loader2 className="animate-spin" aria-hidden />
-                    ) : null}
+                    {saveMutation.isPending ? <Spinner /> : null}
                     Save
                   </Button>
                 </>
@@ -218,7 +199,7 @@ function Organization() {
             label="Organization ID"
             action={org?.id ? <CopyButton value={org.id} /> : null}
           >
-            <code className="block truncate font-mono text-[13px] [font-variant-ligatures:none]">
+            <code className="text-mono block truncate font-mono [font-variant-ligatures:none]">
               {org?.id ?? '—'}
             </code>
           </SettingsRow>
@@ -266,7 +247,8 @@ function Members() {
   const [toRevoke, setToRevoke] = useState<OrgInvitation | null>(null)
 
   const inviteMutation = useMutation({
-    mutationFn: (email: string) => sendInvitation(email),
+    mutationFn: ({ email, role }: { email: string; role: InviteRole }) =>
+      sendInvitation(email, role),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['org-members'] })
       void queryClient.invalidateQueries({ queryKey: ['org-invitations'] })
@@ -295,6 +277,10 @@ function Members() {
   const isMe = (m: OrgMember) =>
     !!user &&
     (m.id === user.id || m.email.toLowerCase() === user.email.toLowerCase())
+  // No one grants more than they hold (the API enforces it): only owners and
+  // admins may invite an admin.
+  const myRole = (members.data ?? []).find(isMe)?.role
+  const canInviteAdmin = myRole === 'owner' || myRole === 'admin'
 
   return (
     <SettingsSection
@@ -315,7 +301,8 @@ function Members() {
       {showInvite ? (
         <InviteRow
           sending={inviteMutation.isPending}
-          onSend={(email) => inviteMutation.mutate(email)}
+          canInviteAdmin={canInviteAdmin}
+          onSend={(email, role) => inviteMutation.mutate({ email, role })}
           onCancel={() => setShowInvite(false)}
         />
       ) : null}
@@ -418,17 +405,30 @@ function Members() {
   )
 }
 
-/** The email to invite, focused as it opens; Escape or Cancel closes it. */
+type InviteRole = 'member' | 'admin'
+
+const INVITE_ROLES: { value: InviteRole; label: string }[] = [
+  { value: 'member', label: 'Member' },
+  { value: 'admin', label: 'Admin' },
+]
+
+/**
+ * The email to invite, focused as it opens; Escape or Cancel closes it. Owners
+ * and admins also pick the role, Member unless they choose Admin.
+ */
 function InviteRow({
   sending,
+  canInviteAdmin,
   onSend,
   onCancel,
 }: {
   sending: boolean
-  onSend: (email: string) => void
+  canInviteAdmin: boolean
+  onSend: (email: string, role: InviteRole) => void
   onCancel: () => void
 }) {
   const [email, setEmail] = useState('')
+  const [role, setRole] = useState<InviteRole>('member')
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => input.current?.focus(), [])
   return (
@@ -446,7 +446,7 @@ function InviteRow({
             size="sm"
             disabled={sending || !email.trim()}
           >
-            {sending ? <Loader2 className="animate-spin" aria-hidden /> : null}
+            {sending ? <Spinner /> : null}
             Send invite
           </Button>
         </>
@@ -456,8 +456,10 @@ function InviteRow({
         id="invite-form"
         onSubmit={(e) => {
           e.preventDefault()
-          if (email.trim()) onSend(email.trim())
+          if (email.trim())
+            onSend(email.trim(), canInviteAdmin ? role : 'member')
         }}
+        className="flex max-w-[26rem] gap-2"
       >
         <Input
           ref={input}
@@ -469,6 +471,16 @@ function InviteRow({
           placeholder="name@example.com"
           className="max-w-80"
         />
+        {canInviteAdmin ? (
+          <Select
+            id="invite-role"
+            aria-label="Role"
+            value={role}
+            onValueChange={(v) => setRole(v as InviteRole)}
+            options={INVITE_ROLES}
+            className="w-28 shrink-0"
+          />
+        ) : null}
       </form>
     </SettingsRow>
   )
@@ -594,75 +606,5 @@ function PersonSkeleton() {
         </div>
       </div>
     </SettingsRow>
-  )
-}
-
-/** The VM package image agents start with (custom images are Enterprise). */
-function AgentEnvironment() {
-  const [showInfo, setShowInfo] = useState(false)
-  const profile = useQuery({
-    queryKey: ['managed-runtime-profile'],
-    queryFn: getManagedRuntimeProfile,
-    retry: false,
-  })
-
-  return (
-    <SettingsSection
-      title="Agent environment"
-      description="The tools available to agents when they start a VM."
-    >
-      <SettingsRow
-        label="Package image"
-        action={
-          <SettingsAction onClick={() => setShowInfo(true)}>
-            Edit
-          </SettingsAction>
-        }
-      >
-        {profile.isLoading ? (
-          <Skeleton className="h-3.5 w-40" />
-        ) : (
-          <>
-            <div className="font-medium">
-              {profile.isError
-                ? 'Unavailable'
-                : (profile.data?.displayName ?? 'OpenComputer default')}
-            </div>
-            {profile.data?.customized ? (
-              <div className="text-muted-foreground text-xs">
-                A dedicated image is assigned to this organization.
-              </div>
-            ) : null}
-          </>
-        )}
-      </SettingsRow>
-
-      <Dialog open={showInfo} onOpenChange={setShowInfo}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Custom VM packages</DialogTitle>
-            <DialogDescription>
-              Custom package images are an Enterprise feature. The OpenComputer
-              team builds and validates a dedicated image, then assigns it to
-              your organization. Book a call with the team to get it set up.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline">Got it</Button>
-            </DialogClose>
-            <Button asChild>
-              <a
-                href="https://cal.com/team/digger/opencomputer-founder-chat"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Book a call
-              </a>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </SettingsSection>
   )
 }

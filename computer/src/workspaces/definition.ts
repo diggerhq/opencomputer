@@ -16,7 +16,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { HOST_DATA, type WorkspaceDefinition, type WorkspaceRepo } from '../protocol.js';
+import { type CheckoutResult, HOST_DATA, type WorkspaceDefinition, type WorkspaceRepo } from '../protocol.js';
 import { log } from '../log.js';
 
 export type RepoDef = WorkspaceRepo;
@@ -30,6 +30,8 @@ export interface Definition {
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** Whether a repository may have this name: also one component of a path, and never hidden. */
+export const isRepoName = (name: unknown): name is string => typeof name === 'string' && NAME.test(name);
 const RELEASE_DEFINITIONS = path.resolve(import.meta.dirname, '..', '..', 'definitions');
 
 /** Where the gateway's definition is kept. */
@@ -60,11 +62,27 @@ export function repoSlug(remote: string) {
   return m ? `${m[1]}/${m[2]}` : remote;
 }
 
+/**
+ * Whether a repository's remote is `https://github.com/<owner>/<name>(.git)` and nothing more. `repoSlug` takes the last two
+ * parts of any URL, so with anything between, after or before them its answer names another repository than git would fetch.
+ */
+export const isOnGitHub = (r: RepoDef) => /^https:\/\/github\.com\/[\w-]+\/(?!\.{0,2}(\.git)?$)[\w.-]+$/i.test(r.remote);
+
+/** `owner/name` of each repository a checkout put in a fork whose remote is GitHub's, by the definition the fork follows. */
+export function checkedOutFromGitHub(results: CheckoutResult[], definition: () => Definition): string[] {
+  const names = new Set(results.filter((r) => !r.error).map((r) => r.name));
+  if (!names.size) return []; // before the definition is read, which throws when there is none
+  return definition().repos.filter((r) => names.has(r.name) && isOnGitHub(r)).map((r) => repoSlug(r.remote));
+}
+
 /** The organization's knowledge repository (work tracking): eager whatever its `clone` says. */
 export const isKnowledge = (r: RepoDef) => r.role === 'knowledge';
 
+/** The organization's memory repository (work 170): eager whatever its `clone` says. */
+export const isMemory = (r: RepoDef) => r.role === 'memory';
+
 /** Cloned only when a session checks it out (`checkout_repo`), never in the background. */
-export const isLazy = (r: RepoDef) => r.clone === 'lazy' && !isKnowledge(r);
+export const isLazy = (r: RepoDef) => r.clone === 'lazy' && !isKnowledge(r) && !isMemory(r);
 
 /** A relative path that stays inside its directory: no absolute paths, no `..`. */
 function contained(p: string) {
@@ -86,10 +104,11 @@ export function validateDefinition(raw: unknown, gateway = false): WorkspaceDefi
   if (!Array.isArray(d.repos)) fail('repos is not an array');
   const seen = new Set<string>();
   let knowledge = 0;
+  let memory = 0;
   const repos = (d.repos as unknown[]).map((x): WorkspaceRepo => {
     const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
     const what = `repo ${JSON.stringify(x)}`;
-    if (typeof r.name !== 'string' || !NAME.test(r.name)) fail(`${what}: bad name`);
+    if (!isRepoName(r.name)) fail(`${what}: bad name`);
     const name = r.name as string;
     if (seen.has(name)) fail(`${what}: duplicate name`);
     seen.add(name);
@@ -102,6 +121,7 @@ export function validateDefinition(raw: unknown, gateway = false): WorkspaceDefi
     if (r.clone !== undefined && r.clone !== 'eager' && r.clone !== 'lazy') fail(`${what}: clone is not eager or lazy`);
     // A role this release does not know (a newer server's) is dropped, not fatal: the repository is an ordinary one here.
     if (r.role === 'knowledge' && knowledge++) fail(`${what}: a second knowledge repository`);
+    if (r.role === 'memory' && memory++) fail(`${what}: a second memory repository`);
     for (const k of ['description', 'language', 'pushedAt'] as const)
       if (r[k] !== undefined && typeof r[k] !== 'string') fail(`${what}: ${k} is not a string`);
     return {
@@ -111,7 +131,7 @@ export function validateDefinition(raw: unknown, gateway = false): WorkspaceDefi
       ...(r.setup !== undefined && { setup: r.setup as string[] }),
       ...(r.unpublished !== undefined && { unpublished: r.unpublished as boolean }),
       ...(r.clone !== undefined && { clone: r.clone as 'eager' | 'lazy' }),
-      ...(r.role === 'knowledge' && { role: 'knowledge' as const }),
+      ...((r.role === 'knowledge' || r.role === 'memory') && { role: r.role }),
       // Index text only, but it lands in AGENTS.md: one line, bounded.
       ...(typeof r.description === 'string' && r.description.trim() && { description: oneLine(r.description, 200) }),
       ...(typeof r.language === 'string' && r.language.trim() && { language: oneLine(r.language, 40) }),

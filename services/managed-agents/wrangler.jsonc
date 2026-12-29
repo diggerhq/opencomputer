@@ -67,7 +67,9 @@
       { "name": "ORGS", "class_name": "OrgDurableObject" },
       { "name": "SLACK", "class_name": "SlackDurableObject" },
       // Work 168: one per organization, its CI jobs' queue (src/actors/ci-queue).
-      { "name": "CI_QUEUE", "class_name": "CiQueueDurableObject" }
+      { "name": "CI_QUEUE", "class_name": "CiQueueDurableObject" },
+      // Design 029 (S4): one per Slack thread, the platform's writer to it (src/actors/thread-writer).
+      { "name": "THREAD_WRITERS", "class_name": "ThreadWriterDurableObject" }
     ]
   },
   "migrations": [
@@ -101,7 +103,8 @@
       "tag": "v8",
       "new_sqlite_classes": ["OrgDurableObject", "SlackDurableObject"]
     },
-    { "tag": "v9", "new_sqlite_classes": ["CiQueueDurableObject"] }
+    { "tag": "v9", "new_sqlite_classes": ["CiQueueDurableObject"] },
+    { "tag": "v10", "new_sqlite_classes": ["ThreadWriterDurableObject"] }
   ],
   "observability": {
     "enabled": true,

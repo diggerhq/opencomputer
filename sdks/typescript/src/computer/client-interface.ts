@@ -1,8 +1,9 @@
 // What a caller gives the client and what the client gives back (spec section 42.1).
 
 import type { MutationArgs, MutationName } from "./mutation-table.js";
-import type { CreateSessionBody, FeedFrame, SettingsPatch, UploadReply } from "./http-bodies.js";
-import type { Answer, ApiEvent, IfBusy } from "./session-objects.js";
+import type { BotsClient } from "./bot-objects.js";
+import type { CreateScheduleBody, CreateSessionBody, FeedFrame, ScheduleChange, ScheduleRunMade, ScheduleRunsQuery, SchedulesQuery, SettingsPatch, UpdateScheduleBody, UploadReply } from "./http-bodies.js";
+import type { Answer, ApiEvent, ConnectionOptions, IfBusy, Schedule, ScheduleRun } from "./session-objects.js";
 import type { ClientFrame, Delta, ServerFrame } from "./socket-frames.js";
 
 /**
@@ -116,7 +117,13 @@ export interface ClientOptions {
    * Default: the global `fetch`, which reports no progress.
    */
   uploadTo?(url: string, req: UploadRequest): Promise<Response>;
-  /** Keep a session's events in `storage` (section 26.3's "Remember this device"). Default: memory only. */
+  /**
+   * This client reads threads with parents (design 026): it says `things: true` in its `hello` and
+   * `things=1` on its reads of `/feed`, `/work/threads` and `/work/search`. Default: false, the rows
+   * of tracks and places. A server that does not know of it ignores both.
+   */
+  things?: boolean;
+  /** Keep the end of the last sessions read in `storage` (section 26.3), under `ev/`. Default: memory only. */
   keepEvents?: boolean;
   /** Runs `fn` as the one sender across tabs; a Web Lock in a browser. Default: runs it at once. */
   lock?(name: string, fn: () => Promise<void>): Promise<void>;
@@ -133,6 +140,8 @@ export interface EventsUpdate {
   events: ApiEvent[];
   /** Drop the events held above `seq` (all of them when null) before applying `events`. */
   reset?: { seq: number | null };
+  /** Events exist before the first one held: `earlier()` reads them. */
+  hasEarlier: boolean;
 }
 
 export interface Client {
@@ -149,9 +158,26 @@ export interface Client {
    * `from: null`; any later frame with `from: null` (a snapshot after `reset`) replaces every row.
    */
   feed(kinds: string[]): Stream<FeedFrame>;
-  events(sessionId: string, o?: { tailTurns?: number }): Stream<EventsUpdate>;
+  /**
+   * A window on the end of the session's log: its last events, with no gaps. The first value is the
+   * whole window, as one update with `reset: { seq: null }`; later ones are the changes to it.
+   */
+  events(sessionId: string): Stream<EventsUpdate>;
+  /**
+   * Extends the window back by one page. `events()` tells what it read, and so does the promise: the
+   * update, or null when nothing was read. Calls made while one runs share it.
+   */
+  earlier(sessionId: string): Promise<EventsUpdate | null>;
+  /**
+   * Reads the window as `events()` does, without following it, so a later `events()` has it at once.
+   * Resolves with the window, as the update a first subscriber would get, or null when it could not be read.
+   */
+  prefetch(sessionId: string): Promise<EventsUpdate | null>;
+  /** The window as it is held here, in memory or `storage`, or null. Asks the server nothing. */
+  held(sessionId: string): Promise<EventsUpdate | null>;
   deltas(sessionId: string): Stream<Delta>;
-  mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void> };
+  /** `op`: the id of the operation the server wrote for it (what `undo` takes back, a Done's cascade and all), or null when it wrote none; resolves with `settled`. */
+  mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void>; op: Promise<string | null> };
   createSession(body: CreateSessionBody): { id: string; turnId: string; settled: Promise<void> };
   /** `attachments`: ids from `attach`; the turn waits until every one is `ready` (work 126, D2). */
   send(sessionId: string, input: string, o?: { ifBusy?: IfBusy; attachments?: string[] }): { turnId: string; settled: Promise<void> };
@@ -185,11 +211,29 @@ export interface Client {
    */
   setSecret(sessionId: string, name: string, secret: { value: string; file: boolean }): Promise<void>;
   /**
+   * Takes back a message the agent has not read yet (`POST /sessions/{id}/turns/{turnId}/cancel`):
+   * a queued turn by its id, or a steer by the `turnId` it was sent with. Sent at once, never
+   * queued, since a late take-back is worse than none; throws `Refused` (409
+   * `turn_not_cancellable` once the agent has read it).
+   */
+  withdraw(sessionId: string, turnId: string): Promise<void>;
+  /** The caller's connections for `service` they may grant this session (`GET /sessions/{id}/connections/{service}`). */
+  connectionOptions(sessionId: string, service: string): Promise<ConnectionOptions>;
+  /**
+   * Grants one of the caller's connections to this session, or (its owner only) to all their threads
+   * (`POST /sessions/{id}/connections/{service}`); throws `Refused` on an error reply.
+   */
+  grantConnection(sessionId: string, service: string, grant: { connectionId: string; scope: "session" | "user" }): Promise<void>;
+  /**
    * Writes a tar archive to `workspace/{name}` (`PUT /sessions/{id}/workspace/archive`), the way
    * `opc push` does; the session's next turn begins with a note that it arrived. Sent at once and
    * never queued, so the bytes are never stored; throws `Refused` on an error reply.
    */
   upload(sessionId: string, name: string, tar: Blob): Promise<UploadReply>;
+  /** Bots, the conversations people have with them and their feed (`/bots`). Sent at once and never queued. */
+  bots: BotsClient;
+  /** The schedules of sessions and their runs (`/sessions/{id}/schedules`). Sent at once and never queued. */
+  schedules: SchedulesClient;
   pending(): Signal<Pending[]>;
   failures: Stream<Failure>;
   /** A read that is not a stream (`/work/threads`, `/work/search`, a review, a diff). Throws `Refused` on an error body. */
@@ -200,4 +244,28 @@ export interface Client {
   close(): void;
   /** Removes everything this client stored. */
   wipe(): Promise<void>;
+}
+
+export interface WriteOptions {
+  /** The same key again gets the first reply again, and changes nothing. */
+  idempotencyKey?: string;
+}
+
+/** Each throws `Refused` on an error reply, with its `code` (`too_frequent`, `schedule_ended`, …). */
+export interface SchedulesClient {
+  create(sessionId: string, body: CreateScheduleBody, o?: WriteOptions): Promise<ScheduleChange>;
+  /** A session's, the next to run first. */
+  list(sessionId: string, q?: SchedulesQuery): Promise<{ schedules: Schedule[]; nextCursor: string | null }>;
+  /** Of every session the caller may read, or one `owner`'s. */
+  listAll(q?: SchedulesQuery & { owner?: string }): Promise<{ schedules: Schedule[]; nextCursor: string | null }>;
+  get(sessionId: string, scheduleId: string): Promise<Schedule>;
+  update(sessionId: string, scheduleId: string, body: UpdateScheduleBody, o?: WriteOptions): Promise<ScheduleChange>;
+  end(sessionId: string, scheduleId: string, o?: WriteOptions): Promise<ScheduleChange>;
+  runs: {
+    /** Runs it now, beside its times. */
+    create(sessionId: string, scheduleId: string, o?: WriteOptions): Promise<ScheduleRunMade>;
+    /** Newest first. */
+    list(sessionId: string, scheduleId: string, q?: ScheduleRunsQuery): Promise<{ runs: ScheduleRun[]; nextCursor: string | null }>;
+    get(sessionId: string, scheduleId: string, runId: string): Promise<ScheduleRun>;
+  };
 }

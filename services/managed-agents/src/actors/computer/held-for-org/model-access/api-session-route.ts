@@ -8,7 +8,7 @@ import { webOwner } from "./model-access.js";
 import type { CalvinApiError } from "../../../../host-protocol/api-shapes.js";
 import type { CalvinGatewayToHost } from "../../../../host-protocol/frames.js";
 import type { ModelProfile, ModelRoute } from "../../../../host-protocol/model.js";
-import type { CalvinSessionSpec } from "../../../../host-protocol/session.js";
+import type { CalvinHarness, CalvinSessionSpec } from "../../../../host-protocol/session.js";
 import { workOsUserOf } from "../../../../ids/session-ids.js";
 
 /**
@@ -16,6 +16,9 @@ import { workOsUserOf } from "../../../../ids/session-ids.js";
  * `reason`: why model access chose the route (`subscription` when the owner's seat serves it), when it was asked.
  */
 export type RoutedApiSession = { session: CalvinSessionSpec; error?: CalvinApiError; model?: ModelRoute; refused?: true; reason?: RouteReason };
+
+/** The route could not be sent: the host left. */
+const DISCONNECTED: CalvinApiError = { code: "computer_unavailable", status: 503, message: "The computer disconnected. Retry the request.", retryable: true };
 
 /** The Slack user of a `slack:<team>:<user>` subject. */
 const slackUserOf = (subject: string | undefined): string | undefined => (subject?.startsWith("slack:") ? subject.split(":").pop() : undefined);
@@ -39,6 +42,26 @@ export function apiSubscriptionOwner(access: ModelAccess, member: string | undef
   return user ? linkedSlackUser(access, member, userOf) ?? webOwner(user) : undefined;
 }
 
+/** The harness a session named by its model runs on; undefined when the model does not say. */
+function harnessOfModel(model: string | undefined): CalvinHarness | undefined {
+  return model?.startsWith("gpt-") ? "codex" : model?.startsWith("claude-") ? "claude" : undefined;
+}
+
+/**
+ * A published bot's session (design 031 3.2, "Models"): `route`, the organization's own for the harness, whoever owns
+ * the bot and whoever posted. Model access is never asked, as it would answer from the owner's seat.
+ */
+export async function routeBotSession(
+  deps: { harness: CalvinHarness; route: (harness: CalvinHarness) => Promise<ModelRoute>; send: (frame: CalvinGatewayToHost) => boolean },
+  session: CalvinSessionSpec,
+): Promise<RoutedApiSession> {
+  const harness = harnessOfModel(session.model) ?? deps.harness;
+  const route = await deps.route(harness);
+  if (route.mode === "refuse") return { session, refused: true, error: { code: "model_unavailable", status: 403, message: route.reason } };
+  if (!deps.send({ t: "model", sessionKey: session.key, model: route })) return { session, error: DISCONNECTED };
+  return { session: { ...session, harness }, model: route };
+}
+
 export async function routeApiSession(
   deps: {
     access: ModelAccess;
@@ -54,10 +77,7 @@ export async function routeApiSession(
   const ownerOf = (id: string | undefined) => apiSubscriptionOwner(deps.access, id, deps.userOf);
   const owner = session.owner.slackUserId || ownerOf(session.owner.userId);
   let wanted = deps.access.models.harness(session.key);
-  if (session.kind === "api") {
-    if (session.model?.startsWith("gpt-")) wanted = "codex";
-    else if (session.model?.startsWith("claude-")) wanted = "claude";
-  }
+  if (session.kind === "api") wanted = harnessOfModel(session.model) ?? wanted;
   // An API identity that is no known dashboard user has no personal subscription to resolve.
   if (!owner) return wanted === "codex"
     ? { session, error: { code: "model_unavailable", status: 403, message: "This model requires a linked Codex connection." } }
@@ -77,7 +97,7 @@ export async function routeApiSession(
   // already in welcome; no per-session override is needed for that route.
   if (route.mode === "managed") return { session: { ...session, harness }, reason };
   if (!deps.send({ t: "model", sessionKey: session.key, model: route })) {
-    return { session, error: { code: "computer_unavailable", status: 503, message: "The computer disconnected. Retry the request.", retryable: true } };
+    return { session, error: DISCONNECTED };
   }
   deps.access.models.noteSent(session.key, route);
   return { session: { ...session, harness }, model: route, reason };

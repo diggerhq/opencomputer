@@ -5,9 +5,15 @@ import {
 
 import type { ManagedAgentIdentity } from "../protocol.js";
 import type { Principal } from "../auth/principal.js";
-import { API_SCOPES } from "../api-objects/objects.js";
+import type { ComputerGrantAudience } from "./computer-grants.js";
+import type { Subject } from "../auth/subject.js";
+import { API_SCOPES } from "../auth/scopes.js";
 import { memberId } from "../ids/session-ids.js";
-import { COMPUTER_PRINCIPAL, principalClaim } from "./computer-principal.js";
+import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
+import { principalClaim } from "./computer-principal.js";
+
+/** Whom the edge's assertion stands for when it names no person: the edge itself, or an API key with no known creator. */
+export const NO_USER = "opencomputer-edge";
 
 export interface ManagedAgentAuthEnv {
   BLUE_ACCOUNT_ID: string;
@@ -29,6 +35,14 @@ export interface RequestIdentity extends ManagedAgentIdentity {
   principal?: typeof COMPUTER_PRINCIPAL;
   /** The computer's Slack session the key was minted for, if the host named one. */
   sessionKey?: string;
+  /** The key says that session is a person's thread, which it is for good. Absent: not said. */
+  sessionPerson?: true;
+  /** Whom that session acts as (edge/session-key-door.ts): a person's by the key's word, any other looked up for this request. */
+  subject?: Subject;
+  /** How long the door took to know that, ms; only for a session's key. */
+  doorMs?: number;
+  /** The Computer's answer for that session's grants, where the door already asked (computer-grants.ts `aheadOfDoor`). */
+  audienceAhead?: Promise<ComputerGrantAudience | null>;
   /**
    * The API key the edge authenticated (work 084), from its `key_*` claims. Absent for a
    * dashboard session credential, which the computer API reads as "all scopes".
@@ -37,6 +51,8 @@ export interface RequestIdentity extends ManagedAgentIdentity {
   /** The key creator's name and email, when the edge loaded them. */
   userName?: string;
   userEmail?: string;
+  /** The organization's name, where the edge gives it: on the pages a person connects on. */
+  organizationName?: string;
   /** The caller's principal (spec 34.3), from the assertion's `oc_principal` claim when it has one. */
   ocPrincipal?: Principal;
 }
@@ -147,6 +163,19 @@ export function authConfiguration(
   };
 }
 
+/**
+ * The person signed in to the dashboard whose browser sent this, for a page Slack sends them back to: it is served above
+ * the door for sessions' keys (design 031, 3.2), so a session, an API key and the edge naming nobody are null here.
+ * Behind api-edge (`OC_MANAGED_AGENTS_ONLY`) only its word counts. Where that is unset, a WorkOS bearer is its person, and
+ * `BLUE_API_KEY`, or a development server that asks for no key, is the operator, "local".
+ */
+export async function signedInMember(request: Request, env: ManagedAgentAuthEnv, url: URL): Promise<{ org: string; member: string } | null> {
+  const it = await authenticateRequest(request, env, url);
+  if (it?.kind !== "user" || it.principal || it.apiKey || it.userId === NO_USER) return null;
+  if (it.ocPrincipal && it.ocPrincipal.kind !== "member") return null;
+  return { org: it.accountId, member: await memberId(it.userId) };
+}
+
 export async function authenticateRequest(
   request: Request,
   env: ManagedAgentAuthEnv,
@@ -179,6 +208,7 @@ export async function authenticateRequest(
       const role = verified.payload.role;
       const principal = verified.payload.principal;
       const sessionKey = verified.payload.session_key;
+      const sessionPerson = verified.payload.session_person;
       if (
         typeof accountId !== "string" ||
         (userId !== undefined && typeof userId !== "string") ||
@@ -193,21 +223,26 @@ export async function authenticateRequest(
       if (apiKey === null) return null;
       const ocPrincipal = principalClaim(verified.payload.oc_principal, accountId);
       if (ocPrincipal === null) return null;
+      // Said as `true` beside the session it is about, or not at all.
+      if (sessionPerson !== undefined && (sessionPerson !== true || !(sessionKey || ocPrincipal?.kind === "agent"))) return null;
       const userName = verified.payload.user_name;
       const userEmail = verified.payload.user_email;
+      const organizationName = verified.payload.org_name;
       return {
         kind: "user",
         accountId,
         organizationId: accountId,
-        userId: userId ?? "opencomputer-edge",
+        userId: userId ?? NO_USER,
         role,
         ...(principal === COMPUTER_PRINCIPAL
           ? { principal, ...(sessionKey ? { sessionKey } : {}) }
           : {}),
+        ...(sessionPerson ? { sessionPerson: true as const } : {}),
         ...(apiKey ? { apiKey } : {}),
         ...(ocPrincipal ? { ocPrincipal } : {}),
         ...(typeof userName === "string" && userName ? { userName } : {}),
         ...(typeof userEmail === "string" && userEmail ? { userEmail } : {}),
+        ...(typeof organizationName === "string" && organizationName ? { organizationName } : {}),
       };
     } catch (error) {
       console.warn(

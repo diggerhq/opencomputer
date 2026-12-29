@@ -30,9 +30,11 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs
 import path from 'node:path';
 import { tool } from './tool.js';
 import { z } from 'zod';
-import type { SecretRequest, SessionSecret } from '../protocol.js';
+import type { SecretRequest, SessionSecret, SessionSpec } from '../protocol.js';
+import { askOwner } from './ask-owner.js';
 import { secretNameProblem } from '../secret-names.js';
 import { errorText } from '../log.js';
+import type { Work } from './work.js';
 
 export const REQUEST_SECRET_TOOL = 'mcp__calvin__request_secret';
 
@@ -43,12 +45,12 @@ const MIN_LINE = 16;
 
 /**
  * The session's own variables, for `base`: commits authored by its initiator
- * (the app identity commits them), its key, and SP_SESSION_ID, its public id
- * (the key while it has none, as host/api-host.ts names it), which the knowledge
- * repository's hooks/knowledge/prepare-commit-msg puts in a `Session:` trailer.
+ * (the app identity commits them), and SP_SESSION_ID, its public id, which the
+ * knowledge repository's hooks/knowledge/prepare-commit-msg puts in a `Session:`
+ * trailer. SP_SESSION_KEY is the same id under its old name, for scripts that read it.
  */
-export function sessionVars(s: { key: string; sessionId?: string; owner: { gitName: string; gitEmail: string } }): Record<string, string> {
-  return { GIT_AUTHOR_NAME: s.owner.gitName, GIT_AUTHOR_EMAIL: s.owner.gitEmail, SP_SESSION_KEY: s.key, SP_SESSION_ID: s.sessionId ?? s.key };
+export function sessionVars(s: SessionSpec): Record<string, string> {
+  return { GIT_AUTHOR_NAME: s.owner.gitName, GIT_AUTHOR_EMAIL: s.owner.gitEmail, SP_SESSION_KEY: s.sessionId, SP_SESSION_ID: s.sessionId };
 }
 
 const quote = (v: string) => `'${v.replaceAll("'", `'\\''`)}'`;
@@ -61,6 +63,8 @@ export class SessionSecrets {
   /** Every variable a layer ever set: those no layer sets now are unset. */
   private layered = new Set<string>();
   private patterns: { text: string; label: string }[] = [];
+  /** Asked of the person (request_secret) and not set yet. */
+  readonly wanted = new Set<string>();
 
   constructor(readonly dir: string) {
     this.envFile = path.join(dir, 'env.sh');
@@ -72,8 +76,8 @@ export class SessionSecrets {
     this.write([]);
   }
 
-  /** The session's complete set of secrets, replacing the previous one. */
-  apply(list: SessionSecret[]) {
+  /** The session's complete set of secrets, replacing the previous one. True when one asked for is in it now: a person filled in the form. */
+  apply(list: SessionSecret[]): boolean {
     const ok = list.filter((s) => !secretNameProblem(s.name));
     this.write(ok);
     for (const s of this.current) if (!ok.some((n) => n.name === s.name)) delete process.env[s.name];
@@ -89,6 +93,7 @@ export class SessionSecrets {
       ])
       .filter((p) => p.text.length >= MIN_REDACT)
       .sort((a, b) => b.text.length - a.text.length);
+    return ok.filter((s) => this.wanted.delete(s.name)).length > 0;
   }
 
   /** The session's own variables, exported ahead of its secrets and set in this process too. */
@@ -153,13 +158,11 @@ export class SessionSecrets {
     }
   }
 
-  private streaming?: ReturnType<SessionSecrets['stream']>;
-
-  /** Streamed text, redacted; a tail that could start a value waits for the next delta, or for `end`. */
-  filter(text: string, end: boolean): string {
-    this.streaming ??= this.stream();
-    const out = this.streaming.push(text);
-    return end ? out + this.streaming.flush() : out;
+  /** Bytes of the longest value foundIn looks for: a stream checked in chunks overlaps them by one less. */
+  longest(): number {
+    let n = 0;
+    for (const s of this.current) if (!s.variable) n = Math.max(n, Buffer.byteLength(s.value.trim()));
+    return n;
   }
 
   /** A filter for streamed text: redacts, and holds back a tail that could be the start of a value. */
@@ -219,7 +222,7 @@ export function redactingClient<T extends object>(client: T, redact: (s: string)
 }
 
 /** request_secret: the agent asks its person for a secret it needs; the gateway posts a button in the thread. */
-export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, has: () => string[]) {
+export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, has: () => string[], w?: Work) {
   let asked = 0;
   const fail = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
   return tool(
@@ -234,14 +237,17 @@ export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, ha
       reason: z.string().min(3).max(200).describe('One line: what it is for, shown to the person'),
       file: z.boolean().optional().describe('Provide it as a file (a service-account JSON, a kubeconfig, a key); $NAME holds the path'),
     },
-    async ({ name, reason, file }) => {
+    async ({ name, reason: said, file }, call) => {
       const problem = secretNameProblem(name);
       if (problem) return fail(`bad name: ${problem}`);
+      const reason = said.replace(/\s+/g, ' ').trim();
+      const owner = w && (await askOwner(w, { kind: 'secret', id: name, reason }, call));
+      if (owner) return owner;
       if (has().includes(name))
         return fail(`$${name} is already set for this session. If it is wrong, ask the person to replace it with \`!secret ${name}\`.`);
       if (asked >= 10) return fail('this session already asked for 10 secrets; ask the person in chat before asking for more');
       try {
-        await ask({ name, reason: reason.replace(/\s+/g, ' ').trim(), ...(file ? { file } : {}) });
+        await ask({ name, reason, ...(file ? { file } : {}) });
         asked++;
         return { content: [{ type: 'text' as const, text: `Asked for $${name} in the thread. End your turn now; you get a message when it is set.` }] };
       } catch (e) {

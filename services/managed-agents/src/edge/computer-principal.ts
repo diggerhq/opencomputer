@@ -12,9 +12,7 @@
  */
 
 import type { Principal } from "../auth/principal.js";
-import { API_SCOPES } from "../api-objects/objects.js";
-
-export const COMPUTER_PRINCIPAL = "computer";
+import { API_SCOPES } from "../auth/scopes.js";
 
 const FETCH_ROUTE = /^\/v1\/connections\/[^/]+\/fetch$/;
 
@@ -28,6 +26,7 @@ export function isComputerGrantRoute(method: string, pathname: string): boolean 
     /^\/v1\/projects\/[^/]+\/service-connections$/.test(pathname) ||
     pathname === "/v1/computer/service-connections" ||
     /^\/v1\/(?:projects\/[^/]+\/)?model-access(?:\/|$)/.test(pathname) ||
+    /^\/v1\/connectors(?:\/|$)/.test(pathname) ||
     pathname.startsWith("/v1/linear/") ||
     /^\/v1\/projects\/[^/]+\/linear(?:\/|$)/.test(pathname) ||
     /^\/v1\/channels(?:\/|$)/.test(pathname) ||

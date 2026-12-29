@@ -1087,6 +1087,13 @@ export interface GitHubConnectionStatus {
   installation?: GitHubInstallation;
 }
 
+/** A repository a GitHub token was narrowed to. `id` is GitHub's, and stays when it is renamed. */
+export interface MintedRepository {
+  id: number;
+  /** `owner/name`. */
+  fullName: string;
+}
+
 /**
  * What minting an installation token for a project environment came to.
  * A value rather than a thrown error so the reason crosses the Durable
@@ -1094,7 +1101,7 @@ export interface GitHubConnectionStatus {
  * `GitHubMintErrorCode`.
  */
 export type GitHubTokenMint =
-  | { outcome: "minted"; token: string; expiresAt: string }
+  | { outcome: "minted"; token: string; expiresAt: string; repositories?: MintedRepository[] }
   | { outcome: "not_connected" }
   | { outcome: "app_not_configured" }
   | {
@@ -1561,7 +1568,8 @@ export type SlackSetupResult =
   | "superseded"
   | "provider_unavailable";
 
-export type ConnectionKind = "channel" | "tool";
+/** `connector`: an account at a remote MCP server the organization added (design 032). */
+export type ConnectionKind = "channel" | "tool" | "connector";
 
 export interface Connection {
   id: string;
@@ -1593,10 +1601,11 @@ export interface ProjectServiceAttachment {
 
 /**
  * Who a computer grant is for (work 080): one Slack thread
- * (`subject` = its session key), one Slack user (`subject` = their Slack user id),
- * or everyone on the organization's computer (`subject` = "").
+ * (`subject` = its session key, or its `cs_` id), one Slack user (`subject` = their Slack user id),
+ * everyone on the organization's computer (`subject` = ""), or one published bot (`subject` = its
+ * `cs_` id; design 031), beneath which no other grant counts.
  */
-export type ComputerGrantScope = "session" | "user" | "everyone";
+export type ComputerGrantScope = "session" | "user" | "everyone" | "bot";
 
 /** An account-owned OAuth connection granted to the organization's computer. */
 export interface ComputerServiceAttachment {
@@ -1611,6 +1620,17 @@ export interface ComputerServiceAttachment {
   grantedBy: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One of a person's connections the computer can use, and where it is granted (`!connections`). */
+export interface OwnComputerConnection {
+  connectionId: string;
+  service: string;
+  label: string;
+  displayName?: string;
+  /** Which of the person's identities owns it: their Slack user (`slack:<id>`) or their dashboard user. */
+  ownerUserId: string;
+  grants: Array<{ scope: ComputerGrantScope; subject: string }>;
 }
 
 // ── Model access (work 011) ─────────────────────────────────────────────────

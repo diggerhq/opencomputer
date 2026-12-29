@@ -1,42 +1,52 @@
 // Org's directory (spec 36.1, 37.2, 40.1): the only creator of a session, and the session API's
 // get, patch and list over Org's rows. Pure functions over `Sql`; a refusal is a value.
 
-import type { Origin, SessionAccess } from "../../api-objects/objects.js";
+import type { Origin, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import { isId, isSessionId, mintId } from "../../ids/session-ids.js";
 import type { Access } from "../../auth/principal.js";
-import type { CreateSession, ListQuery, OrgCiSettings, OrgSettings, OrgSettingsPatch, PlaceRow, SessionPage, SessionPatch, SessionRow, SlackAccessDefault } from "./contract.js";
+import type { CreateSession, ListQuery, OrgCiSettings, OrgSettings, OrgSettingsPatch, SessionPage, SessionPatch, SessionRow, SlackAccessDefault } from "./contract.js";
 import type { Reply, Refusal } from "../../durable/rpc-reply.js";
 import { cursor } from "../../durable/cursor.js";
-import { byOf, mayWrite, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, CLOSED_WORDS, mayWrite, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
-import { runMutation } from "./mutations/run.js";
+import { runMutation, type MutationOutcome } from "./mutations/run.js";
 import { fullName, storedRepository } from "./repository.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { accessOf } from "./access.js";
+import { slackFilesSetting } from "./attachments.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
+import { recheckSources } from "./actor.js";
 import { accessRows, audienceOf } from "./audience.js";
-import { forClient, placeRow, sessionRow } from "./feed-rows.js";
+import { closedOf, memberMoved } from "./bot-state.js";
+import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
+import { agentsOf, conversationsOf, isSelf, ofSpeaker, selfOf } from "./conversations.js";
 import { parse } from "./parse-json.js";
-import { readPlace, readSession, readTrack, type SessionRec } from "./records.js";
+import { startRefusal } from "./placement.js";
+import { isConversation, readSession, threadOfTrack, type SessionRec } from "./records.js";
+import { crockfordNow } from "../../ids/slack-ids.js";
 import { emptySummary } from "./summary.js";
 import { titleFrom } from "./title.js";
-import { transact, type Tx } from "./tx.js";
-import { holdsTrack, isMember, ownsSession, ownsTrack, seesSession, visible } from "./who-may.js";
+import { transact, type NewSession, type Tx } from "./tx.js";
+import { startThread } from "./start-thread.js";
+import { connect, surfacesOf } from "./surfaces.js";
+import { toldTo } from "./needs.js";
+import type { SurfaceSpec } from "../../ids/surface-ids.js";
+import { holdsSession, isMember, memberSees, ownsSession, reach, seesSession, visible } from "./who-may.js";
 
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
 const notFound = (): Refusal => refusal("session_not_found", 404, "No such session.");
 
-/** The API's `Session` of a stored row: the feed's row less what only the feed carries; with `p`, whether it may change `access`. */
+/**
+ * The API's `Session` of a stored row: the feed's row less what only the feed carries (`checkAt` is for the page), its thread as `parent` and
+ * the schedule's run it is as `run`; with `p`, whether it may change `access`. `parentSession` stays, for a runner
+ * that reads it.
+ */
 export function apiSession(sql: Sql, s: SessionRec, p?: Principal): SessionRow {
-  const { kind: _kind, version: _version, audience: _audience, ...session } = sessionRow(sql, s);
-  return (p ? { ...session, canManageAccess: managesAccess(p, s) } : session) as unknown as SessionRow;
+  const { kind: _kind, version: _version, audience: _audience, checkAt: _checkAt, runOf, ...row } = sessionRow(sql, p ? toldTo(sql, p, s) : s);
+  const session = { ...row, parent: s.parent_session, run: runOf };
+  return (p ? { ...session, canManageAccess: managesAccess(sql, p, s) } : session) as unknown as SessionRow;
 }
-
-const apiPlace = (sql: Sql, sessionId: string): PlaceRow | null => {
-  const place = readPlace(sql, sessionId);
-  return place ? forClient(placeRow(place)) : null;
-};
 
 /** Keep `meta.org` and `meta.admins` as last seen (spec 36.1). */
 export function seen(sql: Sql, p: Principal): void {
@@ -44,6 +54,8 @@ export function seen(sql: Sql, p: Principal): void {
   if (meta.org === null && p.org) sql.exec("UPDATE meta SET org = ? WHERE k = 1", p.org);
   // A Slack principal never says whether its member is an admin: it neither makes nor unmakes one.
   if (p.kind !== "member" || !p.subject.startsWith("usr_") || p.via === "slack") return;
+  // Back in the organization: what they own may run again (schedule-turns.ts).
+  if (sql.exec("DELETE FROM departed WHERE member = ? RETURNING member", p.subject).length > 0) transact(sql, Date.now(), (tx) => memberMoved(tx, p.subject));
   const admins = parse<string[]>(meta.admins, []);
   if (p.admin === admins.includes(p.subject)) return;
   const next = p.admin ? [...admins, p.subject] : admins.filter((a) => a !== p.subject);
@@ -55,15 +67,17 @@ export const adminsOf = (sql: Sql): string[] => parse<string[]>(sql.exec<{ admin
 // ------------------------------------------------------------------ access (spec 36.2)
 
 export const ACCESS_PEOPLE_MAX = 50;
-const MEMBER_ID = /^usr_[0-9a-z]{1,64}$/;
+export const MEMBER_ID = /^usr_[0-9a-z]{1,64}$/;
 const MODES: SessionAccess["mode"][] = ["owner", "org", "people"];
 
 /**
  * Whether `p` may change a session's access (`canManageAccess`): its owner only, owner first (spec 36.1). Not a
- * person it is shared with, not an admin; never a Slack or role session's.
+ * person it is shared with, not an admin; never a Slack session's, nor a bot's, its conversation's or a
+ * thread's beneath a published one (bot-state.ts).
  */
-export function managesAccess(p: Principal, s: SessionRec): boolean {
-  if (s.role !== null || parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
+export function managesAccess(sql: Sql, p: Principal, s: SessionRec): boolean {
+  if (isSelf(s) || isConversation(sql, s) || s.subject !== null) return false;
+  if (parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
   return ownsSession(p, s);
 }
 
@@ -84,7 +98,7 @@ export function parseAccess(sql: Sql, value: unknown): SessionAccess | Refusal {
   if (given.length > ACCESS_PEOPLE_MAX) return bad("access.people", `At most ${ACCESS_PEOPLE_MAX} people.`);
   const people: string[] = [];
   for (const entry of given as string[]) {
-    // An email names the member who owns a session with it; a member id is taken as given (one who is not a member is refused by the edge).
+    // An email names the member who owns a session with it; a member id is taken as given: one who is no member has no way in.
     const id = MEMBER_ID.test(entry)
       ? entry
       : entry.includes("@")
@@ -96,21 +110,34 @@ export function parseAccess(sql: Sql, value: unknown): SessionAccess | Refusal {
   return { mode, people: [...new Set(people)].sort() };
 }
 
-/** Change a session's access: its `writers`, and when the audience changes, its rows under the new one with `gone` to the old (spec 18.7). */
-function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
+/** `s` is shared as `as` is: the conversation that stayed beneath a thread while it was no bot (conversations.ts `follow`). */
+export function shareAs(tx: Tx, s: SessionRec, as: SessionRec): void {
+  setRows(tx, s, { audience: as.audience, writers: as.writers });
+}
+
+/** One session's access: its `writers`, and when the audience changes, its rows under the new one with `gone` to the old (spec 18.7). */
+function setAccessOf(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
   const rows = accessRows(s.owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== s.owner) });
-  tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(rows.writers), s.id);
+  setRows(tx, s, { audience: rows.audience, writers: JSON.stringify(rows.writers) });
+}
+
+/** The same for the rows as stored: the audience, and `writers` as its JSON, exactly. */
+export function setRows(tx: Tx, s: SessionRec, rows: { audience: string; writers: string }): void {
+  tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", rows.writers, s.id);
   tx.stamp("session", s.id);
   if (rows.audience !== s.audience) {
-    const moves: [FeedTable, string][] = [["session", "id"], ["place", "session_id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"]];
+    const moves: [FeedTable, string][] = [["session", "id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"], ["need", "session_id"], ["note", "session_id"], ["highlight", "session_id"], ["arrangement", "session_id"], ["schedule", "session_id"]];
     for (const [table, column] of moves) {
       const keys = FEED_TABLES[table] as readonly string[];
       const key = keys[keys.length - 1]!;
-      const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ? RETURNING ${key} AS id`, rows.audience, tx.version(), s.id, s.audience);
+      // What the person sent elsewhere names other threads: it stays theirs alone.
+      const own = table === "op" ? " AND name <> 'route'" : "";
+      const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ?${own} RETURNING ${key} AS id`, rows.audience, tx.version(), s.id, s.audience);
       for (const row of moved) tx.gone(table, row.id, [s.audience]);
     }
     tx.sql.exec("UPDATE occurrence SET audience = ? WHERE session_id = ? AND audience = ?", rows.audience, s.id, s.audience);
   }
+  recheckSources(tx, s.id);
   tx.sendAccess(s.id);
 }
 
@@ -119,7 +146,7 @@ const DEFAULTS: Pick<OrgSettings, "apiAccessDefault"> = { apiAccessDefault: "own
 /** The organization's settings for the session API; any member reads them. */
 export function settings(sql: Sql): OrgSettings {
   const row = sql.exec<{ api_access_default: string | null }>("SELECT api_access_default FROM meta WHERE k = 1")[0]!;
-  return { apiAccessDefault: row.api_access_default === "org" ? "org" : DEFAULTS.apiAccessDefault, ci: ciSettings(sql) };
+  return { apiAccessDefault: row.api_access_default === "org" ? "org" : DEFAULTS.apiAccessDefault, slackFiles: slackFilesSetting(sql), ci: ciSettings(sql) };
 }
 
 export function slackAccessDefault(sql: Sql): SlackAccessDefault {
@@ -144,9 +171,12 @@ export function setSettings(sql: Sql, p: Principal, patch: OrgSettingsPatch): Re
   if (!(isMember(p) && p.admin)) return refusal("admin_required", 403, "Only an organization admin can change these settings.");
   const fields = patch && typeof patch === "object" && !Array.isArray(patch) ? Object.keys(patch) : null;
   if (!fields?.length) return refusal("invalid_request", 400, "The body names nothing to change.", { field: "" });
-  for (const field of fields) if (field !== "apiAccessDefault" && field !== "ci") return refusal("invalid_request", 400, `Unknown field ${field}.`, { field });
+  for (const field of fields) if (field !== "apiAccessDefault" && field !== "slackFiles" && field !== "ci") return refusal("invalid_request", 400, `Unknown field ${field}.`, { field });
   if (patch.apiAccessDefault !== undefined && patch.apiAccessDefault !== "owner" && patch.apiAccessDefault !== "org") {
     return refusal("invalid_request", 400, "apiAccessDefault is owner or org.", { field: "apiAccessDefault" });
+  }
+  if (patch.slackFiles !== undefined && patch.slackFiles !== "copy" && patch.slackFiles !== "link") {
+    return refusal("invalid_request", 400, "slackFiles is copy or link.", { field: "slackFiles" });
   }
   let ci: OrgCiSettings | null = null;
   if (patch.ci !== undefined) {
@@ -155,6 +185,7 @@ export function setSettings(sql: Sql, p: Principal, patch: OrgSettingsPatch): Re
     ci = checked.patch;
   }
   if (patch.apiAccessDefault !== undefined) sql.exec("UPDATE meta SET api_access_default = ? WHERE k = 1", patch.apiAccessDefault);
+  if (patch.slackFiles !== undefined) sql.exec("UPDATE meta SET slack_files = ? WHERE k = 1", patch.slackFiles);
   if (ci) applyCiPatch(sql, ci);
   return { ok: true, settings: settings(sql) };
 }
@@ -168,55 +199,89 @@ export function createSession(
   body: CreateSession,
   hash: string,
   machine: string,
-): Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }> {
+  surfaces: SurfaceSpec[],
+): Reply<{ session: SessionRow; place: null; duplicate: boolean; acts: boolean }> {
   if (body.id !== undefined && !isSessionId(body.id)) return refusal("invalid_request", 400, "id must be cs_ and 16 lowercase Crockford base32 characters.", { field: "id" });
   if (body.turnId !== undefined && !(isId("tn", body.turnId) && body.input !== undefined)) return refusal("invalid_request", 400, "turnId is tn_ and 12 lowercase Crockford base32 characters, sent only with input.", { field: "turnId" });
+  if (body.parent !== undefined && body.parent !== null && !isSessionId(body.parent)) return refusal("invalid_request", 400, "parent is a session id, or null for the top level.", { field: "parent" });
   if (p.kind === "platform") return refusal("forbidden", 403);
   const id = body.id ?? mintId("cs");
   return transact(sql, now, (tx) => {
     const by = byOf(p);
     let owner = p.subject;
     let person = body.person ?? { name: null, email: null };
-    let origin: Origin = body.origin ?? { type: p.via, client: null, slack: null };
+    let origin: Origin = body.origin ?? { type: apiVia(p.via), client: null, slack: null };
+    // The agent that starts it, and the thread it goes under (design 026 5.5).
+    let starter: SessionRec | null = null;
     let parent: SessionRec | null = null;
+    const noParent = () => refusal("not_found", 404, "No such thread to start it under.");
+    // An older client names the track whose thread it goes under.
+    const named = body.parent !== undefined ? body.parent : body.trackId !== undefined ? (threadOfTrack(sql, body.trackId)?.id ?? "") : undefined;
     if (p.kind === "agent") {
-      parent = readSession(sql, body.parent ?? p.session ?? "");
-      if (!parent) return notFound();
-      owner = parent.owner;
-      person = { name: parent.owner_name, email: parent.owner_email };
-      const from = parse<Origin>(parent.origin, { type: "api", client: null, slack: null });
+      starter = readSession(sql, p.session ?? "");
+      if (!starter) return notFound();
+      if (starter.role === "actor") return refusal("forbidden", 403, "A person's actor starts threads only by routing.");
+      owner = starter.owner;
+      person = { name: starter.owner_name, email: starter.owner_email };
+      const from = parse<Origin>(starter.origin, { type: "api", client: null, slack: null });
       origin = { type: from.type, client: from.client, slack: null };
+      // What a bot's conversation starts goes beneath the bot (design 028 5.1): a runner names itself when it is told no place.
+      if (named === undefined || named === starter.id) parent = selfOf(sql, starter) ?? starter;
+      else if (named !== null) {
+        // Under a thread it acts on, or another top-level thread of the same owner that acts as it does.
+        const t = readSession(sql, named);
+        if (!t || t.role === "actor" || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner && t.subject === starter.subject))) return noParent();
+        parent = t;
+      }
+    } else if (typeof named === "string") {
+      const t = readSession(sql, named);
+      if (!t || t.role === "actor" || !ownsSession(p, t)) return noParent();
+      parent = t;
     }
 
+    const acts = (s: SessionRec) => p.kind !== "agent" || reach(sql, p, s) === "act";
     const existing = readSession(sql, id);
     if (existing) {
       // The same owner and body: the first call's answer. Anything else: taken, seen or not (spec 19.2).
-      if (existing.owner === owner && existing.create_hash === hash) return { ok: true, session: apiSession(sql, existing, p), place: apiPlace(sql, id), duplicate: true };
+      if (existing.owner === owner && existing.create_hash === hash) return { ok: true, session: apiSession(sql, existing, p), place: null, duplicate: true, acts: acts(existing) };
       return refusal("taken", 409, "A session with this id exists.");
     }
 
-    if (body.role !== undefined && (body.role !== "start" || !isMember(p))) return refusal("invalid_request", 400, "role is start, from a member.", { field: "role" });
-    const track = body.trackId !== undefined ? readTrack(sql, body.trackId) : null;
-    if (body.trackId !== undefined && !(track && (ownsTrack(p, track) || holdsTrack(p, track)))) return refusal("not_found", 404, "No such track.");
-    if (parent) {
-      const started = sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM place WHERE parent_session = ? AND done_at IS NULL", parent.id)[0]!.c;
-      if (started >= AGENT_THREADS_MAX) return refusal("refused", 409, "This agent has too many open threads.", { reason: "too_many_threads" });
+    // Nothing begins as a published bot that takes no message (design 031 1).
+    const closed = parent ?? starter ? closedOf(sql, (parent ?? starter)!) : null;
+    if (closed) return refusal("refused", 409, CLOSED_WORDS[closed], { reason: closed });
+    const no = startRefusal(sql, starter?.subject ?? null, parent?.id ?? null);
+    if (no === "bot_boundary") return refusal("refused", 409, starter ? "What a published bot starts goes beneath the bot. Leave the parent out." : WORDS.bot_boundary!, { reason: no });
+    if (no === "is_conversation") return refusal("refused", 409, "Nothing is started under a bot's conversation. Start it under the bot.", { reason: "is_conversation" });
+    if (no) return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
+    if (starter) {
+      // The open, unfinished threads this agent started, wherever they live. A person's start is never refused by count.
+      // A bot and its conversations are one starter (design 028 5.1).
+      const self = isSelf(starter) ? starter : selfOf(sql, starter);
+      const starters = self ? agentsOf(sql, self) : [by];
+      const started = sql.exec<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM session WHERE created_by IN (${starters.map(() => "?").join(", ")}) AND done_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM proposal WHERE target = session.id AND kind = 'done' AND state = 'open' AND by = 'agent:' || session.id)`,
+        ...starters,
+      )[0]!.c;
+      if (started >= AGENT_THREADS_MAX) return refusal("refused", 409, "This agent has too many open threads. Wait for some to finish, or ask the person to mark some Done.", { reason: "too_many_threads" });
     }
 
-    const role = body.role ?? null;
-    // Who may use it (spec 36.2): an agent's thread its parent's; else as asked, else the organization's
-    // default; a Slack or role session is its owner's, driven by `writers` (a Slack one's by the organization's Slack default).
+    // Who may use it (spec 36.2): a thread under another is its parent's, and one an agent starts at the
+    // top level that agent's; else as asked, else the organization's default; a Slack session is its
+    // owner's, driven by `writers` (by the organization's Slack default).
     const writers = body.writers ?? (origin.type === "slack" && slackAccessDefault(sql) === "owner" ? [`user:${owner}`] : ("members" as const));
-    let rows = { audience: audienceOf(owner, origin, role), writers: writers as "members" | string[] };
-    if (body.access !== undefined && (!isMember(p) || origin.type === "slack" || role !== null)) return refusal("invalid_request", 400, "access is a member's, for a session not from Slack and without a role.", { field: "access" });
-    if (parent) rows = { audience: parent.audience, writers: parse<"members" | string[]>(parent.writers, "members") };
-    else if (origin.type !== "slack" && role === null) {
+    let rows = { audience: audienceOf(owner, origin), writers: writers as "members" | string[] };
+    const from = parent ?? starter;
+    if (body.access !== undefined && (!isMember(p) || origin.type === "slack" || from)) return refusal("invalid_request", 400, "access is a member's, for a top-level session not from Slack.", { field: "access" });
+    if (from) rows = { audience: from.audience, writers: parse<"members" | string[]>(from.writers, "members") };
+    else if (origin.type !== "slack") {
       const wanted = body.access !== undefined ? parseAccess(sql, body.access) : { mode: settings(sql).apiAccessDefault, people: [] };
       if ("ok" in wanted) return wanted;
       rows = accessRows(owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== owner) });
     }
     const summary = emptySummary({ model: body.model, effort: body.effort, mode: body.mode, speed: body.speed }, body.title === undefined && body.input ? titleFrom(body.input) : null);
-    const session = tx.addSession({
+    const made: NewSession = {
       id,
       owner,
       ownerName: person.name,
@@ -224,7 +289,6 @@ export function createSession(
       origin,
       slackThreadKey: body.slackThread ?? null,
       machine,
-      role,
       createdBy: by,
       title: body.title || null,
       titleBy: body.title ? by : null,
@@ -233,23 +297,39 @@ export function createSession(
       summary,
       createHash: hash,
       audience: rows.audience,
-    });
-    tx.addPlace({ sessionId: id, trackId: track?.id ?? null, placedBy: by, parentSession: parent?.id ?? null, audience: session.audience });
-
-    // The first turn, owed with the session and from its creator: one turn whoever retries (spec 40.1).
-    tx.start(id, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments });
-    tx.sendAccess(id);
-    tx.owe({ group: id, call: "usage.created", body: { sessionId: id, createdAt: now } });
-    // The track's agent may now be told by this thread (spec 40.7 step 4).
-    if (track) tx.sendAccess(track.agent_session);
-    if (parent?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: parent.id, brief: (body.input ?? "").slice(0, 280) } });
-    return { ok: true, session: apiSession(sql, readSession(sql, id)!, p), place: apiPlace(sql, id), duplicate: false };
+      parentSession: parent?.id ?? null,
+    };
+    startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
+    if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
+    const s = readSession(sql, id)!;
+    return { ok: true, session: apiSession(sql, s, p), place: null, duplicate: false, acts: acts(s) };
   });
 }
 
-/** `Slack.announce` answered: the child's thread key (spec 40.1). */
-export function setSlackThread(sql: Sql, sessionId: string, key: string): void {
-  sql.exec("UPDATE session SET slack_thread_key = ? WHERE id = ?", key, sessionId);
+/**
+ * Whether a thread started by a thread in Slack is still to be announced there: it exists and is no bot. Where it was
+ * placed is not asked: a thread started from Slack is announced there wherever it is put, as before.
+ */
+export function announced(sql: Sql, sessionId: string): boolean {
+  const s = readSession(sql, sessionId);
+  return s !== null && s.bot !== 1;
+}
+
+/** `Slack.announce` answered: the child's thread key (spec 40.1), and the thread connected as a surface (design 022 3.1). */
+export function setSlackThread(sql: Sql, now: number, sessionId: string, key: string, surface: SurfaceSpec | null): void {
+  transact(sql, now, (tx) => {
+    // It became a bot while Slack answered: the key is dropped, so no bot is ever bound to Slack.
+    if (!announced(sql, sessionId)) return;
+    sql.exec("UPDATE session SET slack_thread_key = ? WHERE id = ?", key, sessionId);
+    if (surface && readSession(sql, sessionId)) connect(tx, sessionId, [surface]);
+  });
+}
+
+/** A surface a message was first written from (the SessionLog's owed call, design 022 3.1): idempotent by its id. */
+export function addSurface(sql: Sql, now: number, sessionId: string, surface: SurfaceSpec): void {
+  transact(sql, now, (tx) => {
+    if (readSession(sql, sessionId)) connect(tx, sessionId, [surface]);
+  });
 }
 
 // ------------------------------------------------------------------ get, patch
@@ -260,16 +340,36 @@ export function getSession(sql: Sql, p: Principal, id: string): Reply<{ session:
   return { ok: true, session: apiSession(sql, s, p) };
 }
 
+/** What is said to who would delete a published bot (design 031 1): those it talked to keep what was said. */
+export const NOT_DELETED = "A published bot is not deleted: those who talked to it keep what was said. Mark it Done, which closes it to everyone.";
+
 const STATUS_OF: Record<string, number> = { not_found: 404, invalid_request: 400, forbidden: 403 };
 
+const WORDS: Record<string, string> = {
+  not_top: "Only a top-level session can be a bot.",
+  conversation_taken: "Another session has the id its owner's conversation with it would have.",
+  slack_thread: "A thread in Slack cannot be a bot yet.",
+  is_conversation: "A bot's conversation ends with its bot, stays where it is, and is not a bot itself.",
+  bot_access: "Who reads a bot, its conversations and what a published one works on is not set on them.",
+  published: NOT_DELETED,
+  bot_ended: CLOSED_WORDS.bot_ended,
+  bot_boundary: "Only a published bot starts threads beneath it, and nothing moves in or out of there.",
+};
+
 /** A mutation run for the session API (spec 37.2): its refusal as the API's. */
-function mutation(tx: Tx, p: Principal, name: string, args: Record<string, unknown>): Refusal | null {
-  const out = runMutation(tx, p, name, args);
+const mutation = (tx: Tx, p: Principal, name: string, args: Record<string, unknown>): Refusal | null => refusalFrom(runMutation(tx, p, name, args));
+function refusalFrom(out: MutationOutcome): Refusal | null {
   if (out.ok) return null;
   if (out.code === "not_found") return notFound();
   const { ok: _ok, code, reason, ...more } = out;
-  return refusal(code, STATUS_OF[code] ?? 409, undefined, { ...more, reason });
+  return refusal(code, STATUS_OF[code] ?? 409, reason === undefined ? undefined : WORDS[reason], { ...more, reason });
 }
+
+const speakerOnly = (): Refusal => refusal("forbidden", 403, "Only the person whose conversation it is changes it, while they may talk to the bot.", { reason: "speaker_only" });
+
+/** A bot's agent ends a thread with an outcome, which `archived` has no room for: said of the field that was sent. */
+const ended = (refused: Refusal | null): Refusal | null =>
+  refused?.code === "invalid_request" ? refusal("invalid_request", 400, "A bot's agent cannot archive a session here: ending one takes an outcome.", { field: "archived" }) : refused;
 
 export function patchSession(sql: Sql, now: number, p: Principal, id: string, patch: SessionPatch): Reply<{ session: SessionRow }> {
   return transact(sql, now, (tx) => {
@@ -278,13 +378,17 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     if (!s || !seesSession(sql, p, s)) return notFound();
     // A person it is shared with uses it but changes nothing of it: its title, archive, metadata and settings are its owner's.
     const fields = patch.title !== undefined || patch.archived !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
-    if (fields && isMember(p) && !ownsSession(p, s)) return ownerOnly("Only the session's owner can rename, archive or change its settings.");
-    const done = readPlace(sql, id)?.done_at ?? null;
+    // Of a published bot's conversation they are its person's, and not the bot's owner's (design 031 2).
+    if (fields && isMember(p) && !holdsSession(sql, p, s))
+      return ofSpeaker(s) ? speakerOnly() : ownerOnly("Only the session's owner can rename, archive or change its settings.");
+    // An agent changes only what it acts on, and its parent, as `reach` has it; one that merely reads a thread changes nothing of it.
+    if (fields && p.kind === "agent" && !["act", "tell"].includes(reach(sql, p, s) ?? "")) return notFound();
+    const done = s.done_at;
     let refused: Refusal | null = null;
     // All or nothing: one refused part undoes the parts before it.
     tx.attempt(() => {
       if (patch.title !== undefined && patch.title !== s.title) refused = mutation(tx, p, "thread.rename", { sid: id, title: patch.title });
-      if (!refused && patch.archived === true && done === null) refused = mutation(tx, p, "thread.done", { sid: id });
+      if (!refused && patch.archived === true && done === null) refused = ended(mutation(tx, p, "thread.done", { sid: id }));
       if (!refused && patch.archived === false && done !== null) refused = mutation(tx, p, "thread.reopen", { sid: id });
       if (!refused && patch.metadata !== undefined) {
         const metadata = parse<Record<string, string>>(s.metadata, {});
@@ -301,22 +405,27 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
       if (!refused && patch.access !== undefined) {
         const slack = parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack";
         if (slack) refused = refusal("forbidden", 403, "A Slack session's access is set in its thread (`!access`).", { reason: "access_in_slack" });
-        else if (s.role !== null) refused = refusal("forbidden", 403, "A track's or start session's access is its owner's.", { reason: "role_session" });
-        else if (!managesAccess(p, s)) refused = ownerOnly("Only the session's owner can change who has access. Ask them to share it.");
+        else if (isMember(p) && ownsSession(p, s) && (isSelf(s) || isConversation(sql, s) || s.subject !== null)) refused = refusal("refused", 409, WORDS.bot_access, { reason: "bot_access" });
+        else if (!managesAccess(sql, p, s)) refused = ownerOnly("Only the session's owner can change who has access. Ask them to share it.");
         else {
           const wanted = parseAccess(sql, patch.access);
           if ("ok" in wanted) refused = wanted;
-          else setAccess(tx, s, wanted);
+          else setAccessOf(tx, s, wanted);
         }
       }
       if (!refused && patch.settings !== undefined) {
         // Checked as SessionLog will check it, so a write the log would refuse is not owed with the rest.
         const access = accessOf(sql, id);
         if (!access || !mayWrite(p, "settings", access, id)) refused = refusal("forbidden", 403, "Only a person who may write to the session changes its settings.", { reason: "settings_writer_only" });
-        else tx.accept(id, { id: patch.settings.id, kind: "settings", body: patch.settings.body, trace: patch.settings.trace }, p);
+        // A conversation has none of its own: its bot's, set there, reach each of them (design 028 5.1).
+        else if (isConversation(sql, s)) refused = refusal("refused", 409, "A bot's conversation takes its bot's settings: change them on the bot.", { reason: "is_conversation" });
+        else {
+          tx.accept(id, { id: patch.settings.id, kind: "settings", body: patch.settings.body, trace: patch.settings.trace }, p);
+          for (const c of conversationsOf(sql, s)) tx.accept(c.id, { id: `ie_${crockfordNow(`${patch.settings.id}\0${c.id}`, 16)}`, kind: "settings", body: patch.settings.body, trace: patch.settings.trace }, p);
+        }
       }
       if (!refused && patch.aside !== undefined) {
-        if (!(isMember(p) && s.owner === p.subject)) refused = refusal("forbidden", 403, "Only the session's owner sets it aside.", { reason: "aside_owner_only" });
+        if (!holdsSession(sql, p, s)) refused = ofSpeaker(s) ? speakerOnly() : refusal("forbidden", 403, "Only the session's owner sets it aside.", { reason: "aside_owner_only" });
         else if (patch.aside !== null && !/^[\x21-\x7e]{1,255}$/.test(patch.aside)) refused = refusal("invalid_request", 400, "ref is 1 to 255 printable characters.", { field: "ref" });
         else {
           sql.exec("UPDATE session SET aside = ? WHERE id = ?", patch.aside, id);
@@ -350,17 +459,18 @@ function slackThreadMatch(text: string): { sql: string; arg: string } {
   return { sql: "slack_thread_key = ?", arg: text };
 }
 
-/** `GET /sessions` as today (filters, order, cursor), over Org's rows; plus `slackThread`. A track's agent is not listed. */
+/** `GET /sessions` as today (filters, order, cursor), over Org's rows; plus `slackThread`. An agent lists itself and the threads under it. */
 export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<SessionPage> {
-  const where = ["(role IS NULL OR role != 'track')"];
+  const where = ["role IS NOT 'actor'"];
   const args: unknown[] = [];
   const owner = q.owner ?? (p.kind === "agent" || p.kind === "platform" ? "anyone" : "me");
   if (p.kind === "agent") {
-    where.push("(id = ? OR id IN (SELECT session_id FROM place WHERE parent_session = ? OR track_id IN (SELECT id FROM track WHERE agent_session = ?)))");
-    args.push(p.session ?? "", p.session ?? "", p.session ?? "");
+    where.push("id IN (WITH RECURSIVE under(id) AS (SELECT ? UNION SELECT c.id FROM session c JOIN under ON c.parent_session = under.id) SELECT id FROM under)");
+    args.push(p.session ?? "");
   } else if (p.kind !== "platform") {
-    where.push("(audience = 'org' OR owner = ? OR EXISTS (SELECT 1 FROM json_each(session.writers) WHERE value = ?))");
-    args.push(p.subject, byOf(p));
+    const sees = memberSees(p);
+    where.push(sees.sql);
+    args.push(...sees.args);
   }
   if (owner === "me") {
     where.push("owner = ?");
@@ -378,11 +488,13 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   }
   const origins = q.origin ?? [];
   if (origins.length) {
-    where.push(`json_extract(origin, '$.type') IN (${origins.map(() => "?").join(",")})`);
-    args.push(...origins);
+    // `app` and `dashboard` are one kind (design 022 X14): either matches both.
+    const types = [...new Set(origins.flatMap((o) => (o === "app" || o === "dashboard" ? ["app", "dashboard"] : [o])))];
+    where.push(`json_extract(origin, '$.type') IN (${types.map(() => "?").join(",")})`);
+    args.push(...types);
   }
   const archived = q.archived ?? false;
-  if (archived !== "all") where.push(`(SELECT done_at FROM place WHERE session_id = session.id) IS ${archived ? "NOT NULL" : "NULL"}`);
+  if (archived !== "all") where.push(`done_at IS ${archived ? "NOT NULL" : "NULL"}`);
   const metadata = Object.entries(q.metadata ?? {});
   for (const [k, value] of metadata) {
     where.push("json_extract(metadata, ?) = ?");
@@ -391,6 +503,11 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   if (q.q) {
     where.push("COALESCE(title, json_extract(summary, '$.agentTitle'), json_extract(summary, '$.title'), 'Untitled') LIKE ? ESCAPE '\\'");
     args.push(`%${q.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+  }
+  if (q.parent) {
+    if (!isSessionId(q.parent)) return invalid("parent", "parent is a session id.");
+    where.push("parent_session = ?");
+    args.push(q.parent);
   }
   if (q.slackThread) {
     const match = slackThreadMatch(q.slackThread);
@@ -403,7 +520,7 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   const limit = q.limit ?? 20;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return invalid("limit", "limit is 1 to 100.");
   // The cursor binds the filters it was made under: another set is invalid_cursor.
-  const filter = fnv1a(JSON.stringify([owner, [...statuses].sort(), [...origins].sort(), archived, [...metadata].sort(), q.q ?? "", q.slackThread ?? ""]));
+  const filter = fnv1a(JSON.stringify([owner, [...statuses].sort(), [...origins].sort(), archived, [...metadata].sort(), q.q ?? "", q.slackThread ?? "", ...(q.parent ? [q.parent] : [])]));
   if (q.cursor) {
     const c = cursor.read("p", q.cursor);
     if (!c || c[0] !== order || c[3] !== filter || typeof c[1] !== "number" || !isSessionId(c[2])) {
@@ -416,17 +533,19 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
   const nextCursor = rows.length > limit && last ? cursor.encode("p", [order, order === "active" ? (last.last_active_at ?? last.created_at) : last.created_at, last.id, filter]) : null;
-  return { ok: true, sessions: page.map((s) => apiSession(sql, s, p)), nextCursor };
+  // Each row carries its parent and Done (design 026 7.4), which is all Inspect's list needs of its place.
+  const sessions = page.map((s) => apiSession(sql, s, p));
+  return { ok: true, sessions, nextCursor };
 }
 
 // ------------------------------------------------------------------ access
 
 export const access = (sql: Sql, sessionId: string): Access | null => accessOf(sql, sessionId);
 
-export function forHost(sql: Sql, machine: string): { sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings } {
+export function forHost(sql: Sql, machine: string): { sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings } {
   const sessions = sql
     .exec<{ id: string }>("SELECT id FROM session WHERE machine = ? ORDER BY id", machine)
-    .map((row) => ({ sessionId: row.id, access: accessOf(sql, row.id)! }));
+    .map((row) => ({ sessionId: row.id, access: accessOf(sql, row.id)!, surfaces: surfacesOf(sql, row.id) }));
   return { sessions, admins: adminsOf(sql), knowledge: fullName(storedRepository(sql)), ci: ciSettings(sql) };
 }
 

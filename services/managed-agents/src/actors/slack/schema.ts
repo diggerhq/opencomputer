@@ -1,8 +1,7 @@
 // The Slack actor's storage (tracks and threads, spec 35.4): Computer's Slack tables unchanged,
-// its settings, and the added `link`, `thread`, `meta` and `acks` (the message whose status or 👀 a
-// thread shows, so `notify` can take it off). Slack's event ids go to the shared module's `idem`, so
+// its settings, and the added `link`, `thread`, `meta` and `marks` (marks.ts). Slack's event ids go to the shared module's `idem`, so
 // `slack_events` is not here, and its queue is owed `process` calls, so `slack_queue` is not either.
-// One step until the first deploy: the steps before it were folded in, as nothing had stored them yet.
+// The first step holds every one from before the first deploy, folded in, as nothing had stored them yet.
 
 import { type Sql } from "../../durable/sql.js";
 
@@ -42,4 +41,27 @@ export const STEPS: ((sql: Sql) => void)[] = [
     `.split(";"))
       if (statement.trim()) sql.exec(statement);
   },
+  // One row a message (marks.ts), in place of `acks`' one a thread. `acks` stays, unused, so that the version before this one still runs.
+  (sql) => {
+    sql.exec("CREATE TABLE IF NOT EXISTS marks (thread_key TEXT NOT NULL, ts TEXT NOT NULL, eyes INTEGER NOT NULL DEFAULT 0, waits TEXT, message_seq INTEGER, steered_into TEXT, PRIMARY KEY (thread_key, ts))");
+    sql.exec("INSERT OR IGNORE INTO marks (thread_key, ts, eyes) SELECT thread_key, ts, 1 FROM acks");
+  },
+  // What Slack calls a person (`Ana`) or a conversation (`#eng`), as it last said (names.ts).
+  (sql) => sql.exec("CREATE TABLE IF NOT EXISTS called (id TEXT PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL)"),
+  // The writer of a session's Slack thread (writers.ts).
+  (sql) => sql.exec("CREATE TABLE writer (session_id TEXT PRIMARY KEY, id TEXT UNIQUE, gone INTEGER NOT NULL DEFAULT 0)"),
+  // A published bot's own Slack app (bot-apps.ts): one row a bot, its latest attempt.
+  (sql) =>
+    sql.exec(`CREATE TABLE bot_apps (
+      bot TEXT PRIMARY KEY, attempt TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      state TEXT NOT NULL, since INTEGER NOT NULL, failure TEXT,
+      started_by TEXT NOT NULL, retry_key TEXT,
+      app_id TEXT, client_id TEXT, secrets TEXT,
+      team_id TEXT, team_name TEXT, bot_user TEXT, bot_token TEXT, installed_by TEXT)`),
+  // How often Slack's Allow page came back for it: a link is good for one return (bot-install.ts).
+  (sql) => sql.exec("ALTER TABLE bot_apps ADD COLUMN returns INTEGER NOT NULL DEFAULT 0"),
+  // Where a bot's app said that it cannot reply in Slack yet (bot-events.ts): a thread, or a direct message's channel.
+  (sql) => sql.exec("CREATE TABLE bot_notices (attempt TEXT NOT NULL, place TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (attempt, place))"),
+  // The messages a bot's app asked Slack about and got its answer to (bot-heard.ts), taken or not: each once.
+  (sql) => sql.exec("CREATE TABLE bot_heard (attempt TEXT NOT NULL, channel TEXT NOT NULL, ts TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (attempt, channel, ts))"),
 ];

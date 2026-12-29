@@ -9,12 +9,14 @@
 //
 // Data policy (work 054): ids and scalars only, never emails or amounts tied
 // to a card. The same call also feeds our own Slack (slack_alerts.ts, work
-// 090), which looks the owner's email up for that message only.
+// 090), which looks the owner's email up for that message only, and Meta's
+// Conversions API for the purchases among them (meta_capi.ts).
 
 import { edgeTelemetryEnabled, tbTime, uuidv7, type EdgeTelemetryEnv } from "./computer_telemetry";
+import { metaForBillingEvent, type MetaCapiEnv } from "./meta_capi";
 import { slackAlertForBillingEvent, type SlackAlertsEnv } from "./slack_alerts";
 
-export interface BillingEventsEnv extends EdgeTelemetryEnv, SlackAlertsEnv {
+export interface BillingEventsEnv extends EdgeTelemetryEnv, SlackAlertsEnv, MetaCapiEnv {
   POSTHOG_PROJECT_TOKEN?: string;
   POSTHOG_HOST?: string;
 }
@@ -40,6 +42,39 @@ export interface BillingEvent {
 const POST_TIMEOUT_MS = 2_000;
 const DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com";
 
+// Tinybird's copy keeps only what is safe to store: `campaign` comes from a
+// URL a visitor typed and `reason` is Autumn's own text, which may describe a
+// card. Slack and PostHog get the event as it came.
+const CAMPAIGN = /^[A-Za-z0-9_.-]{1,64}$/;
+// Autumn's billing.auto_topup_failed failure modes (docs.useautumn.com,
+// "Webhooks"): charge failures, purchase/attempt limits, missing payment
+// methods, unavailable billing setup, lock contention, transient issues.
+const PAYMENT_FAILED_REASONS = new Set([
+  "charge_failed",
+  "payment_failed",
+  "card_declined",
+  "no_payment_method",
+  "payment_method_missing",
+  "purchase_limit_reached",
+  "attempt_limit_reached",
+  "limit_reached",
+  "billing_unavailable",
+  "customer_not_found",
+  "lock_contention",
+  "locked",
+  "transient_error",
+  "internal_error",
+]);
+
+function tinybirdData(name: BillingEventName, data: BillingEvent["data"]): BillingEvent["data"] {
+  const out = { ...data };
+  if (typeof out.campaign === "string" && !CAMPAIGN.test(out.campaign)) out.campaign = "other";
+  if (name === "billing.payment_failed" && out.reason != null) {
+    out.reason = typeof out.reason === "string" && PAYMENT_FAILED_REASONS.has(out.reason) ? out.reason : "other";
+  }
+  return out;
+}
+
 /** The Tinybird line for one billing event. */
 export function billingTinybirdEvent(
   env: BillingEventsEnv,
@@ -60,7 +95,7 @@ export function billingTinybirdEvent(
     org_id: event.orgId,
     ...(event.userId ? { user_id: event.userId } : {}),
     outcome: "completed",
-    data: JSON.stringify(withoutNulls(event.data)),
+    data: JSON.stringify(withoutNulls(tinybirdData(name, event.data))),
   };
 }
 
@@ -146,6 +181,7 @@ export async function emitBillingEvent(
       );
     }
     sends.push(slackAlertForBillingEvent(env, name, event.orgId, event.data));
+    sends.push(metaForBillingEvent(env, name, event));
   } catch {
     // Telemetry never fails the billing path.
   }

@@ -17,6 +17,8 @@ GATEWAY_SOURCE=(
   cloudflare-workers/shared
   web
   sdks/typescript/src/computer
+  sdks/typescript/schema
+  computer/contracts
 )
 
 commit="${1:-HEAD}" trees=""

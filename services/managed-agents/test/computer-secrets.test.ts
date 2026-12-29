@@ -7,12 +7,13 @@ import type { ApiRequest } from "../src/actors/computer/contract.js";
 import { credentialHint, parseVariableCommand } from "../src/actors/computer/held-for-org/secrets/variables.js";
 import { secretNameProblem } from "../src/actors/computer/held-for-org/secrets/secrets.js";
 import type { SlackResult } from "../src/slack-api/web-api.js";
-import { driversCommandText } from "../src/actors/computer/copied/access.js";
-import { LOOKUP_FAILED_TEXT, ThreadAccess } from "../src/slack-api/threads.js";
+import { LOOKUP_FAILED_TEXT, ThreadAccess, driversCommandText } from "../src/slack-api/threads.js";
 import { sqlStorage } from "./fixtures/computer-sql.js";
 
 const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 const SESSION = { key: "T1:C1:100.1", ownerId: "U_OWNER", channelId: "C1", threadTs: "100.1" };
+/** A published bot's thread: it has an owner, and no secrets. */
+const BOTS = { key: "T1:C3:500.1", ownerId: "U_OWNER", channelId: "C3", threadTs: "500.1" };
 const OWNERLESS = { key: "T1:C2:400.1", channelId: "C2", threadTs: "400.1" };
 
 let calls: Array<{ method: string; body: Record<string, unknown> }>;
@@ -52,7 +53,8 @@ beforeEach(() => {
     member: (userId) => people.member(userId),
     instructs: async (_key, userId) => !drivers || drivers.includes(userId),
     slack,
-    session: (key) => (key === SESSION.key ? SESSION : key === OWNERLESS.key ? OWNERLESS : undefined),
+    publishedBot: (key) => key === BOTS.key,
+    session: (key) => (key === SESSION.key ? SESSION : key === OWNERLESS.key ? OWNERLESS : key === BOTS.key ? BOTS : undefined),
     push: async (which) => void pushes.push(which),
     linkOfSlack: (userId) => links[userId],
     isAdmin: async (member) => admins.has(member),
@@ -104,6 +106,18 @@ describe("computer session secrets (ported from dash-cal)", () => {
     expect(member.view.blocks.find((b) => b.block_id === "scope")!.element!.options!.map((o) => o.value)).toEqual(["session", "user", "workspace"]);
   });
 
+  it("keeps nothing on a published bot's thread, and asks no one for it (design 031 3.2)", async () => {
+    const said = "A published bot has no secrets or variables.";
+    await expect(s.request(BOTS.key, { name: "API", reason: "to call it" })).rejects.toThrow(said);
+    expect((await submit(submission("API", "bot-value", "session", { k: BOTS.key, ch: "C3", th: "500.1" }), "U_OWNER")).errors).toEqual({ scope: said });
+    // `!var`, which stores with no form.
+    const inBots = { userId: "U_OWNER", channelId: "C3", threadTs: "500.1", session: { key: BOTS.key, ownerId: "U_OWNER" } };
+    await s.variableCommand(parseVariableCommand("!var REGION=eu")!, inBots, "!var REGION=eu");
+    expect(JSON.stringify(calls.at(-1)!.body)).toContain(said);
+    expect(await s.forSession(BOTS.key, undefined)).toEqual([]);
+    expect(pushes).toEqual([]);
+  });
+
   it("stores each scope, gives a session the narrowest, and pushes to who it applies to", async () => {
     expect((await submit(submission("API", "ws-value-1", "workspace"), "U_MEMBER")).errors).toBeUndefined();
     expect(pushes.at(-1)).toEqual({});
@@ -119,6 +133,10 @@ describe("computer session secrets (ported from dash-cal)", () => {
     ]);
     expect(await s.forSession("T1:C1:999.9", "U_OWNER")).toContainEqual({ name: "API", value: "mine-value", scope: "user" });
     expect(await s.forSession("T1:C1:999.9", "U_SOMEONE")).toContainEqual({ name: "API", value: "ws-value-1", scope: "workspace" });
+    // A scheduled run (design 027 5.6) gets its schedule's thread's too, before its owner's; its own still win.
+    expect(await s.forSession("cs_run", "U_OWNER", SESSION.key)).toContainEqual({ name: "API", value: "sess-value", scope: "session" });
+    await submit(submission("API", "run-value", "session", { k: OWNERLESS.key, ch: "C2", th: "400.1" }), "U_OTHER");
+    expect(await s.forSession(OWNERLESS.key, "U_OWNER", SESSION.key)).toContainEqual({ name: "API", value: "run-value", scope: "session" });
     // The thread hears who set what, never the value.
     const notes = calls.filter((c) => c.method === "chat.postMessage").map((c) => String(c.body.text));
     expect(notes.join("\n")).not.toMatch(/value/);
@@ -313,7 +331,7 @@ describe("organization secrets over the Computer API (work 095 v1)", () => {
     expect((await s.api(MEMBER, { op: "secrets.delete", name: "EXECUTOR_API_KEY" })).status).toBe(204);
     expect((await s.api(MEMBER, { op: "secrets.delete", name: "EXECUTOR_API_KEY" })).error?.code).toBe("secret_not_found");
     const events = (await s.api(MEMBER, { op: "secrets.events", name: "EXECUTOR_API_KEY" })).body as { events: Array<{ action: string; via: string }> };
-    expect(events.events.map((e) => [e.action, e.via])).toEqual([["delete", "dashboard"], ["replace", "opc"], ["set", "dashboard"]]);
+    expect(events.events.map((e) => [e.action, e.via])).toEqual([["delete", "app"], ["replace", "opc"], ["set", "app"]]);
   });
 
   it("lists variables with their values, counts narrower copies that win, and records Slack changes too", async () => {
@@ -359,7 +377,7 @@ describe("organization secrets over the Computer API (work 095 v1)", () => {
       body: {
         secrets: [
           { name: "FROM_SLACK", scope: "session", sessionId: "cs_test", kind: "secret", file: false, effective: true, setBy: { id: "U_OWNER", name: "U_OWNER", via: "slack", client: null }, updatedAt: expect.any(String) },
-          { name: "TOKEN", scope: "session", sessionId: "cs_test", kind: "secret", file: true, effective: true, setBy: { id: MEMBER.principal.subject, name: "Owner", via: "dashboard", client: null }, updatedAt: expect.any(String) },
+          { name: "TOKEN", scope: "session", sessionId: "cs_test", kind: "secret", file: true, effective: true, setBy: { id: MEMBER.principal.subject, name: "Owner", via: "app", client: null }, updatedAt: expect.any(String) },
         ],
       },
     });

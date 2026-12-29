@@ -17,6 +17,7 @@
 
 import { Data, Effect, Exit, Scope, type Stream } from 'effect';
 import type { Attachment } from '../attachments.js';
+import type { ConnectorsLink } from '../connectors.js';
 import type { CardSender } from '../post-card.js';
 import type { FileSender } from '../send-file.js';
 import type { SessionHooks } from '../session.js';
@@ -85,6 +86,8 @@ export interface Live {
   delta: string;
   /** When the runner heard it (epoch ms), stamped once where it enters the session (design 022, 8.2). */
   at?: number;
+  /** What the display held back of a block that is over (display.ts): the model wrote nothing now. */
+  rest?: true;
 }
 
 export type BlockKind = 'text' | 'thinking' | 'tool' | 'other';
@@ -181,7 +184,20 @@ export interface Harness {
   readonly events: Stream.Stream<HarnessEvent, HarnessFailed>;
   /** The harness answered its start-up handshake. */
   readonly ready: Effect.Effect<void, HarnessFailed>;
-  send(input: Input, how: Admission): Effect.Effect<void>;
+  /** `id`: the message's own id, by which a steer may be withdrawn while the agent has not read it. */
+  send(input: Input, how: Admission, id?: string): Effect.Effect<void>;
+  /**
+   * Takes back the steer sent as `id` if the agent has not read it yet: true when it is gone, false
+   * when it was read (or never sent). Absent where the harness cannot (Codex steers at once).
+   */
+  withdraw?(id: string): Effect.Effect<boolean>;
+  /** Work it started in the background still runs, and ends with it. Absent where the harness cannot tell. */
+  readonly background?: boolean;
+  /**
+   * Brings the connectors' tools it holds up to date, between turns: false when only a fresh harness, resuming the
+   * conversation, can. Never fails. Absent where the harness was given none.
+   */
+  refreshTools?(): Promise<boolean>;
   /** Stops the open turn; never fails (a dead harness is already interrupted). */
   readonly interrupt: Effect.Effect<void>;
   setModel(model: string): Effect.Effect<void, Error>;
@@ -192,7 +208,7 @@ export interface Harness {
   setSpeed(speed: Speed): Effect.Effect<void, Error>;
   stopTask(id: string): Effect.Effect<void, Error>;
   /** The session's title after a turn (work 093), where the harness names its own sessions (Codex). */
-  name?(): Promise<Naming | undefined>;
+  name?(current?: string): Promise<Naming | undefined>;
 }
 
 /**
@@ -260,6 +276,8 @@ export interface CalvinTools {
   hooks: SessionHooks;
   sendFile: FileSender;
   postCard: CardSender;
+  /** What a turn that is about to end with `last` is asked first (page.ts). */
+  remind(last?: string): Promise<string | undefined>;
 }
 
 /** Everything a harness is started with for one session. */
@@ -274,6 +292,8 @@ export interface StartSpec {
   /** May this call run: the person's answer, or the mode's. */
   gate: Gate;
   tools: CalvinTools;
+  /** An address for this harness at the connectors' endpoint (../connectors.ts): the one MCP server it is given besides Calvin's. */
+  connectors?(): ConnectorsLink;
 }
 
 /** Compacting between turns, where a harness can (Claude's fork compaction). */
@@ -291,9 +311,11 @@ export interface CompactorHost {
   readonly isBusy: boolean;
   readonly openPrompt?: string;
   readonly hooks: SessionHooks;
+  /** The harness the session runs on now. */
+  readonly run?: Running;
   spec(): StartSpec;
-  /** Continue on `run`, the compacted conversation `id`, with `ctx` tokens left. */
-  adopt(run: Running, id: string, ctx: number): void;
+  /** Continue on `run`, the conversation `id`, with `ctx` tokens left; `anew`: one that nothing was said in yet. */
+  adopt(run: Running, id: string, ctx: number, anew?: boolean): void;
   setStatus(s: SessionStatus): unknown;
 }
 

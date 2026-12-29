@@ -8,7 +8,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import edge from "../edge/index.js";
 import { memberId } from "../ids/session-ids.js";
-import { API_SCOPES } from "../api-objects/objects.js";
+import { API_SCOPES } from "../auth/scopes.js";
 import type { Principal } from "../auth/principal.js";
 import type { LiveCredentials as LiveCredentialsRpc } from "../actors/live/contract.js";
 import { slackOf } from "../actors/addresses.js";
@@ -18,7 +18,7 @@ import { routeSlackDashboard } from "../http/slack/webhooks.js";
 import type { SelfhostAccountDurableObject } from "./account.js";
 import { COMPUTER_SLACK_SCOPES, SLACK_CALLBACK_PATH, handleSetup, type SetupDeps } from "./setup.js";
 
-export { ComputerDurableObject, OrgDurableObject, SessionLogDurableObject, SlackDurableObject } from "../edge/index.js";
+export { ComputerDurableObject, OrgDurableObject, SessionLogDurableObject, SlackDurableObject, ThreadWriterDurableObject } from "../edge/index.js";
 export { LiveDurableObject } from "../actors/live/durable-object.js";
 
 export { SelfhostAccountDurableObject } from "./account.js";
@@ -173,6 +173,16 @@ export default {
     // slackRedirectUri names the hosted dashboard's proxy path; here it is the Worker's own.
     if (url.pathname === SLACK_CALLBACK_PATH) {
       url.pathname = "/v1/computer/slack/callback";
+      request = new Request(url, request);
+    }
+    // Where Slack sends what a published bot's own app hears (webhooks.ts botAppDelivery).
+    if (/^\/api\/managed-agents\/computer\/slack\/apps\/[^/]+\/(events|interactivity)$/.test(url.pathname)) {
+      url.pathname = url.pathname.replace("/api/managed-agents/", "/v1/webhooks/");
+      request = new Request(url, request);
+    }
+    // The Slack-native Connect link (connections.ts connectUrl) names the same proxy path.
+    if (url.pathname === "/api/managed-agents/computer/connect") {
+      url.pathname = "/v1/computer/connect";
       request = new Request(url, request);
     }
     if (!computerPath(url.pathname) && !dashboardRoute(request.method, url.pathname)) return Response.json({ error: "not_found" }, { status: 404 });

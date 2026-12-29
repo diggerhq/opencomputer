@@ -20,13 +20,20 @@
     />
     <title>OpenComputer</title>
     <script>
-      // Apply the saved theme before first paint; falls back to the OS
-      // preference when the user has never toggled.
+      // Apply the saved theme before first paint; when the user has never
+      // toggled, dark on a phone (PHONE_TOUCH in use-phone.ts) and the OS
+      // preference elsewhere.
       var stored = localStorage.getItem('oc.theme')
       var dark = stored
         ? stored === 'dark'
-        : matchMedia('(prefers-color-scheme: dark)').matches
+        : matchMedia(
+            '(prefers-color-scheme: dark), (max-width: 700px) and (hover: none)',
+          ).matches
       document.documentElement.classList.toggle('dark', dark)
+      // The browser's own bar goes with the page (useTheme.ts does it later).
+      document
+        .querySelectorAll('meta[name=theme-color]')
+        .forEach((m) => (m.content = dark ? '#161513' : '#f8f6f1'))
     </script>
   </head>
   <body>

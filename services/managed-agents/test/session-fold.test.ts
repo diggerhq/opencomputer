@@ -5,7 +5,8 @@ import type { Actor, ApiEvent } from "../src/api-objects/objects.js";
 import { addDecimal } from "../src/actors/session-log/decimal.js";
 import { foldEvents } from "../src/actors/session-log/memory-fold.js";
 import { publicTurn } from "../src/actors/session-log/turns.js";
-import schema from "./fixtures/calvin/computer-api.v1.json" with { type: "json" };
+import schema from "../../../computer/schema/session-api.v1.json" with { type: "json" };
+import vectors from "../../../computer/schema/fold-vectors.json" with { type: "json" };
 
 /** Work 084: the session log's pure fold, events → Turns, Asks and the LogSummary, checked against the schema. */
 
@@ -173,6 +174,21 @@ describe("session fold", () => {
     expect(folded.store.turns.get(T2)!.turn).toMatchObject({ input: "older", ifBusy: "steer" });
   });
 
+  it("message.withdrawn takes a steered message back: it leaves the turn's steering and starts no turn", () => {
+    const { events, add } = log();
+    add("message.received", T1, { input: "first", ifBusy: "queue", delivery: "started", interruptedTurnIds: [] }, OWNER);
+    add("turn.started", T1, { model: null, effort: null, mode: null });
+    const older = add("message.received", T1, { input: "older", ifBusy: "steer", delivery: "steered", interruptedTurnIds: [], messageId: T3 }, MO);
+    add("message.received", T1, { input: "newer", ifBusy: "steer", delivery: "steered", interruptedTurnIds: [] }, MO);
+    add("message.withdrawn", T1, { messageSeq: older.seq, messageId: T3 }, MO);
+    expect(foldEvents(SESSION, events).store.turns.get(T1)!.turn.steering.map((s) => s.input)).toEqual(["newer"]);
+    add("turn.completed", T1, { text: null, durationMs: 5 });
+    add("turn.queued", T2, { position: 1 });
+    const folded = foldEvents(SESSION, events);
+    expect(folded.store.turns.get(T2)!.turn).toMatchObject({ input: "newer" });
+    for (const e of events) validEvent(e);
+  });
+
   it("queues, steers, interrupts, and gives an unread steered message its own turn", () => {
     const { events, add } = log();
     add("message.received", T1, { input: "first", ifBusy: "queue", delivery: "started", interruptedTurnIds: [] }, OWNER);
@@ -248,5 +264,17 @@ describe("session fold", () => {
     expect(addDecimal("0.1", "0.2")).toBe("0.3");
     expect(addDecimal(null, "1.5")).toBe("1.5");
     expect(addDecimal("0.0312", "0.0088")).toBe("0.0400");
+  });
+});
+
+// The computer folds the same log on its own (computer/src/api/fold.ts, the same cases in its fold.test.ts). What only this
+// fold says (a turn's `cause`) is extra here; everything the computer says must be the same.
+describe("the fold vectors shared with the computer", () => {
+  it.each(vectors.cases)("$name", (c) => {
+    for (const event of c.events) validEvent(event);
+    const { store, summary } = foldEvents(vectors.sessionId, c.events as ApiEvent[]);
+    const shown = { turns: [...store.turns.values()].map(publicTurn), asks: [...store.asks.values()].map((r) => r.ask), subagents: [...store.subagents.values()].map((r) => r.subagent) };
+    expect(shown).toMatchObject({ turns: c.turns, asks: c.asks, subagents: c.subagents });
+    expect(summary).toMatchObject(c.session);
   });
 });

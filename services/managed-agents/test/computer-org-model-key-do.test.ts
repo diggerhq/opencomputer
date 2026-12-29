@@ -9,8 +9,11 @@ import {
   modelKey,
   orgCodexRoute,
 } from "../src/actors/computer/held-for-org/model-access/model-key.js";
-import { CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 import { linkSlack } from "./fixtures/computer-link.js";
+import { personFor } from "../src/host-protocol/person.js";
+import type { CalvinSessionSpec } from "../src/host-protocol/session.js";
+import { sessionIdFor } from "../src/ids/slack-ids.js";
+import { memberId } from "../src/ids/session-ids.js";
 
 /**
  * The organization's Anthropic API key in the real ComputerDurableObject: an admin sets it, every member
@@ -107,6 +110,14 @@ const profile = (
 ) => ({ name, vars: ["token"], harness });
 const none = { set: false };
 
+async function thread(teamId: string, threadTs: string) {
+  const key = `${teamId}:C1:${threadTs}`;
+  return {
+    kind: "thread", key, sessionId: await sessionIdFor(key), teamId, channel: "C1", threadTs,
+    owner: personFor("U0OWNER"), title: "Model route", mode: "default",
+  } satisfies CalvinSessionSpec;
+}
+
 describe("the organization's Anthropic API key", () => {
   const logged: string[] = [];
   beforeEach(() => {
@@ -167,7 +178,7 @@ describe("the organization's Anthropic API key", () => {
     socket.send(
       JSON.stringify({
         t: "hello",
-        protocol: CALVIN_PROTOCOL_VERSION,
+        protocol: 8,
         hostId: ORG,
         version: "test",
         sessions: [],
@@ -233,10 +244,14 @@ describe("the organization's Anthropic API key", () => {
     expect(stored[0]).not.toContain(KEY);
     expect(stored[1]).toBe("9Q7Z");
 
+    const orgKey = await thread(TEAM, "1.1");
+    const personal = await thread(TEAM, "2.1");
+    const free = await thread(TEAM, "3.1");
+    const platform = await thread(TEAM, "4.1");
     // Which credential a turn ran on: the org key without a subscription, the member's sub with one.
     await inside(stub, (instance) => {
-      instance.routeResolved(`${TEAM}:C1:1.1`, { reason: "no_subscription" });
-      instance.routeResolved(`${TEAM}:C1:2.1`, {
+      instance.routeResolved(orgKey, { reason: "no_subscription" });
+      instance.routeResolved(personal, {
         model: {
           mode: "profile",
           profile: "claude-oauth",
@@ -256,11 +271,11 @@ describe("the organization's Anthropic API key", () => {
       )
     ).filter((e) => e.event_name === "model.route_resolved");
     expect(
-      resolved.map((e) => [e.session_key, JSON.parse(e.data).credential]),
+      resolved.map((e) => [e.session_key, e.surface, JSON.parse(e.data).credential]),
     ).toEqual(
       expect.arrayContaining([
-        [`${TEAM}:C1:1.1`, "org_api_key"],
-        [`${TEAM}:C1:2.1`, "personal_sub"],
+        [orgKey.sessionId, "slack", "org_api_key"],
+        [personal.sessionId, "slack", "personal_sub"],
       ]),
     );
 
@@ -272,7 +287,7 @@ describe("the organization's Anthropic API key", () => {
       keys: { anthropic: none, openai: none },
     });
     await inside(stub, (instance) =>
-      instance.routeResolved(`${TEAM}:C1:3.1`, { reason: "no_subscription" }),
+      instance.routeResolved(free, { reason: "no_subscription" }),
     );
     const fallback = await until(
       events,
@@ -280,7 +295,7 @@ describe("the organization's Anthropic API key", () => {
         all.some(
           (e) =>
             e.event_name === "model.route_resolved" &&
-            e.session_key === `${TEAM}:C1:3.1`,
+            e.session_key === free.sessionId,
         ),
       "refusal",
     );
@@ -288,7 +303,7 @@ describe("the organization's Anthropic API key", () => {
       JSON.parse(
         fallback.find(
           (e) =>
-            e.session_key === `${TEAM}:C1:3.1` &&
+            e.session_key === free.sessionId &&
             e.event_name === "model.route_resolved",
         )!.data,
       ).credential,
@@ -327,7 +342,7 @@ describe("the organization's Anthropic API key", () => {
         },
       };
       await instance.needsSubscription(true);
-      instance.routeResolved(`${TEAM}:C1:4.1`, { reason: "no_subscription" });
+      instance.routeResolved(platform, { reason: "no_subscription" });
     });
     const paid = await until(
       events,
@@ -335,7 +350,7 @@ describe("the organization's Anthropic API key", () => {
         all.some(
           (e) =>
             e.event_name === "model.route_resolved" &&
-            e.session_key === `${TEAM}:C1:4.1`,
+            e.session_key === platform.sessionId,
         ),
       "paid",
     );
@@ -343,7 +358,7 @@ describe("the organization's Anthropic API key", () => {
       JSON.parse(
         paid.find(
           (e) =>
-            e.session_key === `${TEAM}:C1:4.1` &&
+            e.session_key === platform.sessionId &&
             e.event_name === "model.route_resolved",
         )!.data,
       ).credential,
@@ -469,7 +484,7 @@ describe("the organization's Anthropic API key", () => {
     socket.send(
       JSON.stringify({
         t: "hello",
-        protocol: CALVIN_PROTOCOL_VERSION,
+        protocol: 8,
         hostId: org,
         version: "test",
         sessions: [],
@@ -495,8 +510,9 @@ describe("the organization's Anthropic API key", () => {
     });
 
     // A Codex turn on it names the org key.
+    const codexThread = await thread("T0OAIKEY", "1.1");
     await inside(stub, (instance) =>
-      instance.routeResolved("T0OAIKEY:C1:1.1", {
+      instance.routeResolved(codexThread, {
         model: codex,
         reason: "no_subscription",
       }),
@@ -507,7 +523,7 @@ describe("the organization's Anthropic API key", () => {
         all.some(
           (e) =>
             e.event_name === "model.route_resolved" &&
-            e.session_key === "T0OAIKEY:C1:1.1",
+            e.session_key === codexThread.sessionId,
         ),
       "codex route",
     );
@@ -515,7 +531,7 @@ describe("the organization's Anthropic API key", () => {
       JSON.parse(
         resolved.find(
           (e) =>
-            e.session_key === "T0OAIKEY:C1:1.1" &&
+            e.session_key === codexThread.sessionId &&
             e.event_name === "model.route_resolved",
         )!.data,
       ).credential,
@@ -541,4 +557,56 @@ describe("the organization's Anthropic API key", () => {
     expect(JSON.stringify(await events())).not.toContain(OPENAI.slice(0, -4));
     socket.close();
   }, 30_000);
+});
+
+describe("an API key on the org's model keys and fallbacks", () => {
+  /** An admin's API key naming `scopes`, as the edge asserts it (principal.ts). */
+  const keyCall = async (scopes: string[], method: string, path: string, body?: unknown) =>
+    SELF.fetch(`${ORIGIN}/v1/computer${path}`, {
+      method,
+      headers: {
+        "x-opencomputer-agent-token": await new SignJWT({
+          org_id: ORG,
+          user_id: "user_admin",
+          role: "admin",
+          oc_principal: {
+            org: ORG,
+            subject: await memberId("user_admin"),
+            kind: "key",
+            via: "api",
+            scopes,
+            audiences: ["org"],
+            admin: true,
+            credential: { id: "key_1", expiresAt: null },
+          },
+        })
+          .setProtectedHeader({ alg: "HS256" })
+          .setIssuer("opencomputer-edge")
+          .setAudience("managedagents")
+          .setSubject(ORG)
+          .setIssuedAt()
+          .setExpirationTime("2m")
+          .sign(new TextEncoder().encode(SECRET)),
+        "content-type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+  it("changes them only with sessions:write, and reads them with sessions:read", async () => {
+    for (const [method, path] of [
+      ["PUT", "/model-key/anthropic"],
+      ["DELETE", "/model-key/openai"],
+      ["PUT", "/model-fallbacks/anthropic/order"],
+      ["DELETE", "/model-fallbacks/fb_0123456789abcdef"],
+      ["POST", "/model-fallbacks/openai"],
+    ] as const) {
+      const r = await keyCall(["sessions:read"], method, path, method === "PUT" ? { key: "sk-ant-x", ids: [] } : undefined);
+      expect(r.status, `${method} ${path}`).toBe(403);
+      expect(await r.text()).toContain("sessions:write");
+    }
+    expect((await keyCall(["asks:answer"], "GET", "/model-key")).status).toBe(403);
+    const read = await keyCall(["sessions:read"], "GET", "/model-key");
+    expect(read.status).toBe(200);
+    expect((await keyCall(["sessions:write"], "DELETE", "/model-key/openai")).status).not.toBe(403);
+  });
 });

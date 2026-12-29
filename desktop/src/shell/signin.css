@@ -104,9 +104,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 }
 .bar { display: flex; gap: 6px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
 .bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--border); }
-.track { padding: 18px 8px 10px; }
-.track-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 12px 12px; }
-.track-name { font-weight: 600; font-size: 15px; }
+.thing { padding: 18px 8px 10px; }
+.thing-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 12px 12px; }
+.thing-name { font-weight: 600; font-size: 15px; }
 .meta { color: var(--muted); font-size: 12px; }
 .threads { list-style: none; margin: 0; padding: 0; }
 .threads li {

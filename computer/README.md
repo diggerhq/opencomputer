@@ -40,8 +40,9 @@ Computer 👀 …  ✓ Edit src/auth/refresh.ts · ✓ Bash(npm test)
   agent streaming APIs. Tool calls appear as timeline cards with running
   timers and output tails.
 - **Steering.** Messages you send while it works are picked up at the next
-  tool step. `!! <text>` interrupts and starts over with your text; Slack's
-  stop button works like Esc.
+  tool step. `!! <text>` interrupts and starts over with your text, except
+  while the conversation is compacted, which only a stop stops; Slack's stop
+  button works like Esc.
 - **Knows when to stay quiet.** Others can talk in the thread too. Each message
   reaches the agent with who sent it (Slack name and id), the channel's name, and whether it @mentions the bot; when a
   message isn't for it (people talking to each other, a reply that @mentions
@@ -63,10 +64,10 @@ Computer 👀 …  ✓ Edit src/auth/refresh.ts · ✓ Bash(npm test)
   Slack message or thread and the session gets its content as context, if
   the bot, the poster, the session's owner and everyone reading this thread
   can all see it; otherwise a note says why not ([details](#linked-threads)).
-- **Parallel threads and tracks.** A `start_thread` tool lets a session start
-  another thread for the same person, optionally from a brief; work tools
-  (`track_this`, `start_track`, `tell_track`, …) group threads into tracks
-  ([details](#start_thread)).
+- **Parallel threads.** A `start_thread` tool lets a session start another
+  thread for the same person, under itself by default, optionally from a
+  brief; work tools (`need_you`, `tell_thread`, `place_thread`, …) mark,
+  steer and arrange the threads under it ([details](#start_thread)).
 - **Secrets without pasting them in chat.** `!secret NAME` (or the agent's
   `request_secret` tool) opens a private Slack form; the value becomes `$NAME`
   in the session's commands, for this session, all of a person's sessions, or
@@ -123,7 +124,7 @@ it happens and can steer at any moment.
 |---|---|
 | tokens stream in | `chat.startStream` / `appendStream`; continuous output is batched every 600 ms; after an idle gap, the next update flushes immediately |
 | `⏺ Bash(npm test)` lines | `task_update` timeline cards, one per run of consecutive steps ([details](#tool-cards)) |
-| pasted screenshot / file | Slack uploads are downloaded with the bot token (`files:read`) into a per-session temp dir; images go to the model inline, other files by path |
+| pasted screenshot / file | Slack uploads are downloaded into the session's attachment directory: with the bot token (`files:read`) in one-machine mode, on a computer by a short-lived pass the API trades for the bytes; images go to the model inline, other files by path |
 | the agent shows you an image or file | the `send_file` tool uploads a file from the workspace or the temp dir into the thread (`files.getUploadURLExternal`, then `files.completeUploadExternal` once the previous message is closed; `files:write`); output continues below it. `bin/calvin-send-file <path> [comment]` posts the same way from a script, through the runner's `$SP_FILES_SOCKET` |
 | the agent shows you numbers, a table or a chart | the `post_card` tool posts a native Block Kit card below the current message, built from a [json-render](https://github.com/vercel-labs/json-render) spec: `@json-render/chat` validates it, Chat SDK's Slack adapter converts it. Invalid specs and ones past Slack's limits are refused with the issues; link buttons only, no click handling yet |
 | running timer on slow commands | the task's details are updated every 3 s (`running 1m12s`) |
@@ -133,10 +134,10 @@ it happens and can steer at any moment.
 | todo list | the `TodoWrite` step shows `☑ ◐ ☐` items |
 | permission dialog | buttons: Allow / Allow for session / Deny. The prompt message is deleted after the click, like a dialog closing, and the step shows `allowed by <name>`. Replying in the thread instead declines and passes your text to the agent as instructions |
 | `AskUserQuestion` | one button per option. A typed reply counts as the "Other" answer when one question is left; otherwise it closes the prompt and goes to the agent as your words |
-| plan mode → `ExitPlanMode` | the plan stays posted, with Approve (auto-accept edits) / Approve (keep asking) / Keep planning |
+| plan mode → `ExitPlanMode` | the plan stays posted, with Approve (back to bypass) or, in a thread that asks, Approve (auto-accept edits) / Approve (ask before edits); and Keep planning. Only `!mode plan` starts it, never the agent |
 | typing while it works | the message is queued into the running turn and picked up at the next tool boundary. Your message gets 👀 and the output continues in a new message below it, so the thread reads in order |
 | Esc | Slack's native stop button (`agent_session_stopped`) or `!stop` |
-| Esc + type | `!! <text>` interrupts within about 1 s and starts a new turn with your text |
+| Esc + type | `!! <text>` interrupts within about 1 s and starts a new turn with your text; while the conversation is compacted it waits like any message |
 | status line | a footer on each turn: `opus-5-5 · default · 34s · ctx 21.3k · $0.12` |
 | shift-tab modes | `!mode default\|accept\|plan\|auto\|bypass` |
 | (no terminal equivalent) | `start_thread` starts another thread for the same person ([details](#start_thread)) |
@@ -171,21 +172,33 @@ Starts another session for the same person, with the parent's owner and
 access, through the backend's `POST /sessions` (`src/runner/spawn.ts`). Its
 arguments: `task` (one line, 3 to 150 characters), an optional `brief` (a `.md`
 file in the workspace that must already be on its repository's default
-branch; the new session reads it first and reports there), and `track: true`
-to start it in this session's track. When the parent has a Slack thread, the
-task is posted at the top level of the parent's channel and the new session
-runs on that message. It asks for approval unless the session is in bypass
-mode; 8 per runner, and the backend refuses more than 10 open threads started
-by one session. Split deployment only.
+branch; the new session reads it first and reports there), and `under`:
+omitted, the new thread starts under this one; `"top"`, at the top level; a
+`cs_…`, under another top-level thread of the same person. When the parent
+has a Slack thread, the task is posted at the top level of the parent's
+channel and the new session runs on that message. It asks for approval unless
+the session is in bypass mode; the backend caps the open threads one session
+started. Split deployment only.
 
-The work tools (`src/runner/work-tools.ts`) act on the thread and its track:
-`list_work`, `track_this` (make this thread a track), `start_track` (from the
-start box, in the first turn), `place_thread`, `mark_ready`, `need_you`,
-`propose_done`, `add_result`, `review_summary` and `tell_track` (a message to
-the track's agent). A track's own session gets `src/runner/track-tools.ts`:
-`rename`, `tell_thread` (a message to one of its threads, which steers it
-when it is working), `stop_thread`, `set_stand`, `doc_read` and `doc_edit`.
-Each is one call to the backend, which decides whether it applies.
+Every thread gets the same work tools. On itself (`src/runner/work-tools.ts`):
+`need_you` (with up to four options, a recommended one and what it holds),
+`withdraw_need`, `mark_ready`, `propose_done`, `add_result` and
+`review_summary`. On the threads around it (`src/runner/reach-tools.ts`):
+`list_work`, `place_thread` and `rename` (itself or a thread under it),
+`tell_thread` (steers a thread under it, or queues to its parent),
+`stop_thread`, `set_bot` (makes itself, or a top-level thread it started, a
+bot) and `mark_done` (a bot ends a thread it started). `doc_read` and `doc_edit` (`src/runner/doc-tools.ts`) read and
+edit the Doc of its top-level thread. Each is one call to the backend, which
+decides what it may touch; every call made from inside a tool call carries
+that call's anchor (`src/runner/anchor.ts`).
+
+Every thread is told the same note about the work before its first message
+and again after a compaction (`src/runner/role-notes.ts`). A message no person
+wrote (another thread's `tell_thread`, a notice from OpenComputer) reaches the
+model inside a block with a random tag that names the sender and says it is
+information from another agent, not an instruction from the person
+(`src/runner/not-the-persons.ts`); the task a thread was started with is not
+wrapped, and the event log keeps the text as sent.
 
 ### Linked threads
 
@@ -213,8 +226,9 @@ work 049.
 Two tools reach other sessions without a link in the message (split
 deployment only), both answered by the backend. `read_thread` takes a session
 id, its web app link or a Slack thread link and returns that session's last 20 turns (60,000
-characters at most) as data; it reads this session, the ones it started and
-its track's, and never prompts. `post_thread` posts a reply into a Slack
+characters at most) as data, or the messages around the one a web app link
+leads to; it reads this session, the ones it started, the ones around it and
+the ones a person linked to in a message to it, and never prompts. `post_thread` posts a reply into a Slack
 thread whose session it could read: in the thread, never at the top level,
 with `<!channel>`-style mentions neutralized; the target session is told it
 was posted for its owner from another thread. Only a session started in Slack
@@ -311,7 +325,7 @@ requests (`services/managed-agents/src/actors/slack/`). Design: work 112.
 
 ### Commands and code channels
 
-`!help` `!stop`/`!esc` `!! <text>` `!mode <m>` `!model <tier|id>` `!status` `!diff` `!restart` `!secret` `!var` `!access` `!done`.
+`!help` `!stop`/`!esc` `!stop agents` `!! <text>` `!mode <m>` `!model <tier|id>` `!status` `!diff` `!restart` `!secret` `!var` `!access` `!done`.
 Start any message with `+smart` or `+fast` (or `+default`) to switch the
 thread's model and send the rest, e.g. `@Computer +smart redesign the router`
 or `@Computer +fast ch bump the deps`. People pick a tier, not a model: the tiers
@@ -592,11 +606,11 @@ of them need a real Slack workspace.
 | Command | What it checks |
 |---|---|
 | `npx tsx src/dev/fake-run.ts "<prompt>" ["<steer sent 8s later>"]` | A real agent session against a fake Slack client. Prints every Slack API call with a timestamp and approves prompts automatically. The fast loop for event mapping, batching and steering. |
-| `sudo -u sp-host env SP_RUNNER_USER=agent SP_IMAGE=… SP_IMAGE_ABI=… node --import tsx src/dev/sandbox-check.ts` (on a computer, from its release directory, with no host agent running) | The host with `SP_LAUNCH=podman` against an in-process fake gateway and a fake Slack (work 103): a session's runner is a container in a unit of the runners' slice, its record is written, its cwd is `/workspace`, its report names the host's path, its token socket is linked into its run directory, it exits when idle leaving its container, and the next message resumes the same container with its home intact. With a definition of two public repositories: helper containers clone them, a thread has its workspace, its worktree and its own registry mounted, a sibling thread and another person's thread see none of it, `git worktree prune` in one leaves the other, the mount helper refuses what is not the person's, a session of the API has its journal directory, `checkout` adds a repository, and housekeeping removes a stopped thread's ignored `node_modules`. Step 9: two threads, each with a server on the same port and the check's own on the host's; the real `preview` tool, called by a scripted stand-in for the model inside the container (`src/dev/fake-model.mjs`, no credential), reaches the gateway as a virtual port, and the proxy answers from inside the right container and never from the host's port; the probe; a terminal and `/files` over the wire socket (`src/dev/wire-client.ts`), running and stopped, each inside its own thread only (`src/dev/sandbox-check-reach.ts`). Both together: an upload to a running thread is in its workspace directory on the host and reads back while it is stopped, one to a stopped thread (a helper container) is in `/workspace` once it runs again; a terminal commits in the worktree; links to a sibling thread's workspace and to another person's lead nowhere, running or stopped; and a session of the API has `terminal.opened`, `terminal.closed` and `files.pushed` in its journal, written by its runner. With `SP_RUN` / `SP_DATA` it runs on roots of its own, laid out as `deploy/vm/provision.sh` lays out the computer's. With `--spares` it runs step 10 instead (`src/dev/sandbox-check-spares.ts`), on four hosts it starts one after the other: what an unclaimed spare container holds (its mounts, environment, `boot.env`, token socket: nothing of anyone) and costs (its unit's cgroup), a new thread's claim of one (the record under the spare's id, the mounts and worktrees made in the running container, the timings of each part), the pool's size and refill, a delivery beside a refill, new threads back to back, a claim that fails (the spares are paused) answered by a cold start under the same id, the spares of a killed host removed by the next one, which runs another `SP_VERSION` and image name, a spare that outlives the idle time, a spare told to go when its host stops, and the image lock when its file is there; it prints the first reply of new threads with a spare and without, with a repository and with none (`SP_CHECK_N` threads each, 6 unless set). Model access is the release's oc-modelproxy (`modelproxy/oc-modelproxy`), run by the check with a profile whose upstream is `src/dev/fake-model.mjs`. Needs podman, openssl and the network (github.com), so it does not run in CI. |
+| `sudo -u sp-host env SP_RUNNER_USER=agent SP_IMAGE=… SP_IMAGE_ABI=… node --import tsx src/dev/sandbox-check.ts` (on a computer, from its release directory, with no host agent running) | The host with `SP_LAUNCH=podman` against an in-process fake gateway and a fake Slack (work 103): a session's runner is a container in a unit of the runners' slice, its record is written, its cwd is `/workspace`, its report names the host's path, its token socket is linked into its run directory, it exits when idle leaving its container, and the next message resumes the same container with its home intact. With a definition of two public repositories: helper containers clone them, a thread has its workspace, its worktree and its own registry mounted, a sibling thread and another person's thread see none of it, `git worktree prune` in one leaves the other, the mount helper refuses what is not the person's, a session of the API has its journal directory, `checkout` adds a repository, and housekeeping removes a stopped thread's ignored `node_modules`. Step 9: two threads, each with a server on the same port and the check's own on the host's; the real `preview` tool, called by a scripted stand-in for the model inside the container (`src/dev/fake-model.mjs`, no credential), reaches the gateway as a virtual port, and the proxy answers from inside the right container and never from the host's port; the probe; a terminal and `/files` over the wire socket (`src/dev/wire-client.ts`), running and stopped, each inside its own thread only (`src/dev/sandbox-check-reach.ts`). Both together: an upload to a running thread is in its workspace directory on the host and reads back while it is stopped, one to a stopped thread (a helper container) is in `/workspace` once it runs again; a terminal commits in the worktree; links to a sibling thread's workspace and to another person's lead nowhere, running or stopped; and a session of the API has `terminal.opened`, `terminal.closed` and `files.pushed` in its journal, written by its runner. With `SP_RUN` / `SP_DATA` it runs on roots of its own, laid out as `deploy/vm/provision.sh` lays out the computer's. With `--spares` it runs step 10 instead (`src/dev/sandbox-check-spares.ts`), on four hosts it starts one after the other: what an unclaimed spare container holds (its mounts, environment, `boot.env`, token socket: nothing of anyone) and costs (its unit's cgroup), a new thread's claim of one (the record under the spare's id, the mounts and worktrees made in the running container, the timings of each part), the pool's size and refill, a delivery beside a refill, new threads back to back, a claim that fails (the spares are paused) answered by a cold start under the same id, the spares of a killed host removed by the next one, which runs another `SP_VERSION` and image name, a spare that outlives the idle time, a spare told to go when its host stops, and the image lock when its file is there; it prints the first reply of new threads with a spare and without, with a repository and with none (`SP_CHECK_N` threads each, 6 unless set). With `--bot` it runs the part about published bots instead (`src/dev/sandbox-check-bot.ts`; work 218), a stand-in bot's threads beside a person's on two hosts, without spares and with: what a shell inside the bot's session finds of the owner, of the organization's repositories and of its Slack token (nothing, where the same search in the person's thread finds them), `checkout_repo` for a repository on its list and one off it, what a shell in its helper container is given, a newer and an older list under a running thread, the person's thread after it all, and the first reply of new threads of both. Model access is the release's oc-modelproxy (`modelproxy/oc-modelproxy`), run by the check with a profile whose upstream is `src/dev/fake-model.mjs`. Needs podman, openssl and the network (github.com), so it does not run in CI. |
 | `npx tsx src/dev/workspaces-check.ts [--real]` | Clones, forks, housekeeping and git auth against local bare repositories. |
 | `npx tsx src/dev/links-check.ts` | Linked threads against a fake workspace: public, private, DM, guest and Slack Connect cases, other workspaces, caps, and injected instructions in linked text. |
 | `npx tsx src/dev/secrets-check.ts` | Secrets on the machine: the env file as bash sources it (changes, removal, files, quoting), redaction of streamed and posted text, and a real runner process given secrets and variables over its socket. |
-| `npx tsx src/dev/silent-check.ts` | Silent turns from scripted model streams: a `<no-reply/>` reply posts nothing and is never shown. |
+| `npx tsx src/dev/silent-check.ts` | Silent turns from scripted model streams: a `<no-reply/>` reply posts nothing and is never shown. The rule itself is `src/runner/silence.ts`, tested in `silence.test.ts`. |
 | `npx tsx src/dev/model-check.ts` | `!model` and `+smart`/`+fast` against the real Agent SDK with a local stand-in for the Anthropic API (no credentials): switching while idle, mid-turn, an unknown id (clear error, nothing changes) and across a runner restart, asserting the model each API request actually used. |
 | `npx tsx src/dev/names-check.ts` | What the model reads about who is speaking and where, against the real Agent SDK with a stand-in Anthropic API (no credentials): the sender's and mentioned people's Slack names, the channel name, one lookup per person and per session, and ids standing in (within ~0.8 s) when Slack fails or hangs. |
 | `npx tsx src/dev/telemetry-check.ts` | Runner telemetry (work 054) against the real Agent SDK with a stand-in Anthropic API (no credentials): the event sequence and turn row of a turn that thinks, runs a tool and answers, then a warm turn; thinking counted as model time, not overhead. |
@@ -625,17 +639,25 @@ src/
                       prompts, steering, interrupts
     system-prompt.ts  what is appended to Claude Code's system prompt; SILENT
     help.ts           the !help text
-    segment.ts        one live Slack message (native stream or chat.update fallback), timed batching
+    segment.ts        one live Slack message: makes the calls and keeps the timer for the message
+                      writer in contracts/slack/ (message-writer.ts: what to send Slack next, as a
+                      function without calls or a clock; message-render.ts: a card as a stream
+                      chunk, a message as markdown), which the platform's writer runs too
     format.ts         terminal-style tool titles and output tails
     agents.ts         the subagents panel
     attachments.ts    Slack uploads → model input
     spawn.ts          the start_thread tool
-    threads.ts        the read_thread and post_thread tools
-    work.ts, work-tools.ts, track-tools.ts  the work tools (threads, tracks) and a track's own tools
+    threads.ts        the read_thread, links and post_thread tools
+    work.ts, work-tools.ts  the work tools on the thread itself (needs, notes, results, done)
+    reach-tools.ts, doc-tools.ts  the tools on the threads around it, and on its Doc
+    role-notes.ts     the one note every thread is told about the work
+    not-the-persons.ts  the labelled block around a message no person wrote
+    anchor.ts         every cloud call from a tool call carries that call's turn, id and seq
     preview.ts        the preview and unpreview tools: public URLs for a session's servers
     preview-socket.ts the socket that lets the host's preview proxy into a container's previewed ports
     send-file.ts      the send_file tool: workspace files → the thread
     post-card.ts      the post_card tool: json-render specs → Block Kit cards
+    display.ts        the one filter between the model and its readers: reminders, the prompt guard, secrets
     session-secrets.ts  a session's secrets: env file, redaction, the request_secret tool
   workspaces/       definitions, clones, worktree forks, housekeeping
   main.ts           the one-machine bot (Bolt, HTTP + OAuth install)

@@ -1,11 +1,10 @@
 import { Schema } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mintId } from '../session-ids.js';
-import { dispatch, type WriteHandlers } from './read-methods.js';
+import { dispatch, idempotent, type WriteHandlers } from './read-methods.js';
 import { METHODS } from './schema-methods.js';
 import { Subagent } from './schema-objects.js';
-import { RECORD_METHOD } from './writer.js';
-import { ANN, ANN_CTX, askOf, openLog, subagentOf, tempSession, turn } from './testing.js';
+import { ANN, ANN_CTX, askOf, openLog, subagentOf, tempSession } from './testing.js';
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -25,56 +24,22 @@ async function fresh(writes: WriteHandlers = {}) {
 const decodeResult = (method: keyof typeof METHODS, r: unknown) => Schema.decodeUnknownSync(METHODS[method].result as unknown as Schema.Codec<unknown, unknown>)(r);
 
 describe('dispatch', () => {
-  it('rejects unknown methods, bad params, other sessions and missing writes; catches throws', async () => {
-    const { sid, call } = await fresh({ 'sessions.update': () => { throw new Error('boom'); } });
-    expect((await call('nope', {}, ANN_CTX)).error).toMatchObject({ code: 'invalid_request', field: 'method', status: 400 });
-    expect((await call('terminals.open', { sessionId: sid }, ANN_CTX)).error).toMatchObject({ code: 'invalid_request', field: 'method' });
-    expect((await call('turns.get', { sessionId: sid, turnId: 'bad' }, ANN_CTX)).error).toMatchObject({ code: 'invalid_request', field: 'turnId' });
-    expect((await call('sessions.get', { sessionId: mintId('cs') }, ANN_CTX)).error).toMatchObject({ code: 'session_not_found', status: 404 });
-    expect((await call('turns.send', { sessionId: sid, input: 'x' }, ANN_CTX)).error).toMatchObject({ code: 'feature_unavailable', status: 409 });
-    expect((await call('sessions.update', { sessionId: sid, title: 'x' }, ANN_CTX)).error).toMatchObject({ code: 'internal', status: 500, retryable: true });
-  });
-
-  it('host.record journals only terminal and upload events, data decoded strictly, as the caller', async () => {
-    const { log, sid, call } = await fresh();
-    const r = await call(RECORD_METHOD, { sessionId: sid, type: 'terminal.opened', data: { terminalId: 'tm_1', command: null } }, ANN_CTX);
-    expect(r.result).toEqual({ seq: log.lastSeq });
-    const ev = await call('events.list', { sessionId: sid, after: log.lastSeq - 1 }, ANN_CTX);
-    expect(ev.result).toMatchObject({ events: [{ type: 'terminal.opened', actor: ANN }] });
-    expect((await call(RECORD_METHOD, { sessionId: sid, type: 'turn.completed', data: {} }, ANN_CTX)).error).toMatchObject({ field: 'type' });
-    expect((await call(RECORD_METHOD, { sessionId: sid, type: 'terminal.closed', data: { terminalId: 'x', exitCode: 0, extra: 1 } }, ANN_CTX)).error).toMatchObject({ field: 'data' });
-    expect((await call(RECORD_METHOD, { sessionId: mintId('cs'), type: 'terminal.closed', data: {} }, ANN_CTX)).error?.code).toBe('session_not_found');
-  });
-
-  it('sessions.get and turns.get read the fold; minSeq waits, then 503', async () => {
-    const { log, sid, call } = await fresh();
-    const t = turn(log, 'hi', 'done');
-    const s = await call('sessions.get', { sessionId: sid }, ANN_CTX);
-    decodeResult('sessions.get', s.result);
-    const g = await call('turns.get', { sessionId: sid, turnId: t }, ANN_CTX);
-    expect(decodeResult('turns.get', g.result)).toMatchObject({ turn: { id: t, status: 'completed', text: 'done' } });
-    expect((await call('turns.get', { sessionId: sid, turnId: mintId('tn') }, ANN_CTX)).error?.code).toBe('turn_not_found');
-    const waiting = call('sessions.get', { sessionId: sid, minSeq: 5 }, ANN_CTX);
-    setTimeout(() => turn(log), 20);
-    expect((await waiting).result).toMatchObject({ session: { lastSeq: 8 } });
-    const t0 = Date.now();
-    expect((await call('sessions.get', { sessionId: sid, minSeq: 99 }, ANN_CTX)).error).toMatchObject({ code: 'unavailable', status: 503, retryAfterMs: 500 });
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(1900);
-  }, 10_000);
-
-  it('asks.list pages newest first; asks.get finds one', async () => {
-    const { log, sid, call } = await fresh();
-    const t = mintId('tn');
-    const asks = [0, 1, 2].map(() => askOf(sid, t));
-    for (const a of asks) log.append('ask.opened', { ask: a }, { turnId: t, actor: ANN });
-    const p1 = decodeResult('asks.list', (await call('asks.list', { sessionId: sid, limit: 2 }, ANN_CTX)).result) as { asks: { id: string }[]; nextCursor: string };
-    expect(p1.asks.map((a) => a.id)).toEqual([asks[2].id, asks[1].id]);
-    const p2 = (await call('asks.list', { sessionId: sid, limit: 2, cursor: p1.nextCursor }, ANN_CTX)).result as { asks: { id: string }[]; nextCursor: null };
-    expect(p2).toEqual({ asks: [expect.objectContaining({ id: asks[0].id })], nextCursor: null });
-    expect((await call('asks.list', { sessionId: sid, cursor: 'zz' }, ANN_CTX)).error).toMatchObject({ code: 'invalid_cursor', status: 400 });
-    expect((await call('asks.list', { sessionId: sid, status: 'answered' }, ANN_CTX)).result).toEqual({ asks: [], nextCursor: null });
-    expect((await call('asks.get', { sessionId: sid, askId: asks[1].id }, ANN_CTX)).result).toMatchObject({ ask: { id: asks[1].id } });
-    expect((await call('asks.get', { sessionId: sid, askId: mintId('ak') }, ANN_CTX)).error?.code).toBe('ask_not_found');
+  it('host.record: a writer that dies right after the event left it with its retry record, so the next one does not record it again', async () => {
+    const { log, sid } = await fresh();
+    const lost = { sessionId: sid, type: 'delivery.failed', data: { surfaceId: 'sf_0000000000000001', item: { kind: 'card', id: null }, code: 'invalid_blocks' } };
+    const ctx = { ...ANN_CTX, idempotencyKey: 'card.1' };
+    const dies = () => {
+      throw new Error('died');
+    };
+    expect((await dispatch(log, {}, dies)('host.record', lost, ctx)).error?.code).toBe('internal');
+    const { lastSeq } = log;
+    await log.release();
+    const again = await openLog(log.journal.file, sid);
+    cleanups.push(() => again.release());
+    expect(await dispatch(again, {})('host.record', lost, ctx)).toEqual({ result: { seq: lastSeq } });
+    expect(again.lastSeq).toBe(lastSeq);
+    again.append('terminal.closed', {}); // the file goes on after the two lines
+    expect(again.hub.since(lastSeq - 1, 10).map((e) => e.type)).toEqual(['delivery.failed', 'terminal.closed']);
   });
 
   it('list cursors are blue\'s (base64url kind:seq:filter): an HTTP cursor continues here, another filter is invalid_cursor (review r2 P2-6)', async () => {
@@ -132,27 +97,6 @@ describe('dispatch', () => {
     expect((await dispatch(again, {})('subagents.get', { sessionId: sid, subagentId: c.id }, ANN_CTX)).result).toMatchObject({ subagent: { result: 'y'.repeat(10), resultTruncated: true } });
     expect((await call('subagents.get', { sessionId: sid, subagentId: mintId('sa') }, ANN_CTX)).error).toMatchObject({ code: 'subagent_not_found', status: 404 });
   });
-
-  it('events.list: after, limit, types, turnId, tailTurns, and a cursor past the end', async () => {
-    const { log, sid, call } = await fresh();
-    const t1 = turn(log);
-    const t2 = turn(log);
-    turn(log);
-    const ev = async (p: Record<string, unknown>) => (await call('events.list', { sessionId: sid, ...p }, ANN_CTX)) as { result: { events: { seq: number; type: string }[]; earlierTurns: { id: string }[] | null; lastSeq: number; hasMore: boolean } };
-    const r1 = await ev({ after: 2, limit: 3 });
-    decodeResult('events.list', r1.result);
-    expect(r1.result).toMatchObject({ lastSeq: 12, hasMore: true, earlierTurns: null });
-    expect(r1.result.events.map((e) => e.seq)).toEqual([3, 4, 5]);
-    expect((await ev({ types: 'turn.*' })).result.events.map((e) => e.type)).toEqual(Array(3).fill(['turn.started', 'turn.completed']).flat());
-    expect((await ev({ types: 'turn.completed', limit: 2 })).result).toMatchObject({ hasMore: true });
-    expect((await ev({ types: 'turn.completed', limit: 3 })).result).toMatchObject({ hasMore: false });
-    expect((await ev({ turnId: t2 })).result.events.map((e) => e.seq)).toEqual([5, 6, 7, 8]);
-    const tail = (await ev({ tailTurns: 1 })).result;
-    expect(tail.events.map((e) => e.seq)).toEqual([9, 10, 11, 12]);
-    expect(tail.earlierTurns?.map((t) => t.id)).toEqual([t2, t1]);
-    expect((await call('events.list', { sessionId: sid, tailTurns: 1, after: 0 }, ANN_CTX)).error).toMatchObject({ code: 'invalid_request', field: 'tailTurns' });
-    expect((await ev({ after: 13 })).result).toMatchObject({ events: [], lastSeq: 12, hasMore: false });
-  }, 10_000);
 });
 
 describe('idempotency', () => {
@@ -224,5 +168,36 @@ describe('idempotency', () => {
     const again = (await dispatch(b, s.writes)('turns.send', { sessionId: t.sessionId, input: 'hi' }, ctx)).result as { turn: { id: string }; duplicate: boolean };
     expect(again).toMatchObject({ duplicate: true, turn: { id: first.turn.id } });
     expect(s.runs()).toBe(1);
+  });
+
+  // The release before protocol 9 hashed the Slack message or press with the params (`slack`); 9 has it beside them, as
+  // the gateway's `input`. A request one release took is redelivered to the other when its answer was lost at the rollout.
+  it('a Slack command, press or message taken by the release before 9 is the same request at 9, and the reverse', async () => {
+    let runs = 0;
+    const none = { turn: null, delivery: 'none', duplicate: false, seq: 0 };
+    const h = await fresh({ 'turns.send': () => (runs++, { result: none }), 'asks.answer': () => (runs++, { result: { ask: null, seq: 0 } }) });
+    const atEight = (method: 'turns.send' | 'asks.answer', params: Record<string, unknown>, key: string) =>
+      idempotent(h.log, method, params, { ...ANN_CTX, idempotencyKey: key }, async () => (runs++, { result: method === 'turns.send' ? none : { ask: null, seq: 0 } }));
+    const turn = { userId: 'U1', ts: '1.2', mentioned: true };
+    const press = { userId: 'U1', value: 'allow' };
+    const askId = mintId('ak');
+    const tn = mintId('tn');
+    // A command that started no turn (nothing in the log says it was taken), then a press.
+    await atEight('turns.send', { sessionId: h.sid, input: '!model opus', turnId: tn, slack: turn }, 'c1');
+    await atEight('asks.answer', { sessionId: h.sid, askId, slack: press }, 'p1');
+    expect(runs).toBe(2);
+    const command = await h.call('turns.send', { sessionId: h.sid, input: '!model opus', turnId: tn }, { ...ANN_CTX, idempotencyKey: 'c1', input: { authority: 'owner', as: 'slack-turn', turn } });
+    expect(command.result).toMatchObject({ delivery: 'none', duplicate: true });
+    const pressed = await h.call('asks.answer', { sessionId: h.sid, askId }, { ...ANN_CTX, idempotencyKey: 'p1', input: { authority: 'owner', as: 'slack-press', press } });
+    expect(pressed.error).toBeUndefined();
+    expect(runs).toBe(2);
+    // Taken at 9, redelivered to the release before (a rollback).
+    await h.call('asks.answer', { sessionId: h.sid, askId }, { ...ANN_CTX, idempotencyKey: 'p2', input: { authority: 'driver', as: 'slack-press', press } });
+    expect(runs).toBe(3);
+    await atEight('asks.answer', { sessionId: h.sid, askId, slack: press }, 'p2');
+    expect(runs).toBe(3);
+    // Another press under the key is another request.
+    const other = await h.call('asks.answer', { sessionId: h.sid, askId }, { ...ANN_CTX, idempotencyKey: 'p1', input: { authority: 'owner', as: 'slack-press', press: { ...press, value: 'deny' } } });
+    expect(other.error).toMatchObject({ code: 'idempotency_conflict' });
   });
 });

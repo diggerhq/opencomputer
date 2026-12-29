@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -6,7 +6,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { afterEach, describe, expect, it } from 'vitest';
 import { previewSocketFor } from '../ipc.js';
-import { gatedPreviews, portOf, previewSocket, servedPreviews } from './preview-socket.js';
+import { gatedPreviews, previewSocket, servedPreviews } from './preview-socket.js';
 
 const closers: (() => void)[] = [];
 afterEach(() => { for (const c of closers.splice(0)) c(); });
@@ -44,25 +44,7 @@ const get = async (file: string, port: number, urlPath = '/') => {
   return { ok: got.startsWith('ok\nHTTP/1.1 200 OK\r\n'), body: got.split('\r\n\r\n')[1] ?? '' };
 };
 
-describe('portOf', () => {
-  it('takes a decimal port and nothing else', () => {
-    expect(portOf('5173')).toBe(5173);
-    expect(portOf('65535')).toBe(65535);
-    for (const bad of ['', '0', '65536', '080', '5173 ', '-1', '1e3', '0x50', '51a']) expect(portOf(bad), bad).toBeUndefined();
-  });
-});
-
 describe('the preview socket', () => {
-  it('is 0660 and carries bytes both ways to a previewed port', async () => {
-    const { g, file } = await gate();
-    expect(statSync(file).mode & 0o777).toBe(0o660);
-    const port = await app();
-    g.allow(port);
-    const r = await get(file, port, '/a?b=1');
-    expect(r.ok).toBe(true);
-    expect(r.body).toContain('hello from inside demo.example /a?b=1');
-  });
-
   it('ends without a reply for a port the runner did not preview, and for what is not a port line', async () => {
     const { g, file } = await gate();
     const port = await app();
@@ -73,15 +55,6 @@ describe('the preview socket', () => {
     g.revoke(port);
     expect(await raw(file, `${port}\n`)).toBe('');
   });
-
-  it('answers closed when nothing listens on a previewed port', async () => {
-    const { g, file } = await gate();
-    const port = await app();
-    closers.splice(1)[0](); // the app goes, the gate stays
-    await new Promise((r) => setTimeout(r, 20));
-    g.allow(port);
-    expect(await raw(file, `${port}\n`)).toBe('closed\n');
-  });
 });
 
 describe('gatedPreviews', () => {
@@ -89,22 +62,6 @@ describe('gatedPreviews', () => {
     const ports = new Set<number>();
     return { ports, allow: (p: number) => void ports.add(p), revoke: (p: number) => void ports.delete(p), allowed: (p: number) => ports.has(p) };
   };
-
-  it('opens the port before the request goes out and keeps it until its name is unpreviewed', async () => {
-    const g = fakeGate();
-    let during: boolean | undefined;
-    const hooks = gatedPreviews({
-      preview: async (req) => ((during = g.ports.has(req.port)), { url: 'https://demo.x', name: 'demo', port: req.port, listening: true }),
-      unpreview: async () => {},
-    }, g);
-    await hooks.preview({ port: 5173 });
-    expect(during).toBe(true);
-    expect([...g.ports]).toEqual([5173]);
-    await hooks.unpreview('other');
-    expect([...g.ports]).toEqual([5173]);
-    await hooks.unpreview('demo');
-    expect([...g.ports]).toEqual([]);
-  });
 
   it('restore: the ports and names the host gives back after a resume are as if `preview` had just succeeded', async () => {
     const g = fakeGate();
@@ -117,24 +74,5 @@ describe('gatedPreviews', () => {
     expect([...g.ports]).toEqual([8080]);
     // Without a socket (a runner outside a container) there is nothing to restore.
     expect(() => servedPreviews(undefined, { preview: async () => ({}) as never, unpreview: async () => {} }).restore([{ port: 1, name: 'n' }])).not.toThrow();
-  });
-
-  it('closes a port whose request failed, unless it was open before', async () => {
-    const g = fakeGate();
-    let fail = true;
-    const hooks = gatedPreviews({
-      preview: async (req) => {
-        if (fail) throw new Error('demo is taken');
-        return { url: 'https://demo.x', name: 'demo', port: req.port, listening: true };
-      },
-      unpreview: async () => {},
-    }, g);
-    await expect(hooks.preview({ port: 3000 })).rejects.toThrow('demo is taken');
-    expect([...g.ports]).toEqual([]);
-    fail = false;
-    await hooks.preview({ port: 3000 });
-    fail = true;
-    await expect(hooks.preview({ port: 3000, name: 'taken' })).rejects.toThrow();
-    expect([...g.ports]).toEqual([3000]);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch.js";
-import { apiScopes } from "../src/actors/computer/held-for-org/keys/keys.js";
+import { apiScopes } from "../src/auth/scopes.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { agentIdentity, keyIdentity, memberIdentity } from "./fixtures/identity.js";
 
@@ -23,8 +23,15 @@ describe("apiScopes", () => {
 
 describe("secrets routes", () => {
   const SID = "cs_7f3a9k2m4q8r1t6v";
-  /** Org, which judges who may see a session: it has SID only. */
-  const env = { ORGS: { getByName: () => ({ getSession: async (_p: unknown, id: string) => (id === SID ? { ok: true, session: { id } } : { ok: false, error: "not_found" }) }) } } as never;
+  /** Org, which judges who may see a session, and whom it acts as: it has SID only, a person's. */
+  const env = {
+    ORGS: {
+      getByName: () => ({
+        getSession: async (_p: unknown, id: string) => (id === SID ? { ok: true, session: { id } } : { ok: false, error: "not_found" }),
+        subjectOf: async (id: string) => ({ kind: id === SID ? "owner" : "none" }),
+      }),
+    },
+  } as never;
   const person = memberIdentity("org_1", "user_1");
   const put = () => new Request(`https://blue.test/v1/computer/sessions/${SID}/secrets/API_KEY`, { method: "PUT", body: "{}" });
   const route = (identity: RequestIdentity, request = put()) => {

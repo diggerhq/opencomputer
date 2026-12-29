@@ -1,6 +1,5 @@
-// Who may drive a Slack thread, as Slack shows it (copied from computer/access.ts and
-// access-views.ts, without `drivers`: a session's writers are Org's now, changed by
-// `thread.writers`). Pure: the commands as typed, the texts, and the `ac:` buttons.
+// Who may drive a Slack thread, as Slack shows it. A session's writers are Org's, changed by
+// `thread.writers`; the computer's own roles (computer/src/access.ts) are another rule. Pure: the commands as typed, the texts, and the `ac:` buttons.
 
 import { base64url } from "../../encoding/base64url.js";
 
@@ -32,7 +31,7 @@ export function commandArgs(text: string): string {
 }
 
 /** The commands that are calls (spec 40.11 step 3); every other `!word` is a turn the runner reads. */
-export type SlackCommand = "secret" | "var" | "claude" | "codex" | "link" | "access" | "stop";
+export type SlackCommand = "secret" | "var" | "claude" | "codex" | "link" | "access" | "stop" | "connections";
 const COMMANDS: Record<string, SlackCommand> = {
   secret: "secret",
   secrets: "secret",
@@ -46,6 +45,8 @@ const COMMANDS: Record<string, SlackCommand> = {
   access: "access",
   stop: "stop",
   esc: "stop",
+  connections: "connections",
+  connection: "connections",
 };
 
 export function slackCommand(word: string | undefined): SlackCommand | undefined {
@@ -119,6 +120,7 @@ export const declinedText = (requester: string) => `${mention(requester)} asked 
 export const onlyGrantorAnswersText = (owner: string) => `Only ${shown(owner)} or an admin can answer this.`;
 export const onlyGrantorChangesText = (owner: string) => `Only ${shown(owner)} or an admin can change who drives this session.`;
 export const noSessionText = () => "There is no session in this thread.";
+export const pickSomeoneText = () => "Pick at least one person, or choose another option.";
 export const notAskedText = () => "This is waiting on someone else.";
 export const defaultSetText = (value: "open" | "owner") =>
   value === "open" ? "New sessions now start open to everyone in their thread." : "New sessions now start with only their owner driving.";
@@ -163,6 +165,12 @@ export function decodeAccessId(actionId: string): { sessionKey: string; verb: Ac
   const sessionKey = m?.[1] && base64url.text(m[1]);
   if (!m || !sessionKey) return undefined;
   return { sessionKey, verb: m[2] as AccessVerb, userId: m[3]! };
+}
+
+/** The session key of an `Access` button (`ac:<key>:open`, made by computer/src/access-views.ts). */
+export function decodeAccessOpenId(actionId: string): string | undefined {
+  const m = actionId.match(/^ac:([A-Za-z0-9_-]+):open$/);
+  return (m?.[1] && base64url.text(m[1])) || undefined;
 }
 
 export interface AccessPost {

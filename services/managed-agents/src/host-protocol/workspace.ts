@@ -1,5 +1,7 @@
 // The organization's workspace definition: the repositories a host clones.
 
+import type { PublishedBot9 } from "../../../../computer/contracts/host/frames.js";
+
 /** One repository of a workspace definition (calvin `WorkspaceRepo`). */
 export interface WorkspaceRepo {
   name: string;
@@ -17,12 +19,21 @@ export interface WorkspaceRepo {
    * definition. The host clones it eagerly, installs its git hooks (Session
    * trailer, unique item numbers) and names it in each fork's AGENTS.md. Older
    * hosts ignore it and treat it as any other eager repository.
+   *
+   * `memory` (work 170): the organization's memory repository on Code.Storage,
+   * at most one. The host clones it eagerly, fetches it with the helper's
+   * `memory-repo` credential, leaves it out of the repository index and
+   * inlines its MEMORY.md in each fork's AGENTS.md. Older hosts treat it as an
+   * eager repository whose clone fails (no GitHub token for it).
    */
-  role?: "knowledge";
+  role?: "knowledge" | "memory";
   description?: string;
   language?: string;
   pushedAt?: string;
 }
+
+/** The published bot a session runs as, and every repository it may have. The host's own declaration: what it refuses a frame without cannot be missed here. */
+export type PublishedBot = PublishedBot9;
 
 /**
  * The organization's workspace definition, sent in `welcome` (calvin

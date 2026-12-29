@@ -5,39 +5,64 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { alarms } from "../../durable/alarms.js";
-import { computerOf, liveOf, logOf, slackOf, type ActorEnv } from "../addresses.js";
+import type { ActorEnv } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import type { TelemetryEnv } from "../../telemetry/gateway.js";
 import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
-import { owed, type Dead } from "../../durable/outbox.js";
+import { errorText, owed, type Dead } from "../../durable/outbox.js";
 import { platformPrincipal, type Access, type Principal } from "../../auth/principal.js";
+import type { Subject } from "../../auth/subject.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
-import { type ComputerRpc, type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PlaceRow, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
-import { type LiveRpc } from "../live/contract.js";
-import { type Reply } from "../../durable/rpc-reply.js";
-import { type SessionLogRpc } from "../session-log/contract.js";
-import { type SlackRpc } from "../slack/contract.js";
-import { computerSessionId } from "../../host-protocol/session-key.js";
-import { memberId } from "../../ids/session-ids.js";
+import { type GrantsAfter, type StartSpec } from "../computer/contract.js";
+import type { BotAudience } from "../../api-objects/bot.js";
+import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type GrantWrite, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
+import { type Refusal, type Reply } from "../../durable/rpc-reply.js";
+import { memberId, mintId } from "../../ids/session-ids.js";
+import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
+import { cursor } from "../../durable/cursor.js";
+import { askStart, gave, GIVE_CALL, toGive, type AskKind } from "./asks.js";
+import { audienceOfBot, closedTo, subjectOf } from "./bot-state.js";
+import { recordUses, type UsedEntry } from "./bot-uses.js";
+import * as grants from "./bot-grants.js";
+import * as bots from "./bots.js";
+import type { MembersEnv } from "./members.js";
+import * as publishing from "./publish.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
-import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
-import { completeFolded, STEPS } from "./schema.js";
+import { orgOut, type OrgOut } from "./out.js";
+import { SCHEDULE_DUE } from "./schedule-active.js";
+import * as reads from "./schedule-reads.js";
+import { scheduledThread } from "./schedule-rows.js";
+import { ownerGone, runAccepted } from "./schedule-turns.js";
+import { runSchedules } from "./schedules.js";
+import { completeFolded, START_PURGE, STEPS, turnless } from "./schema.js";
 import * as sessions from "./sessions.js";
+import * as surfaces from "./surfaces.js";
+import { slackSurface, type SurfaceSpec } from "../../ids/surface-ids.js";
 import { ciSettings } from "./ci-settings.js";
 import { accessOf } from "./access.js";
 import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
-import { attachmentKey, attachmentPrefix, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
-import { readSession, trackOfAgent } from "./records.js";
-import type { PublishOwed } from "./tx.js";
+import { checkIn } from "./check-in.js";
+import { PRIVATE_DUE, privateBots } from "./bot-state.js";
+import { convertBots } from "./conversations.js";
+import { runMutation } from "./mutations/run.js";
+import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, dismissOf, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
+import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
+import { readSession, type SessionRec } from "./records.js";
+import { HELD_DUE, releaseHeld } from "./unattended.js";
+import { transact, wokenBy, type PublishOwed, type Tx, type WakeOwed } from "./tx.js";
+import { deleteThread } from "./mutations/thread.js";
+import { LINKS_DUE, linksOf, readLinks } from "./links.js";
+import { pageOf } from "./page.js";
 import * as work from "./work.js";
 
-export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
+export type { OrgOut } from "./out.js";
+
+export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & MembersEnv & {
   SERVERLESS_AGENTS_DB?: D1Database;
   /** The edge's AccountDurableObject, addressed by the organization's id: GitHub tokens. */
   ACCOUNTS?: DurableObjectNamespace;
@@ -45,39 +70,23 @@ export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
   WORK_INDEX?: DurableObjectNamespace;
 };
 
-/** `access.people` with WorkOS user ids (the dashboard's) as member ids; Org checks the rest. */
-async function memberIds(access: unknown): Promise<CreateSession["access"]> {
-  const a = access as CreateSession["access"];
+/** `access`, or a bot's audience, with the WorkOS user ids (the dashboard's) in its `people` as member ids; Org checks the rest. */
+async function memberIds<A extends CreateSession["access"] | BotAudience>(a: A): Promise<A> {
   if (!a || typeof a !== "object" || !Array.isArray(a.people)) return a;
   return { ...a, people: await Promise.all(a.people.map((e) => (typeof e === "string" && /^user_[0-9A-Za-z]{1,64}$/.test(e) ? memberId(e) : e))) };
 }
 
-/** Every call Org makes out. A test replaces members of it. */
-export interface OrgOut {
-  computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "changed" | "accessCarry">;
-  log(sessionId: string): Pick<SessionLogRpc, "setAccess" | "accept" | "destroy">;
-  slack(): Pick<SlackRpc, "announce" | "notify">;
-  live(): Pick<LiveRpc, "publish">;
-  /** The usage row of a created session (D1 `session_creations`). */
-  created(sessionId: string, createdAt: number): Promise<void>;
-  /**
-   * D1 `github_installation_orgs`: the organization uses this GitHub installation, so the App's pull request
-   * webhooks reach its Org (spec 40.9). Throws when it could not be written; the owed call is tried again.
-   */
-  installationIndexed(installationId: string): Promise<void>;
-  /** The knowledge repository setting the retired Work board held, read once (the `board` alarm). */
-  boardRepository(): Promise<StoredRepository | null>;
-  /** The organization's Account object, or null where it is not bound. */
-  account(): TokenMinter | null;
-  /** The attachments' object store, or null where none is configured: a delete is then nothing to do. */
-  attachments(): Attachments | null;
-  fetch: Fetch;
-}
-
 const AGE_EVERY_MS = 60 * 60 * 1_000;
+
+/** An export's ceiling, in characters of JSON: under what one call between objects carries, and a fraction of this object's memory. */
+const EXPORT_MAX_CHARS = 24 * 1024 * 1024;
+/** What an export takes: Org's own tables and `_migrations`; never SQLite's, the platform's, or the kit's other `_` tables. */
+const exported = (name: string) => name === "_migrations" || !(name.startsWith("_") || name.startsWith("sqlite_"));
 
 export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   private store: Sql | null = null;
+  /** That who is a member cannot be asked here was logged. */
+  private membersUnchecked = false;
   private readonly emit = emitter("org", () => ({ org: this.ctx.id.name }), { env: () => this.env, waitUntil: (promise) => this.ctx.waitUntil(promise) });
 
   /** The organization's id: the object's name, else what the first principal said. */
@@ -87,40 +96,23 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return name;
   }
 
-  out: OrgOut = {
-    computer: (machine) => computerOf(this.env, machine),
-    log: (sessionId) => logOf(this.env, sessionId),
-    slack: () => slackOf(this.env, this.org),
-    live: () => liveOf(this.env, this.org),
-    created: async (sessionId, createdAt) => {
-      await this.env.SERVERLESS_AGENTS_DB?.prepare("INSERT INTO session_creations (session_id, account_id, source, created_at) VALUES (?, ?, 'computer', ?) ON CONFLICT(session_id) DO NOTHING")
-        .bind(computerSessionId(sessionId), this.org, new Date(createdAt).toISOString())
-        .run();
-    },
-    installationIndexed: async (installationId) => {
-      const db = this.env.SERVERLESS_AGENTS_DB;
-      const account = this.out.account();
-      if (!db || !account) return;
-      const installation = await account.getGitHubInstallation(installationId);
-      // Removed since: nothing to index; choosing a repository again checks it.
-      if (!installation?.githubInstallationId) return;
-      await db.prepare("INSERT OR REPLACE INTO github_installation_orgs (github_installation_id, account_id, installation_id) VALUES (?, ?, ?)")
-        .bind(installation.githubInstallationId, this.org, installationId)
-        .run();
-    },
-    boardRepository: async () =>
-      this.env.WORK_INDEX ? ((this.env.WORK_INDEX.getByName(this.org) as unknown as { repository(): Promise<StoredRepository | null> }).repository()) : null,
-    account: () => (this.env.ACCOUNTS ? (this.env.ACCOUNTS.getByName(this.org) as unknown as TokenMinter) : null),
-    attachments: () => attachmentsOf(this.env),
-    fetch: (url, init) => fetch(url, init),
-  };
+  out: OrgOut = orgOut(() => this.env, () => this.org);
 
   /** The object's SQL, migrated on first use. */
   protected get sql(): Sql {
     if (!this.store) {
-      this.store = sqlOf(this.ctx.storage);
-      migrate(this.store, STEPS);
-      completeFolded(this.store);
+      const store = sqlOf(this.ctx.storage);
+      try {
+        migrate(store, STEPS);
+        // In one transaction, as a step is: what it completes (the copy to threads, for a store that counts more steps than there are) is whole or not there.
+        store.transaction(() => completeFolded(store));
+      } catch (error) {
+        // A step that throws is rolled back, and the steps before it stay. The store is kept only once it is whole, so
+        // every call fails with the step's own error until a build that can migrate it, and none runs on a store half migrated.
+        this.emit("org.migrate_failed", { steps: STEPS.length, error: errorText(error) }, "error");
+        throw error;
+      }
+      this.store = store;
     }
     return this.store;
   }
@@ -141,26 +133,40 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       case "Computer.start": {
         const s = readSession(sql, sessionId);
         if (!s) return;
-        const track = s.role === "track" ? trackOfAgent(sql, s.id) : null;
         const session = sessions.apiSession(sql, s);
+        const scheduledBy = scheduledThread(sql, s.run_of);
+        const bot = s.subject?.slice("bot:".length);
         const spec: StartSpec = {
           session,
           settings: session.settings,
-          role: s.role === "start" ? { name: "start" } : track ? { name: "track", trackId: track.id } : null,
+          // The only role left (design 026) is a person's actor's, whose runner gives it its own tools (org/actor.ts).
+          role: s.role === "actor" ? { name: "actor" } : null,
+          ...(scheduledBy ? { scheduledBy } : {}),
+          bot: bot ? { id: bot, name: readSession(sql, bot)?.title ?? null } : null,
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
+          ...(body.idle === true ? { idle: true as const } : {}),
         };
         return this.out.computer(s.machine).start(spec);
       }
       case "Computer.setAccess": {
         const s = readSession(sql, sessionId);
         const access = accessOf(sql, sessionId);
-        if (!s || !access) return;
+        // No machine: the stand-in for a track's lost agent (schema `standIn`), which no host has.
+        if (!s || !access || s.machine === "") return;
         return this.out.computer(s.machine).setAccess(sessionId, access, sessions.adminsOf(sql));
       }
+      case "Computer.setSurfaces": {
+        const s = readSession(sql, sessionId);
+        // A stand-in (schema `standIn`) has no machine to tell.
+        if (!s || s.machine === "") return;
+        return this.out.computer(s.machine).setSurfaces(sessionId, surfaces.surfacesOf(sql, sessionId));
+      }
       case "Computer.stop":
+        if (body.machine === "") return;
         return this.out.computer((body.machine as string | undefined) ?? this.org).stop(sessionId);
       case "Computer.changed":
+        if (body.machine === "") return;
         return this.out.computer((body.machine as string | undefined) ?? this.org).changed("org");
       case "SessionLog.setAccess": {
         const access = accessOf(sql, sessionId);
@@ -169,25 +175,69 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       }
       case "SessionLog.accept": {
         if (!readSession(sql, sessionId)) return;
+        const runId = body.runId as string | undefined;
+        if (runId !== undefined && !reads.runPending(sql, runId)) return;
+        const log = this.out.log(sessionId);
         // From whom the transaction owed it (a session's creator, a patch's caller), else the platform.
         const as = (body.principal as Principal | undefined) ?? platformPrincipal(this.org);
-        const result = await this.out.log(sessionId).accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}) });
-        // Not there or not allowed: nothing a retry changes. Full: later.
-        if (!result.ok && result.code !== "not_found" && result.code !== "forbidden" && result.code !== "idempotency_conflict") throw new Error(result.code);
+        const result = await log.accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) }, body.starts === true ? { starts: true } : {});
+        if (runId !== undefined) return this.settle((tx) => runAccepted(tx, runId, result));
+        // Not there, not allowed, or a bot's own thread that takes no person's turn: nothing a retry changes. Full: later.
+        if (!result.ok && result.code !== "not_found" && result.code !== "forbidden" && result.code !== "idempotency_conflict" && result.code !== "refused") throw new Error(result.code);
         return;
       }
       case "SessionLog.destroy":
         return this.out.log(sessionId).destroy();
+      case "Slack.sessionGone":
+        return this.out.slack().sessionGone(sessionId);
+      case "Slack.dropBotApp": {
+        const gone = await this.out.slack().dropBotApp(platformPrincipal(this.org), sessionId);
+        // Slack did not take it out just now, or is still making it. That one ends: an attempt is `creating` for two
+        // minutes at the most (bot-apps.ts, rowOf), then `unknown`, which is forgotten here at the next try.
+        if (!gone.ok) throw new Error(gone.code);
+        return;
+      }
       case "Slack.announce": {
-        if (!readSession(sql, sessionId)) return;
+        // A bot is not a thread in Slack (design 028 4.5).
+        if (!sessions.announced(sql, sessionId)) return;
         const { threadKey } = await this.out.slack().announce({ sessionId, parent: body.parent as string, brief: body.brief as string });
-        sessions.setSlackThread(sql, sessionId, threadKey);
+        if (threadKey === null) return;
+        sessions.setSlackThread(sql, Date.now(), sessionId, threadKey, await slackSurface(sessionId, threadKey));
+        this.flush();
         return;
       }
       case "SessionLog.wake": {
-        // A turn for a track's agent or a parent session: what changed since the wake was owed (spec 40.6).
-        const input = work.digest(sql, sessionId, body.fromN as number, body.toN as number);
-        return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input, ifBusy: "queue" } });
+        // A turn for a parent: what the threads under it reported since the wake was owed (design 026 5.5).
+        // Queued behind a turn under way, never steered into it. A parent Done by now is not woken (5.4).
+        const parent = readSession(sql, sessionId);
+        if (!parent || parent.done_at !== null) return;
+        const ns = wokenBy(body as WakeOwed);
+        const { text, from } = work.digest(sql, sessionId, ns);
+        if (from.length === 0) return;
+        const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
+        // To a bot's own thread: what it was not told of its conversations goes first (design 028 4.2).
+        if (transact(sql, Date.now(), (tx) => handUpAhead(tx, sessionId))) await this.handUpAhead(sessionId);
+        return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause, ns });
+      }
+      case HANDUP_CALL:
+        return body.ahead === true ? this.handUpAhead(sessionId) : this.handUp(sessionId, body.now === true);
+      case "Actor.began": {
+        // Threads that began outside the app with no place: each one's first message, read from its log now (org/actor.ts).
+        const { actor, rows } = begunOf(sql, body.owner as string);
+        const said: string[] = [];
+        const told: string[] = [];
+        for (const b of actor ? rows : []) {
+          const page = await this.out.log(b.sessionId).events({ after: cursor.encode("e", [b.epoch, b.seq - 1]), limit: 1 }, platformPrincipal(this.org));
+          // Its log could not be read: with the next that begin.
+          if (!page.ok) continue;
+          told.push(b.sessionId);
+          const text = begunText(sql, b, page.events[0]);
+          if (text) said.push(text);
+        }
+        if (actor && said.length > 0) await this.send("SessionLog.accept", { sessionId: actor, id: body.id, kind: "turn", body: { input: begunTurn(sql, body.owner as string, said), ifBusy: "queue" }, cause: "platform:began" });
+        if (actor) begunTold(sql, body.owner as string, told, Date.now());
+        else for (const b of rows) sql.exec("DELETE FROM began WHERE session_id = ?", b.sessionId);
+        return;
       }
       case "Slack.notify": {
         const echo = work.echo(sql, body.n as number);
@@ -205,6 +255,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       // The attachments' objects (work 126): a deleted row's, or every one of a removed session.
       case "Attachments.delete":
         return this.out.attachments()?.delete(attachmentKey(this.org, sessionId, body.id as string));
+      // What a published bot's owner said yes to (asks.ts). A throw is tried again; `false` is that it can no longer be given.
+      case GIVE_CALL:
+        return this.giveAsked(body.needId as string);
       case "Attachments.removeAll":
         return this.out.attachments()?.removeAll(attachmentPrefix(this.org, sessionId));
       default:
@@ -212,15 +265,92 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     }
   }
 
+  /**
+   * One hand-up to a bot's own thread (design 028 4.2, hand-up.ts): the range fixed, its text sent under the id that
+   * follows from the range, and `told` moved once the runner has taken it as a turn. While the entry waits in the
+   * self's inbox the range stays outstanding, and the self's next summary owes this call again (`selfHeard`).
+   */
+  private async handUp(bot: string, now: boolean): Promise<void> {
+    const range = this.settle((tx) => beginHandUp(tx, bot, now));
+    if (!range) return;
+    if (range.text === null) return this.settle((tx) => settleHandUp(tx, bot, range));
+    const log = this.out.log(bot);
+    const platform = platformPrincipal(this.org);
+    const result = await log.accept(platform, { id: range.id, kind: "turn", body: { input: range.text, ifBusy: "queue" }, cause: HANDUP_CAUSE });
+    if (!result.ok) {
+      // The inbox is full: later, by the call's own retries.
+      if (result.code === "inbox_full") throw new Error(result.code);
+      // The log is not there or does not take it: nothing a retry changes, and nothing behind this call waits on
+      // it. The range stays as it is, for the hourly pass to ask again.
+      if (result.code !== "idempotency_conflict") return;
+      // The log holds an entry of this id that is not a hand-up (this range's own, with other text, it answers with
+      // its outcome): the id can never be taken, so the range is passed over rather than owed for ever.
+      return this.settle((tx) => settleHandUp(tx, bot, range));
+    }
+    const outcome = result.outcome;
+    if (outcome.state === "waiting") return;
+    if (outcome.state === "refused" && outcome.error.code === "queue_full") {
+      // The runner's queue was full, which passes: the refused entry is put away, so the same id is taken anew.
+      // The dismiss is of this refusal, by the admission the log names: a call that overlaps this one sends the same
+      // dismiss, not a second, and it removes no later taking of the range.
+      await log.accept(platform, dismissOf(range.id, outcome.n));
+      return this.settle((tx) => retryHandUp(tx, bot, range));
+    }
+    // Delivered. Or refused for good: the self's thread shows that turn as not run, and the feed keeps the words.
+    this.settle((tx) => settleHandUp(tx, bot, range));
+  }
+
+  /** A hand-up tried ahead of another turn for the self: that turn is not held back by it, and its own call retries. */
+  private async handUpAhead(bot: string): Promise<void> {
+    await this.handUp(bot, false).catch(() => undefined);
+  }
+
+  /** An entry a bot asked for, which its owner said yes to (asks.ts). */
+  private async giveAsked(needId: string): Promise<void> {
+    const asked = toGive(this.sql, needId);
+    if (!asked) return;
+    return this.inTurn(asked.bot.id, async () => {
+      const give = toGive(this.sql, needId);
+      if (!give) return;
+      const { bot, entry, not } = give;
+      if (not) return this.settle((tx) => gave(tx, needId, not));
+      const out = await this.out.computer(bot.machine!).putBotGrant({ bot: bot.id, owner: bot.owner, kind: entry.kind, id: entry.id, asked: true, ...(entry.tools ? { tools: entry.tools } : {}), ...(entry.rights === "write" ? { rights: entry.rights } : {}) });
+      this.settle((tx) => {
+        if (!("refused" in out)) grants.changed(tx, readSession(tx.sql, bot.id)!, out.changes);
+        gave(tx, needId, !("refused" in out) ? null : out.refused === "tool_not_approved" || out.refused === "no_approved_tools" ? "tools" : "gone");
+      });
+    });
+  }
+
+  private readonly turns = new Map<string, Promise<unknown>>();
+
+  /** One change at a time of what a bot can use and of whom it answers (bot-grants.ts): each asks the Computer in between. */
+  private inTurn<T>(bot: string, change: () => Promise<T>): Promise<T> {
+    const mine = (this.turns.get(bot) ?? Promise.resolve()).then(change);
+    const over = mine.catch(() => undefined).then(() => {
+      if (this.turns.get(bot) === over) this.turns.delete(bot);
+    });
+    this.turns.set(bot, over);
+    return mine;
+  }
+
   /** Send what is owed. Awaited by tests; a method leaves it to `waitUntil`. */
   drain(): Promise<void> {
     return owed.run(this.sql, (call, body) => this.send(call, body), Date.now(), this.emit);
+  }
+
+  /** Write what a call's answer means, and send what that owes. */
+  private settle<T>(fn: (tx: Tx) => T): T {
+    const out = transact(this.sql, Date.now(), fn);
+    this.flush();
+    return out;
   }
 
   private flush(): void {
     this.ctx.waitUntil(this.drain().catch(() => undefined));
   }
 
+  /** Each purpose that is due. One that throws runs again in a second, and says so each time. */
   override async alarm(): Promise<void> {
     const sql = this.sql;
     await alarms.run(sql, Date.now(), {
@@ -235,8 +365,53 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       accessCarry: async () => {
         sessions.carryAccessDefaults(sql, await this.out.computer(this.org).accessCarry());
       },
+      // Armed once by a migration step (schema.ts): the surfaces of the sessions created before they were recorded.
+      surfaceCarry: async () => {
+        const { more } = await surfaces.carry(sql, (machine) => owed.add(sql, { group: "changed", key: `changed:surfaces:${machine}`, call: "Computer.changed", body: { machine } }));
+        if (more) alarms.set(sql, "surfaceCarry", Date.now());
+        this.flush();
+      },
+      // Armed by the step that made tracks threads (schema.ts): the start sessions that never ran a turn go,
+      // by the ordinary delete. One that got a turn since is an ordinary thread.
+      [START_PURGE]: () => {
+        const now = Date.now();
+        transact(sql, now, (tx) => {
+          for (const s of sql.exec<SessionRec>("SELECT * FROM session WHERE role = 'start'")) {
+            if (turnless(s.summary)) deleteThread(tx, s);
+            else {
+              sql.exec("UPDATE session SET role = NULL WHERE id = ?", s.id);
+              tx.stamp("session", s.id);
+            }
+          }
+        });
+        this.flush();
+      },
+      // The actor did not answer in time: what was sent elsewhere goes to a new thread.
+      [ROUTE_DUE]: () => {
+        transact(sql, Date.now(), (tx) => routesDue(tx));
+        this.flush();
+      },
+      // Armed when something is written in a thread, and once by the migration step for those there already (links.ts).
+      [LINKS_DUE]: async () => {
+        await readLinks(sql, (id, query) => this.out.log(id).events(query, platformPrincipal(this.org)));
+        this.flush();
+      },
+      [SCHEDULE_DUE]: () => {
+        runSchedules(sql, Date.now(), (schedule, error) => this.emit("org.schedule_failed", { schedule, error: errorText(error) }, "error"));
+        this.flush();
+      },
+      // Armed once by a migration step: the threads the removed limit on unattended turns held go on (unattended.ts).
+      [HELD_DUE]: () => this.settle(releaseHeld),
+      // Armed once by a migration step: bots that were shared before a bot was private or published (bot-state.ts).
+      [PRIVATE_DUE]: () => this.settle(privateBots),
       age: () => {
         work.age(sql, Date.now());
+        // One an Undo of its Done brought back as held is let go here.
+        transact(sql, Date.now(), releaseHeld);
+        transact(sql, Date.now(), checkIn);
+        // A bot from before it had conversations, or one `becomeBot` did not reach, is made whole here (design 028 4.5).
+        transact(sql, Date.now(), (tx) => convertBots(tx, (s) => void runMutation(tx, platformPrincipal(this.org), "thread.bot", { sid: s.id, bot: false })));
+        transact(sql, Date.now(), owedAgain);
         alarms.set(sql, "age", Date.now() + AGE_EVERY_MS);
         this.flush();
       },
@@ -245,7 +420,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         attachments.sweep(sql, Date.now());
         this.flush();
       },
-    });
+    }, (purpose, error) => this.emit("org.alarm_failed", { purpose, error: errorText(error) }, "error"));
   }
 
   /** Who called, recorded (sessions.ts `seen`) before what they asked. */
@@ -255,12 +430,15 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   // ------------------------------------------------------------------ the directory
 
-  async createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }>> {
+  async createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: null; duplicate: boolean; acts: boolean }>> {
     this.seen(p);
     body = { ...body, ...(body.access !== undefined ? { access: await memberIds(body.access) } : {}) };
     const { person: _person, trace: _trace, analyticsUserId, ...hashed } = body;
     const hash = await hashOf(hashed);
-    const out = sessions.createSession(this.sql, Date.now(), p, body, hash, this.org);
+    // The id first: the surfaces' ids are derived from it, before the transaction (design 022 3.1).
+    const id = body.id ?? mintId("cs");
+    const rows = await surfaces.newSurfaces(id, p, body.slackThread);
+    const out = sessions.createSession(this.sql, Date.now(), p, { ...body, id }, hash, this.org, rows);
     if (out.ok && !out.duplicate) this.reportSessionCreated(p, out.session.id, analyticsUserId, body.input !== undefined);
     this.flush();
     return out;
@@ -314,6 +492,34 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return out;
   }
 
+  /**
+   * Reads the raw storage, not `this.sql`: that would migrate, and an export writes nothing. An Org
+   * nobody has used answers with no tables. Of the kit's own `_` tables only `_migrations` goes: the
+   * rehearsal's `migrate` reads its count, and makes the others itself; owed calls, dead calls and
+   * idempotency results stay here. Rows are counted as they are read, and past `limit` characters of
+   * JSON the export stops with `too_large` rather than hold a store this object cannot answer with.
+   */
+  async exportStore(limit = EXPORT_MAX_CHARS): Promise<OrgExport | OrgExportTooLarge> {
+    const raw = this.ctx.storage.sql;
+    const made = raw
+      .exec<{ type: string; name: string; tbl_name: string; sql: string }>("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid")
+      .toArray()
+      .filter((m) => exported(m.tbl_name) && exported(m.name));
+    const tables: OrgExport["tables"] = {};
+    let chars = made.reduce((n, m) => n + m.sql.length, 0);
+    for (const { type, name } of made) {
+      if (type !== "table") continue;
+      const rows: Record<string, unknown>[] = [];
+      for (const row of raw.exec<Record<string, SqlStorageValue>>(`SELECT * FROM "${name.replaceAll('"', '""')}"`)) {
+        chars += JSON.stringify(row).length;
+        if (chars > limit) return { error: "too_large", limit, table: name };
+        rows.push(row);
+      }
+      tables[name] = rows;
+    }
+    return { schema: made.map((m) => m.sql), tables };
+  }
+
   async listSessions(p: Principal, q: ListQuery): Promise<Reply<SessionPage>> {
     this.seen(p);
     return sessions.listSessions(this.sql, p, q);
@@ -344,7 +550,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   // ------------------------------------------------------------------ the feed and the work part
 
-  async feed(p: Principal, q: { after?: string; kinds?: string[] }): Promise<FeedFrame | { reset: true; cursor: null }> {
+  async feed(p: Principal, q: { after?: string; kinds?: string[]; legacy?: boolean }): Promise<FeedFrame | { reset: true; cursor: null }> {
     this.seen(p);
     return feeds.feed(this.sql, Date.now(), p, q);
   }
@@ -366,17 +572,17 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return out;
   }
 
-  async threads(p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number }): Promise<{ rows: Row[]; next: string | null }> {
+  async threads(p: Principal, q: { earlier?: boolean; done?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[]; next: string | null }> {
     this.seen(p);
     return work.threads(this.sql, p, q);
   }
 
-  async thread(p: Principal, sessionId: string): Promise<{ rows: Row[] } | null> {
+  async thread(p: Principal, sessionId: string, legacy?: boolean): Promise<{ rows: Row[] } | null> {
     this.seen(p);
-    return work.thread(this.sql, p, sessionId);
+    return work.thread(this.sql, p, sessionId, legacy);
   }
 
-  async search(p: Principal, q: { q: string; limit?: number }): Promise<{ rows: Row[] }> {
+  async search(p: Principal, q: { q: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[] }> {
     this.seen(p);
     return work.search(this.sql, p, q);
   }
@@ -384,6 +590,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async result(p: Principal, id: string): Promise<ResultRow | null> {
     this.seen(p);
     return work.result(this.sql, p, id);
+  }
+
+  async askStart(p: Principal, sessionId: string, kind: AskKind): Promise<Reply<AskStart>> {
+    this.seen(p);
+    return askStart(this.sql, p, sessionId, kind);
   }
 
   async mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>> {
@@ -404,24 +615,276 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return work.overview(this.sql, p);
   }
 
+  async start(p: Principal, sessionId: string): Promise<Start | null> {
+    this.seen(p);
+    const start = work.start(this.sql, p, sessionId, Date.now());
+    if (!start || start.bot || !("conversation" in start)) return start;
+    const from = work.earlierFrom(this.sql, sessionId);
+    if (!from) return start;
+    // Design 028 5.3: what the bot said and was told as a thread, before it was one. A read that fails leaves it out.
+    try {
+      const page = await this.out.log(from.bot).events({ before: from.seq + 1, types: ["message.received", "turn.completed"], limit: work.EARLIER_MESSAGES * 2 }, platformPrincipal(this.org));
+      if (!page.ok || !("events" in page)) return start;
+      const earlier: Quoted[] = [];
+      for (const e of page.events) {
+        const data = e.data && typeof e.data === "object" ? (e.data as Record<string, unknown>) : {};
+        const mine = e.type === "turn.completed";
+        const text = mine ? (data.silent === true ? null : data.text) : data.input;
+        if (typeof text !== "string" || !text.trim()) continue;
+        const actor = e.actor && typeof e.actor === "object" ? (e.actor as { name?: unknown; via?: unknown }) : null;
+        // What people said to it: not what an agent or the platform sent it, which are no one's words to quote.
+        if (!mine && (!actor || actor.via === "agent" || actor.via === "system")) continue;
+        earlier.push({ at: e.createdAt, who: mine ? null : typeof actor?.name === "string" ? actor.name : null, text });
+      }
+      return earlier.length ? { ...start, earlier: earlier.slice(-work.EARLIER_MESSAGES) } : start;
+    } catch {
+      return start;
+    }
+  }
+
+  async page(p: Principal, sessionId: string): Promise<Page | null> {
+    this.seen(p);
+    return pageOf(this.sql, p, sessionId);
+  }
+
+  async links(p: Principal, sessionId: string): Promise<ThreadLinks | null> {
+    this.seen(p);
+    return linksOf(this.sql, p, sessionId);
+  }
+
   async trackAgent(p: Principal): Promise<string | null> {
     this.seen(p);
     return work.trackAgent(this.sql, p);
   }
 
-  async doc(p: Principal, trackId: string): Promise<Row | null> {
+  async doc(p: Principal, id: string): Promise<Row | null> {
     this.seen(p);
-    return work.doc(this.sql, p, trackId);
+    return work.doc(this.sql, p, id);
   }
 
-  async docRevisions(p: Principal, trackId: string, rev?: number): Promise<DocRev[]> {
+  async docRevisions(p: Principal, id: string, rev?: number): Promise<DocRev[]> {
     this.seen(p);
-    return work.docRevisions(this.sql, p, trackId, rev);
+    return work.docRevisions(this.sql, p, id, rev);
   }
 
   async review(p: Principal, resultId: string): Promise<ReviewRow | null> {
     this.seen(p);
     return work.review(this.sql, p, resultId);
+  }
+
+  async listSchedules(p: Principal, q: SchedulesQuery): ReturnType<OrgRpc["listSchedules"]> {
+    this.seen(p);
+    return reads.listSchedules(this.sql, p, q);
+  }
+
+  async getSchedule(p: Principal, sessionId: string, id: string): ReturnType<OrgRpc["getSchedule"]> {
+    this.seen(p);
+    return reads.getSchedule(this.sql, p, sessionId, id);
+  }
+
+  async listRuns(p: Principal, sessionId: string, id: string, q: RunsQuery): ReturnType<OrgRpc["listRuns"]> {
+    this.seen(p);
+    return reads.listRuns(this.sql, p, sessionId, id, q);
+  }
+
+  async getRun(p: Principal, sessionId: string, id: string, runId: string): ReturnType<OrgRpc["getRun"]> {
+    this.seen(p);
+    return reads.getRun(this.sql, p, sessionId, id, runId);
+  }
+
+  async listBots(p: Principal, q: bots.BotsQuery): ReturnType<OrgRpc["listBots"]> {
+    this.seen(p);
+    return bots.listBots(this.sql, p, q);
+  }
+
+  async getBot(p: Principal, id: string): ReturnType<OrgRpc["getBot"]> {
+    this.seen(p);
+    return bots.getBot(this.sql, p, id);
+  }
+
+  async listConversations(p: Principal, bot: string, q: bots.PageQuery): ReturnType<OrgRpc["listConversations"]> {
+    this.seen(p);
+    return bots.listConversations(this.sql, p, bot, q);
+  }
+
+  async getConversation(p: Principal, bot: string, key: string): ReturnType<OrgRpc["getConversation"]> {
+    this.seen(p);
+    return bots.getConversation(this.sql, p, bot, key);
+  }
+
+  async botEvents(p: Principal, bot: string, q: BotEventsQuery): ReturnType<OrgRpc["botEvents"]> {
+    this.seen(p);
+    return bots.readFeed(this.sql, p, bot, q);
+  }
+
+  async botNeeds(p: Principal, bot: string, conversation?: string): ReturnType<OrgRpc["botNeeds"]> {
+    this.seen(p);
+    return bots.listNeeds(this.sql, p, bot, conversation);
+  }
+
+  async botDoc(p: Principal, bot: string): ReturnType<OrgRpc["botDoc"]> {
+    this.seen(p);
+    return bots.getDoc(this.sql, p, bot);
+  }
+
+  async botUses(p: Principal, bot: string, q: Parameters<OrgRpc["botUses"]>[2]): ReturnType<OrgRpc["botUses"]> {
+    this.seen(p);
+    return bots.listUses(this.sql, p, bot, q);
+  }
+
+  async botForSlack(p: Principal, bot: string, act: Parameters<OrgRpc["botForSlack"]>[2]): ReturnType<OrgRpc["botForSlack"]> {
+    this.seen(p);
+    return bots.forSlack(this.sql, p, bot, act);
+  }
+
+  async botGrants(p: Principal, id: string): ReturnType<OrgRpc["botGrants"]> {
+    this.seen(p);
+    // Its `rev` is of before the list is read: a change made in between makes a write from this list late, never early.
+    const bot = bots.grantable(this.sql, p, id, false);
+    return "ok" in bot ? bot : { ok: true, ...grants.grantsView(bot, await this.out.computer(bot.machine!).botGrants(bot.id)) };
+  }
+
+  async writeGrant(p: Principal, w: GrantWrite, edge: Parameters<OrgRpc["writeGrant"]>[2]): ReturnType<OrgRpc["writeGrant"]> {
+    this.seen(p);
+    const hash = await hashOf(w);
+    return this.inTurn(w.bot, async () => {
+      const bot = bots.grantable(this.sql, p, w.bot, w.op === "put");
+      if ("ok" in bot) return bot;
+      const before = grants.beforeWrite(this.sql, p, bot, w, edge.idem, hash);
+      if (before) return before;
+      const computer = this.out.computer(bot.machine!);
+      const entry = { bot: bot.id, kind: w.kind, id: w.id };
+      const out = w.op === "put" ? await computer.putBotGrant({ ...entry, owner: bot.owner, ...(w.tools ? { tools: w.tools } : {}), ...(w.rights ? { rights: w.rights } : {}) }) : await computer.removeBotGrant(entry);
+      return this.settle((tx) => grants.afterWrite(tx, p, w, out, edge.idem, hash));
+    });
+  }
+
+  async botCard(p: Principal, id: string): ReturnType<OrgRpc["botCard"]> {
+    this.seen(p);
+    const bot = bots.carded(this.sql, p, id);
+    return "ok" in bot ? bot : { ok: true, card: bots.cardView(this.sql, bot, await this.out.computer(bot.machine!).botGrants(bot.id)) };
+  }
+
+  async writeBot(p: Principal, asked: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+    this.seen(p);
+    if (asked.op === "publish") return this.publishBot(p, { ...asked, audience: await memberIds(asked.audience) }, edge, asked.audience);
+    if (asked.op === "delete") return this.deleteBot(p, asked, edge);
+    if (asked.op !== "update" || asked.patch.audience === undefined) return this.wroteBot(p, asked, edge);
+    const w = { ...asked, patch: { ...asked.patch, audience: await memberIds(asked.patch.audience) } };
+    return this.inTurn(w.bot, async () => {
+      const bot = bots.grantable(this.sql, p, w.bot, true);
+      // Whoever may not change it is told so by the write.
+      if ("ok" in bot) return this.wroteBot(p, w, edge);
+      const stranger = await this.stranger(grants.letIn(w.patch.audience, bot.owner, audienceOfBot(bot)), asked.patch.audience);
+      if (stranger) return stranger;
+      const list = w.patch.audience === "org" ? await this.out.computer(bot.machine!).botGrants(bot.id) : [];
+      return this.wroteBot(p, w, edge, list.some((g) => g.kind === "connection"));
+    });
+  }
+
+  /** Why these people, of the audience `sent`, cannot be let in, when one is no member; null when all may be. */
+  private async stranger(people: string[], sent: unknown): Promise<Refusal | null> {
+    if (people.length === 0) return null;
+    try {
+      const members = await this.out.members(people);
+      if (!members && !this.membersUnchecked) {
+        this.membersUnchecked = true;
+        this.emit("org.members_unchecked", {}, "warn");
+      }
+      const none = members && people.find((m) => !members.includes(m));
+      if (!none) return null;
+      // Named as it was sent, which may be by the dashboard's id for them.
+      const { people: as } = sent as { people: string[] };
+      return grants.noMember(as[(await memberIds({ people: as })).people.indexOf(none)] ?? none);
+    } catch (error) {
+      this.emit("org.members_unread", { error: errorText(error) }, "warn");
+      return { ok: false, code: "unavailable", status: 503, message: "Who is a member could not be checked. Try again.", retryAfterMs: 5_000 };
+    }
+  }
+
+  private async deleteBot(p: Principal, w: Extract<bots.OneWrite, { op: "delete" }>, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+    const from = bots.unopened(this.sql, p, w.bot)?.published_from;
+    if (!from) return this.wroteBot(p, w, edge);
+    // After the publish that may be making it: as that takes its turns, the bot it is of first.
+    return this.inTurn(from, () => this.inTurn(w.bot, async () => {
+      const before = bots.answered(this.sql, p, w, edge.idem, await hashOf(w));
+      if (before) return before;
+      if (bots.unopened(this.sql, p, w.bot)) await this.takeAll(w.bot);
+      return this.wroteBot(p, w, edge);
+    }));
+  }
+
+  /** All that a bot which is to go was given, out of its stores. */
+  private async takeAll(bot: string): Promise<void> {
+    const computer = this.out.computer(this.org);
+    for (const { kind, id } of await computer.botGrants(bot)) await computer.removeBotGrant({ bot, kind, id });
+  }
+
+  /** What is asked for is checked; then the published bot is made closed, given its entries one by one, and opened (publish.ts). */
+  private async publishBot(p: Principal, w: publishing.Publish, edge: Parameters<OrgRpc["writeBot"]>[2], sent: unknown): ReturnType<OrgRpc["writeBot"]> {
+    const [hash, content] = [await hashOf(w), await hashOf(publishing.contentOf(w))];
+    return this.inTurn(w.bot, async () => {
+      const before = () => publishing.beforePublish(this.sql, p, w, edge.idem, hash, content);
+      const asked = before();
+      if ("ok" in asked) return asked;
+      const computer = this.out.computer(this.org);
+      const refusedEntry = w.grants.length === 0 ? null : await computer.givableToBot({ owner: asked.source.owner, grants: w.grants });
+      const wrong = refusedEntry ? publishing.notGiven(refusedEntry) : await this.stranger(grants.letIn(asked.audience, asked.source.owner, null), sent);
+      // `bot`: the one an earlier try left, which is still there to finish or to delete.
+      if (wrong) return { ...wrong, ...(asked.closed ? { bot: asked.closed.id } : {}) };
+      // Again, for what changed while the others were asked.
+      const going = before();
+      if ("ok" in going) return going;
+      const id = going.closed?.id ?? mintId("cs");
+      const rows = going.closed ? [] : await surfaces.newSurfaces(id, p, undefined);
+      return this.inTurn(id, async () => {
+        const refused = this.settle((tx) => tx.attempt(() => publishing.makeClosed(tx, p, w, going, { id, machine: this.org, surfaces: rows, ...(edge.person ? { person: edge.person } : {}) }) ?? { ok: true as const }));
+        if (!refused.ok) return refused;
+        if (!going.closed) this.reportSessionCreated(p, id, edge.analyticsUserId, false);
+
+        // A refusal from here on leaves the bot closed, and says which it is; or takes it away, when nobody could finish it.
+        const left = async (r: Refusal): Promise<Refusal> => {
+          const gone = publishing.sourceGone(this.sql, w);
+          if (!gone) return { ...r, bot: id };
+          await this.takeAll(id);
+          this.settle((tx) => bots.removeUnopened(tx, readSession(tx.sql, id)!));
+          return gone;
+        };
+        const changed = (out: GrantsAfter) => {
+          this.settle((tx) => grants.changed(tx, readSession(tx.sql, id)!, out.changes));
+          return out.grants;
+        };
+        let list = going.closed ? await computer.botGrants(id) : [];
+        for (const { kind, id: entry } of publishing.leftOver(list, w.grants)) list = changed(await computer.removeBotGrant({ bot: id, kind, id: entry }));
+        for (const g of w.grants) {
+          const out = await computer.putBotGrant({ bot: id, owner: going.source.owner, ...g });
+          if ("refused" in out) return left(publishing.notGiven({ ...g, refused: out.refused }));
+          list = changed(out);
+        }
+        const opened = publishing.notAll(list, w.grants) ?? this.settle((tx) => publishing.openPublished(tx, p, w, id, edge.idem, hash));
+        return opened.ok ? opened : left(opened);
+      });
+    });
+  }
+
+  private async wroteBot(p: Principal, w: bots.OneWrite, edge: Parameters<OrgRpc["writeBot"]>[2], connected = false): ReturnType<OrgRpc["writeBot"]> {
+    const hash = await hashOf(w);
+    const id = mintId("cs");
+    const out = bots.write(this.sql, Date.now(), p, w, edge.idem, hash, {
+      id,
+      machine: this.org,
+      connected,
+      surfaces: w.op === "create" ? await surfaces.newSurfaces(id, p, undefined) : [],
+      ...(edge.person ? { person: edge.person } : {}),
+      ...(edge.trace ? { trace: edge.trace } : {}),
+    });
+    if (out.ok && !out.replayed && w.op === "create") this.reportSessionCreated(p, id, edge.analyticsUserId, false);
+    this.flush();
+    return out;
+  }
+
+  async memberLeft(member: string): Promise<void> {
+    this.settle((tx) => ownerGone(tx, member));
   }
 
   // ------------------------------------------------------------------ the occurrence stream
@@ -454,12 +917,29 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return sessions.access(this.sql, sessionId);
   }
 
+  async closedTo(bot: string, member: string | null): ReturnType<OrgRpc["closedTo"]> {
+    return closedTo(this.sql, bot, member);
+  }
+
+  async subjectOf(sessionId: string): Promise<Subject> {
+    return subjectOf(this.sql, sessionId);
+  }
+
   async dead(): Promise<Dead[]> {
     return owed.dead(this.sql);
   }
 
-  async forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }> {
+  async forHost(machine: string): ReturnType<OrgRpc["forHost"]> {
     return sessions.forHost(this.sql, machine);
+  }
+
+  async addSurface(sessionId: string, surface: SurfaceSpec): Promise<void> {
+    sessions.addSurface(this.sql, Date.now(), sessionId, surface);
+    this.flush();
+  }
+
+  async recordUses(sessionId: string, uses: UsedEntry[]): Promise<void> {
+    recordUses(this.sql, Date.now(), sessionId, uses);
   }
 
   async isAdmin(member: string): Promise<boolean> {

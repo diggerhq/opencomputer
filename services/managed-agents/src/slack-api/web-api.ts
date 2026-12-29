@@ -13,7 +13,7 @@ export interface SubmittedView {
   callback_id?: string;
   private_metadata?: string;
   state?: {
-    values?: Record<string, Record<string, { value?: string | null; selected_option?: { value?: string } | null; selected_options?: { value?: string }[] | null }>>;
+    values?: Record<string, Record<string, { value?: string | null; selected_option?: { value?: string } | null; selected_options?: { value?: string }[] | null; selected_users?: string[] | null }>>;
   };
 }
 
@@ -103,7 +103,7 @@ interface SlackEventUser {
 }
 
 /** Subtypes that are still a person's message: an upload, and a thread reply also sent to the channel. */
-const PERSON_SUBTYPES = new Set(["file_share", "thread_broadcast"]);
+export const PERSON_SUBTYPES = new Set(["file_share", "thread_broadcast"]);
 
 /**
  * Slack message text → what the user typed. Slack wraps links, mentions and
@@ -131,7 +131,7 @@ export function slackEscape(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** Only metadata the runner needs to fetch a file with the bot token; never its contents. */
+/** Only metadata the runner needs to fetch a file with the bot token, and the page people open it on; never its contents. */
 function fileMetadata(files: CalvinSlackFile[] | undefined): CalvinSlackFile[] | undefined {
   if (!files?.length) return undefined;
   return files.flatMap((file) =>
@@ -146,6 +146,7 @@ function fileMetadata(files: CalvinSlackFile[] | undefined): CalvinSlackFile[] |
             ...(typeof file.size === "number" ? { size: file.size } : {}),
             ...(file.url_private ? { url_private: file.url_private } : {}),
             ...(file.url_private_download ? { url_private_download: file.url_private_download } : {}),
+            ...(typeof file.permalink === "string" && file.permalink.startsWith("https://") ? { permalink: file.permalink } : {}),
           },
         ]
       : [],
@@ -302,6 +303,8 @@ export interface SlackResult {
   error?: string;
   /** Rate limited (HTTP 429): Slack's `Retry-After`, ms, when it sent one. */
   retryAfterMs?: number;
+  /** Ours, not Slack's: the request failed, and `error` is the network's words. */
+  failed?: true;
   ts?: string;
   permalink?: string;
   channel?: { id?: string };
@@ -333,6 +336,14 @@ export function slackRateLimited(result: SlackResult): boolean {
   return !result.ok && (result.error === "http_429" || result.error === "ratelimited" || result.error === "rate_limited");
 }
 
+/** Slack's own codes for a call it did not get to. */
+const NOT_NOW_ERRORS = new Set(["internal_error", "fatal_error", "service_unavailable", "request_timeout", "request_failed"]);
+
+/** No answer to what was asked, or that it is too soon to: the request failed, an HTTP status, or Slack's own trouble. Any other code of Slack's is an answer. */
+export function slackUnanswered(result: SlackResult): boolean {
+  return !result.ok && (result.failed === true || !result.error || result.error.startsWith("http_") || slackRateLimited(result) || NOT_NOW_ERRORS.has(result.error));
+}
+
 export async function slackApi(
   botToken: string,
   method: string,
@@ -358,7 +369,7 @@ export async function slackApi(
     if (!response.ok) return { ok: false, error: `http_${response.status}` };
     return (await response.json()) as SlackResult;
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "request_failed" };
+    return { ok: false, error: error instanceof Error ? error.message : "request_failed", failed: true };
   }
 }
 

@@ -34,10 +34,9 @@ import {
   secretNameProblem,
   setBlocks,
 } from "./secrets.js";
-import { driversCommandText } from "../../copied/access.js";
-import { LOOKUP_FAILED_TEXT } from "../../../../slack-api/threads.js";
+import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../../../slack-api/threads.js";
 import { type VariableCommand, VARIABLE_HELP, credentialHint, parseVariableCommand, showValue } from "./variables.js";
-import type { Principal } from "../../../../auth/principal.js";
+import { apiVia, type Principal } from "../../../../auth/principal.js";
 import type { ApiReply, ApiRequest } from "../../contract.js";
 
 /** Slack's limit on a button's value, which carries the `!var` command for "Set it anyway". */
@@ -94,6 +93,9 @@ export interface SecretContext {
   session?: { key: string; ownerId: string };
 }
 
+/** What anyone hears who sets a secret or variable on a published bot's thread, or when the bot asks for one. */
+const NO_SECRETS_TEXT = "A published bot has no secrets or variables.";
+
 export interface SecretsStoreDeps {
   sql: SqlStorage;
   encryptionKey: () => string | undefined;
@@ -106,6 +108,8 @@ export interface SecretsStoreDeps {
   member(userId: string): Promise<boolean>;
   /** Whether a person may write to a session (work 112: `can(instruct)`). Throws when Slack could not be asked. */
   instructs(sessionKey: string, userId: string): Promise<boolean>;
+  /** Whether a session runs as a published bot, which has no secrets (design 031 3.2). */
+  publishedBot(sessionKey: string): boolean;
   slack(method: string, body: Record<string, unknown>): Promise<SlackResult>;
   /**
    * The session a runner key names, if this workspace has its conversation. `ownerId` is its Slack owner;
@@ -233,10 +237,13 @@ export class SecretsStore {
   /**
    * Every secret a session gets, narrowest scope winning; rows that do not decrypt are skipped and logged.
    * `ownerId` is a Slack user id; without one (an API session whose owner linked no Slack user) only the
-   * session's and the workspace's secrets.
+   * session's and the workspace's secrets. `scheduleKey`: for a scheduled run's thread, the thread its
+   * schedule is on, whose secrets the run gets too (design 027 5.6); the run's own win.
    */
-  async forSession(sessionKey: string, ownerId: string | undefined): Promise<SessionSecret[]> {
+  async forSession(sessionKey: string, ownerId: string | undefined, scheduleKey?: string): Promise<SessionSecret[]> {
     const now = Date.now();
+    // Of two session layers `narrowest` keeps the later one, so the run's own come after its schedule's thread's.
+    const scopes: Array<[SecretScope, string]> = [...(scheduleKey ? [["session", scheduleKey] as [SecretScope, string]] : []), ...this.scopesFor(sessionKey, ownerId)];
     const expired = [...this.deps.sql.exec<{ owner: string; name: string; variable: number }>(
       "SELECT owner, name, variable FROM secrets WHERE scope = 'session' AND last_used < ?",
       now - SESSION_TTL_MS,
@@ -246,11 +253,11 @@ export class SecretsStore {
       for (const r of expired) this.event({ id: "system", surface: "system" }, "expire", "session", r.owner, r.name, !!r.variable);
     }
     // "Last used" is the last delivery to a session, every layer; written at most once a minute per row.
-    for (const [scope, owner] of this.scopesFor(sessionKey, ownerId)) {
+    for (const [scope, owner] of scopes) {
       this.deps.sql.exec("UPDATE secrets SET last_used = ? WHERE scope = ? AND owner = ? AND last_used < ?", now, scope, owner, now - LAST_USED_EVERY_MS);
     }
     // Read synchronously, then unsealed in parallel (work 068 §3d); the order is kept.
-    const rows = this.scopesFor(sessionKey, ownerId).flatMap(([scope, owner]) =>
+    const rows = scopes.flatMap(([scope, owner]) =>
       [...this.deps.sql.exec<{ name: string; file: number; variable: number; sealed: string }>(
         "SELECT name, file, variable, sealed FROM secrets WHERE scope = ? AND owner = ?",
         scope,
@@ -401,6 +408,7 @@ export class SecretsStore {
       await this.deps.push(scope === "session" ? { key: owner } : scope === "user" ? { owner } : {});
       return `Removed \`${existing.name}\` from ${where}.`;
     }
+    if (scope === "session" && this.deps.publishedBot(owner)) return NO_SECRETS_TEXT;
     if (existing && !existing.variable)
       return `\`${cmd.name}\` is a secret in ${where}; a variable does not replace a secret. \`!secret rm ${cmd.name}\` first if it is not secret.`;
     const hint = confirmed ? undefined : credentialHint(cmd.name, cmd.value);
@@ -465,6 +473,7 @@ export class SecretsStore {
     }
     const owner = s.scope === "session" ? session!.key : s.scope === "user" ? userId : "*";
     if (s.scope === "session") {
+      if (this.deps.publishedBot(owner)) return { errors: { scope: NO_SECRETS_TEXT } };
       let refused: string | null;
       try {
         refused = await this.sessionSecretRefusal(owner, s.name, await this.slackWriter(userId));
@@ -504,6 +513,7 @@ export class SecretsStore {
   async request(sessionKey: string, req: SecretRequest): Promise<void> {
     const session = this.deps.session(sessionKey);
     if (!session) throw new Error(`unknown session ${sessionKey}`);
+    if (this.deps.publishedBot(session.key)) throw new Error(NO_SECRETS_TEXT);
     const problem = secretNameProblem(req.name);
     if (problem) throw new Error(`bad name: ${problem}`);
     const d: ButtonData = { k: session.key, n: req.name, ...(req.file ? { f: 1 as const } : {}), r: 1 };
@@ -670,7 +680,7 @@ export class SecretsStore {
       kind: r.variable ? ("variable" as const) : ("secret" as const),
       file: !!r.file,
       effective: true,
-      setBy: { id: r.setBy, name: r.setByName ?? r.setBy, via: r.via && r.via !== "system" ? r.via : r.setBy.startsWith("usr_") ? "dashboard" : "slack", client: null },
+      setBy: { id: r.setBy, name: r.setByName ?? r.setBy, via: r.via === "dashboard" ? "app" : r.via && r.via !== "system" ? r.via : r.setBy.startsWith("usr_") ? "app" : "slack", client: null },
       updatedAt: iso(r.updatedAt),
     }));
   }
@@ -682,6 +692,6 @@ export class SecretsStore {
        WHERE scope = 'workspace' AND name = ? ORDER BY ts DESC LIMIT ?`,
       name,
       EVENTS_PAGE,
-    )].map((e) => ({ at: iso(e.ts), action: e.action, kind: e.variable ? "variable" : "secret", actor: actorOf(e.actor, e.actorName), via: e.surface }));
+    )].map((e) => ({ at: iso(e.ts), action: e.action, kind: e.variable ? "variable" : "secret", actor: actorOf(e.actor, e.actorName), via: apiVia(e.surface) }));
   }
 }

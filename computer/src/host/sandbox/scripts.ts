@@ -58,11 +58,11 @@ import { type Bind, execArgs, filesEndArgs, filesTagged, HELPER_SCOPE, helperArg
  * caller names no limit. A clone's is the second only: its caller's limit (30 min for the clone and for each setup
  * command, src/workspaces/clones.ts) applies whole.
  */
-export const HELPER_SECONDS: Record<string, number> = { 'ws-clone.sh': 1800, 'ws-sync.sh': 120, 'ws-syncall.sh': 3600, 'ws-fetch.sh': 120, 'ws-inspect.sh': 60, 'ws-forget.sh': 30 };
+export const HELPER_SECONDS: Record<string, number> = { 'ws-clone.sh': 1800, 'ws-sync.sh': 120, 'ws-syncall.sh': 3600, 'ws-fetch.sh': 120, 'ws-inspect.sh': 60, 'ws-forget.sh': 30, 'ws-snapshot.sh': 600, 'ws-restore-fetch.sh': 180, 'ws-history.sh': 300 };
 /** The scripts whose caller's limit is not capped. */
 const UNCAPPED = new Set(['ws-clone.sh']);
-/** The scripts that reach a remote. */
-const FETCHES = new Set(['ws-clone.sh', 'ws-sync.sh', 'ws-syncall.sh', 'ws-fetch.sh']);
+/** The scripts that reach a remote; ws-snapshot.sh and ws-restore-fetch.sh reach the thread mirror, ws-history.sh the Tigris bucket (work 183). */
+const FETCHES = new Set(['ws-clone.sh', 'ws-sync.sh', 'ws-syncall.sh', 'ws-fetch.sh', 'ws-snapshot.sh', 'ws-restore-fetch.sh', 'ws-history.sh']);
 /** What the host waits past a script's own limit before it gives up on the command. */
 const GRACE_MS = 15_000;
 /** Seconds a `/files` script may run at most: one that carries an archive of 1 GiB out, or an upload in. */
@@ -93,8 +93,8 @@ export interface ScriptsDeps {
   /** The host's release (its `bin/` holds the scripts) and SP_DATA. */
   root: string;
   dataDir: string;
-  /** The helpers' run directory, `$SP_RUN/helper`. */
-  helperRun: string;
+  /** The run directory of a helper on `person`'s clones (helper-runs.ts). */
+  helperRun(person: string): Promise<string>;
   image: string;
   /** `sandboxUses.enter`: before a `/files` script starts. */
   enter(id: string): Promise<Use>;
@@ -125,9 +125,9 @@ export function sandboxScripts(d: ScriptsDeps) {
   /** `/bin/sh <sh…>` for a thread's running container, ended there after `seconds` (0: never). */
   const inSession = (sh: string[], seconds: number) => [...(seconds > 0 ? [TIMEOUT, '--kill-after=5', String(seconds)] : []), '/bin/sh', ...sh];
   /** `/bin/sh <sh…>` in a container of its own on `person`'s clones, ended by Podman after `seconds`: the whole command, for the runners' user. */
-  const inHelper = (person: string, sh: string[], o: { network: boolean; seconds: number; stdin: boolean; binds: Bind[]; name?: string }) => [
+  const inHelper = async (person: string, sh: string[], o: { network: boolean; seconds: number; stdin: boolean; binds: Bind[]; name?: string }) => [
     ...HELPER_SCOPE, PODMAN,
-    ...helperArgs({ name: o.name, person, people: path.join(d.dataDir, 'people'), run: d.helperRun, image: d.image, network: o.network, timeoutS: o.seconds, stdin: o.stdin, binds: o.binds, sh }),
+    ...helperArgs({ name: o.name, person, people: path.join(d.dataDir, 'people'), run: await d.helperRun(person), image: d.image, network: o.network, timeoutS: o.seconds, stdin: o.stdin, binds: o.binds, sh }),
   ];
 
   /** In the thread's running container. */
@@ -155,7 +155,7 @@ export function sandboxScripts(d: ScriptsDeps) {
         if (!cap) throw new Error(`${script} does not run in a helper container`);
         const asked = Math.max(1, Math.ceil(o.timeoutMs / 1000));
         const seconds = o.timeoutMs > 0 ? (UNCAPPED.has(script) ? asked : Math.min(cap, asked)) : cap;
-        const argv = inHelper(person, [bin(script), ...args], { network: FETCHES.has(script), seconds, stdin: o.stdin !== undefined, binds });
+        const argv = await inHelper(person, [bin(script), ...args], { network: FETCHES.has(script), seconds, stdin: o.stdin !== undefined, binds });
         const span = d.tm.start('sandbox.helper', { data: { script } });
         const t0 = Date.now();
         try {
@@ -190,13 +190,13 @@ export function sandboxScripts(d: ScriptsDeps) {
         const sb = use.place;
         const seconds = Math.min(FILES_SECONDS, Math.max(1, Math.ceil(mode.seconds ?? FILES_SECONDS)));
         const tag = randomBytes(8).toString('hex');
-        const command = sb.running
-          ? [PODMAN, ...execArgs(sb.id, [TIMEOUT, '--kill-after=5', String(seconds), ...filesTagged(tag), '/bin/sh', ...sh], { dir: WORKSPACE, interactive: mode.stdin })]
-          : inHelper(sb.person, sh, { name: `sp-files-${tag}`, network: false, seconds, stdin: !!mode.stdin, binds: [{ src: sb.workspace, dst: WORKSPACE, ro: !mode.write }] });
-        // The same bound as `as.run` puts on a command (podman.ts): past it timeout(1) ends what sudo started.
-        const [cmd, ...args] = [...d.sudo, '--', ...bounded(command, seconds * 1000 + GRACE_MS)];
         let p: ChildProcess;
         try {
+          const command = sb.running
+            ? [PODMAN, ...execArgs(sb.id, [TIMEOUT, '--kill-after=5', String(seconds), ...filesTagged(tag), '/bin/sh', ...sh], { dir: WORKSPACE, interactive: mode.stdin })]
+            : await inHelper(sb.person, sh, { name: `sp-files-${tag}`, network: false, seconds, stdin: !!mode.stdin, binds: [{ src: sb.workspace, dst: WORKSPACE, ro: !mode.write }] });
+          // The same bound as `as.run` puts on a command (podman.ts): past it timeout(1) ends what sudo started.
+          const [cmd, ...args] = [...d.sudo, '--', ...bounded(command, seconds * 1000 + GRACE_MS)];
           p = start(cmd, args);
         } catch (e) {
           use.leave();

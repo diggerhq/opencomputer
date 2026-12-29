@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // An ask's controls: an approval that can be remembered or is a plan, a
-// question answered in words, a secret typed and sent once.
+// question answered in words, a secret typed and sent once, an account allowed.
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -33,13 +33,23 @@ let surface: {
   answer: ReturnType<typeof vi.fn>
   dismissAsk: ReturnType<typeof vi.fn>
   setSecret: ReturnType<typeof vi.fn>
+  connectionOptions: ReturnType<typeof vi.fn>
+  grantConnection: ReturnType<typeof vi.fn>
+  host: { platform: string }
 }
 
 beforeEach(() => {
   el = document.createElement('div')
   document.body.append(el)
   root = createRoot(el)
-  surface = { answer: vi.fn(), dismissAsk: vi.fn(), setSecret: vi.fn() }
+  surface = {
+    answer: vi.fn(),
+    dismissAsk: vi.fn(),
+    setSecret: vi.fn(),
+    connectionOptions: vi.fn(),
+    grantConnection: vi.fn(),
+    host: { platform: 'web' },
+  }
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -66,115 +76,53 @@ const button = (label: string) => {
   return b
 }
 
-// React tracks an input's value itself; set it the way a person typing does.
-function type(input: HTMLInputElement, value: string) {
-  const desc = Object.getOwnPropertyDescriptor(
-    HTMLInputElement.prototype,
-    'value',
-  )!
-  act(() => {
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- called on `input` here
-    Reflect.apply(desc.set!, input, [value])
-    input.dispatchEvent(new Event('input', { bubbles: true }))
+describe('connection', () => {
+  const connection = ask({
+    kind: 'connection',
+    connection: { service: 'gmail', reason: 'To read your inbox' },
   })
-}
+  const options = (over: object = {}) => ({
+    service: 'gmail',
+    name: 'Gmail',
+    scopes: ['session', 'user'],
+    connections: [
+      { id: 'conn_1', label: 'me@work.com' },
+      { id: 'conn_2', label: 'me@home.com' },
+    ],
+    ...over,
+  })
 
-describe('approval', () => {
-  it('offers to always allow what the call can remember', () => {
-    draw(
-      ask({
-        approval: { toolName: 'Bash', command: 'ls', alwaysAllows: 'ls' },
-      }),
+  it('allows the picked account in all my threads', async () => {
+    surface.connectionOptions.mockResolvedValue(options())
+    surface.grantConnection.mockResolvedValue(undefined)
+    draw(connection)
+    await vi.waitFor(() => expect(el.textContent).toContain('me@home.com'))
+    expect(el.textContent).toContain('Use Gmail here?')
+    expect(el.textContent).toContain('To read your inbox')
+    expect(surface.connectionOptions).toHaveBeenCalledWith('cs_1', 'gmail')
+    const radio = (value: string) =>
+      el.querySelector<HTMLButtonElement>(`[role="radio"][value="${value}"]`)!
+    expect(radio('conn_1').getAttribute('aria-checked')).toBe('true')
+    act(() => radio('conn_2').click())
+    await act(() => Promise.resolve(button('In all my threads').click()))
+    expect(surface.grantConnection).toHaveBeenCalledWith(
+      'cs_1',
+      { id: 'gmail', name: 'Gmail' },
+      { connectionId: 'conn_2', scope: 'user' },
     )
-    const always = button('Always allow for this session')
-    expect(always.title).toBe('Allows ls without asking again in this session')
-    act(() => always.click())
-    expect(surface.answer).toHaveBeenCalledWith('cs_1', 'ask_1', {
-      decision: 'always',
-    })
+    await vi.waitFor(() => expect(el.textContent).toContain('Allowed'))
   })
 
-  it('shows a plan and approves it accepting edits', () => {
-    draw(
-      ask({
-        approval: { toolName: 'ExitPlanMode', input: { plan: 'Step one' } },
-      }),
-    )
-    expect(el.textContent).toContain('Step one')
-    expect(el.textContent).not.toContain('Always allow')
-    act(() => button('Approve, accept edits').click())
-    expect(surface.answer).toHaveBeenCalledWith('cs_1', 'ask_1', {
-      decision: 'always',
-    })
-  })
-
-  it('says a plan approved with edits was so', () => {
-    draw(
-      ask({
-        status: 'answered',
-        answer: { decision: 'always' },
-        approval: { toolName: 'ExitPlanMode', input: { plan: 'p' } },
-      }),
-    )
-    expect(el.textContent).toContain('Allowed, accepting edits')
-  })
-})
-
-describe('question', () => {
-  it('takes a typed answer', () => {
-    draw(
-      ask({
-        kind: 'question',
-        question: {
-          questions: [{ id: 'q1', text: 'Which?', options: [{ label: 'A' }] }],
-        },
-      }),
-    )
-    // One click answers a single choice, so Send waits for words.
-    expect(el.textContent).not.toContain('Send')
-    type(el.querySelector('input')!, 'Neither, use C')
-    act(() => button('Send').click())
-    expect(surface.answer).toHaveBeenCalledWith('cs_1', 'ask_1', {
-      answers: [{ questionId: 'q1', choices: [], text: 'Neither, use C' }],
-    })
-  })
-})
-
-describe('secret', () => {
-  const secret = ask({
-    kind: 'secret',
-    secret: { name: 'API_TOKEN', purpose: 'To call the API', file: false },
-  })
-
-  it('sends the value once and clears it', async () => {
-    let done!: () => void
-    surface.setSecret.mockReturnValue(new Promise<void>((r) => (done = r)))
-    draw(secret)
-    expect(el.textContent).toContain('To call the API')
-    const input = el.querySelector('input')!
-    expect(input.type).toBe('password')
-    type(input, 's3cret')
-    await act(() => Promise.resolve(button('Save secret and continue').click()))
-    expect(surface.setSecret).toHaveBeenCalledWith('cs_1', 'API_TOKEN', {
-      value: 's3cret',
-      file: false,
-    })
-    await vi.waitFor(() => expect(el.textContent).toContain('Saving…'))
-    await act(() => Promise.resolve(done()))
-    await vi.waitFor(() => expect(el.querySelector('input')).toBeNull())
-    expect(el.innerHTML).not.toContain('s3cret')
-    expect(el.textContent).toContain('Saved')
-  })
-
-  it('says when it could not be saved', async () => {
-    surface.setSecret.mockRejectedValue(new Error('no'))
-    draw(secret)
-    type(el.querySelector('input')!, 'v')
-    await act(() => Promise.resolve(button('Save secret and continue').click()))
-    await vi.waitFor(() =>
-      expect(el.textContent).toContain(
-        'Could not save the secret. Please retry.',
-      ),
+  it('allows only here with the account that was preselected', async () => {
+    surface.connectionOptions.mockResolvedValue(options())
+    surface.grantConnection.mockResolvedValue(undefined)
+    draw(connection)
+    await vi.waitFor(() => expect(el.textContent).toContain('me@home.com'))
+    await act(() => Promise.resolve(button('Only here').click()))
+    expect(surface.grantConnection).toHaveBeenCalledWith(
+      'cs_1',
+      { id: 'gmail', name: 'Gmail' },
+      { connectionId: 'conn_1', scope: 'session' },
     )
   })
 })

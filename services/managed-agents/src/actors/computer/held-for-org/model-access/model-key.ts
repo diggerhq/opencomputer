@@ -70,6 +70,12 @@ export const SHARED_KEY_PROFILE = "anthropic-key";
 export const CLAUDE_OAUTH_PROFILE = "claude-oauth";
 /** The profile that spends an OpenAI API key for Codex: only ever the organization's own (org-model-key.ts). */
 export const OPENAI_KEY_PROFILE = "openai-key";
+/**
+ * The profile that spends a ChatGPT login for Codex (vars `token`, `accountId`). Only hosted computers list it
+ * (opencomputer-deploy's modelproxy profiles); members' seats use it there, and so does an organization's
+ * ChatGPT fallback.
+ */
+export const CHATGPT_PROFILE = "chatgpt";
 
 /** What a thread hears when its computer has no managed credential at all; the host says the same of a session with no route. */
 export const NO_MODEL_CREDENTIAL = "No model credential is configured for this computer.";
@@ -83,6 +89,9 @@ export const NO_MODEL_CREDENTIAL = "No model credential is configured for this c
 export function freePlanRefusal(origin: string): string {
   return `This organization has no Claude or ChatGPT plan connected, and OpenComputer's models need a paid plan. Connect your Claude or ChatGPT plan, or pick a plan at ${origin}/billing.`;
 }
+
+/** The same for a published bot, whose people cannot connect a plan to it: no person's plan counts for it. */
+export const BOT_FREE_PLAN_REFUSAL = "This bot has no model to run on: its organization has no model API key connected and no credits for OpenComputer's models. An admin of the organization can add either.";
 
 /**
  * A credential's `key` when its author has no better name (design C2): the
@@ -115,6 +124,7 @@ export function organizationKeyProfile(key: string): string {
 
 /**
  * Protocol 5's `modelCredentials`: the managed route of a host that lists `profiles`, and whether it is the shared key's.
+ * `freePlan`: why the platform's models are refused, on the free plan.
  * `orgApiKey`, the serving Anthropic fallback an admin connected (org-model-key.ts), an API key or a Claude
  * subscription's token, comes first, on any plan: the organization pays Anthropic for it, so the free plan's
  * refusal of the platform's models does not apply.
@@ -123,11 +133,11 @@ export async function managedModelRoute(
   organizationKey: string | null,
   env: SharedModelEnv,
   profiles: readonly ModelProfile[] | undefined,
-  freePlan?: { origin: string },
+  freePlan?: string,
   orgApiKey?: string | null,
 ): Promise<{ route: ModelRoute; fallback: boolean }> {
   if (orgApiKey) return { route: await profileRoute(profiles, anthropicFallbackProfile(orgApiKey), { token: orgApiKey }), fallback: false };
-  if (freePlan) return { route: { mode: "refuse", reason: freePlanRefusal(freePlan.origin) }, fallback: false };
+  if (freePlan) return { route: { mode: "refuse", reason: freePlan }, fallback: false };
   if (organizationKey) return { route: await profileRoute(profiles, organizationKeyProfile(organizationKey), { token: organizationKey }), fallback: false };
   if (env.COMPUTER_ANTHROPIC_API_KEY) return { route: await profileRoute(profiles, SHARED_KEY_PROFILE, { token: env.COMPUTER_ANTHROPIC_API_KEY }), fallback: true };
   return { route: { mode: "refuse", reason: NO_MODEL_CREDENTIAL }, fallback: true };
@@ -148,12 +158,29 @@ export async function orgClaudeRoute(profiles: readonly ModelProfile[] | undefin
 }
 
 /**
- * A Codex session's route on the organization's serving OpenAI fallback (org-model-key.ts); undefined without
- * one, or when the host's hello does not list the `openai-key` profile (a host that lists none predates Codex).
+ * The route key of an organization's ChatGPT fallback: its access token changes with every refresh, so the key
+ * names the fallback instead, and health reports keep finding it.
  */
-export async function orgCodexRoute(profiles: readonly ModelProfile[] | undefined, openaiKey: string | null): Promise<ModelRoute | undefined> {
-  if (!openaiKey || !profiles?.some((p) => p.name === OPENAI_KEY_PROFILE)) return undefined;
-  return profileRoute(profiles, OPENAI_KEY_PROFILE, { token: openaiKey });
+export function chatgptFallbackKey(id: string): Promise<string> {
+  return modelKey(CHATGPT_PROFILE, { fallback: id });
+}
+
+/** The serving OpenAI fallback as `orgCodexRoute` takes it: an API key, or a ChatGPT login's access token and account. */
+export type OrgCodexCredential = string | { id: string; token: string; accountId: string };
+
+/**
+ * A Codex session's route on the organization's serving OpenAI fallback (org-model-key.ts); undefined without
+ * one, or when the host's hello does not list its profile: `openai-key` for an API key (a host that lists none
+ * predates Codex), `chatgpt` for a ChatGPT login (hosted computers only).
+ */
+export async function orgCodexRoute(profiles: readonly ModelProfile[] | undefined, credential: OrgCodexCredential | null | undefined): Promise<ModelRoute | undefined> {
+  if (!credential) return undefined;
+  if (typeof credential !== "string") {
+    if (!profiles?.some((p) => p.name === CHATGPT_PROFILE)) return undefined;
+    return { mode: "profile", profile: CHATGPT_PROFILE, vars: { token: credential.token, accountId: credential.accountId }, key: await chatgptFallbackKey(credential.id) };
+  }
+  if (!profiles?.some((p) => p.name === OPENAI_KEY_PROFILE)) return undefined;
+  return profileRoute(profiles, OPENAI_KEY_PROFILE, { token: credential });
 }
 
 export interface ProvisionEnv {

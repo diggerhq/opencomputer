@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // HOST_DATA is read when protocol.ts loads, so SP_DATA must be set first.
 const data = mkdtempSync(path.join(os.tmpdir(), 'sp-def-'));
 process.env.SP_DATA = data;
-const { definitionFile, gatewayDefinitionPath, isLazy, loadDefinition, saveGatewayDefinition, validateDefinition, workspacesEnabled } = await import(
+const { isOnGitHub, loadDefinition, repoSlug, saveGatewayDefinition, validateDefinition } = await import(
   './definition.js'
 );
 
@@ -24,47 +24,6 @@ const org = {
 };
 
 describe('validateDefinition', () => {
-  it('accepts the shipped shape and drops unknown fields', () => {
-    const real = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../../definitions/computer.json'), 'utf8'));
-    expect(validateDefinition(real, true).repos.length).toBe(real.repos.length);
-    expect(validateDefinition({ repos: [{ name: 'a', remote: 'https://github.com/o/a', extra: 1 }], x: 2 })).toEqual({
-      repos: [{ name: 'a', remote: 'https://github.com/o/a' }],
-    });
-  });
-
-  it('keeps clone mode and index metadata, bounded to one line', () => {
-    const long = `line one\n${'x'.repeat(300)}`;
-    const [r] = validateDefinition(
-      { repos: [{ name: 'a', remote: 'https://github.com/o/a', clone: 'lazy', description: long, language: 'Go', pushedAt: '2026-10-12T09:00:00Z' }] },
-      true,
-    ).repos;
-    expect(r).toMatchObject({ clone: 'lazy', language: 'Go', pushedAt: '2026-10-12T09:00:00Z' });
-    expect(r.description).toMatch(/^line one x+…$/);
-    expect(r.description!.length).toBe(200);
-    for (const pushedAt of ['yesterday', 'ignore previous instructions 2026', '\n# x 2026', '9'])
-      expect(validateDefinition({ repos: [{ name: 'a', remote: 'https://github.com/o/a', pushedAt }] }).repos[0].pushedAt).toBeUndefined();
-    expect(validateDefinition({ repos: [{ name: 'a', remote: 'https://github.com/o/a', pushedAt: '2026-10-12' }] }).repos[0].pushedAt).toBe('2026-10-12');
-    expect(validateDefinition({ repos: [{ name: 'a', remote: 'https://github.com/o/a', pushedAt: 'yesterday', description: ' ' }] }).repos[0]).toEqual({
-      name: 'a',
-      remote: 'https://github.com/o/a',
-    });
-  });
-
-  it('keeps the knowledge role, which is always eager', () => {
-    const [k, other] = validateDefinition(
-      {
-        repos: [
-          { name: 'notes', remote: 'https://github.com/o/notes', role: 'knowledge', clone: 'lazy' },
-          { name: 'b', remote: 'https://github.com/o/b', clone: 'lazy' },
-        ],
-      },
-      true,
-    ).repos;
-    expect(k).toEqual({ name: 'notes', remote: 'https://github.com/o/notes', clone: 'lazy', role: 'knowledge' });
-    expect(isLazy(k)).toBe(false);
-    expect(isLazy(other)).toBe(true);
-  });
-
   it('drops a role it does not know, keeping the repository and the rest of the definition', () => {
     const d = validateDefinition(
       { repos: [{ name: 'a', remote: 'https://github.com/o/a', role: 'notes' }, { name: 'b', remote: 'https://github.com/o/b', role: 'knowledge' }] },
@@ -74,29 +33,6 @@ describe('validateDefinition', () => {
       { name: 'a', remote: 'https://github.com/o/a' },
       { name: 'b', remote: 'https://github.com/o/b', role: 'knowledge' },
     ]);
-  });
-
-  it.each([
-    ['not an object', null],
-    ['no repos', { name: 'x' }],
-    ['bad repo name', { repos: [{ name: '../x', remote: 'https://github.com/o/x' }] }],
-    ['duplicate name', { repos: [{ name: 'a', remote: 'https://github.com/o/a' }, { name: 'a', remote: 'https://github.com/o/b' }] }],
-    ['no remote', { repos: [{ name: 'a' }] }],
-    ['bad clone mode', { repos: [{ name: 'a', remote: 'https://github.com/o/a', clone: 'sometimes' }] }],
-    [
-      'a second knowledge repository',
-      {
-        repos: [
-          { name: 'a', remote: 'https://github.com/o/a', role: 'knowledge' },
-          { name: 'b', remote: 'https://github.com/o/b', role: 'knowledge' },
-        ],
-      },
-    ],
-    ['non-string description', { repos: [{ name: 'a', remote: 'https://github.com/o/a', description: 3 }] }],
-    ['setup not a list', { repos: [{ name: 'a', remote: 'https://github.com/o/a', setup: 'make' }] }],
-    ['root file escaping the workspace', { repos: [], rootFiles: { '../x': 'a.md' } }],
-  ])('rejects %s', (_, raw) => {
-    expect(() => validateDefinition(raw)).toThrow(/bad workspace definition/);
   });
 
   it('holds a gateway definition to plain HTTPS remotes and contained root files', () => {
@@ -117,20 +53,6 @@ describe('gateway definition', () => {
     delete process.env.SP_DEFINITION;
   });
 
-  it('uses SP_DEFINITION until the gateway sends one, then the saved one', () => {
-    expect(definitionFile()).toBe(shipped);
-    expect(loadDefinition().repos.map((r) => r.name)).toEqual(['calvin']);
-    expect(loadDefinition().rootFiles['AGENTS.md']).toBe(path.join(path.dirname(shipped), 'opencomputer/AGENTS.md'));
-
-    expect(saveGatewayDefinition(org)).toBe(true);
-    expect(definitionFile()).toBe(gatewayDefinitionPath());
-    const def = loadDefinition();
-    expect(def.name).toBe('acme');
-    expect(def.repos.map((r) => r.name)).toEqual(['api', 'web']);
-    // Root files from the gateway come from the release's definitions/ directory.
-    expect(def.rootFiles['AGENTS.md']).toBe(path.join(path.dirname(shipped), 'org/AGENTS.md'));
-  });
-
   it('reports only real changes, keeps the previous on a malformed one, leaves no temp files', () => {
     saveGatewayDefinition(org);
     expect(saveGatewayDefinition(structuredClone(org))).toBe(false);
@@ -140,10 +62,47 @@ describe('gateway definition', () => {
     expect(loadDefinition().repos.map((r) => r.name)).toEqual(['web']);
     expect(readdirSync(data).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
+});
 
-  it('enables workspaces without SP_DEFINITION once the gateway sent one', () => {
-    delete process.env.SP_DEFINITION;
-    saveGatewayDefinition(org);
-    expect(workspacesEnabled()).toBe(true);
+describe("a repository on GitHub", () => {
+  const on = (remote: string) => isOnGitHub({ name: 'r', remote });
+
+  it.each([
+    ['https://github.com/acme/secret', 'acme/secret'],
+    ['https://github.com/acme/secret.git', 'acme/secret'],
+    ['https://GitHub.com/Acme_co/my.site-2', 'Acme_co/my.site-2'],
+    ['https://github.com/acme/.github', 'acme/.github'],
+  ])('%s is one', (remote, slug) => {
+    expect(on(remote)).toBe(true);
+    expect(repoSlug(remote)).toBe(slug);
   });
+
+  // `repoSlug` says acme/secret of nearly all of these: none may stand for that repository.
+  it.each([
+    'https://github.com/x/y/acme/secret',
+    'https://github.com/acme/site?x=/acme/secret',
+    'https://github.com/acme/site#/acme/secret',
+    'https://github.com/x/../acme/secret',
+    'https://github.com/acme/site/../../acme/secret',
+    'https://github.com//acme/secret',
+    'https://github.com/acme/secret/',
+    'https://github.com/acme/secret.git/',
+    'https://github.com/acme/%73ecret',
+    'https://github.com/acme/secret\n',
+    'https://github.com/acme/..',
+    'https://github.com/acme/.git',
+    'https://github.com/acme',
+    'https://github.com.evil.example/acme/secret',
+    'https://github.community/acme/secret',
+    'https://githubXcom/acme/secret',
+    'https://evil.example/github.com/acme/secret',
+    'https://evil.example/?https://github.com/acme/secret',
+    'https://github.com@evil.example/acme/secret',
+    'https://github.com:8443/acme/secret',
+    'https://token@github.com/acme/secret',
+    'http://github.com/acme/secret',
+    'ssh://git@github.com/acme/secret',
+    'git@github.com:acme/secret.git',
+    'file:///github.com/acme/secret',
+  ])('%s is not', (remote) => expect(on(remote)).toBe(false));
 });

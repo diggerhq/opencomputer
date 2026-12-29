@@ -2,7 +2,9 @@ import { getAutumnCustomer } from "./autumn_webhook";
 import { FREE_CREDITS_PAYWALL } from "./billing_onramp";
 import { computerFamily, computerModelFallbacksFamily, computerModelKeyFamily } from "./computer";
 import { computerApiFamily } from "./computer_api";
+import type { EdgeRequestFacts } from "./computer_telemetry";
 import { signJWT } from "./jwt";
+import { setCookies } from "./page_assets";
 import type { Principal } from "./principal";
 import type { RouteFamily } from "./route_family";
 import { isSelfhost, type SelfhostEnv } from "./selfhost";
@@ -51,16 +53,20 @@ export interface ManagedAgentsCaller {
   principal?: "computer";
   /** The computer session (Slack thread) the key was minted for. */
   sessionKey?: string;
+  /** That key says its session is a person's thread (session_key.ts). */
+  sessionPerson?: boolean;
   /** Set only when the caller authenticated with an API key (work 084). */
   key?: AssertedAPIKey;
   /** The key creator's (or the dashboard member's) name and email, when the auth read loaded them. */
   userName?: string | null;
   userEmail?: string | null;
+  /** For a page that says in which organization a person is. */
+  orgName?: string | null;
   /** Who is asking (tracks and threads spec 34.3), as the `oc_principal` claim. */
   ocPrincipal?: Principal;
 }
 
-const DEFAULT_MANAGED_AGENTS_API_URL = "https://managedagents.opencomputer.dev";
+export const DEFAULT_MANAGED_AGENTS_API_URL = "https://managedagents.opencomputer.dev";
 const DASHBOARD_MANAGED_AGENTS_PREFIX = "/api/dashboard/managed-agents";
 const MAX_AGENT_SOURCE_BYTES = 10 * 1024 * 1024;
 
@@ -131,6 +137,8 @@ export async function mintManagedAgentsAssertion(
   if (caller.role) payload.role = caller.role;
   if (caller.principal) payload.principal = caller.principal;
   if (caller.principal && caller.sessionKey) payload.session_key = caller.sessionKey;
+  // Beside the session it is about: the key's own claim, or, on the session API, the agent the principal names.
+  if (caller.sessionPerson && (payload.session_key || caller.ocPrincipal?.kind === "agent")) payload.session_person = true;
   if (caller.key) {
     payload.key_id = caller.key.id;
     payload.key_hash = caller.key.hash;
@@ -143,9 +151,14 @@ export async function mintManagedAgentsAssertion(
   // A key's creator, or a dashboard session's member (work tracking 3.10).
   if (caller.userName) payload.user_name = caller.userName;
   if (caller.userEmail) payload.user_email = caller.userEmail;
+  if (caller.orgName) payload.org_name = caller.orgName;
   if (caller.ocPrincipal) payload.oc_principal = caller.ocPrincipal;
   return signJWT(secret, payload);
 }
+
+/** What MCP says in headers; `origin` so that the route can refuse a browser. */
+const MCP_REQUEST_HEADERS = ["mcp-protocol-version", "mcp-method", "mcp-name", "origin"];
+const MCP_RESPONSE_HEADERS = ["content-type", "cache-control", "allow", "www-authenticate", "retry-after"];
 
 function copyRequestHeaders(request: Request): Headers {
   const headers = new Headers();
@@ -2376,9 +2389,10 @@ function publicSuccessBody(
     }
     return { url: url.toString(), expiresAt: body.expiresAt };
   }
-  if (method === "POST" && AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
+  if (method === "POST" && REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
     // A one-hour push credential for the organization's automations
-    // repository (work 067): the remote carries no credential of its own.
+    // repository (work 067) or memory repository (work 170): the remote
+    // carries no credential of its own.
     const remote =
       typeof body.remoteUrl === "string" ? new URL(body.remoteUrl) : null;
     if (
@@ -2390,7 +2404,7 @@ function publicSuccessBody(
       typeof body.password !== "string" ||
       typeof body.expiresAt !== "string"
     ) {
-      throw new Error("Invalid automations repository credential");
+      throw new Error("Invalid repository credential");
     }
     return {
       remoteUrl: remote.toString(),
@@ -2402,8 +2416,8 @@ function publicSuccessBody(
   throw new Error("Unsupported managed agents response");
 }
 
-const AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE =
-  /^\/automations\/repository\/credentials$/;
+const REPOSITORY_CREDENTIAL_ROUTE =
+  /^\/(automations|memory)\/repository\/credentials$/;
 
 function publicWorkspaceFile(value: unknown): Record<string, unknown> {
   const file = record(value) ?? {};
@@ -2515,7 +2529,7 @@ async function publicSuccessResponse(
     suffix.includes("/event-subscriptions") ||
     suffix.startsWith("/channels/slack/setups") ||
     isLinearRouteSuffix(suffix) ||
-    AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)
+    REPOSITORY_CREDENTIAL_ROUTE.test(suffix)
   ) {
     headers.set("cache-control", "no-store");
   }
@@ -2734,6 +2748,8 @@ export function isGrantRoute(method: string, suffix: string): boolean {
   }
   return (
     /^\/projects\/[^/]+\/service-connections$/.test(suffix) ||
+    suffix === "/computer/service-connections" ||
+    /^\/connectors(?:\/|$)/.test(suffix) ||
     /^\/(?:projects\/[^/]+\/)?model-access(?:\/|$)/.test(suffix) ||
     isLinearRouteSuffix(suffix) ||
     /^\/channels(?:\/|$)/.test(suffix) ||
@@ -2741,7 +2757,8 @@ export function isGrantRoute(method: string, suffix: string): boolean {
     suffix === "/github/connect" ||
     /^\/projects\/[^/]+\/github(?:\/(?:connect|attach))?$/.test(suffix) ||
     /^\/computer\/model-key\//.test(suffix) ||
-    /^\/computer\/model-fallbacks\//.test(suffix)
+    /^\/computer\/model-fallbacks\//.test(suffix) ||
+    /^\/computer\/connection-link(?:\/|$)/.test(suffix)
   );
 }
 
@@ -2814,7 +2831,7 @@ function isAllowedManagedAgentsRoute(
   if (method === "GET" && /^\/projects\/[^/]+\/source-archive$/.test(suffix)) {
     return true;
   }
-  if (method === "POST" && AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
+  if (method === "POST" && REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
     return true;
   }
   if (
@@ -2959,6 +2976,10 @@ function isAllowedManagedAgentsRoute(
     return true;
   }
   if (suffix.startsWith("/openrouter/")) return true;
+  // Connectors' tools for a session (design 032): MCP, whose own answer to a GET or DELETE is a 405.
+  if (suffix === "/mcp") return ["POST", "GET", "DELETE"].includes(method);
+  if (suffix === "/connectors") return method === "GET" || method === "POST";
+  if (/^\/connectors\/[^/]+$/.test(suffix)) return ["GET", "PATCH", "DELETE"].includes(method);
   if (method === "POST" && suffix === "/sessions") return true;
   if (method === "GET" && suffix === "/sessions") return true;
   if (method === "GET" && suffix === "/billing/sessions") return true;
@@ -3113,6 +3134,14 @@ export async function handleManagedGitHubWebhook(
 }
 
 /**
+ * `edge.request`'s `upstream`: blue only once the request is on its way there,
+ * so what the edge refused on its own reads `edge`.
+ */
+function toBlue(facts: EdgeRequestFacts | undefined): void {
+  if (facts) facts.upstream = "blue";
+}
+
+/**
  * A provider's OAuth redirect, forwarded to the backend's callback. The exact
  * public URL is registered with the provider, so the query goes through
  * verbatim and is never reinterpreted. The backend resolves the single-use
@@ -3124,10 +3153,21 @@ async function forwardProviderCallback(
   env: ManagedAgentsEnv,
   upstreamPath: string,
   provider: string,
+  /** A small form post is forwarded too (the Slack-native Connect page's button). */
+  allowFormPost = false,
+  facts?: EdgeRequestFacts,
+  maxFormBytes = 2048,
+  /** The one kind of cookie the page has, by how its name begins. No other is passed on, either way. */
+  cookiePrefix?: string,
+  /** Who is signed in to the dashboard, for a page only one person may use, or a return only one may make. */
+  caller?: ManagedAgentsCaller | null,
 ): Promise<Response> {
-  if (request.method !== "GET") {
+  const post = allowFormPost && request.method === "POST";
+  if (request.method !== "GET" && !post) {
     return new Response("Method not allowed", { status: 405 });
   }
+  const form = post ? await boundedBody(request, maxFormBytes) : undefined;
+  if (form === null) return new Response("Request too large", { status: 413 });
   const requestURL = new URL(request.url);
   const base = (
     env.MANAGED_AGENTS_API_URL ?? DEFAULT_MANAGED_AGENTS_API_URL
@@ -3138,8 +3178,29 @@ async function forwardProviderCallback(
       status: 503,
     });
   }
+  const assertion =
+    caller && env.OC_MANAGED_AGENTS_SECRET
+      ? await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller)
+      : undefined;
+  toBlue(facts);
+  const isPages = (cookie: string) =>
+    cookiePrefix !== undefined && cookie.startsWith(cookiePrefix);
+  const cookies = (request.headers.get("cookie") ?? "")
+    .split(/;\s*/)
+    .filter(isPages)
+    .join("; ");
   try {
-    const upstream = await fetch(target, { redirect: "manual" });
+    const upstream = await fetch(target, {
+      redirect: "manual",
+      headers: {
+        ...(cookies ? { cookie: cookies } : {}),
+        ...(assertion ? { "x-opencomputer-agent-token": assertion } : {}),
+        ...(form === undefined
+          ? {}
+          : { "content-type": "application/x-www-form-urlencoded" }),
+      },
+      ...(form === undefined ? {} : { method: "POST", body: form }),
+    });
     const headers = new Headers();
     for (const name of [
       "content-type",
@@ -3148,6 +3209,8 @@ async function forwardProviderCallback(
       "referrer-policy",
       "x-content-type-options",
       "x-frame-options",
+      // The Slack Connect post forwards to the service's sign-in with Refresh, not a redirect.
+      "refresh",
     ]) {
       const value = upstream.headers.get(name);
       if (value) headers.set(name, value);
@@ -3155,6 +3218,9 @@ async function forwardProviderCallback(
     if (upstream.status >= 300 && upstream.status < 400) {
       const location = upstream.headers.get("location");
       if (location) headers.set("location", location);
+    }
+    for (const cookie of setCookies(upstream.headers)) {
+      if (isPages(cookie)) headers.append("set-cookie", cookie);
     }
     headers.set("cache-control", "no-store");
     return new Response(upstream.body, {
@@ -3209,23 +3275,121 @@ export async function handleManagedLinearCallback(
 export async function handleComputerSlackCallback(
   request: Request,
   env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   return forwardProviderCallback(
     request,
     env,
     "/v1/computer/slack/callback",
     "Slack",
+    false,
+    facts,
   );
 }
 
-const COMPUTER_SLACK_WEBHOOK_PATHS = {
-  events: "/v1/webhooks/computer/slack/events",
-  interactivity: "/v1/webhooks/computer/slack/interactivity",
-} as const;
+/**
+ * Slack's OAuth redirect for a published bot's own Slack app (design 031). Its sealed `state` names the
+ * organization and the owner who started the install, and the backend takes it only in that person's
+ * dashboard session; it redirects to the bot's page.
+ */
+export async function handleBotSlackCallback(
+  request: Request,
+  env: ManagedAgentsEnv,
+  session: { orgID: string; userID: string } | null,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    "/v1/computer/slack/apps/callback",
+    "Slack",
+    false,
+    facts,
+    undefined,
+    undefined,
+    session && { orgID: session.orgID, userID: session.userID },
+  );
+}
+
+/**
+ * A Connect link from a Slack thread's Grant button (work 080, Slack-native), opened with no
+ * OpenComputer sign-in. The backend checks the one-time link and forwards to the service's
+ * OAuth with a Refresh header, which passes through as is.
+ */
+export async function handleComputerSlackConnect(
+  request: Request,
+  env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    "/v1/computer/connect",
+    "The connection",
+    true,
+    facts,
+  );
+}
+
+const CONNECTOR_PAGE =
+  /^\/api\/managed-agents\/connect\/(header|sign-in|cn_[0-9a-f]{32}\/(?:callback|client\.json))$/;
+
+/**
+ * Where a person gives a connector's connection its key or signs in for it, and where that connector's
+ * service sends them back to (design 032 §5). Beside the page's link, and then its cookie, the backend wants
+ * the person who started the connection, by their dashboard session. Null for any other path.
+ */
+export function connectorPage(path: string): string | null {
+  return CONNECTOR_PAGE.exec(path)?.[1] ?? null;
+}
+
+/** Whom the page names, and what they may do in the organization; null for somebody who has left it. */
+async function connectingMember(
+  env: ManagedAgentsEnv,
+  { orgID, userID }: { orgID: string; userID: string },
+): Promise<ManagedAgentsCaller | null> {
+  const member = await env.OPENCOMPUTER_DB?.prepare(
+    `SELECT m.role, u.name AS user_name, u.email AS user_email, o.name AS org_name
+       FROM org_memberships m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN orgs o ON o.id = m.org_id
+      WHERE m.org_id = ?1 AND m.user_id = ?2`,
+  )
+    .bind(orgID, userID)
+    .first<{ role: string; user_name: string | null; user_email: string | null; org_name: string | null }>();
+  return member
+    ? {
+        orgID,
+        userID,
+        role: member.role === "owner" ? "admin" : member.role,
+        userName: member.user_name,
+        userEmail: member.user_email,
+        orgName: member.org_name,
+      }
+    : null;
+}
+
+export async function handleConnectorPage(
+  request: Request,
+  env: ManagedAgentsEnv,
+  page: string,
+  session: { orgID: string; userID: string } | null,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    `/v1/connect/${page}`,
+    "The connection",
+    page === "header" || page === "sign-in",
+    facts,
+    32 * 1024,
+    "__Secure-oc-connect-",
+    session && (await connectingMember(env, session)),
+  );
+}
 
 /**
  * Slack Events API and interactivity deliveries for the organization-level
- * Slack app. Slack signs the exact body bytes with the request timestamp, and
+ * Slack app, and for a published bot's own. Slack signs the exact body bytes with the request timestamp, and
  * the backend verifies that signature, so the body is forwarded byte for byte
  * with Slack's signature, timestamp and retry headers and nothing is trusted
  * here. The backend's answer (a URL verification challenge, an interactivity
@@ -3234,7 +3398,8 @@ const COMPUTER_SLACK_WEBHOOK_PATHS = {
 export async function handleComputerSlackWebhook(
   request: Request,
   env: ManagedAgentsEnv,
-  kind: keyof typeof COMPUTER_SLACK_WEBHOOK_PATHS,
+  backendPath: `/v1/webhooks/computer/slack/${string}`,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   if (request.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
@@ -3242,7 +3407,7 @@ export async function handleComputerSlackWebhook(
   const base = (
     env.MANAGED_AGENTS_API_URL ?? DEFAULT_MANAGED_AGENTS_API_URL
   ).replace(/\/+$/, "");
-  const target = new URL(`${base}${COMPUTER_SLACK_WEBHOOK_PATHS[kind]}`);
+  const target = new URL(`${base}${backendPath}`);
   if (target.protocol !== "https:" && target.hostname !== "localhost") {
     return new Response("Slack events are unavailable", { status: 503 });
   }
@@ -3257,6 +3422,7 @@ export async function handleComputerSlackWebhook(
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  toBlue(facts);
   try {
     const upstream = await fetch(target, {
       method: "POST",
@@ -3343,6 +3509,7 @@ async function boundedBody(
 export async function handleComputerAgentConnect(
   request: Request,
   env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   const startedAt = Date.now();
   // In prod the rate limit is meant to be bound; say so when it is not.
@@ -3458,6 +3625,7 @@ export async function handleComputerAgentConnect(
       "not_configured",
     );
   }
+  toBlue(facts);
   try {
     const upstream = await fetch(target, {
       method: "POST",
@@ -3828,6 +3996,7 @@ export async function proxyManagedAgents(
   env: ManagedAgentsEnv,
   caller: ManagedAgentsCaller,
   publicPrefix: string,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   const requestURL = new URL(request.url);
   const requestedSuffix = requestURL.pathname.slice(publicPrefix.length);
@@ -3856,6 +4025,7 @@ export async function proxyManagedAgents(
     caller.principal === "computer" &&
     isGrantRoute(request.method.toUpperCase(), suffix)
   ) {
+    if (facts) facts.auth = "scope";
     return Response.json(
       {
         error: {
@@ -3873,6 +4043,9 @@ export async function proxyManagedAgents(
     ((family.dashboardOnly &&
       publicPrefix !== DASHBOARD_MANAGED_AGENTS_PREFIX) ||
       (family.apiOnly && publicPrefix === DASHBOARD_MANAGED_AGENTS_PREFIX) ||
+      // The API has one door, `/api/managed-agents/computer` (index.ts
+      // handleComputerApi, with its rate limit); not the generic `/v1` mount.
+      (family.apiOnly && requestedSuffix !== suffix) ||
       family.enabledFor?.(env, caller.orgID) === false)
   ) {
     return Response.json({ error: "route not found" }, { status: 404 });
@@ -3981,6 +4154,7 @@ export async function proxyManagedAgents(
       "x-opencomputer-agent-token",
       await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller),
     );
+    toBlue(facts);
     try {
       const upstream = await fetch(target, { method: "GET", headers });
       if (upstream.status !== 101 || !upstream.webSocket) {
@@ -4001,6 +4175,12 @@ export async function proxyManagedAgents(
       );
     }
   }
+  if (suffix === "/mcp") {
+    for (const name of MCP_REQUEST_HEADERS) {
+      const value = request.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+  }
   const memoryRoute = isMemoryRoute(method, suffix);
   if (memoryRoute) {
     for (const name of MEMORY_CONDITIONAL_REQUEST_HEADERS) {
@@ -4012,6 +4192,7 @@ export async function proxyManagedAgents(
     "x-opencomputer-agent-token",
     await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller),
   );
+  toBlue(facts);
   if (family?.forward) {
     return family.forward({ request, method, suffix, target, headers });
   }
@@ -4043,6 +4224,21 @@ export async function proxyManagedAgents(
   try {
     const upstream = await fetch(target, init);
     if (memoryRoute) return memoryResponse(upstream, method, suffix);
+    // Its errors are the protocol's, status and body both.
+    if (suffix === "/mcp") {
+      const answer = new Headers();
+      for (const name of MCP_RESPONSE_HEADERS) {
+        const value = upstream.headers.get(name);
+        if (value) answer.set(name, value);
+      }
+      return new Response(upstream.body, { status: upstream.status, headers: answer });
+    }
+    // Connectors' routes (design 032) share a path with the built-in services', and say which answers are theirs.
+    if (/^\/connect(?:ors|ions)(?:\/|$)/.test(suffix) && upstream.headers.has("x-opencomputer-public")) {
+      const answer = new Response(upstream.body, upstream);
+      answer.headers.delete("x-opencomputer-public");
+      return answer;
+    }
     if (
       method === "GET" &&
       /^\/sessions\/[^/]+\/workspace\/download$/.test(suffix) &&

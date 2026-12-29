@@ -32,7 +32,7 @@ OpenComputer CI registers self-hosted GitHub Actions runners on your computer. A
   <Step title="Change runs-on">
     Point each job at an OpenComputer label:
 
-    ```yaml .github/workflows/test.yml
+    ```yaml title=".github/workflows/test.yml"
     jobs:
       test:
         runs-on: opencomputer   # was: ubuntu-latest

@@ -9,12 +9,14 @@ on:
     paths:
       - sdks/typescript/**
       - services/managed-agents/**
+      - computer/schema/review.v1.json
       - .github/workflows/sdk-typescript.yml
   push:
     branches: [main, tracks-and-threads]
     paths:
       - sdks/typescript/**
       - services/managed-agents/**
+      - computer/schema/review.v1.json
       - .github/workflows/sdk-typescript.yml
 
 permissions:

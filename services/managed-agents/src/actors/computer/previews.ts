@@ -329,11 +329,32 @@ export class ComputerPreviews {
       const wanted = name.trim().toLowerCase();
       const row = this.byName(wanted);
       if (!row) throw new Error(`No preview named ${wanted} on this computer.`);
-      await this.names().getByName(row.name).release(this.deps.organizationId());
-      this.deps.sql.exec("DELETE FROM previews WHERE name = ?", row.name);
-      await this.push();
+      await this.release(row.name);
       return { url: "", name: row.name, port: 0 };
     });
+  }
+
+  /**
+   * A host at 9 clearing a removed sandbox's name, owed since: released only when it is still the registration the host
+   * knew, by the session or the port it was made with. A name proven by neither stays: another session may show it by now.
+   */
+  cleanup(name: string, was: { key?: string; port?: number }): Promise<"released" | "gone" | "kept"> {
+    return this.serially(async () => {
+      const row = [...this.deps.sql.exec<{ name: string; port: number; session: string }>("SELECT name, port, session FROM previews WHERE name = ?", name.trim().toLowerCase())][0];
+      if (!row) return "gone";
+      if (row.session !== was.key && row.port !== was.port) {
+        console.warn(JSON.stringify({ level: "warn", event: "computer.preview_cleanup_kept", name: row.name }));
+        return "kept";
+      }
+      await this.release(row.name);
+      return "released";
+    });
+  }
+
+  private async release(name: string): Promise<void> {
+    await this.names().getByName(name).release(this.deps.organizationId());
+    this.deps.sql.exec("DELETE FROM previews WHERE name = ?", name);
+    await this.push();
   }
 
   /** One more wake from a preview, unless this computer had PREVIEW_WAKE_LIMIT in the window. */

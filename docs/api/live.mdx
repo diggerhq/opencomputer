@@ -31,7 +31,7 @@ Every frame is one JSON text message of at most 64 kB. The client's first frame 
 | --- | --- |
 | `events:<cs_...>` | A session's recorded events, as ranges |
 | `deltas:<cs_...>` | A session's deltas: text and tool output as they are written. Not stored, never replayed |
-| `feed` | The organization's directory rows of the kinds named in `kinds`. Without `work:read`, only `session` and `machine` rows |
+| `feed` | The organization's directory rows of the kinds named in `kinds`. Without `work:read`, only `session`, `machine` and [`schedule`](/api/schedules#follow) rows |
 
 ```json
 {"t":"sub","stream":"events:cs_0123456789abcdef","after":"<cursor>"}
@@ -68,7 +68,7 @@ Hold one cursor per session and compare it for equality only; never read inside 
 {"t":"delta","session":"cs_0123456789abcdef","type":"message.delta","turnId":"tn_...","data":{"blockId":"...","...":"..."},"offset":120}
 ```
 
-`offset` is where `data`'s text starts in its block. When it is not the length you hold, send `{"t":"block","session":"cs_...","blockId":"..."}`: the answer is a delta with `whole: true` whose text replaces the block. Each block's completed event (`message.completed`, `reasoning.completed`, `tool.completed`) carries the whole text, so a client may ignore deltas. Delta types: [API schema](/reference/api-schema#deltas).
+`offset` is where `data`'s text starts in its block. When it is not the length you hold, send `{"t":"block","session":"cs_...","blockId":"..."}`: the answer is a delta with `whole: true` whose text replaces the block. A slow reader can miss deltas. Check the offset even when `data.text` is empty. Live can send just the end offset of skipped text so the client can request the block even if no more text follows. This does not skip events or close the socket. Each block's completed event (`message.completed`, `reasoning.completed`, `tool.completed`) carries the whole text, so a client may ignore deltas. A delta without `text`, such as `reasoning.started` or `model.responding`, says how things are now: it adds nothing to a block. Delta types: [API schema](/reference/api-schema#deltas).
 
 ## Close codes
 

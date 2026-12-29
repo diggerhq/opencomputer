@@ -10,11 +10,14 @@
 // - `redial` drops the link now rather than waiting for a close handshake
 //   (~11 s on the preview) and dials again within 200 ms: for a new identity
 //   (`assign`) or a changed hello (model-access.ts).
+// - A close with 1012 (the gateway says it restarts, or its object has moved)
+//   is dialled again within 100 ms, with no backoff: the gateway is there. Once
+//   in 30 s only, so a gateway that closes every link with 1012 meets the backoff.
 // - `url` and `token` are asked at every dial, so an `assign` saved before a
 //   redial is what the next dial uses.
 
 import WebSocket from 'ws';
-import type { GatewayToHost, HostToGateway } from '../protocol.js';
+import type { GatewayToHost, HostToGateway } from '../gateway-protocol.js';
 import { log } from '../log.js';
 
 export interface LinkHooks {
@@ -46,11 +49,19 @@ export interface GatewayLink {
 
 const PING_MS = 25_000;
 const MAX_BACKOFF_MS = 30_000;
+/** "Service restart": the close code of a gateway that is there to be dialled again at once. */
+const RESTART = 1012;
+
+/** How long after a close the next dial waits. `fast`: a 1012 with none in the last 30 s. */
+export function redialWait(code: number, backoff: number, fast: boolean, random = Math.random()) {
+  return code === RESTART && fast ? random * 100 : backoff * (0.75 + random / 2);
+}
 
 export function gatewayLink(hooks: LinkHooks, connect = (url: string, token: string) => new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } })): GatewayLink {
   let ws: WebSocket | undefined;
   let backoff = 1000;
   let seenAt = 0;
+  let restartedAt = 0;
 
   function dial() {
     const url = hooks.url();
@@ -87,9 +98,10 @@ export function gatewayLink(hooks: LinkHooks, connect = (url: string, token: str
       clearInterval(ping);
       if (ws === sock) ws = undefined;
       hooks.closed?.(code);
-      const wait = backoff * (0.75 + Math.random() / 2);
-      backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
-      setTimeout(dial, wait);
+      const fast = code === RESTART && Date.now() - restartedAt >= MAX_BACKOFF_MS;
+      if (fast) restartedAt = Date.now();
+      setTimeout(dial, redialWait(code, backoff, fast));
+      if (!fast) backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
     });
   }
 

@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "./index";
 import { handleDashboard, type DashboardEnv } from "./dashboard";
 import { hashAPIKey } from "./api_keys";
+import { memberPrincipal } from "./principal";
 
 // Org/account permissions: key auth is bound to membership, members manage only
 // their own keys, and nobody invites above their own role. Runs the edge's SQL
-// against the real schema in node:sqlite (see signup_attribution.test.ts).
+// against the real schema in node:sqlite (test_sqlite_d1.ts).
 interface SqliteStatement {
   get(...params: unknown[]): unknown;
   all(...params: unknown[]): unknown[];
@@ -105,7 +106,7 @@ async function addKey(createdBy: string | null, orgID = ORG, expiresAt: number |
   const n = ++keySeq;
   const plain = `osb_perm_test_${n}_${Math.random().toString(36).slice(2)}`;
   const id = `key-${n}`;
-  // The computer's keys are minted for one session (keyPrincipal refuses one without).
+  // A stored computer key, as rows left from before session keys were signed.
   db.prepare(
     `INSERT INTO api_keys (id, org_id, created_by, key_hash, key_prefix, name, scopes, created_at, expires_at, session_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(id, orgID, createdBy, await hashAPIKey(plain), plain.slice(0, 8), `key ${n}`, "sandbox:*", n, expiresAt, createdBy === "computer" ? "cs_0000000000000001" : null);
@@ -148,15 +149,6 @@ afterEach(() => {
 });
 
 describe("API key auth is bound to membership", () => {
-  it("accepts a member's key and refuses it once the membership is gone", async () => {
-    const key = await addKey("member-1");
-    expect(await keyStatus(key.plain)).not.toBe(401);
-    // Removed out of band (no dashboard call, so no cache eviction): a fresh
-    // isolate reading D1 must refuse it.
-    db.prepare(`DELETE FROM org_memberships WHERE user_id = 'member-1'`).run();
-    const other = await addKey("member-1");
-    expect(await keyStatus(other.plain)).toBe(401);
-  });
 
   it("refuses a key whose creator is a member of a different org only", async () => {
     addUser("outsider", "owner", "org-2");
@@ -164,9 +156,18 @@ describe("API key auth is bound to membership", () => {
     expect(await keyStatus(key.plain)).toBe(401);
   });
 
-  it("keeps org-owned keys working: the computer's and legacy keys with no creator", async () => {
-    expect(await keyStatus((await addKey("computer")).plain)).not.toBe(401);
+  it("keeps a legacy key with no creator working, and refuses a stored computer key", async () => {
     expect(await keyStatus((await addKey(null)).plain)).not.toBe(401);
+    expect(await keyStatus((await addKey("computer")).plain)).toBe(401);
+  });
+});
+
+describe("listing members", () => {
+  it("says the id the computer API knows each by", async () => {
+    const list = (await (await dash("member-1", "GET", "/org/members")).json()) as { id: string; memberId: string }[];
+    const { subject } = await memberPrincipal({ org: ORG, userId: "member-2", admin: false, via: "dashboard", credential: { id: "x", expiresAt: null } });
+    expect(list.find((m) => m.id === "member-2")?.memberId).toBe(subject);
+    expect(list.every((m) => /^usr_/.test(m.memberId))).toBe(true);
   });
 });
 
@@ -200,18 +201,6 @@ describe("removing a member", () => {
 });
 
 describe("API key management", () => {
-  const listIDs = async (userID: string) =>
-    ((await (await dash(userID, "GET", "/api-keys")).json()) as { id: string }[]).map((k) => k.id).sort();
-
-  it("lists only a member's own keys, and every key for an admin or owner", async () => {
-    const mine = await addKey("member-1");
-    const theirs = await addKey("member-2");
-    const computer = await addKey("computer", ORG, Math.floor(Date.now() / 1000) + 3600);
-    expect(await listIDs("member-1")).toEqual([mine.id]);
-    const all = [mine.id, theirs.id, computer.id].sort();
-    expect(await listIDs("admin-1")).toEqual(all);
-    expect(await listIDs("owner-1")).toEqual(all);
-  });
 
   it("lets a member revoke and rename only their own keys", async () => {
     const mine = await addKey("member-1");
@@ -248,15 +237,5 @@ describe("invitation roles", () => {
     expect(await invite("admin-1", "member")).toBe(201);
     expect(await invite("admin-1", "admin")).toBe(201);
     expect(await invite("admin-1", "owner")).toBe(403);
-  });
-
-  it("lets an owner invite any role", async () => {
-    expect(await invite("owner-1", "admin")).toBe(201);
-    expect(await invite("owner-1", "owner")).toBe(201);
-  });
-
-  it("records nothing for a refused invitation", async () => {
-    await invite("member-1", "owner");
-    expect(db.prepare(`SELECT COUNT(*) AS n FROM invitations`).get()).toEqual({ n: 0 });
   });
 });

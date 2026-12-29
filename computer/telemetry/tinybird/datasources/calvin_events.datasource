@@ -3,6 +3,7 @@ DESCRIPTION >
 
 TOKEN "calvin_append_gateway" APPEND
 TOKEN "calvin_append_collector" APPEND
+TOKEN "calvin_append_edge" APPEND
 TOKEN "calvin_read" READ
 
 SCHEMA >

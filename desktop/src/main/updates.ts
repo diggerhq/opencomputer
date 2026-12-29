@@ -7,9 +7,10 @@
 // signed with a Developer ID. On Windows the NSIS install updates itself; on
 // Linux only an AppImage does: a .deb is the package manager's to update.
 //
-// The app checks at launch and every few hours, downloads in the background,
-// and says once, quietly, when a restart would install it; quitting installs
-// it too. "Check for Updates…" says what happened, whatever it was.
+// The app checks at launch and every hour and downloads in the background
+// (work 186). The page then shows that it is ready, with a button that
+// restarts into it; quitting installs it too. It never restarts unasked.
+// "Check for Updates…" says what happened, whatever it was.
 //
 // This file imports nothing of Electron's, so the tests drive it with a fake updater.
 
@@ -27,17 +28,21 @@ export interface Updater {
   on(event: 'update-available' | 'update-downloaded', cb: (info: { version: string }) => void): unknown
   on(event: 'error', cb: (err: Error) => void): unknown
   checkForUpdates(): Promise<unknown>
-  quitAndInstall(): void
+  quitAndInstall(isSilent: boolean, isForceRunAfter: boolean): void
 }
 
-/** What the person is told: a notification when nobody asked, a message box after "Check for Updates…". */
 export interface UpdateHooks {
   changed(state: UpdateState): void
-  notifyReady(version: string): void
+  /** Answers "Check for Updates…". */
   tell(m: { title: string; detail: string; restart?: boolean }): void
+  /** Keeps, across launches, the version that installs at the next quit (null: none). */
+  remember?(version: string | null): void
+  /** Called just before quitting to install `version`. */
+  restarting?(version: string): void
 }
 
-export const CHECK_EVERY_MS = 4 * 60 * 60_000
+export type UpdateTimes = { tick: number; check: number }
+export const UPDATE_TIMES: UpdateTimes = { tick: 30_000, check: 60 * 60_000 }
 
 /** The feed's channel for a version: its prerelease tag (`beta` in `0.2.0-beta.1`), else `latest`. */
 export function channelOf(version: string): string {
@@ -59,17 +64,34 @@ export function menuLabel(state: UpdateState): { label: string; enabled: boolean
   }
 }
 
+const LATER = 'Restart now to update. Otherwise it installs the next time you quit.'
+
+// On the Mac, ShipIt installs only once every copy of the app has quit, and
+// gives up if one is open again before it starts ("App Still Running"):
+// someone who clicks the Dock icon while it installs keeps the old version,
+// with nothing to say so. The version a quit should have installed is kept,
+// so the next launch can tell (work 186).
+const MISSED = (v: string) => ({
+  title: `OpenComputer ${v} didn’t install`,
+  detail: 'It installs while the app is closed, and the app was opened again before it finished. Restart now; it opens again by itself once the update is in.',
+  restart: true,
+})
+
 export class Updates {
   state: UpdateState
   /** Set by "Check for Updates…" until the check's outcome is told. */
   private asked = false
-  private notified: string | null = null
+  private checkedAt = 0
+  private restarting = false
+  /** A version an earlier quit should have installed and did not. */
+  private missed: string | null = null
 
   constructor(
     private readonly updater: Updater | null,
     private readonly current: string,
     private readonly hooks: UpdateHooks,
     unsupported?: string,
+    private readonly t: UpdateTimes = UPDATE_TIMES,
   ) {
     this.state = unsupported || !updater ? { kind: 'unsupported', reason: unsupported ?? 'This build does not update itself.' } : { kind: 'idle' }
     if (!updater || unsupported) return
@@ -80,19 +102,23 @@ export class Updates {
     })
     updater.on('update-available', (info) => {
       this.set({ kind: 'downloading', version: info.version })
-      this.answer({ title: `Downloading OpenComputer ${info.version}`, detail: 'It downloads in the background. You’ll be told when it’s ready to install.' })
+      this.answer({ title: `Downloading OpenComputer ${info.version}`, detail: 'It downloads in the background, and installs when you restart or quit.' })
     })
     updater.on('update-downloaded', (info) => {
       this.set({ kind: 'ready', version: info.version })
-      if (this.asked) {
-        this.answer({ title: `OpenComputer ${info.version} is ready`, detail: 'Restart now to update, or it installs the next time you quit.', restart: true })
-      } else if (this.notified !== info.version) {
-        this.notified = info.version
-        this.hooks.notifyReady(info.version)
+      this.hooks.remember?.(info.version)
+      if (this.missed) {
+        // Said once, whether or not a check was asked for.
+        this.missed = null
+        this.asked = false
+        this.hooks.tell(MISSED(info.version))
+        return
       }
+      this.answer({ title: `OpenComputer ${info.version} is ready`, detail: LATER, restart: true })
     })
     updater.on('error', (err) => {
       // A failed background check stays quiet, and the app runs as it is.
+      this.restarting = false
       this.set({ kind: 'error', message: err.message })
       this.answer({ title: 'Couldn’t check for updates', detail: firstLine(err.message) })
     })
@@ -105,11 +131,11 @@ export class Updates {
       return
     }
     if (this.state.kind === 'ready') {
-      if (manual) this.hooks.tell({ title: `OpenComputer ${this.state.version} is ready`, detail: 'Restart now to update, or it installs the next time you quit.', restart: true })
+      if (manual) this.hooks.tell({ title: `OpenComputer ${this.state.version} is ready`, detail: LATER, restart: true })
       return
     }
     if (this.state.kind === 'downloading') {
-      if (manual) this.hooks.tell({ title: `Downloading OpenComputer ${this.state.version}`, detail: 'It downloads in the background. You’ll be told when it’s ready to install.' })
+      if (manual) this.hooks.tell({ title: `Downloading OpenComputer ${this.state.version}`, detail: 'It downloads in the background, and installs when you restart or quit.' })
       return
     }
     if (this.state.kind === 'checking') {
@@ -118,14 +144,41 @@ export class Updates {
       return
     }
     this.asked = manual
+    this.checkedAt = Date.now()
     void this.updater!.checkForUpdates().catch(() => {
       // The 'error' event carries it.
     })
   }
 
+  /**
+   * At launch, with the version the last run left to install at quit: if this
+   * is still older, the install did not happen, and the update, once
+   * downloaded again, says so.
+   */
+  lastPending(version: string | null): void {
+    if (this.state.kind === 'unsupported' || !version) return
+    if (newer(version, this.current)) this.missed = version
+    else this.hooks.remember?.(null)
+  }
+
+  start(): void {
+    if (this.state.kind === 'unsupported') return
+    this.check()
+    setInterval(() => this.tick(), this.t.tick)
+  }
+
+  /** By the clock, not a long timer, so a computer that slept checks when it wakes. */
+  tick(): void {
+    if (Date.now() - this.checkedAt >= this.t.check) this.check()
+  }
+
   /** Restarts into the downloaded update, if there is one. */
   restart(): void {
-    if (this.state.kind === 'ready') this.updater!.quitAndInstall()
+    if (this.state.kind !== 'ready' || this.restarting) return
+    this.restarting = true
+    this.hooks.restarting?.(this.state.version)
+    // Without the installer's window on Windows, and running again after.
+    this.updater!.quitAndInstall(true, true)
   }
 
   private set(state: UpdateState): void {
@@ -139,6 +192,42 @@ export class Updates {
     this.asked = false
     this.hooks.tell(m)
   }
+}
+
+/** How long after "Restart to Update" a launch still counts as landing mid-install. */
+export const INSTALL_WINDOW_MS = 60_000
+
+/**
+ * Whether this launch lands in the middle of the app's own update: a restart
+ * into `pending.version` began moments ago, this is still older, and ShipIt is
+ * at work. Such a launch (someone reopening the app from Spotlight or the Dock
+ * while it installs) makes ShipIt give up, so it should quit at once: ShipIt
+ * opens the new version itself when it is done.
+ */
+export function landsMidInstall(
+  pending: { version?: unknown; restartAt?: unknown } | null,
+  current: string,
+  now: number,
+  shipItRunning: () => boolean,
+): boolean {
+  if (!pending || typeof pending.version !== 'string' || typeof pending.restartAt !== 'number') return false
+  if (now - pending.restartAt < 0 || now - pending.restartAt > INSTALL_WINDOW_MS) return false
+  return newer(pending.version, current) && shipItRunning()
+}
+
+/** Whether `a` is a later version than `b` (x.y.z, then a release after its prereleases). */
+export function newer(a: string, b: string): boolean {
+  const parse = (v: string) => {
+    const [core, pre] = v.split('-', 2)
+    return { n: core.split('.').map((x) => Number(x) || 0), pre: pre ?? null }
+  }
+  const x = parse(a)
+  const y = parse(b)
+  for (let i = 0; i < 3; i++) if ((x.n[i] ?? 0) !== (y.n[i] ?? 0)) return (x.n[i] ?? 0) > (y.n[i] ?? 0)
+  if (x.pre === y.pre) return false
+  if (x.pre === null) return true
+  if (y.pre === null) return false
+  return x.pre.localeCompare(y.pre, undefined, { numeric: true }) > 0
 }
 
 function firstLine(s: string): string {
