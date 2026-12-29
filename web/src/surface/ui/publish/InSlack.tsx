@@ -62,6 +62,12 @@ export function InSlack({
   // Nothing was ever added, and nothing can be.
   if (!open && slack?.state === 'none') return null
 
+  // A bot goes to the organization's own workspace, so there has to be one.
+  const connectFirst =
+    !!slack &&
+    !slack.team &&
+    (slack.state === 'none' || slack.state === 'failed')
+  const { connections } = surface.host
   const whose = slack?.team?.name ?? org
   const where = whose ? `${whose}’s Slack` : 'your Slack'
   const start = () => {
@@ -120,7 +126,7 @@ export function InSlack({
         {slack ? (
           <State
             slack={app.making ? { state: 'creating' } : slack}
-            {...{ name, where, open, owner }}
+            {...{ name, where, open, owner, connectFirst }}
             mayRemove={owner || admin}
             act={{
               start,
@@ -140,6 +146,26 @@ export function InSlack({
             </Button>
           </Note>
         )}
+        {open && owner && connectFirst && !app.making ? (
+          <>
+            <Note>
+              {org ? `${org}’s Slack` : 'Your organization’s Slack'} isn’t
+              connected to OpenComputer. Connect it first, then add {name} here.
+            </Note>
+            {connections ? (
+              <Acts>
+                <Button
+                  size="sm"
+                  phone="act"
+                  variant="outline"
+                  onClick={() => surface.openExternal(connections)}
+                >
+                  {MARK} Connect Slack <ArrowUpRight />
+                </Button>
+              </Acts>
+            ) : null}
+          </>
+        ) : null}
         {spent && slack?.installUrl ? (
           <Note alert>
             That link was used already, or was over an hour old. Press Allow in
@@ -168,6 +194,7 @@ function State({
   where,
   open,
   owner,
+  connectFirst,
   mayRemove,
   act,
 }: {
@@ -176,6 +203,8 @@ function State({
   where: string
   open: boolean
   owner: boolean
+  /** The organization has no Slack here, so nothing can be added. */
+  connectFirst: boolean
   mayRemove: boolean
   act: Act
 }) {
@@ -187,7 +216,7 @@ function State({
   ) : null
   switch (slack.state) {
     case 'none':
-      return (
+      return connectFirst ? null : (
         <Acts>
           <Button size="sm" phone="act" variant="outline" onClick={act.start}>
             {MARK} Add to Slack
@@ -311,7 +340,7 @@ function State({
           >
             {failure?.message}
           </BotLine>
-          {open && owner ? (
+          {open && owner && !connectFirst ? (
             <Acts>
               {removed && link ? (
                 <Button

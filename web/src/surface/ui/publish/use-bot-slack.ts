@@ -71,7 +71,9 @@ export function useBotSlack(bot: string) {
       setAllowing(false)
       try {
         const left = await bots.slack.remove(bot)
-        await now({ state: 'none' })
+        await now({ state: 'none', team: q.data?.team })
+        // The workspace may have been the removed app's own.
+        void again()
         return { gone: true, said: left?.message ?? null }
       } catch (e) {
         void again()

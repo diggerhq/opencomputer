@@ -56,7 +56,8 @@ const SAID: Partial<Record<NonNullable<BotSlack['failure']>['code'], string>> = 
 function slackOf(is: string): BotSlack {
   const code = is as keyof typeof SAID
   const state = (SAID[code] ? (code === 'not_allowed' ? 'awaiting_consent' : 'failed') : is) as BotSlack['state']
-  if (state === 'none') return { state }
+  if (is === 'unconnected') return { state: 'none' }
+  if (state === 'none') return { state, team: TEAM }
   const click = state === 'awaiting_consent' || state === 'awaiting_approval' || code === 'removed_from_slack'
   return {
     attempt: 'bsa_demo', state, team: TEAM,
@@ -213,7 +214,7 @@ export function demoPublish(o: {
         return { status: 201, body: slack }
       }
       if (method === 'DELETE') {
-        slack = { state: 'none' }
+        slack = slackOf('none')
         return { status: 204, body: null }
       }
       return ok(slack)

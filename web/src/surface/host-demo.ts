@@ -402,6 +402,7 @@ export function demoHost(o: {
     demo: true,
     principal: recording.principal,
     name: 'Igor',
+    connections: '/managed-agents/connections',
     people: () => Promise.resolve(demoPeople),
     api: {
       fetch: (path, init) =>
