@@ -129,9 +129,24 @@ ws_failed() {
 # A git directory with a link or a pipe where git reads refs or writes is
 # refused: through a link git would change another clone, and a pipe never
 # answers. Its configuration is read once, into a copy, in bounded time and
-# without this script's input. What a session changes after that check, and the
-# directory a worktree's `.git` file names (ws_clone takes none), is held only
-# by what the helper's container sees: one person's clones.
+# without this script's input. One that borrows objects from another directory
+# (alternates) is refused too: what is there was not looked at. So is one where
+# a file of one short text (HEAD, a ref, the configuration) is over 1 MB, which
+# git would read whole into memory.
+#
+# Known, and not held here:
+# - What a session changes after that check, a link put in place of a file: a
+#   write from here can then reach what it names (ws_keep, ws-forget.sh's `git
+#   config`, git's own locks). So can the directory a worktree's `.git` file
+#   names (ws_clone takes none). What the helper's container sees is the only
+#   bound: all of the person's clones and the run directory with the token
+#   socket, both writable (helperArgs in src/host/sandbox/podman-args.ts). For a
+#   published bot, that is the clones of every speaker's threads.
+# - How much memory git takes for an index, packed-refs, a file of patterns or
+#   an object: a helper has no memory limit, only its time.
+# - A helper that Podman ends at its time limit is killed, and git leaves its
+#   lock (`index.lock`, `<ref>.lock`): that clone then says so until somebody
+#   removes the file. A git that is asked to end (ws_q, ws_in) removes its own.
 # Sets ws_common, the clone's git directory. When it fails (ws_why), git has
 # no repository at all, rather than the clone's.
 ws_view() {
@@ -141,24 +156,43 @@ ws_view() {
   ws_g=$1/.git
   ws_c=
   if [ -f "$ws_g" ] && [ ! -L "$ws_g" ]; then
-    ws_g=$(sed -n '1s/^gitdir: //p' "$ws_g")
+    ws_g=$(ws_first "$ws_g") || { ws_unread "$1/.git"; return 1; }
+    case $ws_g in 'gitdir: '?*) ws_g=${ws_g#gitdir: } ;; *) ws_g=$ws_tmp/none ;; esac
     case $ws_g in /*) ;; *) ws_g=$1/$ws_g ;; esac
-    if [ -f "$ws_g/commondir" ]; then ws_c=$(head -n 1 "$ws_g/commondir"); fi
+    if [ -e "$ws_g/commondir" ] || [ -L "$ws_g/commondir" ]; then
+      # Never "no git directory", whatever is wrong with it: there is one, and it may hold work.
+      [ -f "$ws_g/commondir" ] && [ ! -L "$ws_g/commondir" ] && ws_c=$(ws_first "$ws_g/commondir") &&
+        (case $ws_c in /*) ;; *) ws_c=$ws_g/$ws_c ;; esac && cd "$ws_c" 2>/dev/null) || { ws_unread "$ws_g/commondir"; return 1; }
+    fi
   fi
   case $ws_c in /*) ;; *) ws_c=$ws_g/$ws_c ;; esac
-  if [ -L "$1/.git" ] || [ ! -f "$ws_g/HEAD" ] || ! ws_c=$(cd "$ws_c" 2>/dev/null && pwd -P); then
+  if [ -L "$1/.git" ] || { [ ! -e "$ws_g/HEAD" ] && [ ! -L "$ws_g/HEAD" ]; } || ! ws_c=$(cd "$ws_c" 2>/dev/null && pwd -P); then
     echo "fatal: no git directory at $1" >"$ws_tmp/err"
     return 1
   fi
   ws_m=$({
-    find "$ws_g/HEAD" "$ws_g/index" "$ws_g/MERGE_HEAD" "$ws_g"/sharedindex.* "$ws_g/config.worktree" "$ws_c/config" "$ws_c/packed-refs" "$ws_c/shallow" -prune ! -type f -print || :
-    find "$ws_c/info" "$ws_c/worktrees" -prune ! -type d -print || :
+    ws_find "$ws_g/index" "$ws_g"/sharedindex.* "$ws_c/packed-refs" "$ws_c/shallow" -prune ! -type f -print
+    ws_find "$ws_g/HEAD" "$ws_g/MERGE_HEAD" "$ws_g/config.worktree" "$ws_c/config" -prune \( ! -type f -o -size +2048 \) -print
+    ws_find "$ws_c/info" "$ws_c/worktrees" -prune ! -type d -print
+    # Git reads the HEAD, gitdir and state of every worktree to know which branches are in use.
+    ws_find "$ws_c/worktrees" -mindepth 1 -maxdepth 3 \( ! -type d ! -type f ! -type s -o -type f -size +2048 \( -name HEAD -o -name gitdir -o -name commondir \) \) -print
     # Only read, so a link to a file is fine; one to nothing is as if absent.
-    find -L "$ws_c/info/exclude" "$ws_c/info/attributes" "$ws_c/info/sparse-checkout" "$ws_c/info/grafts" -prune ! -type d ! -type f ! -type l -print || :
-    find "$ws_c/objects" "$ws_c/refs" "$ws_c/logs" ! -type d ! -type f -print || :
+    ws_find -L "$ws_c/info/exclude" "$ws_c/info/attributes" "$ws_c/info/sparse-checkout" "$ws_c/info/grafts" -prune ! -type d ! -type f ! -type l -print
+    ws_find "$ws_c/objects" "$ws_c/logs" ! -type d ! -type f -print
+    ws_find "$ws_c/refs" ! -type d \( ! -type f -o -size +2048 \) -print
   } 2>/dev/null </dev/null | head -n 1)
-  if [ -n "$ws_m" ]; then
+  if [ "$ws_m" = : ]; then
+    echo "fatal: $ws_c could not be looked through in 20 s; clone left alone" >"$ws_tmp/err"
+    return 1
+  elif [ -f "$ws_m" ] && [ ! -L "$ws_m" ]; then
+    echo "fatal: $ws_m is larger than 1 MB; clone left alone" >"$ws_tmp/err"
+    return 1
+  elif [ -n "$ws_m" ]; then
     echo "fatal: $ws_m is a link or no plain file; clone left alone" >"$ws_tmp/err"
+    return 1
+  fi
+  if [ -s "$ws_c/objects/info/alternates" ]; then
+    echo "fatal: $ws_c borrows objects from another directory (objects/info/alternates); clone left alone" >"$ws_tmp/err"
     return 1
   fi
   ws_v=$(mktemp -d "$ws_tmp/view.XXXXXX") || return 1
@@ -179,31 +213,55 @@ ws_view() {
   if [ "$ws_g" = "$1/.git" ]; then
     for ws_f in core.sparseCheckout core.sparseCheckoutCone; do
       for ws_k in config config.worktree; do
-        ws_m=$(git config --file "$ws_v/its.$ws_k" --type=bool --get "$ws_f" 2>/dev/null) || continue
-        git config --file "$ws_v/config" "$ws_f" "$ws_m"
+        ws_m=$(ws_config "its.$ws_k" --type=bool --get "$ws_f") || { [ $? = 1 ] || return 1; continue; }
+        ws_config config "$ws_f" "$ws_m" || return 1
       done
     done
   fi
-  if [ -n "${2:-}" ] && [ "$(ws_same "$(git config --file "$ws_v/its.config" --get-all remote.origin.url 2>/dev/null | head -n 1)")" != "$(ws_same "$2")" ]; then
+  ws_m=$(ws_config its.config --get-all remote.origin.url) || [ $? = 1 ] || return 1
+  if [ -n "${2:-}" ] && [ "$(ws_same "$(printf '%s\n' "$ws_m" | head -n 1)")" != "$(ws_same "$2")" ]; then
     ws_foreign="origin is not the definition's remote; clone left alone. If it is the same repository, renamed: git remote set-url origin $2"
   elif [ -n "${2:-}" ]; then
-    git config --file "$ws_v/config" remote.origin.url "$2"
-    ws_m=$(git config --file "$ws_v/its.config" --get-all remote.origin.fetch 2>/dev/null) || :
+    ws_config config remote.origin.url "$2" || return 1
+    ws_m=$(ws_config its.config --get-all remote.origin.fetch) || [ $? = 1 ] || return 1
     ws_f=${ws_m#+refs/heads/}
     ws_f=${ws_f%%:*}
     if [ "$ws_m" = '+refs/heads/*:refs/remotes/origin/*' ]; then
       ws_prune=--prune
-    elif [ "$ws_m" != "+refs/heads/$ws_f:refs/remotes/origin/$ws_f" ] || ! git check-ref-format "refs/heads/$ws_f"; then
+    elif [ "$ws_m" != "+refs/heads/$ws_f:refs/remotes/origin/$ws_f" ] || ! timeout 10 git check-ref-format "refs/heads/$ws_f" </dev/null; then
       ws_m='+refs/heads/*:refs/remotes/origin/*'
     fi
-    git config --file "$ws_v/config" remote.origin.fetch "$ws_m"
-    if [ "$(git config --file "$ws_v/its.config" --type=bool --get remote.origin.promisor 2>/dev/null)" = true ]; then
+    ws_config config remote.origin.fetch "$ws_m" || return 1
+    ws_m=$(ws_config its.config --type=bool --get remote.origin.promisor) || [ $? = 1 ] || return 1
+    if [ "$ws_m" = true ]; then
       printf '[remote "origin"]\n\tpromisor = true\n\tpartialclonefilter = blob:none\n[extensions]\n\tpartialClone = origin\n' >>"$ws_v/config"
     fi
   fi
   ws_common=$ws_c
   GIT_DIR=$ws_v
 }
+
+# ws_find <find's arguments>: for ws_view, the paths found; `:` when it took too long.
+ws_find() {
+  ws_rc=0
+  timeout 20 find "$@" || ws_rc=$?
+  [ "$ws_rc" != 124 ] || echo :
+}
+# ws_first <file>: for ws_view, the first line of a file that holds one path, read no further than a path can be long.
+ws_first() {
+  ws_m=$(timeout 10 head -c 4096 -- "$1" 2>/dev/null </dev/null) || return 1
+  printf '%s\n' "$ws_m" | head -n 1
+}
+# ws_config <config|its.config|its.config.worktree> <argument…>: for ws_view, `git config` on that file of the view. 1: it has no such key.
+ws_config() {
+  ws_file=$ws_v/$1 ws_rc=0
+  shift
+  timeout 10 git config --file "$ws_file" "$@" 2>"$ws_tmp/err" </dev/null || ws_rc=$?
+  case $ws_rc in 0 | 1) return "$ws_rc" ;; esac
+  [ -s "$ws_tmp/err" ] || ws_unread "the configuration in $ws_c"
+  return 2
+}
+ws_unread() { echo "fatal: $1 could not be read; clone left alone" >"$ws_tmp/err"; }
 
 # ws_clone <clone> [<url>]: ws_view of a clone, whose `.git` is a directory. A
 # file there names another one, which can name a third (`commondir`): git would
@@ -238,6 +296,19 @@ ws_branch() {
   printf '%s' "${ws_m#refs/heads/}"
 }
 
+# ws_gone <dir> <ref>: true when git says there is no such ref. False for one that is
+# damaged, for which `rev-parse --verify --quiet` answers as for none: ws_why says what is wrong.
+ws_gone() {
+  if ws_q "$1" git show-ref --exists "$2" >/dev/null; then
+    echo "fatal: $2 is there and names no commit" >"$ws_tmp/err"
+    return 1
+  else
+    ws_rc=$?
+  fi
+  # Git 2.43 calls the empty directory a deleted `<ref>/x` leaves an error.
+  [ "$ws_rc" = 2 ] || { [ "$ws_rc" = 1 ] && [ -d "$ws_common/$2" ]; }
+}
+
 # ws_keep <clone>: a clone whose worktrees are registered elsewhere (a thread's
 # container sees its own registry over .git/worktrees; work 103) must never
 # drop what only they reach, and has the directory the registries mount over.
@@ -268,7 +339,7 @@ ws_origin_head() {
     refs/remotes/origin/-* | *["$ws_breaks"]*) ;;
     refs/remotes/origin/?*)
       ws_b=${ws_b#refs/remotes/origin/}
-      ! git check-ref-format "refs/heads/$ws_b" || return 0
+      ! timeout 10 git check-ref-format "refs/heads/$ws_b" </dev/null || return 0
       ;;
   esac
   echo "fatal: origin/HEAD is not a branch of origin" >"$ws_tmp/err"

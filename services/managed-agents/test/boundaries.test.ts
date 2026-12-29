@@ -80,12 +80,15 @@ describe("import boundaries", () => {
 // route above it in edge/index.ts takes a key of its own; one that took a session's key there would skip the door. The one
 // other reader, `signedInMember` in edge/auth.ts, answers for a person signed in to the dashboard and for no key at all.
 it("reads a session's key in one place, with the door right behind it", () => {
-  const reads = files(SRC).flatMap((file) =>
-    [...readFileSync(file, "utf8").matchAll(/(?<!function )\bauthenticateRequest\(|["']x-opencomputer-agent-token["']/gi)].map((m) => `${path.relative(SRC, file)} ${m[0]}`),
-  );
-  expect(reads.sort()).toEqual(['edge/auth.ts "x-opencomputer-agent-token"', "edge/auth.ts authenticateRequest(", "edge/index.ts authenticateRequest("]);
+  const reads = files(SRC).flatMap((file) => {
+    const text = readFileSync(file, "utf8");
+    const within = (at: number) => (file.endsWith("edge/auth.ts") ? ` in ${[...text.slice(0, at).matchAll(/^(?:export )?(?:async )?function (\w+)/gm)].at(-1)?.[1]}` : "");
+    return [...text.matchAll(/(?<!function )\bauthenticateRequest\(|["']x-opencomputer-agent-token["']/gi)].map((m) => `${path.relative(SRC, file)} ${m[0]}${within(m.index)}`);
+  });
+  expect(reads.sort()).toEqual(['edge/auth.ts "x-opencomputer-agent-token" in authenticateRequest', "edge/auth.ts authenticateRequest( in signedInMember", "edge/index.ts authenticateRequest("]);
   const index = readFileSync(path.join(SRC, "edge/index.ts"), "utf8");
   const between = index.slice(index.indexOf("await authenticateRequest("), index.indexOf("await sessionKeyDoor("));
-  // The /v1/ test for a missing identity, and the refusal of a person's own routes. No route is served in between.
+  // The /v1/ test for a missing identity, and the refusal of a person's own routes. The one thing served in between is a
+  // connector's page, to a caller who showed no key at all.
   expect(between.match(/url\.pathname/g)).toHaveLength(2);
 });

@@ -27,8 +27,6 @@ import {
 } from '../authorization-window'
 import {
   hostOf,
-  isChanged,
-  isChosen,
   isSecurePage,
   listed,
   placesOf,
@@ -51,7 +49,6 @@ import {
   getConnection,
   removeConnector,
   stop,
-  stopService,
   type Connection,
   type Connector,
   type Grant,
@@ -98,7 +95,13 @@ export function ToolsAndAccounts({
     // Authorization finishes in another window; pick it up on return.
     refetchOnWindowFocus: 'always',
   })
-  const serviceGrants = useServiceGrants(hasThreads)
+  const serviceGrants = useServiceGrants(
+    hasThreads
+      ? (services.data ?? [])
+          .filter((account) => account.status === 'connected')
+          .map((account) => account.id)
+      : [],
+  )
   // The last task stays while the dialog closes.
   const [task, setTask] = useState<Task>({ is: 'add' })
   const [open, setOpen] = useState(false)
@@ -219,13 +222,7 @@ export function ToolsAndAccounts({
       name={name}
       service={service}
       account={account}
-      grants={
-        serviceGrants.data
-          ? (serviceGrants.data.get(account.id) ?? [])
-          : serviceGrants.isError
-            ? null
-            : undefined
-      }
+      grants={serviceGrants.data?.get(account.id)}
       onReread={() => void serviceGrants.refetch()}
       viewer={viewer}
       onWhere={() =>
@@ -625,15 +622,15 @@ function ConnectorAccountRow({
   const ended = connection.state === 'disconnected'
   const pending = connection.state === 'pending' && connector.auth !== 'none'
   const review = !ended && !pending && connection.state !== 'connected'
-  const tools = useTools(id, connection.state === 'connected').data?.tools ?? []
-  const chosen = tools.filter(isChosen).length
-  const changed = tools.filter(isChanged).length
+  const { total, approved, changed } = connection.tools
   const toolsSay =
-    connection.state !== 'connected' || !tools.length
+    connection.state !== 'connected' || !total
       ? undefined
-      : chosen === tools.length
-        ? plural(chosen, 'tool')
-        : `${chosen} of ${plural(tools.length, 'tool')}`.replace(/ /g, '\u00a0')
+      : approved === total
+        ? plural(total, 'tool')
+        : `${approved} of ${plural(total, 'tool')}`.replace(/ /g, '\u00a0')
+  // Every one was taken back since.
+  const none = connection.state === 'connected' && !approved
   const work = () => onShow({ is: 'account', connector, id, opened: false })
   const act = (label: string, onClick: () => void) => (
     <Button
@@ -668,7 +665,9 @@ function ConnectorAccountRow({
               ? 'Its tools aren’t chosen yet.'
               : changed
                 ? `${changed === 1 ? 'One tool' : `${changed} tools`} changed. ${changed === 1 ? 'It’s' : 'They’re'} held until you look.`
-                : undefined
+                : none
+                  ? 'None of its tools is ticked, so agents can’t use it.'
+                  : undefined
       }
       action={
         ended
@@ -677,7 +676,7 @@ function ConnectorAccountRow({
             ? act('Continue', work)
             : changed
               ? act('Look', () => onShow({ is: 'changed', connector, id }))
-              : grants && !grants.length
+              : none || (grants && !grants.length)
                 ? act('Choose', work)
                 : null
       }
@@ -733,7 +732,7 @@ function ServiceAccountRow({
   name: string
   service: Service | undefined
   account: ManagedAgentConnection
-  /** Null when they could not be read; left out while they are, or where there are none to have. */
+  /** Null when they could not be read; left out while they are being read, or where there is no place to have. */
   grants: Grant[] | null | undefined
   viewer: Viewer
   onWhere: () => void
@@ -756,8 +755,7 @@ function ServiceAccountRow({
       action={works ? null : <StatusBadge status={account.status} />}
       menu={
         <>
-          {/* Someone who is no admin can only take back what is on. */}
-          {works && grants && (viewer.admin || grants.length) ? (
+          {works && grants ? (
             <>
               <DropdownMenuItem onSelect={onWhere}>
                 Where it works
@@ -767,7 +765,7 @@ function ServiceAccountRow({
                 grants={grants}
                 org={viewer.org}
                 onRemove={onRemove}
-                act={(grant) => stopService(account.id, grant)}
+                act={(grant) => stop(account.id, grant)}
               />
             </>
           ) : null}

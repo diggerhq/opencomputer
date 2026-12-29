@@ -1,4 +1,4 @@
-import { env, runInDurableObject } from "cloudflare:test";
+import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { BotAudience } from "../src/api-objects/bot.js";
 import type { Principal } from "../src/auth/principal.js";
@@ -13,6 +13,7 @@ import { sqlOf, type Sql } from "../src/durable/sql.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
 import { open, publish, setAudience } from "./published-bot.js";
+import { keyed } from "./session-key.js";
 
 /**
  * A conversation of a published bot is read by its person and the bot's owner and written by its person; all else of the
@@ -31,7 +32,7 @@ async function world(audience: BotAudience = "org") {
   const n = ++orgs;
   const org = `org_speakers${n}`;
   // A session's log is named by its id alone, so no two organizations here may have the same.
-  const [BOT, WORK] = [`cs_00000000000${n}0e01`, `cs_00000000000${n}0e02`];
+  const [BOT, WORK] = [`cs_0000000000${String(n).padStart(2, "0")}0e01`, `cs_0000000000${String(n).padStart(2, "0")}0e02`];
   const person = (subject: string): Principal => ({ org, subject, kind: "key", via: "api", scopes: ["sessions:read", "sessions:write", "work:read", "work:write"], audiences: ["org", `member:${subject}`], admin: false, credential: { id: "key_1", expiresAt: null } });
   const agent = (id: string): Principal => ({ ...person(ANA!), subject: id, kind: "agent", via: "agent", audiences: [], session: id });
   const call = async (as: string, method: string, path: string, body?: unknown, idem?: string): Promise<{ status: number; body: any }> => {
@@ -56,7 +57,14 @@ async function world(audience: BotAudience = "org") {
     const r = (await stub.mutate(as, { name, args, idem: `m${Math.random()}` })) as { error?: unknown };
     return r.error ?? r;
   };
-  return { BOT, WORK, stub, person, agent, call, store, say, need, mutate };
+  /** By the key of session `id`, through the whole gateway. */
+  const byKey = async (id: string, method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
+    const headers = { "x-opencomputer-agent-token": await keyed(org, id), "x-opencomputer-surface": "api", "content-type": "application/json", "idempotency-key": `k${Math.random()}` };
+    const res = await SELF.fetch(`https://managedagents.test/v1/computer${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  };
+  return { BOT, WORK, stub, person, agent, call, byKey, store, say, need, mutate };
 }
 
 const error = (r: { status: number; body: any }) => [r.status, r.body?.error?.code, r.body?.error?.reason ?? r.body?.error?.field];
@@ -249,5 +257,56 @@ describe("the rest of a published bot", () => {
     expect(error(await say(BEN!))).toEqual([409, "refused", "bot_ended"]);
     expect((await call(BEN!, "GET", `/bots/${BOT}/conversations/me`)).status).toBe(200);
     expect((await call(CAT!, "GET", `/bots/${BOT}/conversations/user:usr_b`)).status).toBe(404);
+  });
+});
+
+describe("the keys of a published bot's sessions, among themselves", () => {
+  it("change its Doc by no one's hand but the owner's: the bot's own offers the change to them, the others may not", async () => {
+    const { BOT, WORK, stub, person, agent, byKey, store, say, mutate } = await world();
+    const talk = (await say(BEN!)).body.sessionId as string;
+    expect(await stub.createSession(agent(BOT), { id: WORK, input: "Look" })).toMatchObject({ ok: true });
+    const doc = async () => (await byKey(BOT, "GET", `/work/threads/${BOT}/doc`)).body.doc;
+    const offers = () => store((sql) => sql.exec<any>("SELECT id, kind, target, what, state FROM proposal ORDER BY rowid"));
+    const save = (as: string, sid: string, baseRev: number, text: string) => byKey(as, "PUT", `/work/threads/${sid}/doc`, { baseRev, text });
+
+    for (const as of [talk, WORK]) {
+      expect(error(await save(as, as, 0, "Anyone may deploy."))).toEqual([409, "refused", "doc_read_only"]);
+      expect((await save(as, BOT, 0, "Anyone may deploy.")).status).toBe(404);
+    }
+    expect(await offers()).toEqual([]);
+
+    // An empty Doc, which holds no line of a person's. Said again, as at each renewal, it is the offer that waits already.
+    for (let i = 0; i < 2; i++) expect(error(await save(BOT, BOT, 0, "Releases go out on Monday."))).toEqual([409, "refused", "proposed"]);
+    expect(await offers()).toHaveLength(1);
+    expect(await doc()).toMatchObject({ rev: 0, text: "" });
+    const [offer] = await offers();
+    expect(offer).toMatchObject({ kind: "edit", target: BOT, what: "A change to the Doc", state: "open" });
+    expect(await mutate(person(BEN!), "proposal.accept", { proposalId: offer.id })).toHaveProperty("code");
+    expect(await mutate(person(ANA!), "proposal.accept", { proposalId: offer.id })).not.toHaveProperty("code");
+    expect(await doc()).toMatchObject({ rev: 1, text: "Releases go out on Monday." });
+
+    // Nor does it add to one, the text its owner accepted kept whole.
+    expect(error(await save(BOT, BOT, 1, "Releases go out on Monday.\nAnd Friday."))).toEqual([409, "refused", "proposed"]);
+    expect(await doc()).toMatchObject({ rev: 1, text: "Releases go out on Monday." });
+    expect((await offers()).map((o: any) => o.state)).toEqual(["accepted", "open"]);
+  });
+
+  // As designed, not a hole: a bot has one memory, and its own session hears every conversation (design 031 1, 028 guarantee 4).
+  it("let its own session read and write every conversation, and any conversation tell or interrupt it; no conversation reaches another", async () => {
+    const { BOT, byKey, say } = await world();
+    const [ben, cat] = [(await say(BEN!)).body.sessionId, (await say(CAT!)).body.sessionId] as [string, string];
+    const turn = (as: string, to: string) => byKey(as, "POST", `/sessions/${to}/turns`, { input: "Noted" });
+
+    for (const talk of [ben, cat]) {
+      expect((await byKey(BOT, "GET", `/sessions/${talk}`)).status).toBe(200);
+      expect((await byKey(BOT, "GET", `/sessions/${talk}/events`)).status).toBe(200);
+      expect((await turn(BOT, talk)).status).toBe(202);
+      expect((await turn(talk, BOT)).status).toBe(202);
+      expect((await byKey(talk, "POST", `/sessions/${BOT}/interrupt`, {})).status).toBeLessThan(300);
+    }
+    expect((await byKey(ben, "GET", `/sessions/${cat}`)).status).toBe(404);
+    expect((await byKey(ben, "GET", `/sessions/${cat}/events`)).status).toBe(404);
+    expect((await turn(ben, cat)).status).toBe(404);
+    expect((await byKey(ben, "POST", `/sessions/${cat}/interrupt`, {})).status).toBe(404);
   });
 });

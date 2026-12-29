@@ -12,12 +12,16 @@ import type { RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
 import type { ConnectionCall } from "../connection-use.js";
 import { problem } from "../http.js";
-import type { CallAdmission, CallEnd, CallNote, CallRefusal, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
+import type { CallAdmission, CallEnd, CallJudgement, CallNote, CallRefusal, HeaderCredential, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
 import { readHeaderValue, withoutMarks } from "./mirrored-headers.js";
+import { challengeParameter, scopesIn } from "./oauth.js";
 import { MODERN_VERSION, RemoteFailure, RemoteServer, SESSION_VERSIONS, type RpcError, type RpcMessage } from "./remote.js";
 
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
-/** The harnesses give up at 5 minutes. This ends first, so that the model reads that the call may have been carried out. */
+/**
+ * Below what the harnesses give a call, so that the model reads that it may have been carried out: 5 minutes, set for
+ * Codex as `tool_timeout_sec` in computer/src/runner/harness/codex/harness.ts. Change them together.
+ */
 const CALL_MS = 4 * 60_000;
 /** Below the 100 s after which a proxy gives up on a silent response. */
 const KEEPALIVE_MS = 15_000;
@@ -32,11 +36,15 @@ const VERSIONS = [MODERN_VERSION, ...SESSION_VERSIONS];
 /** What the route needs of the organization's connector store (./store.ts). */
 export interface SessionConnectors {
   offered(audience: ComputerGrantAudience): Promise<{ tools: OfferedTool[]; stale: string[] }>;
-  beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote, listedAgain: boolean): Promise<CallAdmission>;
+  beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote): Promise<CallAdmission>;
+  beginCallListed(audience: ComputerGrantAudience, alias: string, note: CallNote): Promise<CallJudgement>;
   endCall(lease: string, end: CallEnd): Promise<void>;
   remoteAccess(connectionId: string, thread: string): Promise<RemoteAccess | null>;
   rememberProtocol(connectionId: string, thread: string, protocol: RemoteProtocol): Promise<void>;
+  renewed(connectionId: string, refused: HeaderCredential): Promise<HeaderCredential | null>;
+  wantScopes(connectionId: string, scopes: string[]): Promise<boolean>;
   recordListing(connectionId: string, definitions: ToolDefinition[], listedAt: number): Promise<ToolInventory | null>;
+  listingFailed(connectionId: string, message: string, askedAt: number): Promise<void>;
 }
 
 export interface McpRouteDeps {
@@ -153,18 +161,34 @@ function progressToken(params: Record<string, unknown>): string | number | undef
   return typeof token === "string" || typeof token === "number" ? token : undefined;
 }
 
-const sourceOf = (connectorName: string, accountLabel: string): string =>
-  accountLabel && accountLabel !== connectorName ? `${connectorName} (${accountLabel})` : connectorName;
+/** What closes a quote, looks as if it did, or keeps ours from closing. */
+const QUOTES = /["\\\u00ab\u00bb\u02ba\u02dd\u02ee\u05f4\u201c-\u201f\u2033\u2036\u275d\u275e\u3003\u301d-\u301f\uff02\uff3c\u{1f676}-\u{1f678}]/gu;
+
+/** A name on one line, short, and without the quotes it is put between; "" when nobody could see it. */
+const plain = (name: string): string =>
+  name.replace(/[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]+/gu, " ").replace(QUOTES, "'")
+    .trim().slice(0, SOURCE_MAX).replace(/\p{Cs}$/u, "").trim();
+
+/**
+ * Whose a tool is, as the model reads it. The names are people's words among ours, so they stand in quotes they
+ * cannot close; "" when there is nothing to read.
+ */
+function sourceOf({ connectorName, accountLabel }: Pick<OfferedTool, "connectorName" | "accountLabel">): string {
+  const [name, label] = [plain(connectorName), plain(accountLabel)];
+  if (!name && !label) return "";
+  return name && label && label !== name ? `"${name} (${label})"` : `"${name || label}"`;
+}
+
+/** A connector in a sentence of ours. */
+const named = (connectorName = ""): string => (plain(connectorName) ? `"${plain(connectorName)}"` : "The connector");
 
 /**
  * What the machine's own server tells the model before it has searched for a tool: which services
- * there are. Names are people's words, so each is kept to one line and short. A harness may show
- * the text once in a conversation, or only its first 247 characters: it speaks of the start, and
- * the names come first.
+ * there are. A harness may show the text once in a conversation, or only its first 247 characters:
+ * it speaks of the start, and the names come first.
  */
-function instructionsFor(tools: OfferedTool[]): string | null {
-  const short = (name: string) => name.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, SOURCE_MAX).replace(/\p{Cs}$/u, "");
-  const sources = [...new Set(tools.map(({ connectorName, accountLabel }) => sourceOf(short(connectorName), short(accountLabel))))];
+export function instructionsFor(tools: Array<Pick<OfferedTool, "connectorName" | "accountLabel">>): string | null {
+  const sources = [...new Set(tools.map(sourceOf))].filter(Boolean);
   if (!sources.length) return null;
   let text = "Services connected when this conversation started: ";
   for (const [at, source] of sources.entries()) {
@@ -176,25 +200,41 @@ function instructionsFor(tools: OfferedTool[]): string | null {
 }
 
 /** A tool as the model reads it: under its alias, and saying whose it is. */
-function offer({ alias, connectorName, accountLabel, definition }: OfferedTool): Record<string, unknown> {
+function offer(tool: OfferedTool): Record<string, unknown> {
+  const { alias, definition } = tool;
+  const source = sourceOf(tool);
   const description = typeof definition.description === "string" ? definition.description : "";
   return {
     name: alias,
     ...(typeof definition.title === "string" ? { title: definition.title } : {}),
-    description: `[${sourceOf(connectorName, accountLabel)}: ${definition.name}] ${description}`.trim(),
+    description: `[${source && `${source}: `}${definition.name}] ${description}`.trim(),
     inputSchema: withoutMarks(definition.inputSchema ?? { type: "object" }),
     ...(definition.outputSchema ? { outputSchema: definition.outputSchema } : {}),
     ...(definition.annotations ? { annotations: definition.annotations } : {}),
   };
 }
 
-/** Lists a connection's tools at its server and records what changed. */
+const remoteServer = (connectors: SessionConnectors, access: RemoteAccess, connectionId: string, thread: string): RemoteServer =>
+  new RemoteServer(
+    access,
+    (protocol) => connectors.rememberProtocol(connectionId, thread, protocol),
+    (refused) => connectors.renewed(connectionId, refused),
+  );
+
+/** Lists a connection's tools at its server and records what changed, or that it could not. */
 export async function listAgain(connectors: SessionConnectors, connectionId: string): Promise<ToolInventory | null> {
   const access = await connectors.remoteAccess(connectionId, "");
   if (!access) return null;
   const startedAt = Date.now();
-  const server = new RemoteServer(access, (protocol) => connectors.rememberProtocol(connectionId, "", protocol));
-  return connectors.recordListing(connectionId, await server.listTools(), startedAt);
+  const server = remoteServer(connectors, access, connectionId, "");
+  let tools: ToolDefinition[];
+  try {
+    tools = await server.listTools();
+  } catch (error) {
+    if (error instanceof RemoteFailure) await connectors.listingFailed(connectionId, `${error.message}.`, startedAt);
+    throw error;
+  }
+  return connectors.recordListing(connectionId, tools, startedAt);
 }
 
 const REFUSALS: Record<CallRefusal, (connector: string) => string> = {
@@ -215,19 +255,19 @@ async function callTool(
   notify?: (message: RpcMessage) => void,
 ): Promise<CallOutcome> {
   const { connectors } = deps;
-  const refuse = (code: CallRefusal, connector = "The connector"): CallOutcome => ({
-    error: { code: -32602, message: REFUSALS[code](connector), data: { code } },
+  const refuse = (code: CallRefusal, connectorName?: string): CallOutcome => ({
+    error: { code: -32602, message: REFUSALS[code](named(connectorName)), data: { code } },
   });
   const note: CallNote = { requestId: call.requestId, argumentBytes: bytesOf(call.args) };
-  let admission = await connectors.beginCall(audience, call.alias, note, false);
+  let admission = await connectors.beginCall(audience, call.alias, note);
   if ("stale" in admission) {
     await listAgain(connectors, admission.stale).catch(() => null);
-    admission = await connectors.beginCall(audience, call.alias, note, true);
+    admission = await connectors.beginCallListed(audience, call.alias, note);
   }
-  if ("stale" in admission) return refuse("tool_not_checked", admission.connectorName);
   if ("refused" in admission) return refuse(admission.refused, admission.connectorName);
 
   const { lease, connectionId, connectorName, accountLabel, tool } = admission.admitted;
+  const connector = named(connectorName);
   let end: CallEnd = { outcome: "failed", answerBytes: 0 };
   try {
     const access = await connectors.remoteAccess(connectionId, audience.sessionKey);
@@ -235,7 +275,7 @@ async function callTool(
       end = { outcome: "tool_not_available", answerBytes: 0 };
       return refuse("tool_not_available");
     }
-    const server = new RemoteServer(access, (protocol) => connectors.rememberProtocol(connectionId, audience.sessionKey, protocol));
+    const server = remoteServer(connectors, access, connectionId, audience.sessionKey);
     const answer = await server.callTool(tool, call.args, {
       signal,
       ...(call.progressToken !== undefined ? { progressToken: call.progressToken } : {}),
@@ -244,10 +284,10 @@ async function callTool(
     const well = !answer.error && answer.result?.isError !== true && answer.result?.resultType !== "input_required";
     end = { outcome: well ? "answered" : "tool_error", answerBytes: bytesOf(answer.result ?? answer.error) };
     if (well) deps.waitUntil(deps.succeeded({ service: connectorName, connection: { id: connectionId, label: accountLabel } }));
-    if (answer.error) return failed(`${connectorName} refused the call: ${String(answer.error.message).slice(0, 2_000)}`);
+    if (answer.error) return failed(`${connector} refused the call: ${String(answer.error.message).slice(0, 2_000)}`);
     const result = answer.result ?? {};
     if (result.resultType === "input_required") {
-      return failed(`${connectorName} asked for more from the person before it goes on, which connectors do not support yet.`);
+      return failed(`${connector} asked for more from the person before it goes on, which connectors do not support yet.`);
     }
     return {
       result: {
@@ -259,8 +299,12 @@ async function callTool(
   } catch (error) {
     if (!(error instanceof RemoteFailure)) throw error;
     end = { outcome: error.trouble, answerBytes: 0 };
+    if (challengeParameter(error.challenge, "error") === "insufficient_scope") {
+      const asked = await connectors.wantScopes(connectionId, scopesIn(challengeParameter(error.challenge, "scope")));
+      if (asked) return failed(`${connector} wants more access for this than it was given. Whoever connected it can connect it again, and will be asked for that access then.`);
+    }
     return failed(
-      `${connectorName}: ${error.message}.${error.maybeDone ? " Whether the call was carried out is not known: check before trying it again." : ""}`,
+      `${connector}: ${error.message}.${error.maybeDone ? " Whether the call was carried out is not known: check before trying it again." : ""}`,
     );
   } finally {
     deps.waitUntil(connectors.endCall(lease, end));

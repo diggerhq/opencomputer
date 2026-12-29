@@ -9,16 +9,16 @@
 #
 # stdin: one line per clone, `<repo><TAB><url><TAB><base>`: the remote, from
 # the definition (ws_view in ws-lib.sh), and an empty base is origin/HEAD.
-# Each repository's fetch or fast-forward is bounded by <seconds>, and every
-# other git by less, so one that hangs does not cost the others their turn.
+# Each repository's fetch or fast-forward is bounded by <seconds>, the question
+# for its base by 20 s and every other git by less, so one that hangs does not cost the others their turn.
 #
 #   fetch    find the base, fetch --prune (after ws_keep), and say whether the
 #            checkout needs a fast-forward:
 #            `<repo> ok <base> <fetched|failed|timeout> <fetch ms> <current|behind|kept> <origin/base, short> <why>`
 #            `behind`: the checkout is on <base> and not at origin/<base>; the
 #            host fast-forwards it with `forward`, under its worktree lock.
-#            `kept`: it is on another branch. <why> says so, and holds a
-#            failed fetch's message. Reads only, apart from the fetch.
+#            `kept`: it is on another branch, or git could not say. <why> says
+#            which, and holds a failed fetch's message. Reads only, apart from the fetch.
 #            `<repo> failed <message>` when the base is not known.
 #            Any mode: `<repo> failed no clone at <repo>` for one that is not there, and
 #            `<repo> failed <message>` for one whose own origin is another repository (ws_view).
@@ -36,6 +36,8 @@ usage() { echo "usage: ws-syncall.sh fetch|forward|refresh <clones> <seconds> < 
 [ $# -eq 3 ] || usage
 mode=$1 clones=$2 secs=$3
 ws_max=$secs ws_quick=10
+# The remote's default branch is one short question, and a clone that has the answer keeps it.
+[ "$ws_max" -le 20 ] || ws_max=20
 case $mode in fetch | forward | refresh) ;; *) usage ;; esac
 # Milliseconds of a clock that only goes forward: the wall clock may be stepped during a fetch.
 ms() {
@@ -67,6 +69,22 @@ refresh_one() {
     *) fetch=failed why=$(ws_why "Command failed: git fetch --quiet --no-tags origin $b") ;;
   esac
   ws_ok "$repo" "$b" "$fetch" "$(($(ms) - t0))" "$why"
+}
+
+# Sets state (current, behind, kept), short (origin/<b>) and, when kept, why in kept.
+# What git cannot answer is kept, and nothing more is asked: a git that gives no answer would be waited for each time.
+look() {
+  state=kept short= kept= rc=0
+  cur=$(ws_branch "$clone") || rc=$?
+  [ "$rc" -le 1 ] || { kept=$(ws_why 'Command failed: git symbolic-ref HEAD'); return 0; }
+  remote=$(ws_q "$clone" git rev-parse --verify "refs/remotes/origin/$b") || { kept=$(ws_why "Command failed: git rev-parse origin/$b"); return 0; }
+  short=$(ws_q "$clone" git rev-parse --short "$remote") || { kept=$(ws_why "Command failed: git rev-parse --short origin/$b"); return 0; }
+  if [ "$cur" != "$b" ]; then
+    kept="checkout is on ${cur:-a detached HEAD}, not $b; not fast-forwarded"
+    return 0
+  fi
+  head=$(ws_q "$clone" git rev-parse --verify HEAD) || { kept=$(ws_why 'Command failed: git rev-parse HEAD'); return 0; }
+  if [ "$head" = "$remote" ]; then state=current; else state=behind; fi
 }
 
 if [ "$mode" = refresh ]; then
@@ -133,20 +151,6 @@ while IFS="$ws_tab" read -r repo url b || [ -n "${repo:-}" ]; do
     124 | 137) fetch=timeout why='fetch: timed out' ;;
     *) fetch=failed why="fetch: $(ws_why 'Command failed: git fetch --quiet --prune origin')" ;;
   esac
-  state=current head= remote= short= rc=0
-  # One that gets no answer is the last asked: each of the others would wait as long.
-  cur=$(ws_branch "$clone") || rc=$?
-  [ "$rc" = 124 ] || short=$(ws_q "$clone" git rev-parse --short --verify "refs/remotes/origin/$b") || rc=$?
-  [ "$rc" = 124 ] || head=$(ws_q "$clone" git rev-parse --verify --quiet HEAD) || rc=$?
-  [ "$rc" = 124 ] || remote=$(ws_q "$clone" git rev-parse --verify --quiet "refs/remotes/origin/$b") || rc=$?
-  if [ "$rc" = 124 ]; then
-    state=kept
-    why=${why:+$why; }$(ws_why 'git gave no answer')
-  elif [ "$cur" != "$b" ]; then
-    state=kept
-    why=${why:+$why; }"checkout is on ${cur:-a detached HEAD}, not $b; not fast-forwarded"
-  elif [ "$head" != "$remote" ]; then
-    state=behind
-  fi
-  ws_ok "$repo" "$b" "$fetch" "$took" "$state" "$short" "$why"
+  look
+  ws_ok "$repo" "$b" "$fetch" "$took" "$state" "$short" "${why:+$why${kept:+; }}$kept"
 done

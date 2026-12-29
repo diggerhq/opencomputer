@@ -32,6 +32,8 @@ function testEnv(): Env {
 async function call(req: Request, blue: () => Response = () => Response.json({ ok: true })) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     if (String(input).startsWith(TB)) return new Response("{}", { status: 202 });
+    // The edge asking whom a session's key acts as (session_door.ts), never the request passed on.
+    if (String(input) === `${BLUE}/v1/me`) return Response.json({ organizationId: ORG });
     return blue();
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -44,7 +46,6 @@ async function call(req: Request, blue: () => Response = () => Response.json({ o
   await Promise.all(pending);
   const posts = fetchMock.mock.calls.filter(([u]) => String(u).startsWith(TB));
   const events = posts.map(([, init]) => JSON.parse(String((init as RequestInit).body)));
-  // `/v1/me` is the edge asking whom a session's key acts as (session_door.ts), never the request passed on.
   const toBlue = fetchMock.mock.calls.filter(([u]) => String(u).startsWith(BLUE) && String(u) !== `${BLUE}/v1/me`).length;
   return { res, events, data: events.map((e) => JSON.parse(e.data)), toBlue };
 }
@@ -108,12 +109,15 @@ describe("edge.request", () => {
   it.each([
     ["/computer/slack/events", "slack", "slack_events"],
     ["/computer/slack/interactivity", "slack", "slack_interactivity"],
+    ["/computer/slack/apps/sealed.token/events", "slack", "slack_apps_events"],
+    ["/computer/slack/apps/sealed.token/interactivity", "slack", "slack_apps_interactivity"],
   ])("reports Slack's %s", async (path, door, route) => {
     const { data } = await call(
       new Request(`${ORIGIN}/api/managed-agents${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
     );
     expect(data).toHaveLength(1);
     expect(data[0]).toMatchObject({ door, route });
+    expect(JSON.stringify(data)).not.toContain("sealed.token");
   });
 
   it.each([

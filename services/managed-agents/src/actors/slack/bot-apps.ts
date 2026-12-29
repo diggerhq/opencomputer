@@ -69,9 +69,10 @@ export const redirectOf = (at: BotAppsAt) => `${at.origin}/api/managed-agents/co
 /** `linkFor`: the member who asks, when they may put it in Slack: they are given a link to allow it, which is theirs alone. */
 export async function botApp(at: BotAppsAt, bot: string, linkFor: string | null): Promise<BotSlack> {
   const row = rowOf(at.sql, bot);
-  if (!row) return { state: "none" };
-  const teamId = row.team_id ?? settings.get(at.sql, "slackTeamId");
-  const teamName = row.team_name ?? settings.get(at.sql, "slackTeamName") ?? teamId;
+  const teamId = row?.team_id ?? settings.get(at.sql, "slackTeamId");
+  const teamName = row?.team_name ?? settings.get(at.sql, "slackTeamName") ?? teamId;
+  const team = teamId ? { team: { id: teamId, name: teamName! } } : {};
+  if (!row) return { state: "none", ...team };
   const click = row.client_id && (row.state === "awaiting_consent" || row.state === "awaiting_approval" || row.failure === "removed_from_slack");
   return {
     attempt: row.attempt,
@@ -89,7 +90,7 @@ export async function botApp(at: BotAppsAt, bot: string, linkFor: string | null)
         }
       : {}),
     ...(row.failure ? { failure: { code: row.failure, message: words(row.failure, row.name, teamName, row.app_id !== null) } } : {}),
-    ...(teamId ? { team: { id: teamId, name: teamName! } } : {}),
+    ...team,
     ...(row.app_id ? { app: { id: row.app_id, name: row.name, ...(row.state === "active" && teamId ? { url: `https://slack.com/app_redirect?app=${row.app_id}&team=${teamId}` } : {}) } } : {}),
   };
 }

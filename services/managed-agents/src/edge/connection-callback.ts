@@ -18,6 +18,8 @@ export interface ConnectionCallbackOptions {
   nextStep?: ConnectionCallbackNextStep;
   /** The dashboard root; rendered as a secondary link when present. */
   dashboardUrl?: string;
+  /** False where no command in a terminal can have opened the page. */
+  terminal?: boolean;
 }
 
 /** The look shared by the connection pages: the paper card of the dashboard. */
@@ -132,6 +134,13 @@ export function renderConnectionCallback(
   const brand = dashboardHref
     ? `<a class="brand" href="${dashboardHref}" aria-label="OpenComputer dashboard">opencomputer</a>`
     : `<span class="brand">opencomputer</span>`;
+  const note = options.terminal === false
+    ? ""
+    : success
+      ? "Started from the terminal? It picks up the connection on its own, so you can close this tab."
+      : pending
+        ? "Started from the terminal? You can close this tab and run the connect command again once the request is approved."
+        : "Started from the terminal? It shows the details there.";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -163,13 +172,7 @@ ${PAGE_STYLE}  </style>
       ${nextStep}
       <div class="actions">${actions.join("")}</div>
     </div>
-    <p class="note">${
-      success
-        ? "Started from the terminal? It picks up the connection on its own, so you can close this tab."
-        : pending
-          ? "Started from the terminal? You can close this tab and run the connect command again once the request is approved."
-          : "Started from the terminal? It shows the details there."
-    }</p>
+    ${note ? `<p class="note">${note}</p>` : ""}
   </main>
 </body>
 </html>`;

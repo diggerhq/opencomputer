@@ -12,7 +12,7 @@
 
 import { orgOf, type ActorEnv } from "../actors/addresses.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
-import { publishedMayCall } from "../auth/published-routes.js";
+import { publishedMayCall, readsGrants } from "../auth/published-routes.js";
 import type { RequestIdentity } from "./auth.js";
 import { aheadOfDoor } from "./computer-grants.js";
 import { API_SURFACE_HEADER, apiRefusal } from "../http/api/dispatch.js";
@@ -32,9 +32,9 @@ export async function sessionKeyDoor(request: Request, env: ActorEnv, identity: 
   if (session && identity.sessionPerson) {
     identity.subject = { kind: "owner" };
   } else {
-    // The routes that use a connection ask the Computer next whom the session's grants are for: asked beside Org, not
-    // after it, as each is a trip of its own. Read only past the door (computer-grants.ts `grantAudience`).
-    if (session && listed && !url.pathname.startsWith("/v1/computer/")) aheadOfDoor(env as unknown as Env, identity);
+    // These routes ask the Computer next whom the session's grants are for: asked beside Org, not after it, as each is a
+    // trip of its own. Read only past the door (computer-grants.ts `grantAudience`).
+    if (session && readsGrants(request.method, url.pathname)) aheadOfDoor(env as unknown as Env, identity);
     identity.subject = session ? await orgOf(env, identity.accountId).subjectOf(session) : { kind: "none" };
   }
   identity.doorMs = performance.now() - asked;

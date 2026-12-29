@@ -4,6 +4,7 @@ import { computerFamily, computerModelFallbacksFamily, computerModelKeyFamily } 
 import { computerApiFamily } from "./computer_api";
 import type { EdgeRequestFacts } from "./computer_telemetry";
 import { signJWT } from "./jwt";
+import { setCookies } from "./page_assets";
 import type { Principal } from "./principal";
 import type { RouteFamily } from "./route_family";
 import { isSelfhost, type SelfhostEnv } from "./selfhost";
@@ -59,6 +60,8 @@ export interface ManagedAgentsCaller {
   /** The key creator's (or the dashboard member's) name and email, when the auth read loaded them. */
   userName?: string | null;
   userEmail?: string | null;
+  /** For a page that says in which organization a person is. */
+  orgName?: string | null;
   /** Who is asking (tracks and threads spec 34.3), as the `oc_principal` claim. */
   ocPrincipal?: Principal;
 }
@@ -148,6 +151,7 @@ export async function mintManagedAgentsAssertion(
   // A key's creator, or a dashboard session's member (work tracking 3.10).
   if (caller.userName) payload.user_name = caller.userName;
   if (caller.userEmail) payload.user_email = caller.userEmail;
+  if (caller.orgName) payload.org_name = caller.orgName;
   if (caller.ocPrincipal) payload.oc_principal = caller.ocPrincipal;
   return signJWT(secret, payload);
 }
@@ -3153,7 +3157,9 @@ async function forwardProviderCallback(
   allowFormPost = false,
   facts?: EdgeRequestFacts,
   maxFormBytes = 2048,
-  /** Who is signed in to the dashboard, for a return only one person may make. */
+  /** The one kind of cookie the page has, by how its name begins. No other is passed on, either way. */
+  cookiePrefix?: string,
+  /** Who is signed in to the dashboard, for a page only one person may use, or a return only one may make. */
   caller?: ManagedAgentsCaller | null,
 ): Promise<Response> {
   const post = allowFormPost && request.method === "POST";
@@ -3177,10 +3183,17 @@ async function forwardProviderCallback(
       ? await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller)
       : undefined;
   toBlue(facts);
+  const isPages = (cookie: string) =>
+    cookiePrefix !== undefined && cookie.startsWith(cookiePrefix);
+  const cookies = (request.headers.get("cookie") ?? "")
+    .split(/;\s*/)
+    .filter(isPages)
+    .join("; ");
   try {
     const upstream = await fetch(target, {
       redirect: "manual",
       headers: {
+        ...(cookies ? { cookie: cookies } : {}),
         ...(assertion ? { "x-opencomputer-agent-token": assertion } : {}),
         ...(form === undefined
           ? {}
@@ -3205,6 +3218,9 @@ async function forwardProviderCallback(
     if (upstream.status >= 300 && upstream.status < 400) {
       const location = upstream.headers.get("location");
       if (location) headers.set("location", location);
+    }
+    for (const cookie of setCookies(upstream.headers)) {
+      if (isPages(cookie)) headers.append("set-cookie", cookie);
     }
     headers.set("cache-control", "no-store");
     return new Response(upstream.body, {
@@ -3290,6 +3306,7 @@ export async function handleBotSlackCallback(
     false,
     facts,
     undefined,
+    undefined,
     session && { orgID: session.orgID, userID: session.userID },
   );
 }
@@ -3314,31 +3331,65 @@ export async function handleComputerSlackConnect(
   );
 }
 
-/** Where a person enters a connector's key (design 032): the page's own link is its credential. */
-export async function handleConnectorKeyForm(
+const CONNECTOR_PAGE =
+  /^\/api\/managed-agents\/connect\/(header|sign-in|cn_[0-9a-f]{32}\/(?:callback|client\.json))$/;
+
+/**
+ * Where a person gives a connector's connection its key or signs in for it, and where that connector's
+ * service sends them back to (design 032 §5). Beside the page's link, and then its cookie, the backend wants
+ * the person who started the connection, by their dashboard session. Null for any other path.
+ */
+export function connectorPage(path: string): string | null {
+  return CONNECTOR_PAGE.exec(path)?.[1] ?? null;
+}
+
+/** Whom the page names, and what they may do in the organization; null for somebody who has left it. */
+async function connectingMember(
+  env: ManagedAgentsEnv,
+  { orgID, userID }: { orgID: string; userID: string },
+): Promise<ManagedAgentsCaller | null> {
+  const member = await env.OPENCOMPUTER_DB?.prepare(
+    `SELECT m.role, u.name AS user_name, u.email AS user_email, o.name AS org_name
+       FROM org_memberships m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN orgs o ON o.id = m.org_id
+      WHERE m.org_id = ?1 AND m.user_id = ?2`,
+  )
+    .bind(orgID, userID)
+    .first<{ role: string; user_name: string | null; user_email: string | null; org_name: string | null }>();
+  return member
+    ? {
+        orgID,
+        userID,
+        role: member.role === "owner" ? "admin" : member.role,
+        userName: member.user_name,
+        userEmail: member.user_email,
+        orgName: member.org_name,
+      }
+    : null;
+}
+
+export async function handleConnectorPage(
   request: Request,
   env: ManagedAgentsEnv,
+  page: string,
+  session: { orgID: string; userID: string } | null,
   facts?: EdgeRequestFacts,
 ): Promise<Response> {
   return forwardProviderCallback(
     request,
     env,
-    "/v1/connect/header",
+    `/v1/connect/${page}`,
     "The connection",
-    true,
+    page === "header" || page === "sign-in",
     facts,
     32 * 1024,
+    "__Secure-oc-connect-",
+    session && (await connectingMember(env, session)),
   );
 }
 
-const COMPUTER_SLACK_WEBHOOK_PATHS = {
-  events: "/v1/webhooks/computer/slack/events",
-  interactivity: "/v1/webhooks/computer/slack/interactivity",
-} as const;
-
 /**
  * Slack Events API and interactivity deliveries for the organization-level
- * Slack app. Slack signs the exact body bytes with the request timestamp, and
+ * Slack app, and for a published bot's own. Slack signs the exact body bytes with the request timestamp, and
  * the backend verifies that signature, so the body is forwarded byte for byte
  * with Slack's signature, timestamp and retry headers and nothing is trusted
  * here. The backend's answer (a URL verification challenge, an interactivity
@@ -3347,7 +3398,7 @@ const COMPUTER_SLACK_WEBHOOK_PATHS = {
 export async function handleComputerSlackWebhook(
   request: Request,
   env: ManagedAgentsEnv,
-  kind: keyof typeof COMPUTER_SLACK_WEBHOOK_PATHS,
+  backendPath: `/v1/webhooks/computer/slack/${string}`,
   facts?: EdgeRequestFacts,
 ): Promise<Response> {
   if (request.method !== "POST") {
@@ -3356,7 +3407,7 @@ export async function handleComputerSlackWebhook(
   const base = (
     env.MANAGED_AGENTS_API_URL ?? DEFAULT_MANAGED_AGENTS_API_URL
   ).replace(/\/+$/, "");
-  const target = new URL(`${base}${COMPUTER_SLACK_WEBHOOK_PATHS[kind]}`);
+  const target = new URL(`${base}${backendPath}`);
   if (target.protocol !== "https:" && target.hostname !== "localhost") {
     return new Response("Slack events are unavailable", { status: 503 });
   }

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { ComputerServiceAttachment } from "../src/protocol.js";
 import type { Subject } from "../src/auth/subject.js";
-import type { RequestIdentity } from "../src/edge/auth.js";
+import { NO_USER, type RequestIdentity } from "../src/edge/auth.js";
 import worker from "../src/edge/index.js";
 import { routeComputerServiceConnections } from "../src/edge/computer-service-connections.js";
 
@@ -162,8 +162,12 @@ describe("computer service attachments", () => {
 
     // Thread and personal grants come from Slack; the dashboard lists and revokes them too.
     await account().grantComputerServiceConnection({ connectionId: "route-bob", scope: "user", subject: "U_BOB", grantedBy: "U_BOB" });
-    const listed = (await (await call(person("carol"), "GET")).json()) as { attachments: Array<{ connectionId: string }> };
-    expect(listed.attachments.map((g) => g.connectionId).sort()).toEqual(["route-alice", "route-bob"]);
+    const listed = async (who: RequestIdentity) =>
+      ((await (await call(who, "GET")).json()) as { attachments: Array<{ connectionId: string }> }).attachments.map((g) => g.connectionId).sort();
+    expect(await listed(person("carol", "admin"))).toEqual(["route-alice", "route-bob"]);
+    // Bob's own is his to see; to Carol, who is no admin, only what is for everyone.
+    expect(await listed(person("bob"))).toEqual(["route-alice", "route-bob"]);
+    expect(await listed(person("carol"))).toEqual(["route-alice"]);
 
     expect((await call(person("carol"), "DELETE", { connectionId: "route-bob", scope: "user", subject: "U_BOB" })).status).toBe(404);
     expect((await call(person("carol"), "DELETE", { connectionId: "route-alice", scope: "nobody" })).status).toBe(400);
@@ -201,12 +205,38 @@ describe("computer service attachments", () => {
     await a.revokeComputerServiceConnection({ connectionId: "revoke-one" });
   });
 
+  it("lists a member the grants that are theirs by their Slack name too, and still lists when the Computer does not answer", async () => {
+    await linear("seen-dana", "dana");
+    await linear("seen-erin", "erin", "erin");
+    const a = account();
+    await a.grantComputerServiceConnection({ connectionId: "seen-dana", scope: "session", subject: "T1:C7:7.1", grantedBy: "U_DANA" });
+    await a.grantComputerServiceConnection({ connectionId: "seen-erin", scope: "session", subject: "T1:C7:7.2", grantedBy: "U_ERIN" });
+    // Made by Dana, and made for Dana, with an account that is not theirs.
+    await a.grantComputerServiceConnection({ connectionId: "seen-erin", scope: "session", subject: "T1:C7:7.3", grantedBy: "U_DANA" });
+    await a.grantComputerServiceConnection({ connectionId: "seen-erin", scope: "user", subject: "U_DANA", grantedBy: "U_ERIN" });
+    const seen = async (who: RequestIdentity, names: () => Promise<string[]>) => {
+      const bindings = { ACCOUNTS: env.ACCOUNTS, COMPUTERS: { getByName: () => ({ grantorNames: names }) } };
+      const response = (await routeComputerServiceConnections(new Request(PATH), bindings, who))!;
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { attachments: ComputerServiceAttachment[] }).attachments
+        .filter((g) => g.connectionId.startsWith("seen-")).map((g) => g.subject).sort();
+    };
+    expect(await seen(person("dana"), async () => ["U_DANA", "dana"])).toEqual(["T1:C7:7.1", "T1:C7:7.3", "U_DANA"]);
+    expect(await seen(person("frank"), async () => ["frank"])).toEqual([]);
+    const down = async () => { throw new Error("down"); };
+    expect(await seen(person("dana"), down)).toEqual(["T1:C7:7.1"]);
+    expect(await seen(person("frank", "admin"), down)).toHaveLength(4);
+    for (const connectionId of ["seen-dana", "seen-erin"]) await a.revokeComputerServiceConnection({ connectionId });
+  });
+
   it("refuses the computer, project keys and other routes", async () => {
     await linear("route-computer", "alice");
     const computer: RequestIdentity = { ...person("computer", "admin"), principal: "computer", sessionKey: "T1:C1:1.1" };
     expect((await call(computer, "GET")).status).toBe(403);
     expect((await call(computer, "POST", { connectionId: "route-computer" })).status).toBe(403);
     expect((await call({ ...person("alice", "admin"), projectId: "p1" }, "GET")).status).toBe(403);
+    // All keys that record no creator would be one person.
+    expect((await call(person(NO_USER), "GET")).status).toBe(403);
     // Through the computer API, who asks arrives only as `ocPrincipal`: the computer's key is refused,
     // and a member's admin comes from it.
     const via = (kind: "agent" | "member", admin: boolean, userId: string): RequestIdentity => ({

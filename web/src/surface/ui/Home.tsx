@@ -13,7 +13,7 @@ import { useHome, useList, useS, useScope, useSurface, useWorkingCount } from '.
 import { askLine, emptyList, failureLine, ixOf, nameOf } from '../store/views'
 import { choices } from './ask-choices'
 import { Composer } from './Composer'
-import { ASK, accepts, LIST, meta, since, suggests, usePath } from './home-row'
+import { ASK, accepts, LIST, meta, readFirst, since, usePath, useSuggests } from './home-row'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
@@ -411,18 +411,25 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
 function Suggested({ r }: { r: derive.SuggestedRow }) {
   const surface = useSurface()
   const p = r.proposal
+  const text = useSuggests(p)
   const path = usePath(r.threadId, useS((s) => derive.topOf(ixOf(s.rows), r.threadId)))
   return (
     <Row
       mark={null}
-      text={suggests(p)}
+      text={text}
       meta={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       buttons={
         <>
-          <Button size="xs" variant="secondary" onClick={() => surface.accept(p.id)}>
-            {accepts(p)}
-          </Button>
+          {readFirst(p) ? (
+            <Button size="xs" variant="secondary" onClick={() => surface.openThread(p.target)}>
+              See the change
+            </Button>
+          ) : (
+            <Button size="xs" variant="secondary" onClick={() => surface.accept(p.id)}>
+              {accepts(p)}
+            </Button>
+          )}
           <Button size="xs" variant="ghost" onClick={() => surface.dismissProposal(p.id)}>
             Keep as is
           </Button>
