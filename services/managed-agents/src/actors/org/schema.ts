@@ -268,8 +268,13 @@ export function addBotFromSeq(sql: Sql): void {
  * What each bot has been seen to do (design 031 3.4, bot-uses.ts), and `meta.uses_since`, when recording it began here.
  * Not in the feed of rows clients sync. Only when missing, so `completeFolded` may run it too.
  */
-/** `owner_user`: under which of the owner's identities the edge found the connection asked for; internal, so it is here and not in the need. */
+/**
+ * What a published bot asks its owner for (asks.ts). `owner_user`: under which of the owner's identities the edge found
+ * the connection; internal, so it is here and not in the need. It runs `addNeeds` first: a store from before the fold
+ * runs this step by its count and is only then given `need` (`completeFolded`).
+ */
 function addBotAsks(sql: Sql): void {
+  addNeeds(sql);
   if (columnsOf(sql, "need").has("proposal")) return;
   sql.exec("ALTER TABLE need ADD COLUMN proposal TEXT");
   sql.exec("CREATE TABLE bot_ask (need_id TEXT NOT NULL, session_id TEXT NOT NULL, owner_user TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (need_id, session_id))");
