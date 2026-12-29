@@ -747,6 +747,38 @@
    }
   },
   {
+   "at": 15200,
+   "out": "call",
+   "n": 13,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(gh run watch)",
+      "status": "complete",
+      "output": "completed"
+     },
+     {
+      "type": "markdown_text",
+      "text": "It is done."
+     }
+    ]
+   }
+  },
+  {
+   "at": 15240,
+   "out": "result",
+   "n": 13,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 15280,
    "in": "source",
    "what": {
@@ -787,38 +819,6 @@
    "in": "source",
    "what": {
     "t": "message"
-   }
-  },
-  {
-   "at": 15480,
-   "out": "call",
-   "n": 13,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.2",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#3",
-      "title": "Bash(gh run watch)",
-      "status": "complete",
-      "output": "completed"
-     },
-     {
-      "type": "markdown_text",
-      "text": "It is done."
-     }
-    ]
-   }
-  },
-  {
-   "at": 15520,
-   "out": "result",
-   "n": 13,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {

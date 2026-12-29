@@ -970,6 +970,39 @@
    }
   },
   {
+   "at": 3960,
+   "out": "call",
+   "n": 13,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Agent(find the port)",
+      "status": "complete",
+      "details": "↳ Read(src/server.ts)",
+      "output": "In src/server.ts."
+     },
+     {
+      "type": "markdown_text",
+      "text": "It is set in src/server.ts."
+     }
+    ]
+   }
+  },
+  {
+   "at": 4000,
+   "out": "result",
+   "n": 13,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 4040,
    "in": "source",
    "what": {
@@ -1010,39 +1043,6 @@
    "in": "source",
    "what": {
     "t": "message"
-   }
-  },
-  {
-   "at": 4240,
-   "out": "call",
-   "n": 13,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.3",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#3",
-      "title": "Agent(find the port)",
-      "status": "complete",
-      "details": "↳ Read(src/server.ts)",
-      "output": "In src/server.ts."
-     },
-     {
-      "type": "markdown_text",
-      "text": "It is set in src/server.ts."
-     }
-    ]
-   }
-  },
-  {
-   "at": 4280,
-   "out": "result",
-   "n": 13,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {
