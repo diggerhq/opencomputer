@@ -58,8 +58,9 @@ import {
   sessionGoneText,
 } from "./access.js";
 import { botApp, type BotAppsAt, dropBotApp, leaveWorkspace, startBotApp } from "./bot-apps.js";
-import { checkBotApp, type Eyes, eyesOf, hearBotApp, type Hint, type Notice, oweEyes, putEyes, tellNotice, tokenOfBot } from "./bot-events.js";
+import { checkBotApp, type Eyes, eyesOf, hearBotApp, type Hint, type Notice, putEyes, tellNotice, tokenOfBot } from "./bot-events.js";
 import { placeOf, readHeard } from "./bot-heard.js";
+import { became, waitsForMachine } from "./bot-lines.js";
 import { installBotApp } from "./bot-install.js";
 import { ACCESS_VIEW, ownerView, readOnlyView, submittedKey, submittedPeople } from "./access-view.js";
 import {
@@ -1203,7 +1204,11 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   async notify(e: SlackEcho): Promise<void> {
     await this.ready();
     this.org();
-    this.sql.transaction(() => this.noticesOf(e));
+    this.sql.transaction(() => {
+      this.noticesOf(e);
+      if (e.kind === "machine") for (const id of e.conversations ?? []) waitsForMachine(this.sql, id, e.state);
+    });
+    if (e.kind === "machine" && e.conversations?.length) this.ctx.waitUntil(this.sendOwedNow());
     await this.sendPosts(e.kind === "machine" ? e.threadKeys : [e.threadKey]);
   }
 
@@ -1274,19 +1279,11 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     this.ctx.waitUntil(this.sendPosts([key]));
   }
 
-  /** The same of a published bot's conversation, whose messages' 👀 is its own app's. */
+  /** The same of a published bot's conversation (bot-lines.ts). */
   private async botProgress(sessionId: string, said: MessageProgress[]): Promise<void> {
-    const place = placeOf(this.sql, sessionId);
-    if (!place) return;
+    if (!placeOf(this.sql, sessionId)) return;
     const ids = await marks.ids(this.sql, sessionId);
-    if (!ids.size) return;
-    this.sql.transaction(() => {
-      for (const one of said) {
-        const { on, off } = marks.apply(this.sql, sessionId, ids, one);
-        for (const ts of on) oweEyes(this.sql, { ...place, ts, on: true });
-        for (const ts of off) oweEyes(this.sql, { ...place, ts, on: false });
-      }
-    });
+    this.sql.transaction(() => became(this.sql, sessionId, ids, said, `${this.publicOrigin()}/billing`));
     this.ctx.waitUntil(this.sendOwedNow());
   }
 

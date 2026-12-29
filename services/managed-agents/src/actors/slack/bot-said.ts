@@ -35,7 +35,7 @@ export const byAnApp = (m: Copy): boolean => Boolean(m.bot_id || m.app_id || m.b
 /** Whether it is somebody's word, an app's too: not Slack's own line that one joined, or the topic changed. */
 export const isSaid = (m: Copy): boolean => m.type === "message" && (m.subtype === undefined || m.subtype === "bot_message" || PERSON_SUBTYPES.has(m.subtype as string));
 
-/** The newest of the thread above, the oldest first, and the message that began it. `answers`: whether the bot answers that Slack user. `unread`: there was more than was read. */
+/** The newest of the thread above, the oldest first, and the message that began it. `answers`: whether the bot answers that Slack user. `unread`: there was more between those two than was read, so nobody knows how many are left out. */
 export function above(all: Copy[], answers: (user: string) => boolean, where: string, unread: boolean): Linked[] {
   const shown = (m: Copy): LinkedMessage => {
     const files = namesOf(m.files).map(oneLine);
@@ -51,7 +51,7 @@ export function above(all: Copy[], answers: (user: string) => boolean, where: st
   let skipped = all.length - messages.length;
   const first = skipped && all[0]!.ts === all[0]!.thread_ts ? shown(all[0]!) : null;
   if (first) skipped--;
-  if (skipped) messages[0]!.skipped = skipped;
+  if (skipped && !unread) messages[0]!.skipped = skipped;
   if (first) messages.unshift(first);
   return messages.length || unread ? [{ url: "", ok: true, here: true, marked: true, where, messages, ...(unread ? { unread: true } : {}) }] : [];
 }

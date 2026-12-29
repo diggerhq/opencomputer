@@ -543,14 +543,16 @@ export function echo(sql: Sql, n: number): SlackEcho | null {
     const machine = sql.exec<{ state: string }>("SELECT state FROM machine WHERE id = ?", id)[0];
     if (!machine) return null;
     // The Slack threads waiting on the machine: those with an entry in the inbox or a turn under way.
-    const threadKeys = sql
-      .exec<SessionRec>("SELECT * FROM session WHERE machine = ? AND slack_thread_key IS NOT NULL", id)
+    const waiting = sql
+      .exec<SessionRec>("SELECT * FROM session WHERE machine = ? AND (slack_thread_key IS NOT NULL OR conversation_key LIKE 'slack:%')", id)
       .filter((s) => {
         const summary = summaryOf(s);
         return summary.inbox.some((e) => e.error === null) || summary.activeTurnId !== null || summary.status === "running";
-      })
-      .map((s) => s.slack_thread_key!);
-    return threadKeys.length > 0 ? { kind: "machine", state: machine.state as never, threadKeys } : null;
+      });
+    if (!waiting.length) return null;
+    const threadKeys = waiting.flatMap((s) => s.slack_thread_key ?? []);
+    const conversations = waiting.filter((s) => s.slack_thread_key === null).map((s) => s.id);
+    return { kind: "machine", state: machine.state as never, threadKeys, ...(conversations.length ? { conversations } : {}) };
   }
   return null;
 }

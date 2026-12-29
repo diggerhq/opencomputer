@@ -1052,6 +1052,15 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       await org.acceptMachine({ machine: "echo", state: "ready", revision: 1, previews: [] });
       await org.drain();
       expect(fakes.calls.filter((c) => c[0] === "Slack.notify")).toEqual([["Slack.notify", { kind: "machine", state: "ready", threadKeys: ["T1:C1:1.2"] }]]);
+      // A published bot's conversation there, by its session: one with a turn, and not one that is idle.
+      const [busy, idle] = ["cs_0000000000000071", "cs_0000000000000072"];
+      for (const id of [busy, idle]) await org.createSession(a, { id, input: "Hello" });
+      sql.exec("UPDATE session SET conversation_key = 'slack:T1:C1:' || id WHERE id IN (?, ?)", busy, idle);
+      await org.acceptSummary(pub(busy!, 1, { status: "running" }));
+      await org.acceptSummary(pub(idle!, 1, { status: "idle", inbox: [] }));
+      await org.acceptMachine({ machine: "echo", state: "waking", revision: 2, previews: [] });
+      await org.drain();
+      expect(fakes.calls.filter((c) => c[0] === "Slack.notify").at(-1)).toEqual(["Slack.notify", { kind: "machine", state: "waking", threadKeys: ["T1:C1:1.2"], conversations: [busy] }]);
     });
   });
 });

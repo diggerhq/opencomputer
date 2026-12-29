@@ -34,6 +34,7 @@ let messages: { ts: string; auth: string | null; channel: string; root: string |
 /** What people wrote. */
 let written: { ts: string; user: string; channel: string; thread_ts?: string; text: string }[] = [];
 let eyes: string[] = [];
+let posted = 0;
 const logged: string[] = [];
 
 // biome-ignore lint/suspicious/noExplicitAny: Slack's arguments, as they come
@@ -57,7 +58,7 @@ function land(method: string, auth: string | null, args: any): object {
     case "chat.postMessage": {
       // docs.slack.dev, chat.startStream: outside a code channel only in a thread.
       if (method === "chat.startStream" && !args.thread_ts) return { ok: false, error: "invalid_thread_ts" };
-      const ts = `${began + 500}.${String(messages.length + 1).padStart(6, "0")}`;
+      const ts = `${began + 500}.${String(++posted).padStart(6, "0")}`;
       messages.push({ ts, auth, channel: args.channel, root: args.thread_ts, text: said(), open: method === "chat.startStream", ...(args.user ? { to: args.user } : {}) });
       return { ok: true, ts };
     }
@@ -68,6 +69,9 @@ function land(method: string, auth: string | null, args: any): object {
       return { ok: true };
     case "chat.update":
       at!.text = said();
+      return { ok: true };
+    case "chat.delete":
+      messages = messages.filter((m) => m !== at);
       return { ok: true };
     default:
       return { ok: true };
@@ -134,6 +138,8 @@ async function host(org: string): Promise<{ frames: string[]; inputs: string[]; 
     const lines = [line];
     const finish = () => {
       running.delete(sessionId);
+      // What the runner says of a turn the managed model's provider refused for credits.
+      if (line.includes("no credits")) return void say("turn.completed", { refused: "credits" });
       const [blockId, text] = [`b_${turnId}`, `Re: ${lines.join(" + ")}`];
       const delta = (part: string, offset: number) => send({ t: "delta", sessionId, epoch, deltas: [{ type: "message.delta", turnId, data: { blockId, text: part }, offset, afterSeq: seqs.get(sessionId) }] });
       delta(text.slice(0, 4), 0);
@@ -215,7 +221,13 @@ async function world() {
     const want = expected.map(({ by, channel, under, text, to }) => ({ by: by.app, channel, under: under === undefined ? undefined : at(under), text: expect.stringContaining(text), open: false, to }));
     await vi.waitFor(() => expect(now(), logged.slice(-12).join("\n")).toEqual(want), { timeout: 8_000, interval: 50 });
   };
-  return { ...machine, say, shown, inSlack };
+  /** Billing, or the model's plan, refuses what is sent from now on; or takes it again. */
+  // biome-ignore lint/suspicious/noExplicitAny: as above
+  const refuse = (what: { credits?: boolean; model?: boolean }) => runInDurableObject(bindings.COMPUTERS.getByName(ORG), ((computer: any) => {
+    computer.admission = async () => (what.credits ? { deliver: false, reason: "no_credits" } : { deliver: true });
+    computer.api.deps.planRefusal = async () => (what.model ? "No model." : undefined);
+  }) as never);
+  return { ...machine, say, shown, inSlack, refuse, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
 }
 
 it("answers a mention in its thread, and a direct message at top level or under the message it replies to", async () => {
@@ -302,4 +314,56 @@ it("says why it does not answer to that person alone, by the writer where the bo
   await w.say(4, `<@${ONE.user}> and for me?`, { thread: 3, user: STRANGER });
   await w.shown(...answered, { ...line, under: 3 });
   expect(byWriters).toHaveBeenCalledOnce();
+}, 40_000);
+
+it("says in its place that a message it took will not run, once for each, and takes 👀 off", async () => {
+  const w = await world();
+  const off = (...ns: number[]) => vi.waitFor(() => expect(eyes.filter((e) => e.startsWith("off")).sort()).toEqual(ns.map((n) => `off ${at(n)}`)), { timeout: 5_000 });
+  await w.refuse({ credits: true });
+  // No turn ran, so the bot has no writer in either place.
+  await w.say(1, `<@${ONE.user}> what shipped?`);
+  const said = [{ by: ONE, channel: "C1", under: 1, text: "no OpenComputer credits left" }];
+  await w.shown(...said);
+  await w.say(2, "directly", { channel: "D1" });
+  said.push({ by: ONE, channel: "D1", text: "no OpenComputer credits left" } as never);
+  await w.shown(...said);
+  await w.refuse({ model: true });
+  await w.say(3, "in a thread there", { channel: "D1", thread: 2 });
+  said.push({ by: ONE, channel: "D1", under: 2, text: "I have no model to run on" });
+  await w.shown(...said);
+  await off(1, 2, 3);
+  // And where it has one, a turn that the provider refused once it ran.
+  await w.refuse({});
+  await w.say(4, "hello", { channel: "D1" });
+  said.push({ by: ONE, channel: "D1", text: "Re: hello" } as never);
+  await w.shown(...said);
+  const byWriters = vi.spyOn(ThreadWriterDurableObject.prototype, "post");
+  await w.say(5, "no credits now", { channel: "D1", thread: 2 });
+  said.push({ by: ONE, channel: "D1", under: 2, text: "no OpenComputer credits left" });
+  await w.shown(...said);
+  expect(byWriters).toHaveBeenCalled();
+  await off(1, 2, 3, 4, 5);
+  expect(w.inputs).toHaveLength(2);
+}, 40_000);
+
+it("says once that its computer is starting to those who wait for it, and to nobody else", async () => {
+  const w = await world();
+  await w.say(1, "directly", { channel: "D1" });
+  await w.shown({ by: ONE, channel: "D1", text: "Re: directly" });
+  const answered = { by: ONE, channel: "D1", text: "Re: directly" };
+  const session = (await w.inSlack((sql) => sql.exec<{ session_id: string }>("SELECT session_id FROM bot_place")))[0]!.session_id;
+  await vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT * FROM marks"))).toEqual([]));
+  // Nobody waits.
+  await w.machineIs(session, "waking");
+  await w.inSlack((sql) => sql.exec("INSERT INTO marks (thread_key, ts, eyes, under) VALUES (?, ?, 1, NULL), (?, ?, 1, ?)", session, at(2), session, at(3), at(1)));
+  await w.machineIs(session, "waking");
+  await w.machineIs(session, "waking");
+  const starting = { by: ONE, channel: "D1", under: 1, text: "My computer is starting" };
+  await w.shown(answered, starting);
+  await w.machineIs(session, "failed");
+  await w.shown(answered, starting, { ...starting, text: "could not start" });
+  // Up, and down again while they still wait: it is said again.
+  await w.machineIs(session, "ready");
+  await w.machineIs(session, "waking");
+  await w.shown(answered, starting, { ...starting, text: "could not start" }, starting);
 }, 40_000);

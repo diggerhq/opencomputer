@@ -75,4 +75,12 @@ export const STEPS: ((sql: Sql) => void)[] = [
   },
   // Where in Slack a published bot's conversation is, as its app last took a message there (bot-heard.ts). `offered`: the message its log was last given, `read_to`: the last one taken.
   (sql) => sql.exec("CREATE TABLE bot_place (session_id TEXT PRIMARY KEY, attempt TEXT NOT NULL, channel TEXT NOT NULL, offered TEXT NOT NULL, read_to TEXT, at INTEGER NOT NULL)"),
+  // Under which message a published bot answers: a waiting one, and `turn`, the one that runs. Null: at the top level of a direct message. `told`: the machine's states it was told of while it waits.
+  (sql) => {
+    sql.exec("ALTER TABLE marks ADD COLUMN under TEXT");
+    sql.exec("ALTER TABLE marks ADD COLUMN told TEXT NOT NULL DEFAULT ''");
+    sql.exec("ALTER TABLE bot_place ADD COLUMN under TEXT");
+    sql.exec("ALTER TABLE bot_place ADD COLUMN turn TEXT");
+    sql.exec("CREATE INDEX bot_place_at ON bot_place (at)");
+  },
 ];

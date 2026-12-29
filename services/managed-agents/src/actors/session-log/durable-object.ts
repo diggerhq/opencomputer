@@ -851,7 +851,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           row.n,
         );
       // A refusal, an answer to a prompt or a command starts no turn. Only this entry loses its reaction.
-      if (!ok || (outcome.result as { delivery?: unknown } | null | undefined)?.delivery === "none") this.oweProgress([{ is: "over", id }]);
+      if (!ok || (outcome.result as { delivery?: unknown } | null | undefined)?.delivery === "none") this.oweProgress([{ is: "over", id, ...(outcome.ok ? {} : { refused: outcome.code }) }]);
       alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
       this.bump(this.meta, now);
     });
