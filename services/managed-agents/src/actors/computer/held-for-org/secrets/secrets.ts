@@ -11,15 +11,18 @@
 //   session    one thread's session                runner key   anyone in it
 //   user       every session the person owns       user id      that person
 //   workspace  every session of the organization   '*'         full members of its Slack workspace (not guests)
+//   bot        every session of a published bot    bot id      its owner, over the API (bot-grants.ts)
 //
 // The `workspace` scope keeps Calvin's protocol name; people see it as the
 // organization's (one organization links one Slack workspace).
 //
-// A session gets the union; on a name clash the narrowest scope wins.
+// A person's session gets the union of the first three; on a name clash the narrowest scope wins. A published bot's
+// gets what was given to the bot, and nothing of its owner's or the organization's.
 // Variables (`!var`, variables.ts) share the table: values that are not
 // secret, flagged so the runner never redacts them. In one scope a name is
 // either a secret or a variable.
 
+import { IMAGE_ENV, RUNNER_ENV } from "../../../../../../../computer/contracts/host/session-env.js";
 import { base64UrlToBytes, bytesToBase64Url, seal, unseal } from "../../../../crypto/seal.js";
 import type { SecretRequest, SecretScope, SessionSecret } from "../../../../host-protocol/secrets.js";
 
@@ -31,7 +34,7 @@ export const INPUT_MAX = 3000;
 /** Session secrets are deleted once their session has not been delivered to for this long. */
 export const SESSION_TTL_MS = 30 * 24 * 3600_000;
 
-const RANK: Record<SecretScope, number> = { workspace: 0, user: 1, session: 2 };
+const RANK: Record<SecretScope, number> = { workspace: 0, user: 1, session: 2, bot: 2 };
 
 // ------------------------------------------------------------------ names
 
@@ -49,6 +52,9 @@ const REDIRECTING =
  */
 const BASE_URL = /(_BASE_URL|_API_BASE)$/i;
 
+/** Upper bound on a stored value, in bytes (Slack's input caps it at 3000 characters anyway). */
+export const MAX_VALUE = 64 * 1024;
+
 /** Why `name` cannot be a secret's (or, with `variable`, a variable's) name, or undefined when it can. */
 export function secretNameProblem(name: string, opts: { variable?: boolean } = {}): string | undefined {
   if (!NAME.test(name)) return "use letters, digits and _, not starting with a digit (at most 64)";
@@ -56,6 +62,18 @@ export function secretNameProblem(name: string, opts: { variable?: boolean } = {
   if (!opts.variable && BASE_URL.test(name)) return `\`${name}\` is a base URL: set it as a variable (\`!var\`), so everyone can see where it points`;
   return undefined;
 }
+
+/** What the host and the image set in every session, by name. */
+const SET_IN_SESSIONS = new Set([...RUNNER_ENV, ...IMAGE_ENV].map((name) => name.toUpperCase()));
+/**
+ * What the platform sets in a published bot's session besides: `gh`'s token, which follows the bot's repositories, and
+ * the variables of the model, Codex, Nix and the device tool.
+ */
+const SET_FOR_BOT = /^(GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN|RUST_LOG|LC_ALL|OPENAI_API_KEY)$|^(GH_|CODEX_|NIX_|CALVIN_|LIM_|OPC_|OPENCOMPUTER_|__)/i;
+
+/** `secretNameProblem`, for what a published bot is given or asks for. A person may cover what the platform sets, for their own sessions. */
+export const botSecretNameProblem = (name: string): string | undefined =>
+  secretNameProblem(name) ?? (SET_IN_SESSIONS.has(name.toUpperCase()) || SET_FOR_BOT.test(name) ? `\`${name}\` is set by the platform in the bot's sessions` : undefined);
 
 // ------------------------------------------------------------------ encryption
 
@@ -125,7 +143,7 @@ export const NOTE =
   "It is stored encrypted and redacted from what the agent posts.";
 
 export function scopeLabel(scope: SecretScope, owner: string, viewer?: string): string {
-  return scope === "session" ? "this session" : scope === "workspace" ? "the organization" : owner === viewer ? "just you" : `<@${owner}>'s sessions`;
+  return scope === "session" ? "this session" : scope === "workspace" ? "the organization" : scope === "bot" ? "this bot" : owner === viewer ? "just you" : `<@${owner}>'s sessions`;
 }
 
 export interface SecretMeta {

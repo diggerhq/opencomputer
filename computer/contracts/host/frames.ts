@@ -35,7 +35,7 @@ export const FEATURES_9 = [
 export interface SessionSecret9 {
   name: string;
   value: string;
-  scope: 'session' | 'user' | 'workspace';
+  scope: 'session' | 'user' | 'workspace' | 'bot';
   /** `value` is a file's content, and the variable holds its path. */
   file?: boolean;
   /** Not secret, so never redacted. */
@@ -348,7 +348,11 @@ export type GatewayToHost9 =
   | { t: 'people'; people: Home9[] }
   /** Replaces the welcome's, both whole. */
   | { t: 'credentials'; credentials: HostCredentials9; models: ModelRoutes9 }
-  | { t: 'secrets'; sessionId: string; secrets: SessionSecret9[] }
+  /**
+   * `secretsRev`, here and on `start` and `api`: which state of the secrets the set is. It only grows, and an older set
+   * is never applied over a newer one. Absent (a gateway of before 2026-12-29): sets apply in the order they arrive.
+   */
+  | { t: 'secrets'; sessionId: string; secrets: SessionSecret9[]; secretsRev?: number }
   | { t: 'connection-granted'; sessionId: string; service: string }
   | { t: 'model'; sessionId: string; model: ModelRoute9 }
   /** Have a runner up with no input. The role is the spec's. Answered by `started`. */
@@ -361,6 +365,7 @@ export type GatewayToHost9 =
       epoch: number;
       lastSeq: number;
       secrets?: SessionSecret9[];
+      secretsRev?: number;
       model?: ModelRoute9;
     }
   /** One operation of the session API, named by its method. Answered by `api-result`. */
@@ -386,6 +391,7 @@ export type GatewayToHost9 =
       epoch?: number;
       lastSeq?: number;
       secrets?: SessionSecret9[];
+      secretsRev?: number;
       model?: ModelRoute9;
       /** The surface the message came from, for the journal. */
       surfaceId?: string;

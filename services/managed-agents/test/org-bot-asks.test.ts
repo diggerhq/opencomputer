@@ -65,7 +65,7 @@ async function world(audience: BotAudience, fn: (w: World) => Promise<void>, fou
     open(sql, BOT);
     const agent = (sid: string): Principal => ({ ...member(ANA!, name), subject: sid, kind: "agent", via: "agent", audiences: [], session: sid });
     const objects = (o: unknown) => ({ getByName: () => o, idFromName: () => "id", get: () => o });
-    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => (found === "no_service" || (found as object).hasOwnProperty("connector") ? found : { name: "Linear", connector: false, found }), repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
+    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ botGrants: async () => [], connectionToAsk: async () => (found === "no_service" || (found as object).hasOwnProperty("connector") ? found : { name: "Linear", connector: false, found }), repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
     const call = async (p: Principal, path: string, body: object) => {
       const url = new URL(`https://blue.test/v1/computer${path}`);
       const identity = { kind: "user", userId: "user_1", accountId: name, organizationId: name, ocPrincipal: p } as unknown as RequestIdentity;
@@ -295,6 +295,19 @@ describe("a published bot asks its owner", () => {
     });
   });
 
+  it("a secret given tells whoever asked where it is, and nothing of its value", async () => {
+    await world(TWO, async (w) => {
+      for (const [id, file, where] of [["STRIPE_KEY", false, "it is in $STRIPE_KEY,"], ["CERT", true, "$CERT is the path of a file with it,"]] as const) {
+        for (const sid of [w.ben, w.cat]) expect((await w.ask(sid, { kind: "secret", id })).status).toBe(200);
+        const rev = w.sql.exec<{ r: number }>("SELECT grants_rev AS r FROM session WHERE id = ?", w.BOT)[0]!.r;
+        expect(await w.org.writeGrant(ana(), { bot: w.BOT, kind: "secret", id, op: "put", rev, secret: { value: "sk_live_1", file } }, {})).toMatchObject({ ok: true });
+        const told = await w.told();
+        expect(told.map(([, text]) => text)).toEqual([expect.stringContaining(where), expect.stringContaining(where)]);
+        expect(JSON.stringify(told)).not.toContain("sk_live_1");
+      }
+    });
+  });
+
   it("asks for nothing while it takes no message", async () => {
     for (const [change, reason] of [["UPDATE session SET done_at = 1 WHERE bot_audience IS NOT NULL", "bot_ended"], [`INSERT INTO departed (member, at) VALUES ('${ANA}', 1)`, "bot_suspended"]] as const) {
       await world(TWO, async (w) => {
@@ -335,9 +348,8 @@ describe("a published bot asks its owner", () => {
     });
   });
 
-  it("is for a session beneath a published bot, by its own agent; a secret is refused, and an ordinary thread asks its person", async () => {
+  it("is for a session beneath a published bot, by its own agent; an ordinary thread asks its person", async () => {
     await world(TWO, async (w) => {
-      expect(why(await w.ask(w.ben, { kind: "secret", id: "API_KEY" }))).toEqual([409, "no_secrets"]);
       expect((await w.ask(w.ben, {}, w.cat)).status).toBe(404);
       const mine = "cs_00000000000fff01";
       await w.org.createSession(ana(), { id: mine });

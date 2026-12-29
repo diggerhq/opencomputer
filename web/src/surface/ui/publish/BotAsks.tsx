@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { Refused } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
@@ -7,15 +7,16 @@ import { useS, useSurface } from '../../hooks'
 import type { ThreadView } from '../../store/views'
 import { agoInWords } from '../bot-uses'
 import { NeedAsk } from '../NeedAsk'
+import { SecretField } from '../SecretForm'
 import { usePeople, type People } from './people'
 import { whyNotChanged } from './publish-form'
-import { useAsks, useGrants, type BotAsk } from './use-grants'
+import { useAsks, useGrants, type BotAsk, type Told } from './use-grants'
 
 /** What a published bot asks its owner to let it use, above their box (design 031 7). */
 export function BotAsks({ bot }: { bot: ThreadView }) {
   const asks = useAsks(bot.id)
   const people = usePeople()
-  const { until } = useGrants(bot.id)
+  const { until, give, grants } = useGrants(bot.id)
   // Answered here, until the feed says so; and what a refused answer said, whose need may be gone.
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
   const [refused, setRefused] = useState<{ ask: BotAsk; why: string } | null>(
@@ -39,6 +40,11 @@ export function BotAsks({ bot }: { bot: ThreadView }) {
         if (yes) void until(ask.proposal)
       }}
       onRefused={(why) => setRefused({ ask, why })}
+      onGive={
+        grants
+          ? (value) => give(ask.proposal.id, value, !!ask.proposal.file)
+          : null
+      }
       onDismiss={() => {
         setRefused(null)
         setAnswered((was) => new Set(was).add(ask.id))
@@ -54,6 +60,7 @@ function AskCard({
   why,
   onAnswered,
   onRefused,
+  onGive,
   onDismiss,
 }: {
   ask: BotAsk
@@ -62,9 +69,13 @@ function AskCard({
   why: string | null
   onAnswered: (yes: boolean) => void
   onRefused: (why: string) => void
+  /** Gives the secret it asks for, or says why not; null until what it can use is read. */
+  onGive: ((value: string) => Promise<Told | null>) | null
   onDismiss: () => void
 }) {
   const surface = useSurface()
+  const field = useId()
+  const [value, setValue] = useState('')
   const [sending, setSending] = useState(false)
   // Refused as it stood: no second press gives it.
   const [over, setOver] = useState(false)
@@ -91,6 +102,19 @@ function AskCard({
       )
     }
   }
+  // The secret itself is the yes: put on the bot's list, it closes the question.
+  const secret = kind === 'secret'
+  const giveIt = async () => {
+    if (!onGive || !value) return
+    setSending(true)
+    const told = await onGive(value)
+    if (!told?.failed) {
+      setValue('')
+      return onAnswered(true)
+    }
+    setSending(false)
+    onRefused(told.text)
+  }
   return (
     <section
       aria-label={ask.what}
@@ -105,8 +129,8 @@ function AskCard({
             </code>
             ?
           </>
-        ) : tools || kind === 'repository' ? (
-          // A write in the platform's own words: they say all that a yes gives.
+        ) : tools || kind !== 'connection' ? (
+          // A write or a secret in the platform's own words: they say all that a yes gives.
           <NeedAsk need={ask} />
         ) : (
           `Let ${name} act through ${label}?`
@@ -120,10 +144,14 @@ function AskCard({
       >
         It asked {who ? `while talking with ${who}, ` : ''}
         {agoInWords(asked.at)}: “{asked.reason}”. {reads ? 'Read only. ' : ''}
-        {audience === 'org'
-          ? `Everyone who can talk to ${name} gets`
-          : `The ${audience.people.length === 1 ? 'person' : `${audience.people.length} people`} who can talk to ${name} ${audience.people.length === 1 ? 'gets' : 'get'}`}{' '}
-        answers drawn from it.
+        {secret ? null : (
+          <>
+            {audience === 'org'
+              ? `Everyone who can talk to ${name} gets`
+              : `The ${audience.people.length === 1 ? 'person' : `${audience.people.length} people`} who can talk to ${name} ${audience.people.length === 1 ? 'gets' : 'get'}`}{' '}
+            answers drawn from it.
+          </>
+        )}
       </p>
       {why ? (
         <p
@@ -133,6 +161,25 @@ function AskCard({
           <TriangleAlert className="mt-0.5 size-3.5 flex-none" />
           {why}
         </p>
+      ) : null}
+      {secret && !over ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void giveIt()
+          }}
+        >
+          <label htmlFor={field} className="sr-only">
+            Value of {label}
+          </label>
+          <SecretField
+            id={field}
+            file={!!ask.proposal.file}
+            value={value}
+            disabled={sending}
+            onChange={setValue}
+          />
+        </form>
       ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
         {over ? (
@@ -145,8 +192,8 @@ function AskCard({
               key={o.label}
               size="choice"
               variant={i === 0 ? 'secondary' : 'outline'}
-              disabled={sending}
-              onClick={() => void answer(i)}
+              disabled={sending || (secret && i === 0 && (!value || !onGive))}
+              onClick={() => void (secret && i === 0 ? giveIt() : answer(i))}
             >
               {o.label}
             </Button>

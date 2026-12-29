@@ -24,6 +24,7 @@ import {
   SESSION_TTL_MS,
   decodeButtonId,
   listText,
+  botSecretNameProblem,
   narrowest,
   openSecret,
   readSubmission,
@@ -31,6 +32,7 @@ import {
   scopeLabel,
   sealSecret,
   secretModal,
+  MAX_VALUE,
   secretNameProblem,
   setBlocks,
 } from "./secrets.js";
@@ -42,11 +44,8 @@ import type { ApiReply, ApiRequest } from "../../contract.js";
 /** Slack's limit on a button's value, which carries the `!var` command for "Set it anyway". */
 const BUTTON_VALUE_MAX = 2000;
 
-/** Upper bound on a stored value, in bytes (Slack's input caps it at 3000 characters anyway). */
-const MAX_VALUE = 64 * 1024;
-
-/** Rows per layer (work 095): organization, one person, one session. */
-const MAX_ROWS: Record<SecretScope, number> = { workspace: 200, user: 64, session: 64 };
+/** Rows per layer (work 095): organization, one person, one session, one published bot. */
+const MAX_ROWS: Record<SecretScope, number> = { workspace: 200, user: 64, session: 64, bot: 64 };
 /** API writes per caller per minute. */
 const API_WRITES_PER_MINUTE = 30;
 /** `secret_events` rows are kept this long. */
@@ -93,8 +92,8 @@ export interface SecretContext {
   session?: { key: string; ownerId: string };
 }
 
-/** What anyone hears who sets a secret or variable on a published bot's thread, or when the bot asks for one. */
-const NO_SECRETS_TEXT = "A published bot has no secrets or variables.";
+/** What anyone hears who sets a secret or variable on a published bot's thread, or when an older runner asks for one. */
+const NO_SECRETS_TEXT = "Only a published bot's owner gives it secrets, in what the bot can use.";
 
 export interface SecretsStoreDeps {
   sql: SqlStorage;
@@ -108,7 +107,7 @@ export interface SecretsStoreDeps {
   member(userId: string): Promise<boolean>;
   /** Whether a person may write to a session (work 112: `can(instruct)`). Throws when Slack could not be asked. */
   instructs(sessionKey: string, userId: string): Promise<boolean>;
-  /** Whether a session runs as a published bot, which has no secrets (design 031 3.2). */
+  /** Whether a session runs as a published bot, which has only what its owner gave the bot (design 031 3.1). */
   publishedBot(sessionKey: string): boolean;
   slack(method: string, body: Record<string, unknown>): Promise<SlackResult>;
   /**
@@ -126,6 +125,19 @@ export interface SecretsStoreDeps {
   name?(slackUserId: string): Promise<string>;
   /** Tell a session that asked for a secret that it is set; starts its next turn. */
   wake(session: { key: string }, userId: string, text: string, ts: string): Promise<void>;
+}
+
+/**
+ * Hands `send` a set as it is in the step it is sent, with its number. Unsealing takes time, and a set read before a
+ * removal and sent after it would give the secret back; one read while something changed is read again. What changes
+ * after `send` is pushed after it, with a higher number.
+ */
+export async function inOrder<T>(read: () => Promise<SessionSecret[]>, rev: () => number, send: (set: { secrets: SessionSecret[]; secretsRev: number }) => T): Promise<T> {
+  for (;;) {
+    const secretsRev = rev();
+    const secrets = await read();
+    if (rev() === secretsRev) return send({ secrets, secretsRev });
+  }
 }
 
 export class SecretsStore {
@@ -216,6 +228,14 @@ export class SecretsStore {
     this.deps.sql.exec("DELETE FROM secret_events WHERE ts < ?", now - EVENTS_KEPT_MS);
   }
 
+  /**
+   * Which state of the secrets this is: grows with every set, replacement, removal and expiry (each writes its event in
+   * the same step, and the newest event is never cleaned away). A host never puts an older set over a newer one.
+   */
+  rev(): number {
+    return this.deps.sql.exec<{ rev: number }>("SELECT COALESCE(MAX(rowid), 0) AS rev FROM secret_events").one().rev;
+  }
+
   private scopesFor(sessionKey: string | undefined, ownerId: string | undefined): Array<[SecretScope, string]> {
     return [
       ...(sessionKey ? [["session", sessionKey] as [SecretScope, string]] : []),
@@ -256,14 +276,19 @@ export class SecretsStore {
     for (const [scope, owner] of scopes) {
       this.deps.sql.exec("UPDATE secrets SET last_used = ? WHERE scope = ? AND owner = ? AND last_used < ?", now, scope, owner, now - LAST_USED_EVERY_MS);
     }
-    // Read synchronously, then unsealed in parallel (work 068 §3d); the order is kept.
-    const rows = scopes.flatMap(([scope, owner]) =>
-      [...this.deps.sql.exec<{ name: string; file: number; variable: number; sealed: string }>(
-        "SELECT name, file, variable, sealed FROM secrets WHERE scope = ? AND owner = ?",
-        scope,
-        owner,
-      )].map((r) => ({ ...r, scope, owner })),
-    );
+    return narrowest(await this.opened(scopes.flatMap(([scope, owner]) => this.sealedRows(scope, owner))));
+  }
+
+  private sealedRows(scope: SecretScope, owner: string) {
+    return [...this.deps.sql.exec<{ name: string; file: number; variable: number; sealed: string }>(
+      "SELECT name, file, variable, sealed FROM secrets WHERE scope = ? AND owner = ? ORDER BY name",
+      scope,
+      owner,
+    )].map((r) => ({ ...r, scope, owner }));
+  }
+
+  /** Rows read synchronously, unsealed in parallel (work 068 §3d); the order is kept. */
+  private async opened(rows: ReturnType<SecretsStore["sealedRows"]>): Promise<SessionSecret[]> {
     const opened = await Promise.all(
       rows.map(async (r): Promise<SessionSecret | null> => {
         try {
@@ -275,7 +300,35 @@ export class SecretsStore {
         }
       }),
     );
-    return narrowest(opened.filter((secret): secret is SessionSecret => secret !== null));
+    return opened.filter((secret): secret is SessionSecret => secret !== null);
+  }
+
+  // ---------------------------------------------------------------- a published bot's
+
+  /** What the sessions of a published bot get: what its owner gave the bot, and no other row. */
+  forBot(bot: string): Promise<SessionSecret[]> {
+    return this.opened(this.sealedRows("bot", bot));
+  }
+
+  /** Names and when each was first given: never a value. */
+  botRows(bot: string): { name: string; file: boolean; at: number }[] {
+    return [...this.deps.sql.exec<{ name: string; file: number; at: number }>("SELECT name, file, created_at AS at FROM secrets WHERE scope = 'bot' AND owner = ?", bot)].map((r) => ({ ...r, file: !!r.file }));
+  }
+
+  /** Who may is Org's to say (actors/org/bot-grants.ts), and the edge has read the size. `full`: it has as many as it may; `name`: no bot's secret is called that. */
+  async putForBot(bot: string, s: { name: string; value: string; file: boolean }, actor: SecretActor): Promise<"added" | "replaced" | "full" | "name"> {
+    if (botSecretNameProblem(s.name)) return "name";
+    if (!this.has("bot", bot, s.name) && this.botRows(bot).length >= MAX_ROWS.bot) return "full";
+    return (await this.put("bot", bot, s.name, s.value, s.file, actor)) ? "replaced" : "added";
+  }
+
+  removeForBot(bot: string, name: string, actor: SecretActor): boolean {
+    return this.remove("bot", bot, name, actor);
+  }
+
+  /** The bot has ended for good. How many it had. */
+  removeAllOfBot(bot: string): number {
+    return this.botRows(bot).filter(({ name }) => this.removeForBot(bot, name, { id: "system", surface: "system" })).length;
   }
 
   // ---------------------------------------------------------------- Slack
@@ -601,7 +654,7 @@ export class SecretsStore {
   private async orgRows() {
     const overrides = new Map<string, { threads: number; people: number }>();
     for (const r of this.deps.sql.exec<{ name: string; scope: string; n: number }>(
-      "SELECT name, scope, COUNT(*) AS n FROM secrets WHERE scope != 'workspace' GROUP BY name, scope",
+      "SELECT name, scope, COUNT(*) AS n FROM secrets WHERE scope IN ('session', 'user') GROUP BY name, scope",
     )) {
       const o = overrides.get(r.name) ?? { threads: 0, people: 0 };
       if (r.scope === "session") o.threads = r.n;

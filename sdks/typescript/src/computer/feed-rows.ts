@@ -58,6 +58,8 @@ export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   published?: boolean;
   /** The key a conversation is addressed by beneath its bot (design 028 3.3); null for any other thread. Absent on a row from a server without conversations. */
   conversation?: string | null;
+  /** The member it is to look after: its owner, but of a published bot's conversation the person who has it. Null for one that several people have, a thread in a Slack channel. Absent on a row from a server without it. */
+  holder?: string | null;
   /** On a bot: the end of its own log when it became one, so what came before can be told from what it did as a bot; null for a bot from its start and for any other thread. Absent on a row from a server without it. */
   botFromSeq?: number | null;
   /** When OpenComputer next wakes a bot in which nothing else has run; null for any other thread. Absent on a row from a server without it. */

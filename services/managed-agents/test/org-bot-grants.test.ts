@@ -64,7 +64,7 @@ describe("what a published bot can use", () => {
     expect(error(await call(ANA, "PUT", `${at}/repository/77`, {}))).toEqual([400, "invalid_request", "rev"]);
     expect(await put("repository/77", { rights: "admin" })).toEqual([400, "invalid_request", "rights"]);
     expect(await put(`connection/${anas}`, { rights: "write" })).toEqual([400, "invalid_request", "rights"]);
-    expect(await put("secret/API_KEY")).toEqual([404, "not_found", undefined]);
+    expect(await put("password/API_KEY")).toEqual([404, "not_found", undefined]);
     expect((await call(ANA, "GET", at)).body).toEqual({ grants: [], rev: 0 });
   });
 
@@ -570,6 +570,18 @@ describe("a published bot writes to a repository", () => {
     expect(await w.events()).toEqual([["added", "acme/billing"], ["changed", "acme/billing"], ["removed", "acme/billing"]]);
   });
 
+  it("marked Done, its token is revoked, and one being made then is not handed out", async () => {
+    const w = await writing();
+    await w.put("write");
+    expect(await w.token()).toBe("ghs_write");
+    await w.stub.mutate({ ...w.person(ANA), kind: "member", via: "app" } as Principal, { name: "thread.done", args: { sid: w.BOT }, idem: "done" } as never);
+    await runInDurableObject(w.stub, (org) => org.drain());
+    expect(w.revoked).toEqual(["ghs_write"]);
+    // `token` asks as a request does that was let in just before the end.
+    expect(await w.token()).toBeNull();
+    expect(w.revoked).toEqual(["ghs_write", "ghs_write"]);
+  });
+
   it("a no to writing leaves reading to ask for, and a no to reading is one to both", async () => {
     const w = await writing();
     await w.ask("write");
@@ -632,5 +644,143 @@ describe("a published bot writes to a repository", () => {
     expect(made.status).toBe(201);
     expect((await call(ANA, "GET", `/bots/${made.body.id}/grants`)).body.grants).toMatchObject([{ id: "77", rights: "write" }]);
     expect([(await publish("write")).status, error(await publish("read"))]).toEqual([200, [409, "refused", "already_published"]]);
+  });
+});
+
+/** Whoever talks to the bot can bring it to say a secret, so what matters is that it has only those its owner gave it, for as long as they say. */
+describe("a published bot's secret", () => {
+  const VALUE = "the value only this bot has";
+  const secrets = async () => {
+    const w = await world();
+    const ben = (await w.call(BEN, "POST", `/bots/${w.BOT}/conversations/me/messages`, { text: "Hello" })).body.sessionId as string;
+    const ask = (id = "STRIPE_KEY", more: object = {}) => w.call(w.agent(ben), "POST", `/work/threads/${ben}/asks`, { kind: "secret", id, reason: "to refund", ...more }, `ask-${Math.random()}`);
+    const open = async () => (await w.call(ANA, "GET", `/bots/${w.BOT}/needs`)).body.needs as any[];
+    const answer = (needId: string, option: 0 | 1): Promise<any> => w.stub.mutate({ ...w.person(ANA), kind: "member", via: "app" } as Principal, { name: "need.answer", args: { needId, option }, idem: `a-${Math.random()}` } as never);
+    const list = async () => (await w.call(ANA, "GET", w.at)).body;
+    const put = async (body: object = {}, id = "STRIPE_KEY", idem?: string) => w.call(ANA, "PUT", `${w.at}/secret/${id}`, { rev: (await list()).rev, value: VALUE, ...body }, idem);
+    const computer = <T>(fn: (instance: any, state: DurableObjectState) => Promise<T>): Promise<T> => (runInDurableObject as any)(bindings.COMPUTERS.getByName(w.person(ANA).org), fn);
+    /** What a session of `bot` starts with. */
+    const has = (bot = w.BOT) => computer(async (instance) => (await instance.secrets.forBot(bot)).map((s: any) => [s.name, s.value, s.file ?? false]));
+    return { ...w, ben, ask, open, answer, list, put, computer, has };
+  };
+
+  it("asked for by name, given with its value on the list, replaced, and taken off", async () => {
+    const w = await secrets();
+    expect(await w.ask()).toMatchObject({ status: 200, body: { value: { label: "the secret STRIPE_KEY" } } });
+    const [need] = await w.open();
+    expect(need).toMatchObject({ what: expect.stringMatching(/the secret STRIPE_KEY\. Anyone who can talk to it can get the value/), proposal: { kind: "secret", id: "STRIPE_KEY", rights: "use" } });
+    // A yes alone has no value to give, and leaves the question open.
+    expect((await w.answer(need.id, 0)).error).toMatchObject({ reason: "needs_value" });
+    expect(await w.open()).toHaveLength(1);
+
+    const given = await w.put();
+    expect(given).toMatchObject({ status: 200, body: { grants: [{ kind: "secret", id: "STRIPE_KEY", label: "STRIPE_KEY", rights: "use", available: true, addedBy: ANA }] } });
+    expect(JSON.stringify([given, await w.list()])).not.toContain(VALUE);
+    expect([await w.open(), await w.has()]).toEqual([[], [["STRIPE_KEY", VALUE, false]]]);
+    expect(error(await w.ask())).toEqual([409, "refused", "already_given"]);
+    expect((await w.call(BEN, "GET", `/bots/${w.BOT}/card`)).body.canUse).toEqual([{ kind: "secret", label: "STRIPE_KEY", rights: "use", available: true }]);
+
+    await w.put({ value: "another", file: true });
+    expect([await w.has(), (await w.list()).grants]).toMatchObject([[["STRIPE_KEY", "another", true]], [{ file: true }]]);
+    await w.call(ANA, "DELETE", `${w.at}/secret/STRIPE_KEY`);
+    expect([await w.has(), (await w.list()).grants]).toEqual([[], []]);
+    expect(await w.events()).toEqual([["added", "STRIPE_KEY"], ["changed", "STRIPE_KEY"], ["removed", "STRIPE_KEY"]]);
+    // Who did it, where, and never what.
+    const log = await w.computer(async (_i, state) => [...state.storage.sql.exec("SELECT * FROM secret_events ORDER BY ts, rowid")]);
+    expect(log).toHaveLength(3);
+    expect(JSON.stringify(log)).toContain(ANA);
+    expect(JSON.stringify(log)).not.toContain(VALUE);
+  });
+
+  it("is kept sealed in one place: a repeated write is known by a digest that says nothing of the value", async () => {
+    const w = await secrets();
+    const first = await w.put({}, "STRIPE_KEY", "k1");
+    const again = (value: string) => w.call(ANA, "PUT", `${w.at}/secret/STRIPE_KEY`, { rev: 0, value }, "k1");
+    expect(await again(VALUE)).toEqual(first);
+    expect(error(await again("another"))).toEqual([409, "idempotency_conflict", undefined]);
+    const { macOf, sha256Hex } = await import("../src/crypto/seal.js");
+    const { hashOf } = await import("../src/encoding/canonical-json.js");
+    const digestOf = (value: string) => hashOf({ op: "put", bot: w.BOT, kind: "secret", id: "STRIPE_KEY", rev: 0, secret: { value, file: false } });
+    const everything = (state: DurableObjectState) =>
+      JSON.stringify([...state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\' AND name NOT LIKE '%fts%'")].map(({ name }) => [...state.storage.sql.exec(`SELECT * FROM "${name}"`)]), (_k, v) => (v instanceof ArrayBuffer ? new TextDecoder().decode(v) : v));
+    for (const stored of [await runInDurableObject(w.stub, (_i, state) => everything(state)), await w.computer(async (_i, state) => everything(state))]) {
+      expect(stored).toContain("STRIPE_KEY");
+      expect(stored).not.toContain(VALUE);
+      for (const guess of [await sha256Hex(VALUE), await digestOf(VALUE), await digestOf(await sha256Hex(VALUE))]) expect(stored).not.toContain(guess);
+    }
+    // The digests above are of the write as it is kept: with the key, it is found.
+    expect(await runInDurableObject(w.stub, (_i, state) => everything(state))).toContain(await digestOf(await macOf(VALUE, (bindings as any).BLUE_CHANNEL_ENCRYPTION_KEY, "bot-secret-write")));
+  });
+
+  it("is the bot's alone: nothing of its owner's or the organization's, and nothing of another bot's", async () => {
+    const w = await secrets();
+    await w.computer(async (instance) => {
+      await instance.secrets.put("workspace", "*", "SHARED", "shared", false, { id: ANA, surface: "app" });
+      await instance.secrets.put("user", ANA, "MINE", "mine", false, { id: ANA, surface: "app" });
+    });
+    await w.put();
+    expect((await w.has()).map((s: any) => s[0])).toEqual(["STRIPE_KEY"]);
+    expect(await w.has("cs_0000000000000bad")).toEqual([]);
+    expect(error(await w.call(BEN, "PUT", `${w.at}/secret/STRIPE_KEY`, { rev: 1, value: "bens" }))[0]).toBeGreaterThanOrEqual(403);
+    expect((await w.call(w.agent(w.ben), "DELETE", `${w.at}/secret/STRIPE_KEY`)).status).toBeGreaterThanOrEqual(403);
+    expect(await w.has()).toHaveLength(1);
+  });
+
+  it("is deleted when the bot is marked Done, and not given to a bot that is not open", async () => {
+    const w = await secrets();
+    const opened = (at: number | null) => runInDurableObject(w.stub, (_i, state) => void state.storage.sql.exec("UPDATE session SET opened_at = ? WHERE id = ?", at, w.BOT));
+    await opened(null);
+    expect(error(await w.put())).toEqual([409, "refused", "bot_closed"]);
+    await opened(1);
+    await w.put();
+    await w.put({}, "OTHER_KEY");
+    const rows = () => w.computer(async (_i, state) => [...state.storage.sql.exec("SELECT name FROM secrets WHERE scope = 'bot'")].length);
+    expect(await rows()).toBe(2);
+    await w.stub.mutate({ ...w.person(ANA), kind: "member", via: "app" } as Principal, { name: "thread.done", args: { sid: w.BOT }, idem: "done" } as never);
+    await runInDurableObject(w.stub, (org) => org.drain());
+    expect(await rows()).toBe(0);
+  });
+
+  it("takes a name that cannot turn the bot, and a value of a size that can be sent", async () => {
+    const w = await secrets();
+    const platforms = ["GITHUB_TOKEN", "GH_TOKEN", "GH_HOST", "CODEX_HOME", "NIX_PATH", "CALVIN_HOME", "OPENCOMPUTER_API_KEY", "LIM_IOS_INSTANCE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "MODEL", "fold_at", "PERMISSION_MODE", "WORKDIR"];
+    for (const name of ["PATH", "LD_PRELOAD", "ANTHROPIC_BASE_URL", "HTTPS_PROXY", "1A", "a-b", ...platforms]) {
+      expect(error(await w.put({}, name)), name).toEqual([400, "invalid_request", "id"]);
+      expect(error(await w.ask(name)), name).toEqual([400, "invalid_request", "id"]);
+    }
+    // Whoever asks the store, and not the two routes alone.
+    const past = { bot: w.BOT, owner: ANA, kind: "secret", id: "MODEL", secret: { value: "v", file: false } };
+    expect(await w.computer((computer: any) => computer.putBotGrant(past))).toEqual({ refused: "name_not_allowed" });
+    expect(error(await w.put({ value: "" }))).toEqual([400, "invalid_request", "value"]);
+    expect(error(await w.put({ value: "é".repeat(32 * 1024 + 1) }))).toEqual([413, "payload_too_large", "value"]);
+    expect(error(await w.put({ tools: [] }))[0]).toBe(400);
+    expect((await w.put({ value: "é".repeat(32 * 1024) })).status).toBe(200);
+    const { rev } = (await w.call(ANA, "GET", `/bots/${w.PRIVATE}/doc`)).body;
+    expect(error(await w.call(ANA, "POST", `/bots/${w.PRIVATE}/publish`, { doc: "", docRev: rev, audience: PEOPLE, grants: [{ kind: "secret", id: "STRIPE_KEY", rights: "use" }] }))).toEqual([400, "invalid_request", "grants"]);
+  });
+
+  it("no more than it can hold, and one there already is still replaced", async () => {
+    const w = await secrets();
+    await w.computer(async (_i, state) => {
+      for (let i = 0; i < 63; i++) state.storage.sql.exec("INSERT INTO secrets (scope, owner, name, file, sealed, set_by, updated_at, last_used) VALUES ('bot', ?, ?, 0, 'x.y', '', 0, 0)", w.BOT, `S${i}`);
+    });
+    expect((await w.put()).status).toBe(200);
+    expect(error(await w.put({}, "ONE_MORE"))).toEqual([409, "refused", "limit_reached"]);
+    expect((await w.put({ value: "another" })).status).toBe(200);
+  });
+
+  it("a no is remembered until its owner gives it, and the owner is asked for so many in a day", async () => {
+    const w = await secrets();
+    await w.ask();
+    await w.answer((await w.open())[0].id, 1);
+    expect(error(await w.ask())).toEqual([409, "refused", "declined"]);
+    for (const n of [1, 2, 3, 4]) expect((await w.ask(`KEY_${n}`)).status).toBe(200);
+    expect(error(await w.ask("KEY_5"))).toEqual([409, "refused", "too_many_asks"]);
+    // One already open is joined, and is no new question.
+    expect((await w.ask("KEY_4")).status).toBe(200);
+    expect(await w.open()).toHaveLength(4);
+    await w.put();
+    await w.call(ANA, "DELETE", `${w.at}/secret/STRIPE_KEY`);
+    expect(error(await w.ask())).toEqual([409, "refused", "too_many_asks"]);
   });
 });

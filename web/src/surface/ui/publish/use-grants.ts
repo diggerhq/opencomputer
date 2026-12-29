@@ -73,6 +73,15 @@ export function useGrants(bot: string) {
     /** Reads the list until `e` is on it, for some seconds. */
     until,
     add: (e: Entry) => change((rev) => bots.grants.put(bot, e, { rev })),
+    /** A secret by its value, which no answer holds. */
+    give: (name: string, value: string, file: boolean) =>
+      change((rev) =>
+        bots.grants.put(
+          bot,
+          { kind: 'secret', id: name },
+          { rev, value, ...(file ? { file } : {}) },
+        ),
+      ),
     /** What it may do in a repository it has. */
     setRights: (e: Entry, rights: 'read' | 'write') =>
       change((rev) => bots.grants.put(bot, e, { rev, rights })),

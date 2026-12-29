@@ -229,7 +229,9 @@ export function PublishDialog({
                 ))}
               </Not>
             ) : null}
-            <Not icon={I.x}>It can’t hold secrets.</Not>
+            <Not icon={I.x}>
+              It gets none of your secrets: it asks you when it needs one.
+            </Not>
             <Not icon={I.x}>
               Only members of {org} can talk to it; in Slack, only in public
               channels and direct messages.

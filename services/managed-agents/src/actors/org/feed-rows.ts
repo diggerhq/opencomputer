@@ -10,6 +10,7 @@ import { nextCheckIn } from "./check-in.js";
 import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";
 import { accessView } from "./audience.js";
+import { holderOf } from "./conversations.js";
 import { attentionRef, emptySummary, statusOf, summaryOf } from "./summary.js";
 import { surfacesOf } from "./surfaces.js";
 import { runOf, scheduleRow, type ScheduleRec } from "./schedule-rows.js";
@@ -108,6 +109,7 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     published: isPublished(s),
     // Only while it is one: a thread that kept its key beneath a thread that is no bot now says nothing of it.
     conversation: isConversation(sql, s) ? s.conversation_key : null,
+    holder: holderOf(s),
     botFromSeq: s.bot_from_seq,
     checkAt: isoOrNull(nextCheckIn(sql, s)),
     broughtBackAt: isoOrNull(s.brought_back_at),
