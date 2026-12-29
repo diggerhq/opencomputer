@@ -405,6 +405,24 @@
       "scope": "sessions:write"
     },
     {
+      "name": "bots.slack.get",
+      "method": "GET",
+      "path": "/bots/{bot}/slack",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.slack.add",
+      "method": "POST",
+      "path": "/bots/{bot}/slack",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.slack.remove",
+      "method": "DELETE",
+      "path": "/bots/{bot}/slack",
+      "scope": "sessions:write"
+    },
+    {
       "name": "schedules.listAll",
       "method": "GET",
       "path": "/schedules",

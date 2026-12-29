@@ -3,6 +3,7 @@
 
 import type { ThreadWriterBinder } from "../thread-writer/contract.js";
 import type { Principal } from "../../auth/principal.js";
+import type { BotSlack } from "../../api-objects/bot-slack.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
 import type { SlackResult } from "../../slack-api/web-api.js";
@@ -83,6 +84,11 @@ export interface SlackRpc extends ThreadWriterBinder {
   unlinkRevoked(teamId: string): Promise<{ unlinked: boolean }>;
   /** Someone in this workspace tried to link it to another organization: they and the installer are told. */
   joinRequest(teamId: string, requesterUserId: string): Promise<{ installerNotified: boolean }>;
+  // A published bot's own Slack app (bot-apps.ts). Who may ask is Org's to say (`botForSlack`), before these.
+  botApp(p: Principal, bot: string, link: boolean): Promise<BotSlack>;
+  /** `made`: Slack was asked now; otherwise the attempt that is there answers. */
+  startBotApp(p: Principal, ask: { bot: string; name: string; configurationToken: string; retryKey?: string }): Promise<Reply<{ slack: BotSlack; made: boolean }>>;
+  dropBotApp(p: Principal, bot: string): Promise<Reply<object>>;
   // The team router: the Slack object named `slack-team:<teamId>` holds which organization a workspace links to.
   claimTeam(teamId: string, org: string): Promise<{ ok: true } | { ok: false; holder: string }>;
   teamOrg(): Promise<string | null>;
