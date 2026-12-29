@@ -1,4 +1,4 @@
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { PUBLISHED_ROUTES, publishedMayCall } from "../src/auth/published-routes.js";
 import type { Principal } from "../src/auth/principal.js";
