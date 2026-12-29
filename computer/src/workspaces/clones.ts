@@ -169,7 +169,7 @@ export async function defaultBranch(clone: string, repo: RepoDef) {
   const cached = branches.get(clone);
   if (cached) return cached;
   const { s, repo: name } = scriptsFor(clone);
-  const [b] = row(await s.run('ws-sync.sh', ['--only=base', s.clones, name], { timeoutMs: fetchTimeout() }), name);
+  const [b] = row(await s.run('ws-sync.sh', ['--only=base', s.clones, name, '', repo.remote], { timeoutMs: fetchTimeout() }), name);
   branches.set(clone, b);
   return b;
 }
@@ -193,8 +193,10 @@ export function forgetClone(clone: string) {
 }
 const PREPARED_FILE = '.workspace-prepared';
 
-export async function cloneRepo(clone: string, repo: RepoDef): Promise<boolean> {
+/** `wanted`: asked once the clone's turn has come, as what was ahead of it may have taken the repository away. */
+export async function cloneRepo(clone: string, repo: RepoDef, wanted: () => boolean = () => true): Promise<boolean> {
   return serial(clone, async () => {
+    if (!wanted()) throw new Error(`${repo.name} is no longer in this workspace`);
     if (isClone(clone)) return false;
     const t0 = Date.now();
     const setup = repo.setup ?? [];

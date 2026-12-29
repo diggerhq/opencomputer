@@ -98,6 +98,26 @@ describe('ws-history.sh (work 183)', () => {
     expect(await history('pull', fresh)).toBe('history\tkept\n');
   });
 
+  it('runs nothing a directory is named after, and saves the rest', async () => {
+    const home = path.join(tmp, 'n1');
+    const ran = path.join(home, 'ran');
+    const names = ['a --checkpoint=1 --checkpoint-action=exec=sh${IFS}evil b', '--checkpoint=1 --checkpoint-action=exec=sh${IFS}evil', '*', '-delete'];
+    for (const name of [...names, 'b'.repeat(24)]) {
+      mkdirSync(path.join(home, '.calvin', 'codex', name, 'sessions'), { recursive: true });
+      writeFileSync(path.join(home, '.calvin', 'codex', name, 'sessions', 'r.jsonl'), 'r\n');
+    }
+    // A name with a line break reads as two paths: the second is outside the transcripts.
+    mkdirSync(path.join(home, '.claude', 'projects', 'x\n..', 'n1'), { recursive: true });
+    writeFileSync(path.join(home, '.claude', 'projects', 'x\n..', 'n1', 'evil'), '');
+    writeFileSync(path.join(home, 'evil'), `touch ${ran}\n`);
+    const { out, files, manifest } = await pushTurn(home, 9, '');
+    expect(existsSync(ran)).toBe(false);
+    expect(out).toMatch(/^history\tok\t/);
+    expect([...files.keys()].sort()).toEqual([`.calvin/codex/${'b'.repeat(24)}/sessions/r.jsonl`, 'turn.json']);
+    expect(manifest).not.toContain('..');
+    expect(execFileSync('tar', ['-tzf', '-'], { input: object }).toString().split('\n').filter((l) => l.startsWith('.calvin') && !l.includes('b'.repeat(24)))).toEqual([]);
+  });
+
   it('brings back an archive from before Codex (projects/ alone)', async () => {
     const old = path.join(tmp, 'old');
     mkdirSync(path.join(old, 'projects', '-workspace'), { recursive: true });

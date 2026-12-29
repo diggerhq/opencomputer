@@ -7,6 +7,7 @@ import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import type { Access, Principal } from "../../auth/principal.js";
+import type { Subject } from "../../auth/subject.js";
 import type { Dead } from "../../durable/outbox.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { PublicComputerState } from "../computer/contract.js";
@@ -512,6 +513,8 @@ export interface OrgRpc {
   acceptPull(pub: PullPub): Promise<void>;
   /** SessionLog only, when it holds none. */
   access(sessionId: string): Promise<Access | null>;
+  /** Whom a session acts as: asked at each use, by whatever decides what it may use (auth/subject.ts). */
+  subjectOf(sessionId: string): Promise<Subject>;
   /** Computer only. */
   forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
   /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */

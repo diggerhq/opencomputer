@@ -1,9 +1,12 @@
 // Work 080 step 1: grants of account-owned connections to the organization's computer.
-import { env, runInDurableObject, SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { createExecutionContext, env, runInDurableObject, SELF, waitOnExecutionContext } from "cloudflare:test";
+import { SignJWT } from "jose";
+import { describe, expect, it, vi } from "vitest";
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { ComputerServiceAttachment } from "../src/protocol.js";
+import type { Subject } from "../src/auth/subject.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
+import worker from "../src/edge/index.js";
 import { routeComputerServiceConnections } from "../src/edge/computer-service-connections.js";
 
 const PATH = "https://managedagents.test/v1/computer/service-connections";
@@ -230,5 +233,56 @@ describe("computer service attachments", () => {
       body: JSON.stringify({ connectionId: "anything" }),
     });
     expect(granted.status).toBe(404);
+  });
+});
+
+// The one line between a built-in service's answer and the use summary of the bot (design 031 3.4), lost once in a merge.
+describe("a session's call to a built-in service", () => {
+  it("is told to Org when the service took it, and not when it or the platform refused", async () => {
+    await linear("used-linear", "alice", "used");
+    await account().grantComputerServiceConnection({ connectionId: "used-linear", scope: "everyone", subject: "", grantedBy: "alice" });
+    const secret = "a-secret-for-the-edge-of-32-bytes!";
+    const token = await new SignJWT({ org_id: "local", principal: "computer", session_key: "T1:C7:7.7" })
+      .setProtectedHeader({ alg: "HS256" }).setIssuer("opencomputer-edge").setAudience("managedagents").setExpirationTime("2m").sign(new TextEncoder().encode(secret));
+    const recordUses = vi.fn(async () => undefined);
+    let subject: Subject = { kind: "owner" };
+    const org = { recordUses, subjectOf: async () => subject };
+    const computer = { grantAudience: async (sessionKey: string) => ({ sessionKey, ownerId: "alice" }) };
+    const bindings = {
+      ...env, OC_MANAGED_AGENTS_SECRET: secret, COMPOSIO_API_KEY: "test", COMPOSIO_LINEAR_AUTH_CONFIG_ID: "test",
+      ORGS: { getByName: () => org, idFromName: (name: string) => name, get: () => org },
+      COMPUTERS: { getByName: () => computer, idFromName: (name: string) => name, get: () => computer },
+    };
+    let status = 401;
+    const service = vi.fn(async () => Response.json({ status, data: {} }));
+    vi.stubGlobal("fetch", service);
+    const ask = async () => {
+      const context = createExecutionContext();
+      const response = await worker.fetch(new Request("https://managedagents.test/v1/connections/linear/fetch", {
+        method: "POST", headers: { "content-type": "application/json", "x-opencomputer-agent-token": token },
+        body: JSON.stringify({ service: "linear", label: "used", path: "/graphql", body: "{}" }),
+      }), bindings as never, context);
+      await waitOnExecutionContext(context);
+      return { http: response.status, ...((await response.json()) as { status?: number; error?: { code?: string } }) };
+    };
+    try {
+      expect(await ask()).toMatchObject({ http: 200, status: 401 });
+      expect(recordUses).not.toHaveBeenCalled();
+      status = 200;
+      expect(await ask()).toMatchObject({ http: 200, status: 200 });
+      expect(recordUses).toHaveBeenCalledExactlyOnceWith("T1:C7:7.7", [expect.objectContaining({ kind: "connection", id: "used-linear", operation: "call" })]);
+      // The same key when its session acts as a published bot: the route is open to it, and the grant for everyone is not its.
+      // Then as nobody, which the door stops.
+      recordUses.mockClear();
+      service.mockClear();
+      subject = { kind: "bot", bot: "cs_bot1" };
+      expect(await ask()).toMatchObject({ http: 404, error: { code: "connection_not_found" } });
+      subject = { kind: "none" };
+      expect(await ask()).toMatchObject({ http: 403, error: { code: "session_ended" } });
+      expect(service).not.toHaveBeenCalled();
+      expect(recordUses).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
