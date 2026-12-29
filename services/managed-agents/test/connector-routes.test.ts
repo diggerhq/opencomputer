@@ -28,9 +28,11 @@ let count = 0;
 const set = (state: Record<string, unknown>) => fetch(`https://control.example/${host}`, { method: "POST", body: JSON.stringify(state) });
 const storeOf = (accountId: string) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore;
 
-async function api(who: RequestIdentity, method: string, path: string, body?: unknown) {
+async function api(who: RequestIdentity, method: string, path: string, body?: unknown, retryKey?: string) {
   const request = new Request(`https://managedagents.test/v1${path}`, {
-    method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    method,
+    headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(retryKey ? { "idempotency-key": retryKey } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const response = await routeConnectors(request, who, {
     store: storeOf(who.accountId),
@@ -80,14 +82,34 @@ describe("a connector", () => {
     const url = `https://${host}/mcp`;
     const first = await api(ALICE, "POST", "/connectors", { name: "Test Tracker", url });
     expect(first.status).toBe(201);
-    for (const same of [url, `${url}/`, `HTTPS://${host.toUpperCase()}:443/mcp`]) {
+    await set({ tools: [echo], down: true }); // One already here is not asked again.
+    for (const same of [url, `${url}/`, `HTTPS://${host.toUpperCase()}:443/mcp`, `https://${host}/%6dcp`, `https://${host}/%6Dcp`]) {
       expect(await api(BOB, "POST", "/connectors", { name: "Mine", url: same }), same).toEqual({ status: 200, body: first.body });
     }
-    const other = await api(BOB, "POST", "/connectors", { name: "Mine", url: `${url}?team=2` });
-    expect([other.status, other.body.id === first.body.id]).toEqual([201, false]);
+    await set({ tools: [echo], down: false });
+    const ids = new Set([first.body.id]);
+    for (const other of [`${url}?team=2`, `https://${host}/MCP`, `https://${host}/a/b`, `https://${host}/a%2fb`]) {
+      const { status, body } = await api(BOB, "POST", "/connectors", { name: "Mine", url: other });
+      expect([status, ids.has(body.id)], other).toEqual([201, false]);
+      ids.add(body.id);
+    }
+    expect((await api(BOB, "POST", "/connectors", { name: "Mine", url: `https://${host}/a%2Fb` })).status).toBe(200);
     const atOnce = await Promise.all([ALICE, BOB].map((who) => api(who, "POST", "/connectors", { name: "Both", url: `${url}/both` })));
     expect(atOnce.map((answer) => answer.status).sort()).toEqual([200, 201]);
     expect(atOnce[0]!.body.id).toBe(atOnce[1]!.body.id);
+  });
+
+  it("answers a retried request the same, whether it made the connector or found it", async () => {
+    const url = `https://${host}/mcp`;
+    const id = await add();
+    const found = { name: "Mine", url };
+    const ask = (key: string, body: object) => api(BOB, "POST", "/connectors", body, `${host}-${key}`);
+    expect(await ask("found", found)).toMatchObject({ status: 200, body: { id } });
+    expect(await ask("found", { name: "Mine", url: `${url}/other` })).toMatchObject({ status: 409, body: { error: { code: "idempotency_conflict" } } });
+    expect(await ask("found", found)).toMatchObject({ status: 200, body: { id } });
+    const made = await ask("made", { name: "Mine", url: `${url}/made` });
+    expect(made.status).toBe(201);
+    expect(await ask("made", { name: "Mine", url: `${url}/made` })).toEqual(made);
   });
 });
 

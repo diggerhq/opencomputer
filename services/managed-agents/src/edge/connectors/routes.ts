@@ -50,7 +50,7 @@ export interface ConnectorRoutesDeps {
   threadAudience: (sessionId: string) => Promise<ComputerGrantAudience | null>;
   /** The names a thread's grants may be stored under. */
   threadNames: (sessionId: string) => Promise<string[]>;
-  /** The names a person's own grants may be stored under; the computer then knows them as the owner of their sessions. */
+  /** The names a person's own grants of a built-in service may be stored under. */
   grantorNames: (userId: string) => Promise<string[]>;
   /** The built-in services' connections. */
   services: ServiceConnections;
@@ -176,8 +176,8 @@ class ConnectorRoutes {
     if (retry && "error" in retry) return this.#refuse(retry);
     const before = retry && (await this.#store.madeBefore(retry));
     if (before && "conflict" in before) return this.#reusedKey();
-    if (before) return this.#reply.send(201, connectorOf((await this.#store.connector(before.id))!));
-    const there = await this.#store.connectorAt(url);
+    if (before) return this.#reply.send(before.made ? 201 : 200, connectorOf((await this.#store.connector(before.id))!));
+    const there = await this.#store.connectorAt(url, retry ?? undefined);
     if (there) return this.#reply.send(200, connectorOf(there));
 
     let found;
@@ -373,7 +373,6 @@ class ConnectorRoutes {
     if (("service" in of ? of.service : of.connection).ownerUserId !== person.userId) return this.#ownersOnly("grants it");
     if (scope === "everyone" && !person.admin) return this.#reply.error(403, "forbidden", "Only an admin grants a connection to everyone.");
     if (scope === "user" && subject !== person.userId) return this.#reply.error(403, "forbidden", "People grant a connection to themselves only.");
-    const names = await this.deps.grantorNames(person.userId);
     let thread: ComputerGrantAudience | null = null;
     if (scope === "session") {
       thread = await this.deps.threadAudience(subject);
@@ -382,6 +381,7 @@ class ConnectorRoutes {
     const read = await fieldsOf(this.request, scope === "everyone" && "connection" in of ? ["tools"] : []);
     if ("error" in read) return this.#refuse(read);
     if ("service" in of) {
+      const names = await this.deps.grantorNames(person.userId);
       // As a grant made in the thread names it: once, whichever way it was made.
       const grant = await this.#services.grant(of.service, scope, thread?.sessionKey ?? subject, names);
       return grant

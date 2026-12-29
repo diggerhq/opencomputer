@@ -42,7 +42,7 @@ export async function threadNames(env: Env, accountId: string, subject: string):
   }
 }
 
-/** A person's names, asked for before their grant is made. It fails with its Computer: the grant would be stored and reach nothing. */
+/** A person's names in a built-in service's grants. It fails with its Computer: under the wrong name a grant would be a second one. */
 export async function grantorNames(env: Env, accountId: string, userId: string): Promise<string[]> {
   return env.COMPUTERS ? await computerOf(env as unknown as ActorEnv, accountId).grantorNames(accountId, userId) : [userId];
 }
