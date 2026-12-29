@@ -202,7 +202,8 @@ describe("a published bot's own Slack app", () => {
     const w = await world();
     const r = await w.add(token);
     expect(r).toMatchObject({ status: 400, body: { error: { field: "configurationToken" } } });
-    if (token) expect(JSON.stringify(r.body)).not.toContain(String(token));
+    // The message alone: a request id is random and may hold a "7".
+    if (token) expect(r.body.error.message).not.toContain(String(token));
     expect(asked).toHaveLength(0);
   });
 });
