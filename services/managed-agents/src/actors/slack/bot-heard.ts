@@ -145,7 +145,9 @@ function offered(sql: Sql, session: string, { attempt, channel, ts, signed }: Hi
   const now = Date.now();
   return sql.transaction(() => {
     const was = sql.exec<{ offered: string; read_to: string | null }>("SELECT offered, read_to FROM bot_place WHERE session_id = ?", session)[0];
-    sql.exec("DELETE FROM bot_place WHERE at < ? AND session_id != ?", now - PLACE_MS, session);
+    const old = [now - PLACE_MS, session];
+    sql.exec("DELETE FROM marks WHERE thread_key IN (SELECT session_id FROM bot_place WHERE at < ? AND session_id != ?)", ...old);
+    sql.exec("DELETE FROM bot_place WHERE at < ? AND session_id != ?", ...old);
     sql.exec("INSERT INTO bot_place (session_id, attempt, channel, offered, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET attempt = excluded.attempt, offered = excluded.offered, at = excluded.at", session, attempt, channel, ts, now);
     // Tried again, its turn may have begun since, and taken 👀 off.
     if (was?.offered !== ts) {
@@ -202,6 +204,8 @@ async function missed(
       if (part.end) [long, before] = [span, { said: replies(part), end: part.end }];
       else [short, newest] = [span, start === before.end ? [...before.said, ...replies(part).filter((m) => (m.ts as string) > start)] : replies(part)];
     }
+    // It is told that the newest were read, so without them it is given none.
+    if (!newest.length) return TOO_MUCH;
     all = [...read.said.filter((m) => m.ts === thread), ...newest];
   }
   const people = [...new Set([...all.slice(0, 1), ...all.slice(-ABOVE_MAX)].flatMap((m) => (byAnApp(m) || typeof m.user !== "string" ? [] : [m.user])))];
@@ -214,6 +218,7 @@ async function missed(
   );
   return above(all, (user) => answered.has(user), where, read.end !== null);
 }
+const TOO_MUCH: Linked[] = [{ url: "", ok: false, here: true, reason: "too much was said there at once to find the newest" }];
 const NOT_GIVEN: Linked[] = [{ url: "", ok: false, here: true, reason: "Slack did not give them" }];
 
 const called = (c: Record<string, unknown> | undefined, id: string): string => (typeof c?.name === "string" ? `#${c.name}` : `channel ${id}`);
@@ -274,11 +279,11 @@ function settled(sql: Sql, hint: Hint, app: InSlack, reason: string, given: stri
   if (first) console.log(JSON.stringify({ level: "info", event: "slack.bot_message", bot: app.bot, attempt, result: reason }));
 }
 
-/** Owes a line, unless it was said there. */
-export function tell(sql: Sql, notice: Omit<Notice, "until">, how?: Parameters<typeof oweNotice>[3]): void {
+/** Owes a line, unless it was said there. `group`: the lines it goes in order with. */
+export function tell(sql: Sql, notice: Omit<Notice, "until">, { group = notice.place, ...how }: { group?: string; at?: number; lasts?: number } = {}): void {
   const { attempt, place } = notice;
   const now = Date.now();
   sql.exec("DELETE FROM bot_notices WHERE at < ?", now - TOLD_MS);
   if (!sql.exec("INSERT OR IGNORE INTO bot_notices (attempt, place, at) VALUES (?, ?, ?) RETURNING place", attempt, place, now).length) return;
-  oweNotice(sql, place, notice, how);
+  oweNotice(sql, group, notice, how);
 }

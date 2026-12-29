@@ -1103,6 +1103,19 @@ describe("what a bot's own app hears", () => {
     expect(calls("conversations.replies").length).toBeLessThanOrEqual(7);
   });
 
+  it("says that it could not read a thread whose newest end is more than a page however little is asked", async () => {
+    const b = await installed();
+    answers["conversations.replies"] = (body) => {
+      if (body.ts !== at("0.1")) return messageRead(body);
+      const said = (ts: string, text: string) => ({ type: "message", user: "UASKS", thread_ts: at("0.1"), ts, text });
+      const from = Number(body.oldest ?? at("0.1"));
+      return Response.json({ ok: true, messages: [said(at("0.1"), "the question"), said((from + (Number(body.latest) - from) / 1_000).toFixed(6), "an old reply")], response_metadata: { next_cursor: "more" } });
+    };
+    await b.hear(mention({ ts: "950.1", thread: "0.1" }));
+    expect(given[0]!.text).toContain("too much was said there");
+    expect(given[0]!.text).not.toMatch(/newest replies were read|an old reply/);
+  });
+
   it("does not take a message from before it was installed, also when it was installed anew while one waited", async () => {
     const b = await installed();
     const installedAt = (short: string) => b.inSlack((sql) => sql.exec("UPDATE bot_apps SET since = ?", Number(at(short)) * 1_000));

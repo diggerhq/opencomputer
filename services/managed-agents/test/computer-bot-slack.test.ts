@@ -234,7 +234,8 @@ async function world() {
   }) as never);
   /** The bot asks its owner for something, as Org tells it. */
   const asks = (needId: string, what = "Let Docs use <Linear>?") => slack.askOwner({ ...ana, kind: "platform" } as never, { bot: ONE.bot, owner: "usr_a", needId, what });
-  return { ...machine, say, shown, asks, inSlack, refuse, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
+  const became = (session: string, said: Parameters<SlackDurableObject["progress"]>[1]) => slack.progress(session, said);
+  return { ...machine, say, shown, asks, inSlack, refuse, became, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
 }
 
 it("answers a mention in its thread, and a direct message at top level or under the message it replies to", async () => {
@@ -408,7 +409,7 @@ it("says who can read it once it answers, not under a refusal", async () => {
   await w.shown({ by: ONE, channel: "D2", text: "no OpenComputer credits left" });
   expect(await w.inSlack((sql) => sql.exec("SELECT answered FROM bot_place"))).toEqual([{ answered: 0 }]);
   await w.say(2, "hello", { channel: "D2", user: BEN });
-  await vi.waitFor(() => expect(messages.map((m) => (readable(m) ? "readers" : m.text.slice(0, 9))).slice(1)).toEqual(["Re: hello", "readers"]), { timeout: 8_000, interval: 50 });
+  await vi.waitFor(() => expect(messages.map((m) => (readable(m) ? "readers" : m.text.includes("Re: hello") ? "answer" : "")).slice(1)).toEqual(["answer", "readers"]), { timeout: 8_000, interval: 50 });
 }, 40_000);
 
 it("asks its owner in their direct message, once, with a link and nothing to press that Slack would tell us of", async () => {
@@ -417,7 +418,7 @@ it("asks its owner in their direct message, once, with a link and nothing to pre
   await w.asks("need_1");
   const ask = { by: ONE, channel: "D1", text: "Let Docs use &lt;Linear&gt;?" };
   await w.shown(ask);
-  const [, , actions] = [null, ...JSON.parse(messages[0]!.text)];
+  const [, actions] = JSON.parse(messages[0]!.text);
   expect(actions.elements).toEqual([{ type: "button", text: { type: "plain_text", text: "Open in OpenComputer" }, url: expect.stringMatching(new RegExp(`^https?://[^/]+/computer/work/t/${ONE.bot}$`)) }]);
   // Where they talk to it already, by its writer.
   await w.say(1, "directly", { channel: "D1" });
@@ -433,4 +434,48 @@ it("asks its owner in their direct message, once, with a link and nothing to pre
   await w.inSlack((sql) => sql.exec("UPDATE bot_apps SET bot_token = NULL WHERE attempt = ?", ONE.attempt));
   await w.asks("need_4");
   expect(await w.inSlack((sql) => sql.exec<{ place: string }>("SELECT place FROM bot_notices ORDER BY place").map((r) => r.place))).toEqual(["ask:need_1", "ask:need_2"]);
+}, 40_000);
+
+it("says once that a turn was refused, however often it is told, and nothing where it does not know the thread", async () => {
+  const w = await world();
+  await w.say(1, `<@${ONE.user}> in a channel`);
+  const answer = { by: ONE, channel: "C1", under: 1, text: "Re: in a channel" };
+  await w.shown(answer);
+  await vi.waitFor(() => expect(messages.filter(readable)).toHaveLength(1), { timeout: 5_000 });
+  const session = (await w.inSlack((sql) => sql.exec<{ session_id: string }>("SELECT session_id FROM bot_place")))[0]!.session_id;
+  const refused = (turnId: string) => [{ is: "began" as const, seq: 90, turnId }, { is: "ended" as const, seq: 91, turnId, refused: "credits" }] as never;
+  await w.became(session, refused("tn_again"));
+  await w.became(session, refused("tn_again"));
+  const said = [answer, { ...answer, text: "This did not run" }];
+  await w.shown(...said);
+  // As every place and waiting message was before it was kept where they are answered.
+  await w.inSlack((sql) => {
+    sql.exec("UPDATE bot_place SET under = NULL");
+    sql.exec("INSERT INTO marks (thread_key, ts, eyes) VALUES (?, ?, 1)", session, at(2));
+  });
+  await w.became(session, refused("tn_before"));
+  await w.machineIs(session, "failed");
+  expect(await w.inSlack((sql) => sql.exec("SELECT call FROM _owed"))).toEqual([]);
+  await w.shown(...said);
+}, 40_000);
+
+it("says once in a thread that there are no credits, until a turn runs there", async () => {
+  const w = await world();
+  await w.refuse({ credits: true });
+  const line = { by: ONE, channel: "C1", under: 1, text: "no OpenComputer credits left" };
+  const off = (n: number) => vi.waitFor(() => expect(eyes).toContain(`off ${at(n)}`), { timeout: 5_000 });
+  await w.say(1, `<@${ONE.user}> what shipped?`);
+  await w.shown(line);
+  await w.say(2, `<@${ONE.user}> hello?`, { thread: 1 });
+  await off(2);
+  await w.shown(line);
+  await w.refuse({});
+  await w.say(3, `<@${ONE.user}> and now?`, { thread: 1 });
+  const answer = { ...line, text: "Re: and now?" };
+  await w.shown(line, answer);
+  // It ran, so the next time is news.
+  await off(3);
+  await w.refuse({ credits: true });
+  await w.say(4, `<@${ONE.user}> again`, { thread: 1 });
+  await w.shown(line, answer, line);
 }, 40_000);

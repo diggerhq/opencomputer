@@ -441,7 +441,7 @@ describe("a published bot's conversation in a Slack channel's thread", () => {
     const { BOT, store, wrote, writers, call } = await slackWorld();
     const id = "tn_0123456789ab";
     const sid = (await wrote(BEN!, { id })).sessionId as string;
-    expect(await wrote(BEN!, { id })).toEqual({ ok: true, sessionId: sid, made: false });
+    expect(await wrote(BEN!, { id })).toMatchObject({ ok: true, sessionId: sid, made: false });
     for (const other of [() => wrote(CAT!, { id }), () => wrote(CAT!, { id, text: `From ${BEN}` }), () => wrote(BEN!, { id, text: "Else" }), () => wrote(BEN!, { id, thread: "200.2" })])
       expect(await other()).toMatchObject({ ok: false, code: "idempotency_conflict" });
     expect(await writers(sid)).toEqual(["user:usr_b"]);

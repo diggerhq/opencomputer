@@ -127,15 +127,16 @@ describe("a published bot asks its owner", () => {
 
   it("tells its owner in Slack of each need once, while it is open", async () => {
     await world(TWO, async (w) => {
-      const slack = () => w.calls.filter((c) => c[0] === "Slack.askOwner").map((c) => c[1]);
+      const slack = () => w.calls.filter((c) => c[0] === "Slack.askOwner").map((c) => c[2]);
       const id = await w.raised(w.ben);
       await w.ask(w.cat);
       await w.org.drain();
       expect(slack()).toEqual([expect.objectContaining({ bot: w.BOT, owner: ANA, needId: id, what: w.need(id).what })]);
-      // Answered before it was told.
-      const other = await w.raised(w.ben, { kind: "repository", id: "acme/billing" }).then(() => w.sql.exec<{ id: string }>("SELECT id FROM need WHERE state = 'open' AND id != ?", id)[0]!.id);
-      await w.answer(ana(), other, { option: "No" });
+      // Told late, of one that was answered meanwhile.
+      await w.answer(ana(), id, { option: 1 });
+      transact(w.sql, Date.now(), (tx) => void tx.owe({ group: "late", call: "Slack.askOwner", body: { sessionId: w.BOT, needId: id } }));
       await w.org.drain();
+      expect(w.sql.exec("SELECT call FROM _owed")).toEqual([]);
       expect(slack()).toHaveLength(1);
     });
   });
