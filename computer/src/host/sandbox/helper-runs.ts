@@ -61,7 +61,7 @@ export function helperRuns(d: HelperRunsDeps) {
     /** Open the people's socket, at the host's start. `close` ends it and every bot's. */
     serve(): { close(): void } {
       servers.add(d.serve(path.join(sharedHelperRun(d.run), SOCKET)));
-      return { close: () => servers.forEach((s) => s.close()) };
+      return { close: () => { for (const s of servers) s.close(); } };
     },
   };
 }

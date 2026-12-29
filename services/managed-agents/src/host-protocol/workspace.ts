@@ -35,7 +35,7 @@ export interface PublishedBot {
   id: string;
   /**
    * Which `repos` this is: when the list last changed (ms since the epoch), and always more than the last. The host follows
-   * none older than one it has seen, and refuses one over a minute ahead of its clock.
+   * none older than one it has seen, and refuses a new one over a minute ahead of its clock.
    */
   revision: number;
   /** In any order. */

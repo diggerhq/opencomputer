@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +27,7 @@ const { botList, definitionOf, definitionText, saveBotList, stillNamed } = await
 const { mounts } = await import('./mounts.js');
 const { sandboxRecords } = await import('./records.js');
 const { sandboxBots } = await import('./bots.js');
+const { log } = await import('../../log.js');
 
 writeFileSync(organization, JSON.stringify({ repos: [{ name: 'secret', remote: 'https://github.com/acme/secret' }], rootFiles: { 'AGENTS.md': 'AGENTS.md' } }));
 
@@ -202,12 +203,12 @@ describe("a published bot's folder", () => {
     t.o.fail = false;
     writeFileSync(file(), '{');
     await expect(t.bots.follow(BOT, list(2, [repo('alpha')]))).rejects.toThrow('newer list');
-    for (const text of ['', '3 0', '-1\n']) {
+    for (const text of ['', '3 0', '-1\n', '99999999999999999999\n']) {
       writeFileSync(file('seen'), text);
-      await expect(t.bots.follow(BOT, list(9, [repo('alpha')]))).rejects.toThrow('is not known');
+      await expect(t.bots.follow(BOT, list(9, [repo('alpha')]))).rejects.toThrow(`${file('seen')} holds no revision`);
     }
     rmSync(file('seen'));
-    await expect(t.bots.follow(BOT, list(9, [repo('alpha')]))).rejects.toThrow('is not known');
+    await expect(t.bots.follow(BOT, list(9, [repo('alpha')]))).rejects.toThrow(`the list ${file()} is damaged`);
     rmSync(file()); // as the message says
     await t.bots.follow(BOT, list(3, [repo('beta')]));
     expect(names()).toEqual(['beta']);
@@ -224,6 +225,52 @@ describe("a published bot's folder", () => {
     expect(Object.keys(t.records.get('00000000000000aa')!.repos!)).toEqual(['alpha', 'beta']);
     writeFileSync(file(), '{');
     await expect(t.bots.follow(BOT, list(1, []))).rejects.toThrow('newer list');
+  });
+
+  it('takes the newer of what its two files say, and mends the one that says less', async () => {
+    const t = rig();
+    await t.began(2, ['alpha']);
+    writeFileSync(file('seen'), '3\n'); // seen, and the host died before the list was written
+    await expect(t.bots.follow(BOT, list(2, [repo('alpha')]))).rejects.toThrow('revision 3; a frame brought 2');
+    expect(readFileSync(file('seen'), 'utf8')).toBe('3\n');
+    await t.bots.follow(BOT, list(3, [repo('alpha'), repo('beta')]));
+    expect(names()).toEqual(['alpha', 'beta']);
+    for (const text of ['1\n', '', '99999999999999999999\n']) {
+      writeFileSync(file('seen'), text);
+      await t.bots.follow(BOT, list(3, [repo('alpha'), repo('beta')]));
+      expect(readFileSync(file('seen'), 'utf8')).toBe('3\n');
+    }
+  });
+
+  it('says loudly that a list was overtaken, with both revisions', async () => {
+    const t = rig();
+    await t.began(2, ['alpha']);
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    await t.bots.follow(BOT, list(1, [repo('beta')]));
+    expect(warn.mock.calls).toEqual([[expect.stringMatching(/revision 2 .*older 1$/)]]);
+  });
+
+  it('goes on with the lists it has when this host\'s clock is behind', async () => {
+    const t = rig();
+    const now = 1_800_000_000_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    await t.began(now, ['alpha']);
+    clock.mockReturnValue(now - 3_600_000);
+    await t.bots.follow(BOT, list(now, [repo('alpha')]));
+    await t.bots.follow(BOT, list(now - 1, [])); // overtaken
+    expect(names()).toEqual(['alpha']);
+    await expect(t.bots.follow(BOT, list(now + 1, []))).rejects.toThrow("ahead of this host's clock");
+    expect(existsSync(at(BOT, 'ws', 'alpha', 'work'))).toBe(true);
+  });
+
+  it('writes the containers\' definition again when a removal ends under the same revision', async () => {
+    const t = rig();
+    await t.began(1, ['alpha']);
+    saveBotList(BOT, { ...botList(BOT)!, removing: ['alpha'] });
+    expect(names()).toEqual([]);
+    await t.bots.follow(BOT, list(1, [repo('alpha')]));
+    expect(names()).toEqual(['alpha']);
+    expect(t.changed).toEqual([['00000000000000aa'], ['00000000000000aa']]);
   });
 
   it('is not kept from later lists by a wrong revision, however large', async () => {
