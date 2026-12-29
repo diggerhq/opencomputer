@@ -11,6 +11,8 @@
 // Variables (`!var`, variables.ts) are rows with `variable` set: stored and
 // delivered the same way, shown in Slack, never redacted by the runner.
 
+import { isDeepStrictEqual } from "node:util";
+
 import {
   type ButtonData,
   type ModalData,
@@ -43,10 +45,10 @@ import type { ApiReply, ApiRequest } from "../../contract.js";
 const BUTTON_VALUE_MAX = 2000;
 
 /** Upper bound on a stored value, in bytes (Slack's input caps it at 3000 characters anyway). */
-const MAX_VALUE = 64 * 1024;
+export const MAX_VALUE = 64 * 1024;
 
-/** Rows per layer (work 095): organization, one person, one session. */
-const MAX_ROWS: Record<SecretScope, number> = { workspace: 200, user: 64, session: 64 };
+/** Rows per layer (work 095): organization, one person, one session, one published bot. */
+const MAX_ROWS: Record<SecretScope, number> = { workspace: 200, user: 64, session: 64, bot: 64 };
 /** API writes per caller per minute. */
 const API_WRITES_PER_MINUTE = 30;
 /** `secret_events` rows are kept this long. */
@@ -93,8 +95,8 @@ export interface SecretContext {
   session?: { key: string; ownerId: string };
 }
 
-/** What anyone hears who sets a secret or variable on a published bot's thread, or when the bot asks for one. */
-const NO_SECRETS_TEXT = "A published bot has no secrets or variables.";
+/** What anyone hears who sets a secret or variable on a published bot's thread, or when an older runner asks for one. */
+const NO_SECRETS_TEXT = "Only a published bot's owner gives it secrets, in what the bot can use.";
 
 export interface SecretsStoreDeps {
   sql: SqlStorage;
@@ -108,7 +110,7 @@ export interface SecretsStoreDeps {
   member(userId: string): Promise<boolean>;
   /** Whether a person may write to a session (work 112: `can(instruct)`). Throws when Slack could not be asked. */
   instructs(sessionKey: string, userId: string): Promise<boolean>;
-  /** Whether a session runs as a published bot, which has no secrets (design 031 3.2). */
+  /** Whether a session runs as a published bot, which has only what its owner gave the bot (design 031 3.1). */
   publishedBot(sessionKey: string): boolean;
   slack(method: string, body: Record<string, unknown>): Promise<SlackResult>;
   /**
@@ -256,14 +258,19 @@ export class SecretsStore {
     for (const [scope, owner] of scopes) {
       this.deps.sql.exec("UPDATE secrets SET last_used = ? WHERE scope = ? AND owner = ? AND last_used < ?", now, scope, owner, now - LAST_USED_EVERY_MS);
     }
-    // Read synchronously, then unsealed in parallel (work 068 §3d); the order is kept.
-    const rows = scopes.flatMap(([scope, owner]) =>
-      [...this.deps.sql.exec<{ name: string; file: number; variable: number; sealed: string }>(
-        "SELECT name, file, variable, sealed FROM secrets WHERE scope = ? AND owner = ?",
-        scope,
-        owner,
-      )].map((r) => ({ ...r, scope, owner })),
-    );
+    return narrowest(await this.opened(scopes.flatMap(([scope, owner]) => this.sealedRows(scope, owner))));
+  }
+
+  private sealedRows(scope: SecretScope, owner: string) {
+    return [...this.deps.sql.exec<{ name: string; file: number; variable: number; sealed: string }>(
+      "SELECT name, file, variable, sealed FROM secrets WHERE scope = ? AND owner = ? ORDER BY name",
+      scope,
+      owner,
+    )].map((r) => ({ ...r, scope, owner }));
+  }
+
+  /** Rows read synchronously, unsealed in parallel (work 068 §3d); the order is kept. */
+  private async opened(rows: ReturnType<SecretsStore["sealedRows"]>): Promise<SessionSecret[]> {
     const opened = await Promise.all(
       rows.map(async (r): Promise<SessionSecret | null> => {
         try {
@@ -275,7 +282,36 @@ export class SecretsStore {
         }
       }),
     );
-    return narrowest(opened.filter((secret): secret is SessionSecret => secret !== null));
+    return opened.filter((secret): secret is SessionSecret => secret !== null);
+  }
+
+  // ---------------------------------------------------------------- a published bot's
+
+  /**
+   * What the sessions of a published bot get: what its owner gave the bot, and no other row. As it is when this
+   * answers, not when it began: a set read before a removal and sent after it would give the secret back.
+   */
+  async forBot(bot: string): Promise<SessionSecret[]> {
+    for (;;) {
+      const rows = this.sealedRows("bot", bot);
+      const secrets = await this.opened(rows);
+      if (isDeepStrictEqual(this.sealedRows("bot", bot), rows)) return secrets;
+    }
+  }
+
+  /** Names and when each was first given: never a value. */
+  botRows(bot: string): { name: string; file: boolean; at: number }[] {
+    return [...this.deps.sql.exec<{ name: string; file: number; at: number }>("SELECT name, file, created_at AS at FROM secrets WHERE scope = 'bot' AND owner = ?", bot)].map((r) => ({ ...r, file: !!r.file }));
+  }
+
+  /** Who may is Org's to say (actors/org/bot-grants.ts), and the edge has read the name and the size. `full`: it has as many as it may. */
+  async putForBot(bot: string, s: { name: string; value: string; file: boolean }, actor: SecretActor): Promise<"added" | "replaced" | "full"> {
+    if (!this.has("bot", bot, s.name) && this.botRows(bot).length >= MAX_ROWS.bot) return "full";
+    return (await this.put("bot", bot, s.name, s.value, s.file, actor)) ? "replaced" : "added";
+  }
+
+  removeForBot(bot: string, name: string, actor: SecretActor): boolean {
+    return this.remove("bot", bot, name, actor);
   }
 
   // ---------------------------------------------------------------- Slack
@@ -601,7 +637,7 @@ export class SecretsStore {
   private async orgRows() {
     const overrides = new Map<string, { threads: number; people: number }>();
     for (const r of this.deps.sql.exec<{ name: string; scope: string; n: number }>(
-      "SELECT name, scope, COUNT(*) AS n FROM secrets WHERE scope != 'workspace' GROUP BY name, scope",
+      "SELECT name, scope, COUNT(*) AS n FROM secrets WHERE scope IN ('session', 'user') GROUP BY name, scope",
     )) {
       const o = overrides.get(r.name) ?? { threads: 0, people: 0 };
       if (r.scope === "session") o.threads = r.n;

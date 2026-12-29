@@ -1,6 +1,6 @@
 // The secrets a runner gets, and a session's request for one.
 
-export type SecretScope = "session" | "user" | "workspace";
+export type SecretScope = "session" | "user" | "workspace" | "bot";
 
 /** What a runner gets: an environment variable, or a file whose path is in the variable. */
 export interface SessionSecret {

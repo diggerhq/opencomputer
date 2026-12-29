@@ -325,9 +325,8 @@ describe("a published bot asks its owner", () => {
     });
   });
 
-  it("is for a session beneath a published bot, by its own agent; a secret is refused, and an ordinary thread asks its person", async () => {
+  it("is for a session beneath a published bot, by its own agent; an ordinary thread asks its person", async () => {
     await world(TWO, async (w) => {
-      expect(why(await w.ask(w.ben, { kind: "secret", id: "API_KEY" }))).toEqual([409, "no_secrets"]);
       expect((await w.ask(w.ben, {}, w.cat)).status).toBe(404);
       const mine = "cs_00000000000fff01";
       await w.org.createSession(ana(), { id: mine });

@@ -658,6 +658,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       remove: (bot, id) => this.removeBotRepository(bot, id),
       listed: () => this.cachedRepositories(),
       relist: () => this.relist(),
+      secrets: this.secrets,
+      pushSecrets: (bot) => this.pushBotSecrets(bot),
     });
     this.billing = new ComputerRuntimeBilling({
       sql,
@@ -752,7 +754,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       sendOwed: (call, body) => this.sendOwed(call, body),
       slackPerson: (slackUserId) => this.person(slackUserId),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
-      secretsFor: async (row) => row.bot !== null ? [] : this.secrets.forSession(row.key, this.secretsOwner(row), this.scheduleKey(row.key)),
+      secretsFor: async (row) => row.bot !== null ? this.secrets.forBot(row.bot) : this.secrets.forSession(row.key, this.secretsOwner(row), this.scheduleKey(row.key)),
       filePasses: async (sessionId, files) => {
         const token = await this.slackToken.get();
         return token ? filePasses(files, token, { organizationId: this.accountId(), sessionId }, env.BLUE_CHANNEL_ENCRYPTION_KEY) : {};
@@ -2889,7 +2891,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       case "secret-request":
         try {
           // The runner asks the bot's owner instead (design 031 5); this is for one that did not.
-          if (await this.publishedBot(event.from)) throw new Error("A published bot cannot be given secrets.");
+          if (await this.publishedBot(event.from)) throw new Error("Only a published bot's owner gives it secrets.");
           await this.secrets.request(event.from, event.req as SecretRequest);
           this.reply(ws, { t: "secret-asked", id: event.id });
         } catch (error) {
@@ -3807,6 +3809,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const secrets: SessionSecret[] = await this.secrets.forSession(session.key, owner, schedule);
       this.send({ t: "secrets", sessionKey: session.key, secrets });
     }
+  }
+
+  /** A published bot's secrets changed: send its running sessions its new set. One sent nothing gets it with its next delivery. */
+  private async pushBotSecrets(bot: string): Promise<void> {
+    const live = [...this.ctx.storage.sql.exec<{ key: string }>("SELECT runner_key AS key FROM sessions WHERE status IN ('starting', 'idle', 'busy') AND bot = ?", bot)];
+    if (live.length === 0) return;
+    const secrets = await this.secrets.forBot(bot);
+    for (const { key } of live) this.send({ t: "secrets", sessionKey: key, secrets });
   }
 
   // ------------------------------------------------------------------ GitHub

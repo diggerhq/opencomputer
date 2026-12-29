@@ -22,7 +22,9 @@ import { type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
-import { askStart, gave, GIVE_CALL, toGive, type AskKind } from "./asks.js";
+import type { GrantKind } from "../../api-objects/bot.js";
+import { macOf } from "../../crypto/seal.js";
+import { askStart, gave, GIVE_CALL, toGive } from "./asks.js";
 import { subjectOf } from "./bot-state.js";
 import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as grants from "./bot-grants.js";
@@ -62,6 +64,8 @@ import * as work from "./work.js";
 export type { OrgOut } from "./out.js";
 
 export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
+  /** For the digest a repeated write of a bot's secret is known by (writeGrant). */
+  BLUE_CHANNEL_ENCRYPTION_KEY?: string;
   SERVERLESS_AGENTS_DB?: D1Database;
   /** The edge's AccountDurableObject, addressed by the organization's id: GitHub tokens. */
   ACCOUNTS?: DurableObjectNamespace;
@@ -589,7 +593,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return work.result(this.sql, p, id);
   }
 
-  async askStart(p: Principal, sessionId: string, kind: AskKind): Promise<Reply<AskStart>> {
+  async askStart(p: Principal, sessionId: string, kind: GrantKind): Promise<Reply<AskStart>> {
     this.seen(p);
     return askStart(this.sql, p, sessionId, kind);
   }
@@ -743,15 +747,17 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async writeGrant(p: Principal, w: GrantWrite, edge: Parameters<OrgRpc["writeGrant"]>[2]): ReturnType<OrgRpc["writeGrant"]> {
     this.seen(p);
-    const hash = await hashOf(w);
+    // Kept with the answer for a repeat to be told from another write, so not a digest that a value can be guessed against.
+    const secret = w.op === "put" ? w.secret : undefined;
+    const hash = await hashOf(secret ? { ...w, secret: { ...secret, value: await macOf(secret.value, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "bot-secret-write") } } : w);
     return this.inTurn(w.bot, async () => {
       const bot = bots.grantable(this.sql, p, w.bot, w.op === "put");
       if ("ok" in bot) return bot;
       const before = grants.beforeWrite(this.sql, p, bot, w, edge.idem, hash);
       if (before) return before;
       const computer = this.out.computer(bot.machine!);
-      const entry = { bot: bot.id, kind: w.kind, id: w.id };
-      const out = w.op === "put" ? await computer.putBotGrant({ ...entry, owner: bot.owner, ...(w.tools ? { tools: w.tools } : {}), ...(w.rights ? { rights: w.rights } : {}) }) : await computer.removeBotGrant(entry);
+      const entry = { bot: bot.id, owner: bot.owner, kind: w.kind, id: w.id, via: p.via };
+      const out = w.op === "put" ? await computer.putBotGrant({ ...entry, ...(w.secret ? { secret: w.secret } : {}), ...(w.tools ? { tools: w.tools } : {}), ...(w.rights ? { rights: w.rights } : {}) }) : await computer.removeBotGrant(entry);
       return this.settle((tx) => grants.afterWrite(tx, p, w, out, edge.idem, hash));
     });
   }

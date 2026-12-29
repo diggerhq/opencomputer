@@ -1390,6 +1390,23 @@ describe("what a published bot's session is handed", () => {
     expect(frames.filter((f) => f.t === "secrets").map((f) => f.sessionId)).toEqual([PERSONS]);
   });
 
+  it("is a secret its owner gave the bot, from the next command of a session that runs, until it is taken off", async () => {
+    const { stub, frames } = await joined("org_bot_secret");
+    const sent = () => frames.filter((f) => f.t === "secrets").map((f) => [f.sessionId, f.secrets.map((s: any) => [s.name, s.value])]);
+    const give = (value: string) => stub.putBotGrant({ bot: "bot_a", owner: "usr_a", kind: "secret", id: "STRIPE_KEY", secret: { value, file: false } });
+    await stub.putBotGrant({ bot: "bot_b", owner: "usr_a", kind: "secret", id: "OTHER", secret: { value: "bs", file: false } });
+    expect(await give("one")).toMatchObject({ changes: [{ change: "added", kind: "secret", id: "STRIPE_KEY" }] });
+    expect(await give("two")).toMatchObject({ changes: [{ change: "changed" }] });
+    // A delivery that read the list before the removal, and answers after it.
+    await inside(stub, async (instance) => {
+      const late = instance.api.deps.secretsFor(instance.api.rowByKey("api:bot"));
+      const taken = instance.botGrants.remove({ bot: "bot_a", kind: "secret", id: "STRIPE_KEY" });
+      expect([await late, (await taken).changes]).toMatchObject([[], [{ change: "removed" }]]);
+    });
+    await until(() => frames, () => sent().length >= 3, "the pushes");
+    expect(sent()).toEqual([[BOTS, [["STRIPE_KEY", "one"]]], [BOTS, [["STRIPE_KEY", "two"]]], [BOTS, []]]);
+  });
+
   it("is nothing once the bot takes no messages, or when Org cannot say", async () => {
     let answer = (): unknown => ({ kind: "none" });
     const { stub, mints, token } = await joined("org_bot_none", () => answer());
@@ -1468,7 +1485,7 @@ describe("what a published bot's session is handed", () => {
     }
   });
 
-  it("is the organization's own model route, whoever owns the bot, and no secrets", async () => {
+  it("is the organization's own model route, whoever owns the bot, and not its owner's secrets", async () => {
     const { stub } = await joined("org_bot_model");
     await inside(stub, async (instance, state) => {
       const session = { key: "api:bot", kind: "api", owner: { slackUserId: "U0OWNER" }, model: "claude-opus-5-6" };

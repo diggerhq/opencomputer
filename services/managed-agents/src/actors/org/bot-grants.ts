@@ -38,6 +38,7 @@ export const REFUSED: Record<GiveRefusal, () => Refusal> = {
   no_approved_tools: () => refusal("refused", 409, "None of the connection's tools is approved now. Approve some first.", { reason: "no_approved_tools" }),
   tool_not_approved: () => refusal("refused", 409, "A tool has changed, or is not there any more. Read the connector's tools again and approve them as they are.", { reason: "tool_not_approved" }),
   no_tools: () => refusal("invalid_request", 400, "tools is for a connector: this connection is used as a whole.", { field: "tools" }),
+  limit_reached: () => refusal("refused", 409, "The bot has as many secrets as a bot can have. Take one away first.", { reason: "limit_reached" }),
 };
 
 export const COMMITS_LOST = "Commits the bot has not pushed to this repository will be lost.";

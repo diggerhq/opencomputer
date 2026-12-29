@@ -35,7 +35,7 @@ export const FEATURES_9 = [
 export interface SessionSecret9 {
   name: string;
   value: string;
-  scope: 'session' | 'user' | 'workspace';
+  scope: 'session' | 'user' | 'workspace' | 'bot';
   /** `value` is a file's content, and the variable holds its path. */
   file?: boolean;
   /** Not secret, so never redacted. */

@@ -1,12 +1,14 @@
 // What a published bot can use, as one list (design 031 3.1). Each entry stays in the store that serves it: a connection
-// in the Account, a repository here (bot-repositories.ts). Nothing is kept of the list itself.
+// in the Account, a repository (bot-repositories.ts) and a secret (secrets/secrets-store.ts) here. Nothing is kept of the
+// list itself, and nothing that leaves this file has a secret's value.
 //
 // Who may read or change it is the Org's to decide (actors/org/bot-grants.ts), which is this file's only caller and
 // sends one change to a bot at a time: what a change did is told by the list before it and after it.
 
 import { isDeepStrictEqual } from "node:util";
 import type { BotConnection, GiveConnection, GiveRefusal } from "../../../edge/bot-grants.js";
-import type { BotGrant, BotGrantChange, GrantsAfter, PutBotGrant, RepositoryRights } from "../contract.js";
+import type { BotGrant, BotGrantChange, ComputerRpc, GrantsAfter, PutBotGrant, RepositoryRights } from "../contract.js";
+import type { SecretActor, SecretsStore } from "./secrets/secrets-store.js";
 
 interface Repository {
   id: number;
@@ -28,9 +30,14 @@ export interface BotGrantDeps {
   /** What the organization's GitHub installations grant: as last listed, and listed again (undefined: it was a moment ago). */
   listed(): { id?: number; fullName: string }[];
   relist(): Promise<{ id?: number; fullName: string }[] | undefined>;
+  secrets: Pick<SecretsStore, "botRows" | "putForBot" | "removeForBot">;
+  /** Its running sessions get the bot's secrets as they are now. */
+  pushSecrets(bot: string): Promise<void>;
 }
 
 const REPOSITORY_ID = /^[1-9][0-9]{0,15}$/;
+
+const by = (owner: string | undefined, via: PutBotGrant["via"]): SecretActor => ({ id: owner ?? "system", surface: via ?? "system" });
 
 export class BotGrants {
   constructor(private readonly deps: BotGrantDeps) {}
@@ -40,14 +47,22 @@ export class BotGrants {
     return [
       ...connections.map((c): BotGrant => ({ kind: "connection", rights: "use", ...c })),
       ...(await this.repositories(bot)),
+      ...this.deps.secrets.botRows(bot).map(({ name, file, at }): BotGrant => ({ kind: "secret", id: name, name, label: name, rights: "use", ...(file ? { file } : {}), available: true, addedAt: new Date(at).toISOString() })),
     ].sort((a, b) => (a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : a.id < b.id ? -1 : 1));
   }
 
-  async put({ bot, owner, kind, id, tools, rights = "read", asked }: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }> {
+  async put({ bot, owner, kind, id, tools, rights = "read", secret, via, asked }: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }> {
     const before = await this.of(bot);
     if (kind === "connection") {
       const refused = await this.deps.account().giveConnectionToBot({ connectionId: id, owners: this.deps.ownersOf(owner), bot, grantedBy: owner, ...(tools ? { tools } : {}) });
       if (refused) return { refused };
+    } else if (kind === "secret") {
+      if (!secret) return { refused: "not_found" };
+      const done = await this.deps.secrets.putForBot(bot, { name: id, ...secret }, by(owner, via));
+      if (done === "full") return { refused: "limit_reached" };
+      await this.deps.pushSecrets(bot);
+      // Another value is a change, and the list does not show one.
+      return this.after(bot, before, done === "replaced" ? id : undefined);
     } else {
       const writes = asked === true && before.some((g) => g.kind === "repository" && g.id === id && g.rights === "write");
       if (!REPOSITORY_ID.test(id) || !(await this.deps.put(bot, Number(id), writes ? "write" : rights))) return { refused: "not_found" };
@@ -55,10 +70,12 @@ export class BotGrants {
     return this.after(bot, before);
   }
 
-  async remove({ bot, kind, id }: Pick<PutBotGrant, "bot" | "kind" | "id">): Promise<GrantsAfter> {
+  async remove({ bot, kind, id, owner, via }: Parameters<ComputerRpc["removeBotGrant"]>[0]): Promise<GrantsAfter> {
     const before = await this.of(bot);
     if (kind === "connection") await this.deps.account().takeConnectionFromBot(bot, id);
-    else if (REPOSITORY_ID.test(id)) await this.deps.remove(bot, Number(id));
+    else if (kind === "secret") {
+      if (this.deps.secrets.removeForBot(bot, id, by(owner, via))) await this.deps.pushSecrets(bot);
+    } else if (REPOSITORY_ID.test(id)) await this.deps.remove(bot, Number(id));
     return this.after(bot, before);
   }
 
@@ -71,7 +88,7 @@ export class BotGrants {
     return this.deps.rows(bot).some((r) => r.id === found.id && (rights === "read" || r.rights === "write")) ? "given" : { id: String(found.id), label: found.fullName };
   }
 
-  private async after(bot: string, before: BotGrant[]): Promise<GrantsAfter> {
+  private async after(bot: string, before: BotGrant[], replaced?: string): Promise<GrantsAfter> {
     const grants = await this.of(bot);
     const entry = ({ kind, id, label }: BotGrant) => ({ kind, id, label });
     const at = (list: BotGrant[], g: BotGrant) => list.find((o) => o.kind === g.kind && o.id === g.id);
@@ -80,7 +97,8 @@ export class BotGrants {
       ...grants.flatMap((g): BotGrantChange[] => {
         const was = at(before, g);
         if (!was) return [{ change: "added", ...entry(g) }];
-        return was.rights === g.rights && isDeepStrictEqual(was.tools, g.tools) ? [] : [{ change: "changed", ...entry(g) }];
+        const other = g.kind === "secret" && g.id === replaced;
+        return !other && was.rights === g.rights && isDeepStrictEqual(was.tools, g.tools) ? [] : [{ change: "changed", ...entry(g) }];
       }),
     ];
     return { grants, changes };

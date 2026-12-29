@@ -11,11 +11,13 @@
 //   session    one thread's session                runner key   anyone in it
 //   user       every session the person owns       user id      that person
 //   workspace  every session of the organization   '*'         full members of its Slack workspace (not guests)
+//   bot        every session of a published bot    bot id      its owner, over the API (bot-grants.ts)
 //
 // The `workspace` scope keeps Calvin's protocol name; people see it as the
 // organization's (one organization links one Slack workspace).
 //
-// A session gets the union; on a name clash the narrowest scope wins.
+// A person's session gets the union of the first three; on a name clash the narrowest scope wins. A published bot's
+// gets what was given to the bot, and nothing of its owner's or the organization's.
 // Variables (`!var`, variables.ts) share the table: values that are not
 // secret, flagged so the runner never redacts them. In one scope a name is
 // either a secret or a variable.
@@ -31,7 +33,7 @@ export const INPUT_MAX = 3000;
 /** Session secrets are deleted once their session has not been delivered to for this long. */
 export const SESSION_TTL_MS = 30 * 24 * 3600_000;
 
-const RANK: Record<SecretScope, number> = { workspace: 0, user: 1, session: 2 };
+const RANK: Record<SecretScope, number> = { workspace: 0, user: 1, session: 2, bot: 2 };
 
 // ------------------------------------------------------------------ names
 
@@ -125,7 +127,7 @@ export const NOTE =
   "It is stored encrypted and redacted from what the agent posts.";
 
 export function scopeLabel(scope: SecretScope, owner: string, viewer?: string): string {
-  return scope === "session" ? "this session" : scope === "workspace" ? "the organization" : owner === viewer ? "just you" : `<@${owner}>'s sessions`;
+  return scope === "session" ? "this session" : scope === "workspace" ? "the organization" : scope === "bot" ? "this bot" : owner === viewer ? "just you" : `<@${owner}>'s sessions`;
 }
 
 export interface SecretMeta {

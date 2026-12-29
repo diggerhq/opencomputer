@@ -60,8 +60,8 @@ export class SessionSecrets {
   private current: SessionSecret[] = [];
   private vars: Record<string, string> = {};
   private layers: Record<string, Record<string, string>> = {};
-  /** Every variable a layer ever set: those no layer sets now are unset. */
-  private layered = new Set<string>();
+  /** Every variable a layer or a secret ever set: those not set now are unset, in every file from here on. A process that started with one still has it in its environment. */
+  private everSet = new Set<string>();
   private patterns: { text: string; label: string }[] = [];
   /** Asked of the person (request_secret) and not set yet. */
   readonly wanted = new Set<string>();
@@ -109,7 +109,7 @@ export class SessionSecrets {
     if (Object.keys(vars).length) this.layers[name] = vars;
     else delete this.layers[name];
     for (const l of Object.values(this.layers)) Object.assign(process.env, l);
-    for (const k of Object.keys(vars)) this.layered.add(k);
+    for (const k of Object.keys(vars)) this.everSet.add(k);
     this.write(this.current);
   }
 
@@ -123,11 +123,11 @@ export class SessionSecrets {
 
   private write(list: SessionSecret[]) {
     const lines = ['# written by the runner; replaced on every change'];
+    for (const s of list) this.everSet.add(s.name);
+    for (const k of this.everSet) lines.push(`unset ${k}`);
     for (const [k, v] of Object.entries(this.vars)) lines.push(`export ${k}=${quote(v)}`);
     const set = Object.assign({}, ...Object.values(this.layers)) as Record<string, string>;
-    for (const k of this.layered) if (!(k in set)) lines.push(`unset ${k}`);
     for (const [k, v] of Object.entries(set)) lines.push(`export ${k}=${quote(v)}`);
-    for (const s of this.current) if (!list.some((n) => n.name === s.name)) lines.push(`unset ${s.name}`);
     for (const s of list) {
       if (s.file) {
         const f = this.filePath(s.name);
@@ -241,7 +241,7 @@ export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, ha
       const problem = secretNameProblem(name);
       if (problem) return fail(`bad name: ${problem}`);
       const reason = said.replace(/\s+/g, ' ').trim();
-      const owner = w && (await askOwner(w, { kind: 'secret', id: name, reason }, call));
+      const owner = w && (await askOwner(w, { kind: 'secret', id: name, reason, ...(file ? { file } : {}) }, call));
       if (owner) return owner;
       if (has().includes(name))
         return fail(`$${name} is already set for this session. If it is wrong, ask the person to replace it with \`!secret ${name}\`.`);

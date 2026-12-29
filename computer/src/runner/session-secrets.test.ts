@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,6 +47,21 @@ describe('SessionSecrets', () => {
     s.apply([]);
     expect(readFileSync(values, 'utf8')).toContain('unset TOKEN');
     expect(process.env.TOKEN).toBeUndefined();
+  });
+
+  // Claude Code starts with the secrets of then in its environment, so a line that unsets one is needed for as long as it runs.
+  it('keeps a removed secret unset through later changes, in a process that started with it', () => {
+    const s = secrets();
+    const seen = () => execFileSync('bash', ['-c', `. "${s.envFile}"; echo "\${TOKEN-none} \${OTHER-none}"`], { env: { ...process.env, TOKEN: 'old' }, encoding: 'utf8' }).trim();
+    s.apply([{ name: 'TOKEN', value: 'one', scope: 'bot' }]);
+    expect(seen()).toBe('one none');
+    s.apply([]);
+    s.apply([]);
+    expect(seen()).toBe('none none');
+    s.layer('tool', { OTHER: 'x' });
+    expect(seen()).toBe('none x');
+    s.apply([{ name: 'TOKEN', value: 'two', scope: 'bot' }]);
+    expect(seen()).toBe('two x');
   });
 
   it('finds a value inside a file about to be sent', () => {

@@ -76,6 +76,20 @@ export async function unseal(sealed: string, encodedKey: string | undefined, pur
   return decoder.decode(plain);
 }
 
+/** A keyed digest: the same for the same value, and nothing to try values against without the key. */
+export async function macOf(value: string, encodedKey: string | undefined, purpose: string): Promise<string> {
+  if (!encodedKey) throw new Error("BLUE_CHANNEL_ENCRYPTION_KEY is not configured");
+  const base = await crypto.subtle.importKey("raw", base64ToBytes(encodedKey), "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: encoder.encode("opencomputer-computer"), info: encoder.encode(`${purpose} mac v1`) },
+    base,
+    { name: "HMAC", hash: "SHA-256", length: 256 },
+    false,
+    ["sign"],
+  );
+  return bytesToBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(value))));
+}
+
 export function randomToken(bytes = 32): string {
   return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(bytes)));
 }
