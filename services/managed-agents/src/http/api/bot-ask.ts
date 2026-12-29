@@ -1,7 +1,8 @@
 // `POST /work/threads/{sid}/asks` (design 031 5): what a session beneath a published bot lacks, asked of the bot's owner.
 // A mutation by name and reply (`grant.ask`); the entry it asks for is looked up here first, among the owner's own, so
-// an agent names only a service, never an account, or a repository by its name, which is looked up at GitHub. Org judges the session before the lookup and again when it records
-// the need (actors/org/asks.ts).
+// an agent names only a service, never an account, or a repository by its owner/name. Org judges the session before the
+// lookup and again when it records the need (actors/org/asks.ts). Whoever talks to the bot can have its session ask, so
+// the answer is the same whether or not there is such an entry to give, and never says which.
 
 import { computerOf, type ActorEnv } from "../../actors/addresses.js";
 import type { AskFacts, MutateRequest, OrgRpc } from "../../actors/org/contract.js";
@@ -26,18 +27,18 @@ export async function botAsk(c: { request: Request; env: ActorEnv; p: Principal;
 
   const start = await c.org().askStart(p, sid, kind);
   if (!start.ok) return refusalOf(out, start);
-  const refused = (reason: string, message: string) => out.error(409, "refused", message, { reason, owner: start.ownerName });
+  // Its own list says as much (`GET /connections`; its workspace).
+  const given = (does: string) => out.error(409, "refused", `The bot can already ${does}.`, { reason: "already_given" });
   const raise = async (ask: AskFacts) => mutateReplyOf(out, await c.org().mutate(p, { name: "grant.ask", args: { sid, kind, id, reason }, ask, ...c.from }));
   const computer = computerOf(c.env, start.machine);
   if (kind === "repository") {
     const found = await computer.repositoryToAsk(start.bot, id);
-    if (found === "given") return refused("already_given", `The bot can already read ${id}.`);
-    if (found === "none") return refused("not_reached", `The organization's GitHub App does not reach ${id}.`);
-    return raise({ kind, ...found, rights: "read" });
+    if (found === "given") return given(`read ${id}`);
+    return raise({ kind, name: id, entry: found === "none" ? null : { ...found, rights: "read" } });
   }
   const found = await computer.connectionToAsk({ member: start.owner, service: id, bot: start.bot, used: start.used });
   if (found === "no_service") return out.error(400, "invalid_request", "No such service.", { field: "id" });
-  if (found === "given") return refused("already_given", `The bot can already use ${serviceName(id)}.`);
-  if (found === "none") return refused("owner_has_none", `The bot's owner has no ${serviceName(id)} connection to give it.`);
-  return raise({ kind: "connection", id: found.id, label: `${serviceName(id)} as ${found.displayName ?? found.label}`, rights: "use" });
+  const name = serviceName(id);
+  if (found === "given") return given(`use ${name}`);
+  return raise({ kind: "connection", name, entry: found === "none" ? null : { id: found.id, label: `${name} as ${found.displayName ?? found.label}`, rights: "use" } });
 }

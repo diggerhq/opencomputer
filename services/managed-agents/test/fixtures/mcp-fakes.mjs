@@ -61,6 +61,9 @@ export async function fakeMcpOutbound(request) {
       return stream(Array.from({ length: 50 }, (_, n) => event({ id: `ask-${n}`, method: "roots/list" })).join("") + event({ id: message.id, result: said }));
     case "cut":
       return stream(event({ method: "notifications/progress", params: { progress: 1 } }));
+    case "silent":
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      return reply({ result: said });
     case "asks":
       return reply({ result: { resultType: "input_required", inputRequests: {} } });
     case "large":

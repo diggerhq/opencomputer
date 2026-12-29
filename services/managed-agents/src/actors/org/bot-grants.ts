@@ -18,7 +18,7 @@ import type { Refusal, Reply } from "../../durable/rpc-reply.js";
 import type { Sql } from "../../durable/sql.js";
 import type { BotGrant, BotGrantChange, GrantsAfter } from "../computer/contract.js";
 import type { GiveRefusal } from "../../edge/bot-grants.js";
-import { answeredByGrant } from "./asks.js";
+import { ownerChanged } from "./asks.js";
 import { admissionChanged, audienceOfBot, isPublished, needsAdmin, stateOf } from "./bot-state.js";
 import { grantsChanged } from "./bot-feed.js";
 import type { GrantWrite } from "./contract.js";
@@ -66,7 +66,7 @@ export function afterWrite(tx: Tx, p: Principal, w: GrantWrite, out: GrantsAfter
   if ("refused" in out) return REFUSED[out.refused]();
   const bot = readSession(tx.sql, w.bot)!;
   const rev = changed(tx, bot, out.changes);
-  if (w.op === "put") answeredByGrant(tx, p, bot, w);
+  ownerChanged(tx, p, bot, w, out.changes.length > 0);
   const answer = { ok: true as const, ...grantsView(bot, out.grants, rev), ...(w.op === "delete" && w.kind === "repository" ? { notice: COMMITS_LOST } : {}) };
   const stored = storedAs(p, key);
   if (stored !== null) idem.put(tx.sql, stored, hash, answer, IDEM_TTL_MS);

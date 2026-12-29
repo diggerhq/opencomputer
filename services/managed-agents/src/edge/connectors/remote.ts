@@ -212,8 +212,9 @@ export class RemoteServer {
       if (error instanceof HeadersTooLarge) throw new RemoteFailure("too_large", error.message);
       if (error instanceof AddressRefused) throw new RemoteFailure("address_refused", error.message);
       // A fetch that failed does not say whether its request arrived.
-      if (sent) throw new RemoteFailure("cut_off", "The server's answer was cut off", true);
-      throw new RemoteFailure("unreachable", options.signal.aborted ? "The server did not answer in time" : "The server could not be reached", true);
+      const late = options.signal.aborted && "The server did not answer in time";
+      if (sent) throw new RemoteFailure("cut_off", late || "The server's answer was cut off", true);
+      throw new RemoteFailure("unreachable", late || "The server could not be reached", true);
     }
   }
 
