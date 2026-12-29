@@ -1,6 +1,6 @@
 {
   "name": "@opencomputer/sdk",
-  "version": "3.19.0",
+  "version": "3.20.0",
   "description": "TypeScript client for OpenComputer's Computer tracks and threads (@opencomputer/sdk/computer)",
   "type": "module",
   "exports": {
