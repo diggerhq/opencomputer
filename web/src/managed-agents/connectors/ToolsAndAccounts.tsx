@@ -40,6 +40,8 @@ import {
   type Account,
   type ConnectorAccounts,
   type Viewer,
+  UNREAD,
+  useLastRead,
 } from './accounts'
 import { AccountRow } from './AccountRow'
 import { AddByAddress } from './AddByAddress'
@@ -355,8 +357,9 @@ export function ToolsAndAccounts({
             name={task.name}
             account={task.account}
             connectionId={task.id}
-            grants={serviceGrants.data?.get(task.id) ?? []}
+            grants={serviceGrants.data?.get(task.id) ?? null}
             viewer={viewer}
+            onReread={() => void serviceGrants.refetch()}
             onClose={close}
           />
         ) : (
@@ -414,6 +417,9 @@ function openPage(url: string) {
   }
 }
 
+/** Where an account just made works; it is not on the list yet. */
+const NOWHERE: Grant[] = []
+
 /** The dialog on one account: signing in while that is under way, then its tools and where they work. */
 function AccountTask({
   task,
@@ -447,6 +453,7 @@ function AccountTask({
     refetchOnWindowFocus: 'always',
   })
   const tools = useTools(id, !!connection.data && !waits(connection.data))
+  const grants = useLastRead(account ? account.grants : NOWHERE)
   const now = connection.data
   if (!now) return null
   if (waits(now) && connector.auth !== 'none')
@@ -465,12 +472,10 @@ function AccountTask({
       />
     )
   // Saving on top of places that could not be read would say, and do, the wrong thing.
-  if (account?.grants === null)
+  if (!grants)
     return (
       <>
-        <TaskHead title={connector.name}>
-          Where it works can’t be read right now.
-        </TaskHead>
+        <TaskHead title={connector.name}>{UNREAD}</TaskHead>
         <TaskFoot>
           <Button size="choice" variant="ghost" onClick={onClose}>
             Close
@@ -481,8 +486,6 @@ function AccountTask({
         </TaskFoot>
       </>
     )
-  // One just made is not on the list yet, and works nowhere.
-  const grants = account?.grants ?? []
   return task.is === 'changed' && tools.data ? (
     <ToolChanged
       connector={connector}
@@ -496,7 +499,9 @@ function AccountTask({
       connector={connector}
       connection={now}
       grants={grants}
+      unread={account?.grants === null}
       viewer={viewer}
+      onReread={onReread}
       onLook={() => onShow({ is: 'changed', connector, id })}
       onClose={onClose}
     />

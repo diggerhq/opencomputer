@@ -68,6 +68,7 @@ const ROUTES: [op: string, method: string, path: string][] = [
   ["bots.uses.list", "GET", "/bots/cs_1/uses"],
   ["bots.card", "GET", "/bots/cs_1/card"],
   ["bots.grants.list", "GET", "/bots/cs_1/grants"],
+  ["bots.publish", "POST", "/bots/cs_1/publish"],
   ["bots.grants.put", "PUT", "/bots/cs_1/grants/connection/conn_1"],
   ["bots.grants.delete", "DELETE", "/bots/cs_1/grants/repository/77"],
   ["bots.tell", "POST", "/bots/cs_1/tell"],

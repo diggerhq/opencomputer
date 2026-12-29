@@ -281,6 +281,7 @@ export interface AccountStub {
     repositoryIds?: number[];
   }): Promise<GitHubTokenMint>;
   resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
+  connectorName(id: string): Promise<string | null>;
   grantableComputerConnections(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
   grantOwnComputerServiceConnection(input: {
     connectionId: string;
