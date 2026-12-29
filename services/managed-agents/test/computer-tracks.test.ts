@@ -1216,6 +1216,7 @@ describe("what a published bot's session is handed", () => {
       const had = instance.actors.org();
       instance.actors.org = () => ({ ...had, recordUses: async () => undefined, subjectOf: async (id: string) => subjectOf(id) });
       instance.account = () => ({
+        botConnections: async () => [],
         listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
         mintGitHubInstallationToken: async (input: unknown) => (mints.push(input), { outcome: "minted", token: "ghs_x", expiresAt: "2027-01-01T00:00:00Z" }),
       });
@@ -1400,7 +1401,7 @@ describe("what a published bot's session is handed", () => {
     // A delivery that read the list before the removal, and answers after it.
     await inside(stub, async (instance) => {
       const late = instance.api.deps.secretsFor(instance.api.rowByKey("api:bot"));
-      const taken = instance.botGrants.remove({ bot: "bot_a", kind: "secret", id: "STRIPE_KEY" });
+      const taken = instance.removeBotGrant({ bot: "bot_a", kind: "secret", id: "STRIPE_KEY" });
       expect([await late, (await taken).changes]).toMatchObject([[], [{ change: "removed" }]]);
     });
     await until(() => frames, () => sent().length >= 3, "the pushes");

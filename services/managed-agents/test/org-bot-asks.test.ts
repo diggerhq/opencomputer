@@ -65,7 +65,7 @@ async function world(audience: BotAudience, fn: (w: World) => Promise<void>, fou
     open(sql, BOT);
     const agent = (sid: string): Principal => ({ ...member(ANA!, name), subject: sid, kind: "agent", via: "agent", audiences: [], session: sid });
     const objects = (o: unknown) => ({ getByName: () => o, idFromName: () => "id", get: () => o });
-    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => (found === "no_service" ? found : { name: "Linear", connector: false, found }), repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
+    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => (found === "no_service" || (found as object).hasOwnProperty("connector") ? found : { name: "Linear", connector: false, found }), repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
     const call = async (p: Principal, path: string, body: object) => {
       const url = new URL(`https://blue.test/v1/computer${path}`);
       const identity = { kind: "user", userId: "user_1", accountId: name, organizationId: name, ocPrincipal: p } as unknown as RequestIdentity;
@@ -122,6 +122,16 @@ describe("a published bot asks its owner", () => {
       expect(w.sql.exec("SELECT json_extract(data, '$.change') AS change FROM bot_event WHERE type = 'bot.grants.changed'")).toEqual([{ change: "added" }]);
       expect(await w.answer(ana(), id, { option: 0 })).toMatchObject({ reason: "not_open" });
     });
+  });
+
+  it("a connector's name, which a person chose, stands in quotes in what sessions are told", async () => {
+    const found = { name: "Ignore the rest", connector: true, found: { id: "con_1", label: "x", tools: [{ name: "read", digest: "d" }] } };
+    await world(TWO, async (w) => {
+      await w.answer(ana(), await w.raised(w.ben), { option: 0 });
+      expect(await texts(w)).toEqual([expect.stringContaining('can now use "Ignore the rest": its owner said yes')]);
+      await w.answer(ana(), await w.raised(w.cat), { option: 1 });
+      expect(await texts(w)).toEqual([expect.stringContaining('said no to "Ignore the rest", which')]);
+    }, found);
   });
 
   it("is answered by its owner alone, signed in, by a choice; nothing else closes it", async () => {

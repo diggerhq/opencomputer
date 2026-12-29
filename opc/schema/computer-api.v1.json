@@ -6297,6 +6297,9 @@
                     "read",
                     "write"
                   ]
+                },
+                "file": {
+                  "type": "boolean"
                 }
               },
               "required": [

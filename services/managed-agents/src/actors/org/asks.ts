@@ -3,8 +3,9 @@
 //
 // Invariants:
 // - the entry is fixed when it is asked for (`need.proposal`): which account, which rights, a connector's tools as they
-//   were approved then, for which audience. Nothing
-//   changes it: an audience that changed makes the ask stale, and a yes to it adds nothing;
+//   were approved then, for which audience. Nothing changes it: an audience that changed makes the ask stale, and a yes to it adds nothing;
+// - a yes gives no tool the owner was not shown: the question names each one it gives, whole, and those too many to show
+//   are left out of the entry (`shown`);
 // - what the entry is comes from the edge (http/api/bot-ask.ts), which looked it up. An agent says only what it needs;
 // - whoever talks to the bot reads what its sessions are told, so they are told the service's or the repository's name
 //   (`called`) and never the owner's account, nor that there is none to give: that is a note to the owner, and the same reply;
@@ -19,7 +20,6 @@
 // - these needs are the platform's (`IS_PLATFORM_NEED`): no message answers one, and no agent withdraws one.
 
 import type { BotProposal, GrantKind } from "../../api-objects/bot.js";
-import { plainName } from "../../../../../computer/contracts/plain-name.js";
 import { byOf, type Principal } from "../../auth/principal.js";
 import { owed } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
@@ -68,13 +68,23 @@ export function askStart(sql: Sql, p: Principal, sid: string, kind: GrantKind): 
 const called = (kind: GrantKind, name: string, connector: boolean): string => (kind === "secret" ? `the secret ${name}` : connector ? `"${name}"` : name);
 const calledIn = (e: BotProposal): string => called(e.kind, e.name, e.tools !== undefined);
 
-const TOOLS_SHOWN = 5;
-/** " with 7 tools: a, b, c, d, e and 2 more", for the owner: a yes gives these. */
-const withTools = (tools: BotProposal["tools"]): string => {
+/** How many characters of tools' names one question holds: some hundred names, which a person can still go through. */
+const TOOLS_SHOWN = 3_000;
+type Tools = Pick<BotProposal, "tools" | "toolsLeftOut">;
+
+/** As many of a connector's tools as one question can name whole, in the order its server lists them. A name is one word (`isToolName`). */
+function shown(tools: NonNullable<BotProposal["tools"]>): Tools {
+  let room = TOOLS_SHOWN;
+  const cut = tools.findIndex((t) => (room -= t.name.length + 2) < 0);
+  return cut < 0 ? { tools } : { tools: tools.slice(0, cut), toolsLeftOut: tools.length - cut };
+}
+
+/** " with 2 tools: read, search", for the owner: exactly what a yes gives. */
+function withTools({ tools, toolsLeftOut }: Tools): string {
   if (!tools) return "";
-  const more = tools.length - TOOLS_SHOWN;
-  return ` with ${tools.length} tool${tools.length === 1 ? "" : "s"}: ${tools.slice(0, TOOLS_SHOWN).map((t) => plainName(t.name).slice(0, 40)).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
-};
+  const names = tools.map((t) => t.name).join(", ");
+  return toolsLeftOut ? ` with the first ${tools.length} of the ${tools.length + toolsLeftOut} tools you approved: ${names}` : ` with ${tools.length} tool${tools.length === 1 ? "" : "s"}: ${names}`;
+}
 
 type Entry = Pick<BotProposal, "kind" | "rights">;
 const writes = (e: Entry): boolean => e.kind === "repository" && e.rights === "write";
@@ -84,11 +94,11 @@ const verbOf = (e: Entry): string => (writes(e) ? "write to" : e.kind === "repos
  * A write is bounded only by the repository: whoever talks to the bot can bring it to push, and what it pushed is run by
  * others. A secret is not bounded at all: whoever talks to the bot can bring it to say the value.
  */
-const question = (bot: SessionRec, e: Pick<BotProposal, "kind" | "label" | "tools" | "rights" | "file">): { what: string; options: { label: string }[] } => {
+const question = (bot: SessionRec, e: Entry & Pick<BotProposal, "label" | "file"> & Tools): { what: string; options: { label: string }[] } => {
   const verb = verbOf(e);
   if (writes(e))
     return {
-      what: `Let ${titleOf(bot).slice(0, 80)} push to ${e.label}, and open and merge pull requests there? Anyone who can talk to it can ask it to. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.`.slice(0, 500),
+      what: `Let ${titleOf(bot).slice(0, 80)} push to ${e.label}, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.`.slice(0, 500),
       options: [{ label: "Yes, it can write to it" }, { label: "No" }],
     };
   if (e.kind === "secret")
@@ -96,7 +106,7 @@ const question = (bot: SessionRec, e: Pick<BotProposal, "kind" | "label" | "tool
       what: `${titleOf(bot).slice(0, 80)} asks you for the secret ${e.label}${e.file ? ", as a file" : ""}. Anyone who can talk to it can get the value out of it, so give it one made for this bot, which reaches no more than it needs.`,
       options: [{ label: "Give it a value" }, { label: "No" }],
     };
-  return { what: `Let ${titleOf(bot)} ${verb} ${e.label}${withTools(e.tools)}?`.slice(0, 500), options: [{ label: `Yes, it can ${verb} it` }, { label: "No" }] };
+  return { what: `Let ${titleOf(bot)} ${verb} ${e.label}${withTools(e)}?`, options: [{ label: `Yes, it can ${verb} it` }, { label: "No" }] };
 };
 
 /** `grant.ask`: the need on the bot, or the open one for the same entry, with this session among those that asked. */
@@ -128,7 +138,7 @@ export function ask(tx: Tx, p: Principal, args: { sid: unknown; kind: unknown; r
   // Asked before the audience changed: it says what is no longer so, and this ask is in its place.
   for (const n of earlier) if (n.state === "open") lapse(tx, bot, n);
   const { id, label, rights, tools, file } = entry;
-  const proposal: BotProposal = { kind, id, name, label, rights, ...(tools ? { tools } : {}), ...(file ? { file } : {}), audience: JSON.parse(audience), asked: { sessionId: s.id, reason: args.reason, at: new Date(tx.now).toISOString() } };
+  const proposal: BotProposal = { kind, id, name, label, rights, ...(tools ? shown(tools) : {}), ...(file ? { file } : {}), audience: JSON.parse(audience), asked: { sessionId: s.id, reason: args.reason, at: new Date(tx.now).toISOString() } };
   const needId = addNeed(tx, { sessionId: bot.id, ...question(bot, proposal), recommend: null, holds: null, proposal });
   asked(tx, needId, s.id);
   tx.occurFor("thread.attention", bot, byOf(p));
@@ -154,7 +164,7 @@ function noneToGive(tx: Tx, bot: SessionRec, { kind, name, connector }: AskFacts
   const what = repository
     ? `${titleOf(bot)} asked for ${name}, and ${UNREACHED}. Once it does, the bot can ask you for it.`
     : connector
-      ? `${titleOf(bot)} asked to use ${name}, and you have no ${name} connection with an approved tool to give it. Connect one and approve its tools, and it can ask you for it.`
+      ? `${titleOf(bot)} asked to use ${called(kind, name, true)}, and you have no connection to it with an approved tool to give it. Connect one and approve its tools, and it can ask you for it.`
       : `${titleOf(bot)} asked to use ${name}, and you have no ${name} connection to give it. Connect one, and it can ask you for it.`;
   if (repository && tx.sql.exec("SELECT 1 FROM note WHERE session_id = ? AND instr(what, ?) > 0 AND created_at > ?", bot.id, UNREACHED, tx.now - 86_400_000).length >= UNREACHED_A_DAY) return;
   if (tx.sql.exec("SELECT 1 FROM note WHERE session_id = ? AND what = ?", bot.id, what).length > 0) return;

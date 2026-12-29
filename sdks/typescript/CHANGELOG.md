@@ -2,10 +2,14 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: a published bot can hold secrets of its own.
+  `BotGrant.kind` can be `secret`. `client.bots.grants` puts one by name with
+  its `value` (`file` for one a tool reads as a file) and takes it away; no
+  answer holds a value. `grant.ask` takes `secret`: the owner answers by
+  giving it, or with a no.
 - `@opencomputer/sdk/computer`: a published bot can write to a repository.
   `BotGrant.rights` and `BotGrantEntry.rights` can be `write`, and so can
-  what `client.bots.grants` puts; `grant.ask` takes `rights`. A proposal for a
-  connector names its tools (`BotProposal.tools`).
+  what `client.bots.grants` puts; `grant.ask` takes `rights`.
 - `@opencomputer/sdk/computer`: `client.bots.publish` makes a published bot
   from a private one, with the Doc's text, who can talk to it and what it can
   use (`PublishBotBody`, `BotGrantEntry`). The private bot's feed has a new
@@ -24,6 +28,8 @@
   cannot reach. The need says what a yes gives (`BotNeed.proposal`,
   `NeedRow.proposal`: `BotProposal`), and is answered by a choice, never in
   words. The mutation `grant.ask` (`POST /work/threads/{sid}/asks`) raises it.
+  A connector's names every tool a yes gives (`tools`); approved ones too many
+  to show are not given, and counted in `toolsLeftOut`.
 - `@opencomputer/sdk/computer`: `derive.homeOf` lists a question whose session
   row the person is not sent, as in a conversation with another member's bot:
   one that names them (`NeedRow.asks`), and no other.

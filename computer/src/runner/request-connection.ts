@@ -9,6 +9,7 @@
 import { tool } from './tool.js';
 import { z } from 'zod';
 import { plainName } from '../../contracts/plain-name.js';
+import { serviceCalled } from '../../contracts/service-called.js';
 import type { ConnectionRequest } from '../protocol.js';
 import { askOwner } from './ask-owner.js';
 import { errorText } from '../log.js';
@@ -34,9 +35,6 @@ async function connectorsOf(w: Work | undefined, timeout?: number): Promise<Conn
   return all;
 }
 
-/** The built-in service of that name, however it is capitalized. */
-const serviceOf = (wanted: string) => CONNECTION_SERVICES.find((s) => s === wanted.toLowerCase());
-
 /** Names are people's words: flattened and quoted, so none reads as ours. */
 const quoted = (c: Connector) => `"${plainName(c.name) || 'connector'}"`;
 const listed = (of: Connector[]) => of.slice(0, 50).map((c) => `${quoted(c)} (${c.id})`).join(', ');
@@ -55,7 +53,7 @@ async function namesakes(w: Work | undefined, builtIn: string): Promise<string> 
 
 /** What to ask for: a built-in service, or the one connector with that id or name. Throws with what there is to choose from. */
 async function resolve(w: Work | undefined, wanted: string): Promise<{ service: string; name: string }> {
-  const service = serviceOf(wanted);
+  const service = serviceCalled(wanted);
   if (service) return { service, name: `the built-in service ${service}${await namesakes(w, service)}` };
   const connectors = await connectorsOf(w);
   const byId = connectors.filter((c) => c.id === wanted);
@@ -90,7 +88,7 @@ export function requestConnectionTool(ask: (req: ConnectionRequest) => Promise<v
       const reason = said.replace(/\s+/g, ' ').trim();
       // Without a repository, `github` may be a connector of that name.
       const github = wanted.toLowerCase() === GITHUB && repository;
-      const owner = w && (await askOwner(w, github ? { kind: 'repository', id: github, ...(write ? { rights: 'write' as const } : {}), reason } : { kind: 'connection', id: serviceOf(wanted) ?? wanted, reason }, call));
+      const owner = w && (await askOwner(w, github ? { kind: 'repository', id: github, ...(write ? { rights: 'write' as const } : {}), reason } : { kind: 'connection', id: serviceCalled(wanted) ?? wanted, reason }, call));
       if (owner) return owner;
       if (github) return fail(NO_GRANT);
       let what: { service: string; name: string };

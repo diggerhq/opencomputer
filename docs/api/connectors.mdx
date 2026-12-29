@@ -153,7 +153,7 @@ The same routes grant an account at a built-in service, such as Gmail or Linear:
 
 `/mcp` is an MCP server over Streamable HTTP. With a session's key it lists and calls the tools granted to that session, under their aliases. A removed grant, a disconnected connection or a held tool takes effect on the next call.
 
-An agent that needs a connector its session does not have can ask for it by name, in the app or in Slack. The session's owner answers there with one of their own connections, for that session or all of theirs. The connection needs at least one approved tool. A [published bot](/api/bots) asks its owner instead, on the bot. A yes gives it the tools the owner had approved when it asked.
+An agent that needs a connector its session does not have can ask for it by name, in the app or in Slack. The session's owner answers there with one of their own connections, for that session or all of theirs. The connection needs at least one approved tool. A [published bot](/api/bots) asks its owner instead, on the bot. The question lists the tools it would have, of those the owner has approved, and a yes gives exactly these.
 
 ## Requests
 

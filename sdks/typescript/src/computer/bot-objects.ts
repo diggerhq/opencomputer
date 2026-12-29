@@ -53,6 +53,8 @@ export interface BotProposal {
   rights: string;
   /** A connector's: the tools the bot could call, each as its owner had approved it when the bot asked. */
   tools?: { name: string; digest: string }[];
+  /** How many more its owner had approved, too many to name in one question: a yes gives none of these. */
+  toolsLeftOut?: number;
   /** A secret's: the bot asks for it as a file, and the variable of its name holds the path. */
   file?: true;
   /** Who could talk to the bot when it asked: they get answers drawn from what it can use. */

@@ -41,7 +41,7 @@ export interface ConnectorToAsk {
   name: string;
   /** Whether the bot can use one already. */
   given: boolean;
-  own: { id: string; label: string; displayName?: string; tools: ToolPin[] }[];
+  own: { id: string; name: string; label: string; displayName?: string; tools: ToolPin[] }[];
 }
 
 interface Services {
@@ -81,12 +81,13 @@ export class BotConnections {
 
   /** Two of one name count as one: the owner's connection says which. Null when none is called that. */
   connectorToAsk({ wanted, owners, bot }: { wanted: string; owners: string[]; bot: string }): ConnectorToAsk | null {
+    const nameOf = (c: { name: string }) => plainName(c.name) || "connector";
     const called = this.connectors.connectorsCalled(wanted);
     if (!called.length) return null;
     const given = this.connectors.grants().some((g) => g.scope === "bot" && g.subject === bot && called.some((c) => c.id === this.connectors.connection(g.connectionId)!.connectorId));
-    const own = called.flatMap((c) => owners.flatMap((owner) => this.connectors.grantable(c.id, owner)));
+    const own = called.flatMap((c) => owners.flatMap((owner) => this.connectors.grantable(c.id, owner).map((g) => ({ ...g, name: nameOf(c) }))));
     return {
-      name: plainName(called[0]!.name) || "connector",
+      name: nameOf(called[0]!),
       given,
       own: own.map((c) => ({ ...c, tools: this.connectors.inventory(c.id)!.tools.filter((t) => t.state === "approved").map(({ name, digest }) => ({ name, digest })) })),
     };

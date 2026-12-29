@@ -166,7 +166,7 @@ The Doc is what the bot keeps: what it is for, what it has learned, what you wan
 
 There is one entry for each thing used and operation. `id` stays the same when the thing is renamed, and `label` is its latest name. `last` can be a few minutes behind. `suggested` is `true` for a checkout: that alone is reason to think the bot needs the repository. It gives the bot nothing.
 
-Nothing from before `observedSince` is listed. Secrets are not listed, nor what a session reached with the `gh` command.
+Nothing from before `observedSince` is listed. A secret is not listed, nor what a session reached with the `gh` command.
 
 ## Tell it something
 
@@ -245,7 +245,7 @@ A message to a bot that is still `publishing` is `409 refused` with `reason: "bo
 | Route | What it does |
 | --- | --- |
 | `GET /bots/{bot}/grants` | What it can use, with the list's `rev`. An entry whose connection is disconnected, or whose repository can no longer be reached, has `available: false` |
-| `PUT /bots/{bot}/grants/{kind}/{id}` | Gives it one more, or changes a connector's `tools` or a repository's `rights`, which without the field are `read`. Send the `rev` you read. `409 conflict` when it has moved |
+| `PUT /bots/{bot}/grants/{kind}/{id}` | Gives it one more, or changes a connector's `tools` or a repository's `rights`, which without the field are `read`. A [secret](#giving-a-secret) is put with its `value`. Send the `rev` you read. `409 conflict` when it has moved |
 | `DELETE /bots/{bot}/grants/{kind}/{id}` | Takes one away. A `notice` says what is lost with it. The GitHub tokens the bot has for a repository are revoked |
 | `PATCH /bots/{bot}` with `audience` | Changes who can talk to it |
 | `GET /bots/{bot}/card` | The bot as those it talks to see it: who made it, what it can use by name, and who reads what they say |
@@ -261,6 +261,24 @@ With `"rights": "write"` the bot can push to the repository, and open, approve a
 Giving `read` again, or taking the repository away, stops writing at once: the tokens the bot has for it are revoked. If GitHub cannot be reached at that moment, they end by themselves within an hour. What the bot has already pushed stays.
 
 In a bot that can write to some of its repositories, `git` works with all of them, and `gh` only with those it can write to.
+
+### Giving a secret
+
+A published bot has none of your secrets, nor the organization's. You give it its own, by value:
+
+```bash
+curl -X PUT $API/bots/cs_0123456789abcdef/grants/secret/STRIPE_KEY -H "x-api-key: $KEY" \
+  -H "content-type: application/json" \
+  -d '{"rev": 4, "value": "rk_live_..."}'
+```
+
+**Anyone who can talk to the bot can get the value out of it.** Give it one made for this bot, which reaches no more than it needs.
+
+The bot's commands have it in `$STRIPE_KEY` from the next one on. With `"file": true` they have the path of a file that holds it. Put it again to replace it. A bot holds at most 64, each up to 64 KiB. No answer ever holds a value, and `publish` takes no secrets: give them once the bot is made.
+
+Taking one away stops it from the next command on. A process already running keeps it, and so does whoever copied it. Only replacing it at the service it came from ends that.
+
+When the bot asks you for a secret, giving it that secret answers the question. A yes without the value is `409 refused` with `reason: "needs_value"`. One more than the bot can hold is `limit_reached`.
 
 The private bot's feed has `bot.published`, with the new bot's id in `bot`. The published bot's has `bot.grants.changed` for each change of what it can use. Only the owner is sent either.
 

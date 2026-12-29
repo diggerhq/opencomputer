@@ -17,6 +17,7 @@ import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
 import { TRAY } from './pane-classes'
 import { keepFocus, once, usePress } from './press'
+import { NeedAsk } from './NeedAsk'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalBrief } from './ApprovalDetail'
@@ -310,7 +311,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     )
   } else if (step.kind === 'need') {
     const { need, at, of } = step
-    ask = <Rich text={need.what} />
+    ask = <NeedAsk need={need} />
     if (need.holds) more = `Waiting on this: ${need.holds}`
     acts = (
       <>
