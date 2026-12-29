@@ -1,0 +1,24 @@
+// A published bot's own Slack app, as the API says it (design 031, sections 6.1 and 7).
+
+export type BotSlackState = "none" | "creating" | "unknown" | "awaiting_consent" | "awaiting_approval" | "active" | "failed";
+
+/** Why an app is not made, or no longer in Slack: a code, and the same in a person's words. */
+export interface BotSlackFailure {
+  code: "app_limit_reached" | "token_expired" | "token_not_accepted" | "rate_limited" | "name_not_accepted" | "address_not_accepted" | "app_not_accepted" | "removed_from_slack";
+  message: string;
+}
+
+export interface BotSlack {
+  attempt?: string;
+  /** `unknown`: Slack did not answer, so the app may be there. No other is made until the attempt is deleted. */
+  state: BotSlackState;
+  /** When it came to this state. */
+  since?: string;
+  /** To the bot's owner, while a click in Slack is wanted: where Allow is. */
+  installUrl?: string;
+  failure?: BotSlackFailure;
+  /** The organization's Slack workspace. */
+  team?: { id: string; name: string };
+  /** `name`: what Slack shows, which holds 35 characters. `url`: opens the app in Slack, once it is there. */
+  app?: { id: string; name: string; url?: string };
+}
