@@ -7,7 +7,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import { type AcceptResult, type MessageProgress } from "../session-log/contract.js";
 import { type SlackEcho } from "../org/contract.js";
-import { type BillingNotice, type BillingNoticeResult, type SlackGrant, type SlackRpc } from "./contract.js";
+import { type BillingNotice, type BillingNoticeResult, type EdgeStamps, type SlackGrant, type SlackRpc } from "./contract.js";
 import { POSTED_BY, POSTED_FOR } from "../../slack-api/posted-for.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { type ActorEnv, logOf, orgOf, slackOf, computerOf, threadWriterOf } from "../addresses.js";
@@ -210,6 +210,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   private readonly acking = new Map<string, Promise<void>>();
   private token?: { sealed: string; plain: string };
   private importing: Promise<void> | undefined;
+  /** When this object was loaded: one loaded after a message reached the edge was asleep for it (`ack.done`). */
+  private readonly constructedAt = Date.now();
 
   constructor(ctx: DurableObjectState, env: SlackEnv) {
     super(ctx, env);
@@ -273,10 +275,12 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   // ------------------------------------------------------------------ accept (40.11 step 1)
 
-  async accept(e: { kind: "event" | "interaction"; id: string; body: unknown }): Promise<{ unlinked?: true }> {
+  async accept(e: { kind: "event" | "interaction"; id: string; body: unknown; edge?: EdgeStamps }): Promise<{ unlinked?: true }> {
+    const enteredAt = Date.now();
     await this.ready();
     this.org();
     const now = Date.now();
+    const edge = edgeStamps(e.edge);
     const teamId = settings.get(this.sql, "slackTeamId");
     if (e.kind === "event" && (!teamId || !settings.get(this.sql, "slackBotToken") || !isRecord(e.body) || e.body.team_id !== teamId)) return { unlinked: true };
     const seen = `slack:${e.kind}:${e.id}`;
@@ -292,7 +296,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       job = { item: "interaction", id: e.id, body: e.body };
       threadKey = `interaction:${e.id}`;
     } else {
-      const parsed = parseSlackEnvelope(e.body, now);
+      // A message is received when the edge has it, on the edge's clock; without that (an older edge), when this object has.
+      const parsed = parseSlackEnvelope(e.body, edge?.receivedAt ?? now);
       if (parsed.kind === "message") {
         if (parsed.job.teamId !== teamId) return { unlinked: true };
         const normalized = normalizeJob(parsed.job, settings.get(this.sql, "slackBotUserId") ?? "");
@@ -344,7 +349,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       this.names.forget(left);
     }
     // The working status before the queue gets to the message, beside it, never holding it up.
-    if (acked) this.startAcknowledgement(acked);
+    if (acked) this.startAcknowledgement(acked, { ...(edge ? { looked_up_at: edge.lookedUpAt, lookup: edge.lookup } : {}), constructed_at: this.constructedAt, entered_at: enteredAt, ready_at: now });
     this.ctx.waitUntil(this.sendOwedNow());
     return {};
   }
@@ -1054,9 +1059,9 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
    * a retried `process` does not start it again. `withdraw` (the turn did not run) and `notify` (Org's
    * echo of a refused one) take it off.
    */
-  private startAcknowledgement(job: MessageJob): void {
+  private startAcknowledgement(job: MessageJob, wake: WakeStamps = {}): void {
     const at = `${job.channelId}:${job.messageTs}`;
-    const ack = this.acknowledge(job, sessionKey(job.teamId, job.channelId, job.threadTs))
+    const ack = this.acknowledge(job, sessionKey(job.teamId, job.channelId, job.threadTs), wake)
       .catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "slack.ack_failed", message: errorText(error) })))
       .finally(() => {
         if (this.acking.get(at) === ack) this.acking.delete(at);
@@ -1093,7 +1098,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   }
 
   /** The working status on the thread, or 👀 where that is unavailable. */
-  private async acknowledge(job: MessageJob, key: string): Promise<void> {
+  private async acknowledge(job: MessageJob, key: string, wake: WakeStamps): Promise<void> {
     const started = Date.now();
     let indicator = "status";
     let result = await this.slack("agents.sessions.setStatus", { channel_id: job.channelId, thread_ts: job.threadTs, status: "processing", initiator_user_id: job.userId });
@@ -1121,6 +1126,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       call_ms: confirmed - started,
       ...(Number.isFinite(sentAt) ? { slack_sent_at: sentAt } : {}),
       received_at: job.receivedAt,
+      ...wake,
       requested_at: started,
     });
   }
@@ -1592,4 +1598,23 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     })();
     return this.importing;
   }
+}
+
+/**
+ * Raw times of a message's way in, epoch ms, for `ack.done` (telemetry/catalog.ts): the edge's (its clock), then this
+ * object's. Known only for a message acknowledged as it is accepted.
+ */
+interface WakeStamps {
+  looked_up_at?: number;
+  lookup?: EdgeStamps["lookup"];
+  constructed_at?: number;
+  entered_at?: number;
+  ready_at?: number;
+}
+
+/** The edge's stamps as sent, or nothing when they are not what the contract says: they come from another deploy's edge. */
+function edgeStamps(edge: unknown): EdgeStamps | undefined {
+  if (!isRecord(edge) || !Number.isFinite(edge.receivedAt) || !Number.isFinite(edge.lookedUpAt)) return undefined;
+  if (edge.lookup !== "memory" && edge.lookup !== "colo" && edge.lookup !== "router") return undefined;
+  return { receivedAt: edge.receivedAt as number, lookedUpAt: edge.lookedUpAt as number, lookup: edge.lookup };
 }

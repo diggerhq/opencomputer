@@ -16,6 +16,17 @@ import type { MessageProgress } from "../session-log/contract.js";
 
 // ------------------------------------------------------------------ Slack (36.6)
 
+/**
+ * The edge's own times for a Slack event, epoch ms on the edge's clock, carried to `ack.done`: the request
+ * received, and the workspace's organization known, with the layer that answered (team-orgs.ts; `router`: neither cache).
+ * Telemetry only: nothing is decided by them.
+ */
+export interface EdgeStamps {
+  receivedAt: number;
+  lookedUpAt: number;
+  lookup: "memory" | "colo" | "router";
+}
+
 export interface SlackGrant {
   teamId: string;
   teamName: string;
@@ -42,7 +53,7 @@ export interface SlackRpc extends ThreadWriterBinder {
    * Deduplicated, queued; the edge acknowledges Slack after it. `unlinked`: an event for a workspace
    * this organization is not linked to (any more), nothing kept; the edge's remembered link was stale.
    */
-  accept(e: { kind: "event" | "interaction"; id: string; body: unknown }): Promise<{ unlinked?: true }>;
+  accept(e: { kind: "event" | "interaction"; id: string; body: unknown; edge?: EdgeStamps }): Promise<{ unlinked?: true }>;
   /** An interaction, answered while Slack waits: a modal's or its button's goes to Computer; any other is `accept`ed. */
   interact(id: string, interaction: unknown): Promise<SlackModalReply>;
   install(p: Principal, grant: SlackGrant): Promise<void>;
