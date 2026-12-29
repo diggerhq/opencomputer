@@ -22,7 +22,7 @@ import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
 import { agentsOf, conversationsOf, isSelf, selfOf } from "./conversations.js";
 import { parse } from "./parse-json.js";
-import { placeRefusal } from "./placement.js";
+import { startRefusal } from "./placement.js";
 import { isConversation, readSession, threadOfTrack, type SessionRec } from "./records.js";
 import { crockfordNow } from "../../ids/slack-ids.js";
 import { emptySummary } from "./summary.js";
@@ -226,9 +226,9 @@ export function createSession(
       // What a bot's conversation starts goes beneath the bot (design 028 5.1): a runner names itself when it is told no place.
       if (named === undefined || named === starter.id) parent = selfOf(sql, starter) ?? starter;
       else if (named !== null) {
-        // Under a thread it acts on, or another top-level thread of the same owner.
+        // Under a thread it acts on, or another top-level thread of the same owner that acts as it does.
         const t = readSession(sql, named);
-        if (!t || t.role === "actor" || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner))) return noParent();
+        if (!t || t.role === "actor" || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner && t.subject === starter.subject))) return noParent();
         parent = t;
       }
     } else if (typeof named === "string") {
@@ -245,12 +245,13 @@ export function createSession(
       return refusal("taken", 409, "A session with this id exists.");
     }
 
-    const no = parent ? placeRefusal(sql, null, parent.id) : null;
-    if (no === "is_conversation") return refusal("refused", 409, "Nothing is started under a bot's conversation. Start it under the bot.", { reason: "is_conversation" });
-    if (no) return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
     // Nothing begins as a published bot that takes no message (design 031 1).
     const closed = parent ?? starter ? closedOf(sql, (parent ?? starter)!) : null;
     if (closed) return refusal("refused", 409, CLOSED_WORDS[closed], { reason: closed });
+    const no = startRefusal(sql, starter?.subject ?? null, parent?.id ?? null);
+    if (no === "bot_boundary") return refusal("refused", 409, starter ? "What a published bot starts goes beneath the bot. Leave the parent out." : WORDS.bot_boundary!, { reason: no });
+    if (no === "is_conversation") return refusal("refused", 409, "Nothing is started under a bot's conversation. Start it under the bot.", { reason: "is_conversation" });
+    if (no) return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
     if (starter) {
       // The open, unfinished threads this agent started, wherever they live. A person's start is never refused by count.
       // A bot and its conversations are one starter (design 028 5.1).
@@ -346,6 +347,7 @@ const WORDS: Record<string, string> = {
   is_conversation: "A bot's conversation ends with its bot, stays where it is, and is not a bot itself.",
   bot_access: "A bot is its owner's alone, and so are its conversations.",
   bot_ended: CLOSED_WORDS.bot_ended,
+  bot_boundary: "Only a published bot starts threads beneath it, and nothing moves in or out of there.",
 };
 
 /** A mutation run for the session API (spec 37.2): its refusal as the API's. */

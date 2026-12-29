@@ -1,0 +1,173 @@
+import { describe, expect, it } from "vitest";
+import type { Principal } from "../src/auth/principal.js";
+import { accessOf } from "../src/actors/org/access.js";
+import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
+import { conversationId, personKey } from "../src/actors/org/conversations.js";
+import { acceptSummary } from "../src/actors/org/feed.js";
+import { readLinks } from "../src/actors/org/links.js";
+import { readSession } from "../src/actors/org/records.js";
+import { emptySummary } from "../src/actors/org/summary.js";
+import { reach, seesSession } from "../src/actors/org/who-may.js";
+import type { Summary } from "../src/actors/session-log/contract.js";
+import type { Sql } from "../src/durable/sql.js";
+import { member, withActor } from "./org.test.js";
+import { open, publish } from "./published-bot.js";
+
+/**
+ * Nothing is started beneath a published bot from outside it, nothing moves into or out of it, nothing beneath it becomes
+ * a bot, and nothing gives it a thread to read (design 031 2, guarantee 4). One test for each way in and out.
+ * Permissions: a way across lets a bot others talk to act as its owner, or read what is theirs.
+ */
+
+const [PUB, WORK, DEEP, OWN, UNDER] = ["cs_0000000000000d01", "cs_0000000000000d02", "cs_0000000000000d03", "cs_0000000000000d04", "cs_0000000000000d05"] as const;
+const NEW = "cs_0000000000000d09";
+const MINE = conversationId(PUB, personKey("usr_a"));
+const agentOf = (p: Principal, id: string): Principal => ({ ...p, subject: id, kind: "agent", via: "agent", audiences: [], session: id });
+const boundary = { code: "refused", reason: "bot_boundary" };
+const notFound = { code: "not_found" };
+
+type World = { org: OrgDurableObject; sql: Sql; a: Principal; send: (p: Principal, name: string, args: object) => Promise<any>; at: (id: string) => string | null; subject: (id: string) => string | null };
+
+/** The published bot with a thread beneath it and one beneath that; and, outside it, a thread of its owner's with one beneath. */
+async function world(name: string, fn: (w: World) => Promise<void>): Promise<void> {
+  await withActor(name, async (org, _fakes, sql) => {
+    const a = member("usr_a", name);
+    await org.createSession(a, { id: OWN });
+    await org.createSession(a, { id: UNDER, parent: OWN });
+    publish(sql, PUB, name, OWN);
+    open(sql, PUB);
+    expect(await org.createSession(agentOf(a, PUB), { id: WORK, input: "Look" })).toMatchObject({ ok: true });
+    expect(await org.createSession(agentOf(a, WORK), { id: DEEP, input: "Closer" })).toMatchObject({ ok: true });
+    let n = 0;
+    const send = async (p: Principal, mutation: string, args: object) => {
+      const r = (await org.mutate(p, { name: mutation, args, idem: `m${(n += 1)}` })) as { error?: unknown };
+      return r.error ?? r;
+    };
+    await fn({ org, sql, a, send, at: (id) => readSession(sql, id)!.parent_session, subject: (id) => readSession(sql, id)!.subject });
+  });
+}
+
+describe("starting a thread", () => {
+  it("beneath the bot is refused to an agent of its owner, which does not see it, and to its owner by hand", () =>
+    world("fence-start-in", async ({ org, sql, a }) => {
+      for (const parent of [PUB, WORK]) {
+        expect(await org.createSession(agentOf(a, OWN), { id: NEW, parent, input: "x" })).toMatchObject(notFound);
+        expect(await org.createSession(a, { id: NEW, parent, input: "x" })).toMatchObject(boundary);
+      }
+      expect(readSession(sql, NEW)).toBeNull();
+    }));
+
+  it("outside the bot is refused to an agent beneath it, at the top level and under its owner's thread; beneath it, it is not", () =>
+    world("fence-start-out", async ({ org, sql, a, at, subject }) => {
+      for (const from of [PUB, MINE, WORK]) {
+        expect(await org.createSession(agentOf(a, from), { id: NEW, parent: null, input: "x" })).toMatchObject(boundary);
+        expect(await org.createSession(agentOf(a, from), { id: NEW, parent: OWN, input: "x" })).toMatchObject(notFound);
+      }
+      expect(readSession(sql, NEW)).toBeNull();
+      expect(await org.createSession(agentOf(a, MINE), { id: NEW, input: "x" })).toMatchObject({ ok: true });
+      expect([at(NEW), subject(NEW)]).toEqual([PUB, `bot:${PUB}`]);
+    }));
+});
+
+describe("moving a thread", () => {
+  it("by an agent (`place`) crosses neither way, nor does its proposal to", () =>
+    world("fence-place", async ({ a, send, at }) => {
+      expect(await send(agentOf(a, OWN), "thread.place", { sid: OWN, parent: PUB })).toMatchObject(notFound);
+      expect(await send(agentOf(a, UNDER), "thread.place", { sid: UNDER, parent: PUB })).toMatchObject(notFound);
+      expect(await send(agentOf(a, WORK), "thread.place", { sid: WORK, parent: null })).toMatchObject(boundary);
+      expect(await send(agentOf(a, WORK), "thread.place", { sid: WORK, parent: OWN })).toMatchObject(notFound);
+      for (const parent of [null, OWN]) expect(await send(agentOf(a, WORK), "proposal.create", { proposalId: `prp_${"0".repeat(16)}`, kind: "move", target: WORK, what: "Move it", args: { parent } })).toMatchObject(boundary);
+      expect([at(OWN), at(UNDER), at(WORK)]).toEqual([null, OWN, PUB]);
+    }));
+
+  it("by its owner's drag crosses neither way, and is free within the bot", () =>
+    world("fence-drag", async ({ a, send, at }) => {
+      for (const [sid, parent] of [[UNDER, PUB], [UNDER, WORK], [OWN, PUB], [WORK, null], [WORK, OWN], [DEEP, null], [DEEP, UNDER]] as const) expect(await send(a, "thread.place", { sid, parent })).toMatchObject(boundary);
+      expect(await send(a, "thread.place", { sid: PUB, parent: OWN })).toMatchObject({ reason: "not_top" });
+      expect([at(OWN), at(UNDER), at(WORK), at(DEEP), at(PUB)]).toEqual([null, OWN, PUB, WORK, null]);
+      expect(await send(a, "thread.place", { sid: DEEP, parent: PUB })).toHaveProperty("opId");
+      expect(at(DEEP)).toBe(PUB);
+    }));
+
+  it("by Undo stays beneath the bot where the thread it was under is gone", () =>
+    world("fence-undo", async ({ a, send, at }) => {
+      const { opId } = await send(a, "thread.place", { sid: DEEP, parent: PUB });
+      expect(await send(a, "thread.delete", { sid: WORK, threads: "delete" })).not.toHaveProperty("code");
+      expect(await send(a, "undo", { opId })).not.toHaveProperty("code");
+      expect(at(DEEP)).toBe(PUB);
+    }));
+
+  it("by deleting what it is beneath and keeping it is refused", () =>
+    world("fence-keep", async ({ sql, a, send, at }) => {
+      for (const sid of [WORK, PUB]) expect(await send(a, "thread.delete", { sid, threads: "keep" })).toMatchObject(boundary);
+      expect([at(WORK), at(DEEP)]).toEqual([PUB, WORK]);
+      expect(await send(a, "thread.delete", { sid: WORK, threads: "delete" })).not.toHaveProperty("code");
+      expect([WORK, DEEP].map((id) => readSession(sql, id))).toEqual([null, null]);
+    }));
+});
+
+it("`set_bot` makes nothing beneath the bot a bot, for its agent or its owner", () =>
+  world("fence-set-bot", async ({ sql, a, send }) => {
+    for (const p of [agentOf(a, WORK), agentOf(a, PUB), a]) expect(await send(p, "thread.bot", { sid: WORK, bot: true })).toMatchObject({ code: "refused", reason: "not_top" });
+    expect(readSession(sql, WORK)!.bot).not.toBe(1);
+  }));
+
+it("a link its owner writes in the bot's conversation lets the bot read nothing, not even a thread the organization reads", () =>
+  world("fence-link", async ({ org, sql, a }) => {
+    expect(await org.patchSession(a, OWN, { access: { mode: "org", people: [] } })).not.toHaveProperty("code");
+    const link = (id: string) => `https://app.test/computer/work/t/${id}`;
+    const says = async (id: string, text: string) => {
+      acceptSummary(sql, Date.now(), { sessionId: id, revision: 900, summary: { ...emptySummary({}, "x"), revision: 900 } as Summary, occurrences: [{ epoch: 1, seq: 1, kind: "message.received", by: "user:usr_a", at: Date.now() }] });
+      const events = async (of: string) =>
+        ({ ok: true, hasMore: false, lastSeq: 1, syncedAt: null, cursor: "c", events: of === id ? [{ seq: 1, sessionId: id, createdAt: new Date().toISOString(), type: "message.received", actor: { id: "usr_a", via: "app" }, data: { input: text } }] : [] }) as never;
+      for (let i = 0; i < 5; i++) await readLinks(sql, events);
+      return sql.exec("SELECT to_session, grants FROM link WHERE from_session = ?", id);
+    };
+    expect(await says(MINE, `${link(OWN)} ${link(UNDER)}`)).toEqual([{ to_session: OWN, grants: 0 }, { to_session: UNDER, grants: 0 }]);
+    expect(seesSession(sql, agentOf(a, MINE), readSession(sql, OWN)!)).toBe(false);
+    // The same words in a thread of the owner's do.
+    expect(await says(UNDER, link(OWN))).toEqual([{ to_session: OWN, grants: 1 }]);
+  }));
+
+describe("the owner's actor", () => {
+  it("sends the owner's words to their conversation with the bot, which is not given the thread they were written in (`sent_from`)", () =>
+    world("fence-route", async ({ sql, a, send, at, subject }) => {
+      const say = async () => (await send(a, "say", { text: "What shipped?", from: { sid: OWN, seq: 1 } })).value.opId as string;
+      const opId = await say();
+      const actor = agentOf(a, sql.exec<{ session_id: string }>("SELECT session_id FROM actor WHERE owner = 'usr_a'")[0]!.session_id);
+      expect(await send(actor, "route.answer", { opId, to: WORK })).toMatchObject(notFound);
+      expect(await send(actor, "route.answer", { opId, under: WORK })).toMatchObject(notFound);
+      expect(await send(actor, "route.answer", { opId, under: PUB })).toMatchObject(boundary);
+      expect(await send(actor, "route.answer", { opId, to: PUB })).toMatchObject({ value: { sid: MINE } });
+      expect(sql.exec("SELECT 1 FROM sent_from")).toEqual([]);
+      expect(accessOf(sql, OWN)!.readers).not.toContain(`agent:${MINE}`);
+      // "Not that": what it started elsewhere is not put beneath the bot either.
+      const other = await say();
+      const { sid } = (await send(actor, "route.answer", { opId: other })).value;
+      expect(await send(a, "route.correct", { opId: other, under: PUB })).toMatchObject(boundary);
+      expect([at(sid), subject(sid)]).toEqual([null, null]);
+    }));
+
+  it("neither reads nor arranges anything of the bot", () =>
+    world("fence-actor", async ({ sql, a, send, at }) => {
+      const { opId } = (await send(a, "say", { text: "Tidy up" })).value;
+      const id = sql.exec<{ session_id: string }>("SELECT session_id FROM actor WHERE owner = 'usr_a'")[0]!.session_id;
+      const actor = agentOf(a, id);
+      for (const s of [PUB, MINE, WORK, DEEP]) {
+        expect(reach(sql, actor, readSession(sql, s)!)).toBeNull();
+        expect(accessOf(sql, s)!.readers).not.toContain(`agent:${id}`);
+      }
+      expect(reach(sql, actor, readSession(sql, OWN)!)).toBe("arrange");
+      const out = await send(actor, "work.edit", { opId, why: "Asked", items: [{ thread: UNDER, under: PUB }, { thread: PUB, title: "Mine" }, { thread: WORK, under: null }] });
+      expect(out.value.items.map((i: { reason?: string }) => i.reason)).toEqual(["bot_boundary", "bot_boundary", "not_found"]);
+      expect([at(UNDER), at(WORK), readSession(sql, PUB)!.title]).toEqual([OWN, PUB, null]);
+    }));
+});
+
+it("a schedule's run beneath the bot acts as the bot", () =>
+  world("fence-schedule", async ({ sql, a, send, at, subject }) => {
+    const made = await send(a, "schedule.set", { sid: WORK, when: { type: "cron", cron: "0 9 * * *", timezone: "UTC" }, input: "Check", action: { type: "session" } });
+    await send(a, "schedule.fire", { sid: WORK, scheduleId: made.value.id });
+    const run = sql.exec<{ run_session: string }>("SELECT run_session FROM schedule_run WHERE run_session IS NOT NULL")[0]!.run_session;
+    expect([at(run), subject(run)]).toEqual([WORK, `bot:${PUB}`]);
+  }));

@@ -13,7 +13,7 @@ import { iso } from "./iso.js";
 import { RUN_MAX_MS, RUN_PENDING_MAX_MS, SCHEDULE_BATCH, SCHEDULE_RUNNING_MAX } from "./limits.js";
 import { Changes } from "./mutations/changes.js";
 import { parse } from "./parse-json.js";
-import { placeRefusal } from "./placement.js";
+import { startRefusal } from "./placement.js";
 import { readSession, type SessionRec } from "./records.js";
 import { armSchedules } from "./schedule-active.js";
 import { endRun, pauseByPlatform, runNotTaken } from "./schedule-result.js";
@@ -146,9 +146,9 @@ export function startRun(tx: Tx, s: ScheduleRec, slot: Slot): string {
   } else if (s.action === "turn") {
     tx.sql.exec("UPDATE schedule_run SET run_session = ?, turn_id = ? WHERE id = ?", at.id, turnId, run.id);
     tx.accept(at.id, { id: turnId, kind: "turn", body: { input: turnInput(s, run), ifBusy: "queue" }, runId: run.id });
-  } else if (placeRefusal(tx.sql, null, at.id) !== null) {
+  } else if (startRefusal(tx.sql, at.subject, at.id) !== null) {
     // Too deep, or a thread with a conversation's key, which has nothing beneath it (placement.ts).
-    const code = placeRefusal(tx.sql, null, at.id)!;
+    const code = startRefusal(tx.sql, at.subject, at.id)!;
     endRun(tx, run, "failed", { code, message: code === "too_deep" ? "Its thread is too deep for a thread under it." : "Nothing is started under a bot's conversation." });
   } else {
     const id = mintId("cs");

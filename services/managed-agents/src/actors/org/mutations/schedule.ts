@@ -7,7 +7,7 @@ import { cronProblem } from "../../../cron.js";
 import { crockfordId } from "../../../ids/crockford.js";
 import { iso } from "../iso.js";
 import { OWNER_SCHEDULES_MAX, SCHEDULE_RUNNING_MAX, SCHEDULES_MAX } from "../limits.js";
-import { placeRefusal } from "../placement.js";
+import { startRefusal } from "../placement.js";
 import { ownerLeft, readRun, readSchedule, runObject, scheduleObject, whenOf, type ScheduleRec } from "../schedule-rows.js";
 import { nextOf, tooFrequent } from "../schedule-time.js";
 import { runsUnderWay, startRun } from "../schedules.js";
@@ -67,7 +67,7 @@ function definition(tx: Tx, sid: string, args: Record<string, unknown>): Values 
     const type = (args.action as { type?: unknown } | null)?.type;
     if (type !== "session" && type !== "turn") return refuse("invalid_request", "action");
     // Too deep for a thread under it, or one with a conversation's key, which has nothing beneath it (placement.ts).
-    const no = type === "session" ? placeRefusal(tx.sql, null, sid) : null;
+    const no = type === "session" ? startRefusal(tx.sql, readSession(tx.sql, sid)?.subject ?? null, sid) : null;
     if (no) return refuse("refused", no);
     out.action = type;
   }

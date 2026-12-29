@@ -26,6 +26,7 @@ const CODES: Record<string, string> = {
   unsupported_mode: 'that mode is not available',
   not_top: 'a bot stays at the top level',
   bot_ended: 'the bot has ended',
+  bot_boundary: 'nothing moves in or out of a published bot',
   bot_closed: 'the bot is still being published',
   bot_suspended: 'the bot is suspended, as its owner has left the organization',
   bot_access: 'a bot is its owner’s alone',
