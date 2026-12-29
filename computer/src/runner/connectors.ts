@@ -137,7 +137,8 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
   const ask = async (body: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response | undefined> => {
     const k = await o.key();
     if (!k) return undefined;
-    const send = (key: CloudKey) => doFetch(apiUrl(key, ROUTE, V1_PREFIX), { method: 'POST', headers: { ...headers, 'x-api-key': key.token }, body, signal });
+    // No redirect is followed: one to another origin would take the key's header along.
+    const send = (key: CloudKey) => doFetch(apiUrl(key, ROUTE, V1_PREFIX), { method: 'POST', headers: { ...headers, 'x-api-key': key.token }, body, signal, redirect: 'manual' });
     const res = await send(k);
     if (res.status !== 401) return res;
     await res.body?.cancel();

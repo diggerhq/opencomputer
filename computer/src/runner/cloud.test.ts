@@ -1,7 +1,7 @@
 import http from 'node:http';
 import net, { type AddressInfo, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cloudApi, keptFetch } from './cloud.js';
+import { cloudApi, keptFetch, V1_PREFIX } from './cloud.js';
 
 function rig(replies: Array<{ status: number; body?: unknown }>, expiresIn = 3_600_000) {
   const asked: Array<{ url: string; init: any }> = [];
@@ -36,6 +36,24 @@ describe('cloudApi', () => {
     const t = rig([{ status: 401, body: { error: { code: 'unauthorized' } } }, { status: 200, body: { ok: true } }]);
     expect(await t.api.call('GET', '/a')).toEqual({ ok: true });
     expect(t.asked.map((a) => a.init.headers.authorization)).toEqual(['Bearer k1', 'Bearer k2']);
+  });
+
+  it("takes the connectors' key header to no other origin: a redirect is not followed", async () => {
+    const seen: unknown[] = [];
+    const serve = async (answer: http.RequestListener) => {
+      const s = http.createServer(answer);
+      await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+      return { s, url: `http://127.0.0.1:${(s.address() as AddressInfo).port}` };
+    };
+    const other = await serve((req, res) => (seen.push(req.headers), res.end('{}')));
+    const edge = await serve((_, res) => res.writeHead(302, { location: other.url }).end());
+    try {
+      const api = cloudApi({ key: async () => ({ token: 'k', expiresAt: '2999-01-01T00:00:00Z', apiUrl: edge.url }) });
+      await expect(api.call('GET', '/connectors', { prefix: V1_PREFIX })).rejects.toMatchObject({ status: 302 });
+      expect(seen).toEqual([]);
+    } finally {
+      for (const { s } of [other, edge]) s.close(), s.closeAllConnections();
+    }
   });
 
   it('a reply that is not JSON is an error, never an empty answer', async () => {

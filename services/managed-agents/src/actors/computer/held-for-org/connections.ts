@@ -20,7 +20,7 @@
 // nothing to grant is sent there; and only the session's owner grants one, as
 // in the app (app-connections.ts, which says how such a grant is named).
 
-import { plainName } from "../../../connections/plain-name.js";
+import { plainName } from "../../../../../../computer/contracts/plain-name.js";
 import { isConnectorId, serviceName } from "../../../connections/service-name.js";
 import { isSessionId } from "../../../ids/session-ids.js";
 import { base64url } from "../../../encoding/base64url.js";

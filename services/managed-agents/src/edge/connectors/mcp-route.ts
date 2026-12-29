@@ -8,7 +8,7 @@
  * these tools, or adds only this key, is a convenience.
  */
 
-import { plainName as plain } from "../../connections/plain-name.js";
+import { plainName as plain } from "../../../../../computer/contracts/plain-name.js";
 import type { RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
 import type { ConnectionCall } from "../connection-use.js";

@@ -8,6 +8,7 @@
 
 import { tool } from './tool.js';
 import { z } from 'zod';
+import { plainName } from '../../contracts/plain-name.js';
 import type { ConnectionRequest } from '../protocol.js';
 import { askOwner } from './ask-owner.js';
 import { errorText } from '../log.js';
@@ -21,40 +22,52 @@ interface Connector {
 }
 
 /** The connectors the organization added (design 032), as `GET /v1/connectors` pages them. */
-async function connectorsOf(w: Work): Promise<Connector[]> {
+async function connectorsOf(w: Work | undefined, timeout?: number): Promise<Connector[]> {
   const all: Connector[] = [];
   let cursor: string | undefined;
-  do {
-    const page = await w.api.call('GET', '/connectors', { prefix: V1_PREFIX, query: { limit: 200, cursor } });
-    all.push(...page.connectors);
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor);
+  if (w)
+    do {
+      const page = await w.api.call('GET', '/connectors', { prefix: V1_PREFIX, query: { limit: 200, cursor }, timeout });
+      all.push(...page.connectors);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
   return all;
 }
 
 /** The built-in service of that name, however it is capitalized. */
 const serviceOf = (wanted: string) => CONNECTION_SERVICES.find((s) => s === wanted.toLowerCase());
 
-/** What to ask for: a built-in service, or the one connector with that id or name. Throws with what there is to choose from. */
-async function resolve(w: Work | undefined, wanted: string): Promise<{ service: string; name: string }> {
-  const same = (a: string) => a.trim().toLowerCase() === wanted.toLowerCase();
-  const service = serviceOf(wanted);
-  if (service) return { service, name: service };
-  const connectors = w ? await connectorsOf(w) : [];
-  const byId = connectors.filter((c) => c.id === wanted);
-  const found = byId.length ? byId : connectors.filter((c) => same(c.name));
-  if (found.length === 1) return { service: found[0]!.id, name: JSON.stringify(found[0]!.name) };
-  // Names are people's words: quoted, so none reads as ours.
-  const list = (of: Connector[]) => of.slice(0, 50).map((c) => `${JSON.stringify(c.name)} (${c.id})`).join(', ');
-  if (found.length) throw new Error(`several connectors have that name; pass the id of one: ${list(found)}`);
-  throw new Error(
-    `there is no such service or connector. Services: ${CONNECTION_SERVICES.join(', ')}. ` +
-      (connectors.length ? `Connectors: ${list(connectors)}.` : 'The organization has added no connectors; a person adds one on the Connections page.'),
-  );
-}
+/** Names are people's words: flattened and quoted, so none reads as ours. */
+const quoted = (c: Connector) => `"${plainName(c.name) || 'connector'}"`;
+const listed = (of: Connector[]) => of.slice(0, 50).map((c) => `${quoted(c)} (${c.id})`).join(', ');
+/** Those of that name, also as the agent was shown it. */
+const named = (of: Connector[], wanted: string) => of.filter((c) => plainName(c.name).toLowerCase() === plainName(wanted).toLowerCase());
 
 /** What a published bot also asks its owner for: a repository to read. Every other session reaches what its person does. */
 const GITHUB = 'github';
+const NO_GRANT = "this session needs no grant for GitHub: it reaches the repositories the organization's GitHub App does";
+
+/** For the agent that meant the connector: a built-in's name is never read as a connector's. "" when none has it, or the list does not come. */
+async function namesakes(w: Work | undefined, builtIn: string): Promise<string> {
+  const same = named(await connectorsOf(w, 5000).catch(() => []), builtIn);
+  return same.length ? `, not for the organization's connector ${listed(same)}: to ask for that, pass its id` : '';
+}
+
+/** What to ask for: a built-in service, or the one connector with that id or name. Throws with what there is to choose from. */
+async function resolve(w: Work | undefined, wanted: string): Promise<{ service: string; name: string }> {
+  const service = serviceOf(wanted);
+  if (service) return { service, name: `the built-in service ${service}${await namesakes(w, service)}` };
+  const connectors = await connectorsOf(w);
+  const byId = connectors.filter((c) => c.id === wanted);
+  const found = byId.length ? byId : named(connectors, wanted);
+  if (found.length === 1) return { service: found[0]!.id, name: `the connector ${quoted(found[0]!)}` };
+  if (found.length) throw new Error(`several connectors have that name; pass the id of one: ${listed(found)}`);
+  throw new Error(
+    (wanted.toLowerCase() === GITHUB ? `${NO_GRANT}. No connector has that name. ` : 'there is no such service or connector. ') +
+      `Services: ${CONNECTION_SERVICES.join(', ')}. ` +
+      (connectors.length ? `Connectors: ${listed(connectors)}.` : 'The organization has added no connectors; a person adds one on the Connections page.'),
+  );
+}
 
 export function requestConnectionTool(ask: (req: ConnectionRequest) => Promise<void>, w?: Work) {
   const asked = new Set<string>();
@@ -78,7 +91,7 @@ export function requestConnectionTool(ask: (req: ConnectionRequest) => Promise<v
       const github = wanted.toLowerCase() === GITHUB && repository;
       const owner = w && (await askOwner(w, github ? { kind: 'repository', id: github, reason } : { kind: 'connection', id: serviceOf(wanted) ?? wanted, reason }, call));
       if (owner) return owner;
-      if (github) return fail('this session needs no grant for GitHub: it reaches the repositories the organization\'s GitHub App does');
+      if (github) return fail(NO_GRANT);
       let what: { service: string; name: string };
       try {
         what = await resolve(w, wanted);
@@ -86,11 +99,11 @@ export function requestConnectionTool(ask: (req: ConnectionRequest) => Promise<v
         return fail(`could not ask: ${errorText(e)}`);
       }
       const { service, name } = what;
-      if (asked.has(service)) return fail(`already asked for ${name} in this session; ask the person in chat whether they saw the button or card`);
+      if (asked.has(service)) return fail(`already asked in this session for ${name}. Ask the person in chat whether they saw the button or card`);
       try {
         await ask({ service, reason });
         asked.add(service);
-        return { content: [{ type: 'text' as const, text: `Asked for ${name} in the thread. End your turn now; you get a message when it is granted.` }] };
+        return { content: [{ type: 'text' as const, text: `Asked in the thread for ${name}. End your turn now; you get a message when it is granted.` }] };
       } catch (e) {
         return fail(`could not ask: ${errorText(e)}`);
       }
