@@ -3387,14 +3387,9 @@ export async function handleConnectorPage(
   );
 }
 
-const COMPUTER_SLACK_WEBHOOK_PATHS = {
-  events: "/v1/webhooks/computer/slack/events",
-  interactivity: "/v1/webhooks/computer/slack/interactivity",
-} as const;
-
 /**
  * Slack Events API and interactivity deliveries for the organization-level
- * Slack app. Slack signs the exact body bytes with the request timestamp, and
+ * Slack app, and for a published bot's own. Slack signs the exact body bytes with the request timestamp, and
  * the backend verifies that signature, so the body is forwarded byte for byte
  * with Slack's signature, timestamp and retry headers and nothing is trusted
  * here. The backend's answer (a URL verification challenge, an interactivity
@@ -3403,7 +3398,7 @@ const COMPUTER_SLACK_WEBHOOK_PATHS = {
 export async function handleComputerSlackWebhook(
   request: Request,
   env: ManagedAgentsEnv,
-  kind: keyof typeof COMPUTER_SLACK_WEBHOOK_PATHS,
+  backendPath: `/v1/webhooks/computer/slack/${string}`,
   facts?: EdgeRequestFacts,
 ): Promise<Response> {
   if (request.method !== "POST") {
@@ -3412,7 +3407,7 @@ export async function handleComputerSlackWebhook(
   const base = (
     env.MANAGED_AGENTS_API_URL ?? DEFAULT_MANAGED_AGENTS_API_URL
   ).replace(/\/+$/, "");
-  const target = new URL(`${base}${COMPUTER_SLACK_WEBHOOK_PATHS[kind]}`);
+  const target = new URL(`${base}${backendPath}`);
   if (target.protocol !== "https:" && target.hostname !== "localhost") {
     return new Response("Slack events are unavailable", { status: 503 });
   }

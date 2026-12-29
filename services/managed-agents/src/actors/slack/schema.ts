@@ -60,4 +60,6 @@ export const STEPS: ((sql: Sql) => void)[] = [
       team_id TEXT, team_name TEXT, bot_user TEXT, bot_token TEXT, installed_by TEXT)`),
   // How often Slack's Allow page came back for it: a link is good for one return (bot-install.ts).
   (sql) => sql.exec("ALTER TABLE bot_apps ADD COLUMN returns INTEGER NOT NULL DEFAULT 0"),
+  // Where a bot's app said that it cannot reply in Slack yet (bot-events.ts): a thread, or a direct message's channel.
+  (sql) => sql.exec("CREATE TABLE bot_notices (attempt TEXT NOT NULL, place TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (attempt, place))"),
 ];

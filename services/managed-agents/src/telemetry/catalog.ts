@@ -113,8 +113,9 @@ export const CATALOG = {
   // revoked|failed|rejected|unconfigured; `tries` actor calls (retryable errors again, up to 3; the stale-link retry). Unverified requests carry only `reason`
   // and `skipped` (how many this isolate did not send since its last). duration_ms: received → result. An actor call that
   // hangs until the isolate or its waitUntil ends leaves no row.
+  // `app`: a published bot's own app, by its attempt; absent for the organization's.
   // `dm`: a direct message to the app (Slack's channel_type im), so one that never became a turn can be told apart.
-  'slack.delivery': gateway('route', 'result', 'reason', 'kind', 'dm', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),
+  'slack.delivery': gateway('route', 'result', 'reason', 'app', 'kind', 'dm', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),
   // One per Slack message the actor accepted, once it is settled (work 216; actors/slack/durable-object.ts): `result`
   // turn (SessionLog took it: started or queued; with session_key) | command | ignored | refused | failed (the queue gave
   // up). `reason`: ignored other_team|not_addressed|empty|duplicate; refused not_member|forbidden|inbox_full|

@@ -23,7 +23,7 @@ export interface BotSlack {
   /** To the bot's owner, while a click in Slack is wanted: where Allow is. */
   installUrl?: string;
   failure?: BotSlackFailure;
-  /** The organization's Slack workspace. */
+  /** The organization's Slack workspace, where the app's token has to be from. Absent: none is connected, and no app can be made. */
   team?: { id: string; name: string };
   /** `name`: what Slack shows, which holds 35 characters. `url`: opens the app in Slack, once it is there. */
   app?: { id: string; name: string; url?: string };
