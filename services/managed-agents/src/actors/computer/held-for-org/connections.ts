@@ -31,6 +31,7 @@ export const REVOKE_PREFIX = "cx:";
 
 /** Ephemeral or modal error: the clicker cannot drive the session that asked. */
 export const driversOnlyText = (name: string) => `Only people who can drive this session can grant it ${name}. Ask its owner to share it with you first.`;
+export const PUBLISHED_BOT_TEXT = "This thread is a published bot's. What it can use is changed on the bot, not in a thread.";
 
 export interface ConnectionRequest {
   service: string;
@@ -58,6 +59,8 @@ export interface ConnectionDeps {
   session: (key: string) => Session | undefined;
   /** Whether the Slack user can drive (instruct) the session: its owner or a driver. May throw when Slack cannot be asked. */
   instructs: (sessionKey: string, slackUserId: string) => Promise<boolean>;
+  /** Whether the session is a published bot's, whose connections are changed only on the bot (design 031 3.2). May throw. */
+  publishedBot: (sessionKey: string) => Promise<boolean>;
   /** The dashboard user a Slack user linked with `!link`. */
   linkOfSlack: (slackUserId: string) => string | undefined;
   grantable: (dashboardUserId: string, service: string) => Promise<GrantableConnection[]>;
@@ -464,13 +467,18 @@ export class ComputerConnections {
         blocks.push({
           type: "section",
           text: text(`• ${this.where(g, userId)}`),
-          accessory: {
-            type: "button",
-            action_id: `${REVOKE_PREFIX}${blocks.length}`,
-            text: plain("Revoke"),
-            style: "danger",
-            value: JSON.stringify({ c: c.connectionId, sc: g.scope, su: g.subject }),
-          },
+          // A bot's grants are changed on the bot.
+          ...(g.scope === "bot"
+            ? {}
+            : {
+                accessory: {
+                  type: "button",
+                  action_id: `${REVOKE_PREFIX}${blocks.length}`,
+                  text: plain("Revoke"),
+                  style: "danger",
+                  value: JSON.stringify({ c: c.connectionId, sc: g.scope, su: g.subject }),
+                },
+              }),
         });
       }
     }
@@ -479,6 +487,7 @@ export class ComputerConnections {
 
   private where(g: { scope: ComputerGrantScope; subject: string }, userId: string): string {
     if (g.scope === "everyone") return "Everyone on the computer";
+    if (g.scope === "bot") return "A published bot";
     if (g.scope === "user") return g.subject === userId ? "All your threads" : `<@${g.subject}>'s threads`;
     const session = this.deps.session(this.deps.threadNames(g.subject)[0]!);
     const url = session ? this.deps.threadUrl(session) : undefined;
@@ -544,9 +553,10 @@ export class ComputerConnections {
     return slackEmail === email.toLowerCase();
   }
 
-  /** Why the Slack user may not grant a connection to the session, or undefined when they can drive it. */
+  /** Why the Slack user may not grant a connection to the session, or undefined when they may. */
   private async driverRefusal(sessionKey: string, userId: string, name: string): Promise<string | undefined> {
     try {
+      if (await this.deps.publishedBot(sessionKey)) return PUBLISHED_BOT_TEXT;
       return (await this.deps.instructs(sessionKey, userId)) ? undefined : driversOnlyText(name);
     } catch {
       return LOOKUP_FAILED_TEXT;

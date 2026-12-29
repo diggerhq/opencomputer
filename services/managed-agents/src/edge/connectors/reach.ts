@@ -4,13 +4,17 @@
  * one connection the narrowest grant says what may be used, in the order the built-in services have
  * (../computer-grants.ts): the thread, the thread its schedule is on, its owner, everyone.
  *
- * A published bot's grants (scope `bot`, design 031) come here: beneath one, only the bot's count.
+ * Beneath a published bot only the grants made to it count (scope `bot`, design 031).
  */
 
 import type { ComputerGrantAudience } from "../computer-grants.js";
 import type { ConnectorGrant } from "./contract.js";
 
 function distance(grant: ConnectorGrant, audience: ComputerGrantAudience): number | null {
+  // Beneath a published bot, what it was given and nothing else; and nowhere else does that count.
+  if (audience.bot || grant.scope === "bot") {
+    return grant.scope === "bot" && audience.bot !== undefined && grant.subject === audience.bot ? 0 : null;
+  }
   const names = (...subjects: Array<string | undefined>) => grant.subject !== "" && subjects.includes(grant.subject);
   switch (grant.scope) {
     case "session":

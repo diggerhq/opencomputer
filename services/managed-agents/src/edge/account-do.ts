@@ -7129,7 +7129,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     grantedBy: string;
   }): ComputerServiceAttachment {
     const subject = input.scope === "everyone" ? "" : input.subject;
-    if (!["session", "user", "everyone"].includes(input.scope)) throw new Error("Unknown grant scope");
+    if (!["session", "user", "everyone", "bot"].includes(input.scope)) throw new Error("Unknown grant scope");
     if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     if (!input.grantedBy) throw new Error("A grant needs who granted it");
     const { connection, service } = this.attachableService(input.connectionId, "the computer");

@@ -1595,9 +1595,10 @@ export interface ProjectServiceAttachment {
 /**
  * Who a computer grant is for (work 080): one Slack thread
  * (`subject` = its session key, or its `cs_` id), one Slack user (`subject` = their Slack user id),
- * or everyone on the organization's computer (`subject` = "").
+ * everyone on the organization's computer (`subject` = ""), or one published bot (`subject` = its
+ * `cs_` id; design 031), beneath which no other grant counts.
  */
-export type ComputerGrantScope = "session" | "user" | "everyone";
+export type ComputerGrantScope = "session" | "user" | "everyone" | "bot";
 
 /** An account-owned OAuth connection granted to the organization's computer. */
 export interface ComputerServiceAttachment {
