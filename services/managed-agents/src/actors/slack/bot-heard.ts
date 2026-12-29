@@ -14,11 +14,13 @@
 import type { Closed } from "../../auth/principal.js";
 import { owed, RetryAfter } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
+import { sessionKey } from "../../host-protocol/session-key.js";
 import { PERSON_SUBTYPES, slackApi, type SlackResult, slackTokenDead, slackUnanswered } from "../../slack-api/web-api.js";
 import type { BotAppsAt } from "./bot-apps.js";
 import { gone, HEARD_MS, type Hint, type InSlack, type Notice, NOTICE_MS, outOfTime, TOLD_MS, tokenOf } from "./bot-events.js";
 import { POST_SCHEDULE } from "./outbox.js";
 import { links } from "./tables.js";
+import { namedIn, said as tookOrNot, whom } from "./whom.js";
 
 /** A message as Slack has it. Every field is what Slack sent, whatever that is. */
 type Copy = Partial<Record<"type" | "subtype" | "ts" | "thread_ts" | "user" | "text" | "bot_id" | "app_id" | "bot_profile" | "team" | "user_team" | "source_team" | "edited", unknown>>;
@@ -27,6 +29,8 @@ type Copy = Partial<Record<"type" | "subtype" | "ts" | "thread_ts" | "user" | "t
 const LAG_MS = 15_000;
 /** Told of it this soon after it was written, we were told when it was written. */
 const AT_ONCE_MS = 10_000;
+/** How soon it is asked again whom a message is for, while that is not known: then by the owed call's schedule. */
+const WAITS_MS = 1_000;
 
 /** What a person said to the bot, all of it Slack's. */
 interface Spoken {
@@ -64,8 +68,14 @@ export async function readHeard(at: BotAppsAt, hint: Hint, closedTo: (bot: strin
   const said = copy ? spoken(copy, app) : "not_found";
   if (typeof said === "string") return settle(said);
   const direct = channel.startsWith("D");
-  if (!direct && !names(copy!, app.user)) return settle("not_spoken_to");
   if (editedBefore(copy!, hint)) return settle("edited");
+  if (!direct) {
+    const message = { key: sessionKey(app.team, channel, said.thread), channel, ts };
+    const named = typeof copy!.text === "string" ? namedIn(at.sql, copy!.text) : [];
+    const is = at.sql.transaction(() => whom(at.sql, message, named));
+    if ("waits" in is) throw new RetryAfter("whom it is for: the app named before it has not said", Math.min(is.ms, WAITS_MS));
+    if (!is.apps.includes(app.bot)) return settle("not_spoken_to");
+  }
 
   const info = await ask<{ channel?: Record<string, unknown> }>("conversations.info", { channel });
   if (!info) return;
@@ -95,8 +105,6 @@ function spoken(m: Copy, app: InSlack): Spoken | "not_a_person" | "other_team" {
   return { user: m.user, thread: typeof m.thread_ts === "string" ? m.thread_ts : (m.ts as string) };
 }
 
-const names = (m: Copy, user: string): boolean => typeof m.text === "string" && new RegExp(`<@${user}(\\|[^>]*)?>`).test(m.text);
-
 /**
  * Whether it was edited, and we were told of it only then. Slack's copy says when it was last edited, not what it said
  * before: the edit may have added the bot's name, and an edit makes no message one to the bot.
@@ -123,6 +131,9 @@ function settled(sql: Sql, { attempt, channel, ts }: Hint, app: InSlack, reason:
     sql.exec("DELETE FROM bot_heard WHERE at < ?", now - 2 * HEARD_MS);
     if (!sql.exec("INSERT OR IGNORE INTO bot_heard (attempt, channel, ts, at) VALUES (?, ?, ?, ?) RETURNING ts", attempt, channel, ts, now).length) return false;
     then?.(sql);
+    // It answers nobody yet, so it has taken nothing: what follows in the thread is not its.
+    const waited = tookOrNot(sql, channel, ts, app.bot, false);
+    if (waited) owed.due(sql, waited);
     return true;
   });
   // Never text, channel or person.

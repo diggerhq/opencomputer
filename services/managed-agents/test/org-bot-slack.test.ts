@@ -5,6 +5,7 @@ import type { Principal } from "../src/auth/principal.js";
 import { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { BOT_SCOPES, slackAppName } from "../src/actors/slack/bot-manifest.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
+import { said, whom as whomOf } from "../src/actors/slack/whom.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { APP_REQUESTS_A_MINUTE, appRequest } from "../src/http/slack/app-requests.js";
 import { forgetUntrusted } from "../src/http/slack/delivery.js";
@@ -747,6 +748,46 @@ describe("what a bot's own app hears", () => {
     // One bot's signed event at its own address, but of the other's app.
     await one.hear(mention({ ts: "100.8", envelope: { api_app_id: "A0TWO" } }));
     expect(posts()).toHaveLength(2);
+  });
+
+  it("a message without its name is the bot's only where it has the thread, and its notice takes none", async () => {
+    const b = await installed();
+    const whom = () => b.inSlack((sql) => sql.exec<{ ts: string; apps: string }>("SELECT ts, apps FROM whom ORDER BY ts")).then((rows) => rows.map((r) => [short(r.ts), JSON.parse(r.apps)]));
+    const states = () => b.inSlack((sql) => sql.exec<{ ts: string; state: string }>("SELECT ts, state FROM named ORDER BY ts")).then((rows) => rows.map((r) => [short(r.ts), r.state]));
+    const plain = (ts: string) => mention({ ts, thread: "100.1", event: { type: "message", text: "and then?" } });
+    await b.hear(mention({ ts: "100.2", thread: "100.1" }));
+    expect(await whom()).toEqual([["100.2", [b.bot]]]);
+    expect(await states()).toEqual([["100.2", "not"]]);
+    // It only said that it cannot reply, so what follows is not its, and Slack is not asked about it.
+    const before = calls("conversations.replies").length;
+    await b.hear(plain("100.3"));
+    expect(calls("conversations.replies")).toHaveLength(before);
+    expect(decided()).toEqual(["taken"]);
+    // Had it taken one, the next would be: for as long as the thread is not another's.
+    await b.inSlack((sql) => said(sql, "C1", at("100.2"), b.bot, true));
+    await b.inSlack((sql) => said(sql, "C1", at("100.2"), b.bot, false)); // said again of a repeat: it stays taken
+    await b.hear(plain("100.4"));
+    expect(decided()).toEqual(["taken", "taken"]);
+    await b.inSlack((sql) => whomOf(sql, { key: "T1:C1:" + at("100.1"), channel: "C1", ts: at("100.5") }, [{ app: "", place: 0 }]));
+    await b.inSlack((sql) => said(sql, "C1", at("100.5"), "", true));
+    await b.hear(plain("100.6"));
+    expect(decided()).toHaveLength(2);
+  });
+
+  it("holds to what was answered when the organization's app was asked first, and waits for that app to say", async () => {
+    const b = await installed();
+    const key = "T1:C1:" + at("100.1");
+    await b.inSlack((sql) => whomOf(sql, { key, channel: "C1", ts: at("100.2") }, [{ app: "", place: 0 }]));
+    // Slack's copy names the bot too by now.
+    await b.hear(mention({ ts: "100.2", thread: "100.1" }));
+    expect(decided()).toEqual(["not_spoken_to"]);
+    await b.inSlack((sql) => { whomOf(sql, { key, channel: "C1", ts: at("100.3") }, [{ app: b.bot, place: 0 }]); said(sql, "C1", at("100.3"), b.bot, true); });
+    await b.inSlack((sql) => whomOf(sql, { key, channel: "C1", ts: at("100.4") }, [{ app: "", place: 0 }]));
+    await b.send(JSON.stringify(mention({ ts: "100.5", thread: "100.1", event: { type: "message", text: "whose?" } })));
+    // The organization's app was named last and has not said: when it does not take it, the bot still has the thread.
+    await b.inSlack((sql) => said(sql, "C1", at("100.4"), "", false));
+    await b.settled();
+    expect(decided()).toEqual(["not_spoken_to", "taken"]);
   });
 
   it("takes the author, the text and the thread from Slack, whatever the request says", async () => {

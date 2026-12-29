@@ -64,4 +64,13 @@ export const STEPS: ((sql: Sql) => void)[] = [
   (sql) => sql.exec("CREATE TABLE bot_notices (attempt TEXT NOT NULL, place TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (attempt, place))"),
   // The messages a bot's app asked Slack about and got its answer to (bot-heard.ts), taken or not: each once.
   (sql) => sql.exec("CREATE TABLE bot_heard (attempt TEXT NOT NULL, channel TEXT NOT NULL, ts TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (attempt, channel, ts))"),
+  // Whom a message is for where a bot's app is in Slack too (whom.ts): each app a message named and whether it took it, and the answer given for a message.
+  (sql) => {
+    sql.exec("CREATE TABLE named (channel TEXT NOT NULL, ts TEXT NOT NULL, app TEXT NOT NULL, key TEXT NOT NULL, place INTEGER NOT NULL, state TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (channel, ts, app))");
+    sql.exec("CREATE INDEX named_key ON named (key, ts)");
+    sql.exec("CREATE INDEX named_ts ON named (ts)");
+    sql.exec("CREATE TABLE whom (channel TEXT NOT NULL, ts TEXT NOT NULL, key TEXT NOT NULL, apps TEXT NOT NULL, missed INTEGER NOT NULL, PRIMARY KEY (channel, ts))");
+    sql.exec("CREATE INDEX whom_ts ON whom (ts)");
+    sql.exec("CREATE INDEX whom_missed ON whom (key, ts) WHERE missed = 1");
+  },
 ];
