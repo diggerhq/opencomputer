@@ -157,7 +157,7 @@ describe("a sign-in", () => {
     const { form } = await waiting();
     await set(host, { documents: { "/.well-known/oauth-protected-resource/mcp": { resource: `https://${host}/mcp`, authorization_servers: ["https://evil.example"] } } });
     const response = await post({ ...form, go: "1" });
-    expect(response.status).toBe(502);
+    expect(response.status).toBe(400);
     expect(response.headers.get("refresh")).toBeNull();
   });
 
@@ -166,7 +166,7 @@ describe("a sign-in", () => {
     await describeIssuer({}, { "/token": [{ redirectTo: "https://elsewhere.example/token" }] });
     const { form, id } = await waiting();
     const { state, cookie } = await sent(form);
-    expect((await back(cookie, { state, code: "c1", iss: `https://${issuer}` })).status).toBe(502);
+    expect((await back(cookie, { state, code: "c1", iss: `https://${issuer}` })).status).toBe(400);
     expect(await calls("elsewhere.example")).toEqual([]);
     expect((await api("GET", `/connections/${id}`)).body.next.action).toBe("sign_in");
   });
@@ -188,7 +188,7 @@ describe("a sign-in", () => {
     expect(asked.headers.get("refresh")).toBeNull();
     expect(await asked.text()).toContain(`${PAGES}/callback`);
     const wrong = await sent(form, { client_id: "typed", client_secret: "wrong" });
-    expect((await back(wrong.cookie, { state: wrong.state, code: "c1", iss: `https://${issuer}` })).status).toBe(502);
+    expect((await back(wrong.cookie, { state: wrong.state, code: "c1", iss: `https://${issuer}` })).status).toBe(400);
     // Not kept: the next person is asked too.
     expect((await post({ ...(await waiting()).form, go: "1" })).headers.get("refresh")).toBeNull();
     const right = await sent(form, { client_id: "typed", client_secret: "right" });

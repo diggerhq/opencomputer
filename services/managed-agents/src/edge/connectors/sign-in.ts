@@ -26,6 +26,8 @@ const COOKIE_PATH = "/api/managed-agents/connect";
 const COOKIE_SECONDS = 30 * 60;
 /** One per sign-in under way, told apart by the start of its state. The public edge passes on no other (api-edge/src/managed_agents.ts). */
 const cookieName = (state: string) => `__Secure-oc-connect-${state.slice(0, 8)}`;
+/** A sign-in that failed. Not a 502, even when the service is at fault: proxies put a page of their own in place of one. */
+const FAILED = 400;
 /** The service no longer knows the client, which is then no use to the next person either. */
 const CLIENT_REFUSED = ["invalid_client", "unauthorized_client"];
 
@@ -51,7 +53,7 @@ export async function submitSignIn(request: Request, deps: SignInDeps): Promise<
   const { connector } = view;
   try {
     const service = await discoverSignIn(connector.url, (await challengeOf(connector.url)) ?? "", connector.issuer);
-    if (!service) return outcome(connector.name, "error", "The server no longer says how to sign in to it.", 502);
+    if (!service) return outcome(connector.name, "error", "The server no longer says how to sign in to it.", FAILED);
     const chosen = await clientFor(service, form, view, store, deps.origin);
     if ("ask" in chosen) return clientPage(view, service, { org, link, origin: deps.origin, ...chosen.ask });
 
@@ -75,7 +77,7 @@ export async function submitSignIn(request: Request, deps: SignInDeps): Promise<
       "set-cookie": `${cookieName(state)}=${cookie}; Path=${COOKIE_PATH}; Max-Age=${COOKIE_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
     });
   } catch (error) {
-    return outcome(connector.name, "error", troubleOf(error), 502);
+    return outcome(connector.name, "error", troubleOf(error), FAILED);
   }
 }
 
@@ -115,17 +117,17 @@ export async function finishSignIn(request: Request, deps: SignInDeps): Promise<
     if ("refused" in redeemed) {
       await forgetClient(redeemed.refused);
       const why = signIn.clientEntered ? "did not accept the client ID and secret" : "did not complete the sign-in";
-      return done(connector.name, "error", `The service ${why}. ${again}`, 502);
+      return done(connector.name, "error", `The service ${why}. ${again}`, FAILED);
     }
     if (!(await store.setSignedIn(connection.id, redeemed.signedIn))) return done(connector.name, "error", GONE, 404);
     if (signIn.clientEntered) await store.keepSignInClient({ ...signIn, entered: true });
   } catch (error) {
-    return done(connector.name, "error", `${troubleOf(error)} ${again}`, 502);
+    return done(connector.name, "error", `${troubleOf(error)} ${again}`, FAILED);
   }
   try {
     await listAgain(store, connection.id);
   } catch (error) {
-    return done(connector.name, "error", `You are signed in, but the tools could not be read. ${troubleOf(error)} ${again}`, 502);
+    return done(connector.name, "error", `You are signed in, but the tools could not be read. ${troubleOf(error)} ${again}`, FAILED);
   }
   return done(connector.name, "success", "You are signed in. Go back to where you started to review the tools it gives.", 200);
 }
