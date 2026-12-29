@@ -1,4 +1,4 @@
-import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
@@ -6,7 +6,9 @@ import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { BOT_SCOPES, slackAppName } from "../src/actors/slack/bot-manifest.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
+import { forgetUntrusted } from "../src/http/slack/delivery.js";
 import { type RequestIdentity, signedInMember } from "../src/edge/auth.js";
+import { slackThreadKey, conversationId, isClientKey } from "../src/actors/org/conversations.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
 import { routeSlackPublic } from "../src/http/slack/webhooks.js";
 import { memberId } from "../src/ids/session-ids.js";
@@ -26,7 +28,7 @@ const GRANT = {
 };
 
 /** What Slack was asked, and what it answers to `apps.manifest.create`. */
-let asked: { method: string; auth: string | null; body: Record<string, string> }[] = [];
+let asked: { method: string; auth: string | null; body: Record<string, string>; json?: any }[] = [];
 let create: () => Response | Promise<Response>;
 /** What it answers to the other methods. */
 let answers: Record<string, () => Response | Promise<Response>>;
@@ -41,9 +43,14 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    if (url.hostname === "tb.test") {
+      for (const line of (await request.text()).split("\n")) told.push(JSON.parse(line));
+      return new Response(null, { status: 202 });
+    }
     if (url.hostname !== "slack.com") return real(request);
     const method = url.pathname.replace("/api/", "");
-    asked.push({ method, auth: request.headers.get("authorization"), body: Object.fromEntries(new URLSearchParams(await request.text())) });
+    const text = await request.text();
+    asked.push({ method, auth: request.headers.get("authorization"), ...(text.startsWith("{") ? { body: {}, json: JSON.parse(text) } : { body: Object.fromEntries(new URLSearchParams(text)) }) });
     return method === "apps.manifest.create" ? create() : (answers[method] ?? (() => Response.json({ ok: true })))();
   });
   for (const level of ["log", "info", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation((...a) => void logged.push(a.map(String).join(" ")));
@@ -112,7 +119,7 @@ const creations = () => asked.filter((a) => a.method === "apps.manifest.create")
 describe("a published bot's own Slack app", () => {
   it("is made from the pasted token, with an address of its own, and waits for its owner's click", async () => {
     const w = await world();
-    expect(await w.get()).toEqual({ status: 200, body: { state: "none" } });
+    expect(await w.get()).toEqual({ status: 200, body: { state: "none", team: { id: "T1", name: "Acme" } } });
     const made = await w.add();
     expect(made).toMatchObject({ status: 201, body: { attempt: expect.stringMatching(/^bsa_/), state: "awaiting_consent", team: { id: "T1", name: "Acme" }, app: { id: "A0BOT", name: "Releases" } } });
     const link = new URL(made.body.installUrl);
@@ -236,6 +243,7 @@ describe("a published bot's own Slack app", () => {
     const own = await world({ published: false });
     for (const r of [await own.get(), await own.add(), await own.remove()]) expect(r).toMatchObject({ status: 409, body: { error: { reason: "not_published" } } });
     const none = await world({ slack: false });
+    expect((await none.get()).body).toEqual({ state: "none" });
     expect(await none.add()).toMatchObject({ status: 409, body: { error: { reason: "slack_not_connected" } } });
     const w = await world();
     expect(await w.add(TOKEN, "usr_b")).toMatchObject({ status: 403, body: { error: { reason: "owner_only" } } });
@@ -395,6 +403,28 @@ describe("the install of a bot's own Slack app", () => {
     expect(calls("apps.uninstall")).toHaveLength(0);
   });
 
+  it("takes a link's return once: refused, then sent again with a code, it asks Slack for nothing", async () => {
+    const w = await waiting();
+    expect(await back(w.state, w.session, { error: "access_denied" })).toBe(`${w.page}?slack=error`);
+    expect(await back(w.state, w.session)).toBe(`${w.page}?slack=error&reason=invalid_state`);
+    expect(calls("oauth.v2.access")).toHaveLength(0);
+    expect((await w.get()).body).toMatchObject({ state: "awaiting_consent", failure: { code: "not_allowed" } });
+  });
+
+  it("is not left as in Slack when another link's refused return took it out before this one's token was kept", async () => {
+    const w = await waiting();
+    answers["oauth.v2.access"] = async () => {
+      answers["oauth.v2.access"] = () => Response.json({ ...GRANT, scope: "chat:write" });
+      expect(await back(await w.link(), w.session)).toBe(`${w.page}?slack=error`);
+      expect(calls("apps.uninstall")).toHaveLength(1);
+      answers["auth.test"] = () => Response.json({ ok: false, error: "account_inactive" });
+      return Response.json(GRANT);
+    };
+    await back(w.state, w.session);
+    await vi.waitFor(async () => expect((await w.get()).body).toMatchObject({ state: "failed", failure: { code: "removed_from_slack" }, installUrl: expect.any(String) }));
+    expect(await w.row()).toMatchObject({ bot_token: null });
+  });
+
   it("is taken out of Slack again when its owner removed it while Slack was asked", async () => {
     const w = await waiting();
     answers["oauth.v2.access"] = async () => {
@@ -403,7 +433,7 @@ describe("the install of a bot's own Slack app", () => {
     };
     expect(await back(w.state, w.session)).toBe(`${w.page}?slack=error&reason=invalid_state`);
     expect(calls("apps.uninstall")).toEqual([expect.objectContaining({ auth: "Bearer xoxb-the-bots-token" })]);
-    expect((await w.get()).body).toEqual({ state: "none" });
+    expect((await w.get()).body).toEqual({ state: "none", team: { id: "T1", name: "Acme" } });
   });
 
   it("says that Slack did not finish when the app's secrets do not open", async () => {
@@ -508,7 +538,7 @@ describe("the install of a bot's own Slack app", () => {
     expect(await late.row()).toMatchObject({ state: "awaiting_consent", returns: 0 });
   });
 
-  it("is not taken for a bot that takes no messages, that has ended, or that is another's by now; nor does it make anyone an admin or not", async () => {
+  it("is not taken for a bot that takes no messages, that has ended, that is another's by now, or whose owner has left; nor does it make anyone an admin or not", async () => {
     const w = await waiting();
     const owner = await memberId(OWNER);
     const admins = await w.inOrg((sql) => {
@@ -520,6 +550,10 @@ describe("the install of a bot's own Slack app", () => {
     await w.inOrg((sql) => sql.exec("UPDATE session SET opened_at = 1, done_at = 1 WHERE id = ?", w.bot));
     expect(await back(w.state, w.session)).toBe(`${w.page}?slack=error`);
     await w.inOrg((sql) => sql.exec("UPDATE session SET done_at = NULL, owner = 'usr_b' WHERE id = ?", w.bot));
+    expect(await back(w.state, w.session)).toBe(`${w.page}?slack=error`);
+    // Its owner again, who has left the organization and is still signed in.
+    await w.inOrg((sql) => sql.exec("UPDATE session SET owner = ? WHERE id = ?", owner, w.bot));
+    await w.inOrg((sql) => sql.exec("INSERT INTO departed (member, at) VALUES (?, 1)", owner));
     expect(await back(w.state, w.session)).toBe(`${w.page}?slack=error`);
     expect(calls("oauth.v2.access")).toHaveLength(0);
     expect(await w.row()).toMatchObject({ state: "awaiting_consent", returns: 0 });
@@ -560,7 +594,7 @@ describe("the install of a bot's own Slack app", () => {
     answers["apps.uninstall"] = () => Response.json({ ok: true });
     expect((await w.remove()).status).toBe(204);
     expect(calls("apps.uninstall").at(-1)).toMatchObject({ auth: "Bearer xoxb-the-bots-token", body: { client_id: "1.2", client_secret: SECRETS.client_secret } });
-    expect((await w.get()).body).toEqual({ state: "none" });
+    expect((await w.get()).body).toEqual({ state: "none", team: { id: "T1", name: "Acme" } });
   });
 
   it.each<[string, () => Response, boolean]>([
@@ -571,7 +605,7 @@ describe("the install of a bot's own Slack app", () => {
     await back(w.state, w.session);
     answers["apps.uninstall"] = answer;
     expect(await w.remove()).toEqual(left ? { status: 200, body: { app: { id: "A0BOT", name: "Releases" }, message: expect.stringContaining("api.slack.com/apps") } } : { status: 204, body: null });
-    expect((await w.get()).body).toEqual({ state: "none" });
+    expect((await w.get()).body).toEqual({ state: "none", team: { id: "T1", name: "Acme" } });
   });
 
   it("is removed too when its secrets do not open", async () => {
@@ -591,6 +625,231 @@ describe("the install of a bot's own Slack app", () => {
   });
 });
 
+/** What was told of the requests Slack sent. */
+const told: { event_name: string; org_id?: string; data: string }[] = [];
+const deliveries = () => told.filter((e) => e.event_name === "slack.delivery").map((e) => JSON.parse(e.data));
+const heardIn = { ...env, TINYBIRD_API_URL: "https://tb.test", TINYBIRD_APPEND_TOKEN: "p.append" } as never;
+
+const sign = async (raw: string, secret: string, at: number): Promise<string> => {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`v0:${at}:${raw}`)));
+  return `v0=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+};
+let events = 0;
+const mention = (o: { ts?: string; thread?: string; event?: object; envelope?: object } = {}) => ({
+  type: "event_callback", event_id: `Ev${++events}`, api_app_id: "A0BOT", team_id: "T1", ...o.envelope,
+  event: { type: "app_mention", user: "UASKS", text: "<@UBOT> what shipped?", channel: "C1", channel_type: "channel", ts: o.ts ?? "100.1", ...(o.thread ? { thread_ts: o.thread } : {}), ...o.event },
+});
+/** A bot whose app is in Slack; `hear` is Slack sending its address something, and all that follows from it. */
+async function installed(o: { at?: Awaited<ReturnType<typeof world>>; app?: string; signing?: string; user?: string; token?: string } = {}) {
+  const { app = "A0BOT", signing = SECRETS.signing_secret, user = "UBOT", token = GRANT.access_token } = o;
+  const w = o.at ?? (await world({ owner: await memberId(OWNER) }));
+  const session = { org_id: w.org, user_id: OWNER };
+  create = () => Response.json({ ok: true, app_id: app, credentials: { ...SECRETS, signing_secret: signing } });
+  answers["oauth.v2.access"] = () => Response.json({ ...GRANT, app_id: app, bot_user_id: user, access_token: token });
+  const state = stateOf((await w.add()).body.installUrl);
+  const address = JSON.parse(creations().at(-1)!.body.manifest!).settings.event_subscriptions.request_url as string;
+  await back(state, session);
+  const send = async (raw: string, how: { secret?: string; to?: string; path?: "events" | "interactivity"; age?: number } = {}) => {
+    const at = Math.floor(Date.now() / 1000) - (how.age ?? 0);
+    const url = (how.to ?? address).replace(/^.*\/api\/managed-agents/, "https://blue.test/v1/webhooks").replace(/events$/, how.path ?? "events");
+    const context = createExecutionContext();
+    const res = await routeSlackPublic(new Request(url, { method: "POST", body: raw, headers: { "x-slack-request-timestamp": String(at), "x-slack-signature": await sign(raw, how.secret ?? signing, at) } }), heardIn, context);
+    await waitOnExecutionContext(context);
+    return res!;
+  };
+  /** What the app says, once what it owes is done. */
+  const settled = () => vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE call LIKE 'bot%'"))).toHaveLength(0), { timeout: 10_000 });
+  /** Its owner allows it in Slack again. */
+  const again = async () => back(stateOf((await w.get()).body.installUrl), session);
+  return { ...w, again, address, send, settled, hear: async (body: object, how?: Parameters<typeof send>[1]) => { const res = await send(JSON.stringify(body), how); await settled(); return res; } };
+}
+const posts = () => calls("chat.postMessage").map((a) => ({ auth: a.auth, ...a.json }));
+
+describe("what a bot's own app hears", () => {
+  beforeEach(() => {
+    told.length = 0;
+    forgetUntrusted();
+  });
+
+  it("reaches its bot, which says that it cannot reply in Slack yet, once in a thread and once to a person", async () => {
+    const b = await installed();
+    expect((await b.hear(mention({ ts: "100.2", thread: "100.1" }))).status).toBe(200);
+    expect(posts()).toEqual([expect.objectContaining({ auth: "Bearer xoxb-the-bots-token", channel: "C1", thread_ts: "100.1", text: expect.stringContaining(`/computer/work/t/${b.bot}`) })]);
+    // The same message as Slack's other event for a mention, and another one in that thread.
+    await b.hear(mention({ ts: "100.2", thread: "100.1", event: { type: "message" } }));
+    await b.hear(mention({ ts: "100.3", thread: "100.1" }));
+    expect(posts()).toHaveLength(1);
+    const direct = (ts: string) => mention({ ts, event: { type: "message", channel: "D1", channel_type: "im", text: "hello" } });
+    for (const ts of ["200.1", "200.2", "200.3"]) await b.hear(direct(ts));
+    await b.hear(mention({ ts: "300.1" }));
+    expect(posts().slice(1)).toMatchObject([{ channel: "D1", thread_ts: "200.1" }, { channel: "C1", thread_ts: "300.1" }]);
+  });
+
+  it.each([["ratelimited"], ["is_archived"]])("a notice Slack does not take (%s) is dropped in the end, and is no error", async (error) => {
+    const b = await installed();
+    answers["chat.postMessage"] = () => {
+      // Ten minutes on, it is no answer any more.
+      if (error === "ratelimited") vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
+      return Response.json({ ok: false, error });
+    };
+    await b.hear(mention());
+    expect(await b.inSlack((sql) => sql.exec("SELECT * FROM _dead"))).toEqual([]);
+    expect(logged.filter((l) => l.includes('"level":"error"'))).toEqual([]);
+    expect(logged.join()).toContain("slack.bot_app_notice_dropped");
+  });
+
+  it("two bots in one thread each hear their own, and neither opens with the other's secret", async () => {
+    const one = await installed();
+    const bot = (await one.call("POST", "/bots", { name: "Second" })).body.id as string;
+    await one.inOrg((sql) => sql.exec("UPDATE session SET bot_audience = '\"org\"', subject = 'bot:' || id, opened_at = 1, audience = 'org' WHERE id = ?", bot));
+    const path = `/bots/${bot}/slack`;
+    const two = await installed({ at: { ...one, bot, add: () => one.call("POST", path, { configurationToken: TOKEN }) }, app: "A0TWO", signing: "another-signing-secret", user: "UTWO", token: "xoxb-the-second" });
+    const text = "<@UBOT> and <@UTWO>, hello";
+    await one.hear(mention({ event: { text } }));
+    await two.hear(mention({ event: { text }, envelope: { api_app_id: "A0TWO" } }));
+    expect(posts().map((p) => p.auth)).toEqual(["Bearer xoxb-the-bots-token", "Bearer xoxb-the-second"]);
+    expect((await two.hear(mention({ ts: "100.9" }), { secret: SECRETS.signing_secret })).status).toBe(401);
+    // One bot's signed event at its own address, but of the other's app.
+    await one.hear(mention({ ts: "100.8", envelope: { api_app_id: "A0TWO" } }));
+    expect(posts()).toHaveLength(2);
+  });
+
+  it.each<[string, object]>([
+    ["another workspace's", { envelope: { team_id: "T2" } }],
+    ["a bot's", { event: { bot_id: "B1" } }],
+    ["what nobody said to it", { event: { type: "message", text: "lunch?" } }],
+  ])("answers nothing to %s message", async (_whose, o) => {
+    const b = await installed();
+    expect((await b.hear(mention(o))).status).toBe(200);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("answers nothing once the organization's Slack is another workspace", async () => {
+    const b = await installed();
+    await b.inSlack((sql) => sql.exec("UPDATE settings SET value = 'T9' WHERE key = 'slackTeamId'"));
+    await b.hear(mention());
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("refuses a wrong or old signature, a made-up address and one whose app was taken out", async () => {
+    const b = await installed();
+    expect((await b.hear(mention(), { secret: "guessed" })).status).toBe(401);
+    expect((await b.hear(mention(), { age: 600 })).status).toBe(401);
+    forgetUntrusted();
+    expect((await b.hear(mention(), { to: b.address.replace(/apps\/[^/]+/, "apps/made.up") })).status).toBe(404);
+    const app = (await b.get()).body.attempt;
+    expect(deliveries()).toMatchObject([{ result: "rejected", reason: "invalid_signature", app }, { result: "rejected", reason: "unknown_address" }]);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("takes in silence what Slack still says of an app that was taken out here", async () => {
+    const b = await installed();
+    const app = (await b.get()).body.attempt;
+    await b.remove();
+    expect((await b.hear(mention({ event: { type: "app_uninstalled" } }))).status).toBe(200);
+    expect(deliveries()).toMatchObject([{ result: "ignored", reason: "app_gone", app }]);
+  });
+
+  it("says nothing of a thread it was spoken to in while it was not in Slack, and speaks there once it is back", async () => {
+    const b = await installed();
+    answers["auth.test"] = () => Response.json({ ok: false, error: "account_inactive" });
+    await b.hear(mention({ event: { type: "app_uninstalled" } }));
+    await b.hear(mention());
+    expect(posts()).toHaveLength(0);
+    delete answers["auth.test"];
+    expect(await b.again()).toContain("slack=connected");
+    await b.hear(mention());
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("stays in Slack when an answer about the token before its last install comes late", async () => {
+    const b = await installed();
+    answers["chat.postMessage"] = async () => {
+      await b.inSlack((sql) => sql.exec("UPDATE bot_apps SET state = 'failed', failure = 'removed_from_slack', bot_token = NULL"));
+      answers["oauth.v2.access"] = () => Response.json({ ...GRANT, access_token: "xoxb-a-new-one" });
+      expect(await b.again()).toContain("slack=connected");
+      return Response.json({ ok: false, error: "account_inactive" });
+    };
+    await b.hear(mention());
+    expect((await b.get()).body).toMatchObject({ state: "active" });
+  });
+
+  it("answers Slack's check of the address while the app is being made, before its secret is known", async () => {
+    const w = await world();
+    let answered: unknown;
+    create = async () => {
+      const url = (JSON.parse(creations().at(-1)!.body.manifest!).settings.event_subscriptions.request_url as string).replace(/^.*\/api\/managed-agents/, "https://blue.test/v1/webhooks");
+      const body = JSON.stringify({ type: "url_verification", challenge: "c-1" });
+      answered = await (await routeSlackPublic(new Request(url, { method: "POST", body }), env as never, createExecutionContext()))!.json();
+      return Response.json(MADE);
+    };
+    expect((await w.add()).body).toMatchObject({ state: "awaiting_consent" });
+    expect(answered).toEqual({ challenge: "c-1" });
+    // Nor does it answer once Slack failed to say whether it made the app: no app of ours is being made there any more.
+    const lost = await world();
+    let address = "";
+    create = () => {
+      address = (JSON.parse(creations().at(-1)!.body.manifest!).settings.event_subscriptions.request_url as string).replace(/^.*\/api\/managed-agents/, "https://blue.test/v1/webhooks");
+      return Promise.reject(new Error("Network connection lost"));
+    };
+    expect((await lost.add()).body).toMatchObject({ state: "unknown" });
+    const late = await routeSlackPublic(new Request(address, { method: "POST", body: JSON.stringify({ type: "url_verification", challenge: "c-3" }) }), env as never, createExecutionContext());
+    expect(await late!.json()).toEqual({ ok: true });
+    create = () => Response.json(MADE);
+    // From then on the app has a secret, and only that opens its address.
+    const b = await installed();
+    const check = { type: "url_verification", challenge: "c-2" };
+    expect((await b.hear(check, { secret: "guessed" })).status).toBe(401);
+    expect(await (await b.hear(check)).json()).toEqual({ challenge: "c-2" });
+    await b.remove();
+    expect(await (await b.hear(check)).json()).toEqual({ ok: true });
+  });
+
+  it("is no longer in Slack when someone removes it there, and can be added again", async () => {
+    const b = await installed();
+    const removed = mention({ event: { type: "app_uninstalled" } });
+    // An old event, of an install before this one: its token still works.
+    await b.hear(removed);
+    expect((await b.get()).body).toMatchObject({ state: "active" });
+    answers["auth.test"] = () => Response.json({ ok: false, error: "account_inactive" });
+    await b.hear(removed);
+    expect((await b.get()).body).toMatchObject({ state: "failed", failure: { code: "removed_from_slack" }, installUrl: expect.any(String) });
+    delete answers["auth.test"];
+    expect(await b.again()).toContain("slack=connected");
+    expect((await b.get()).body).toMatchObject({ state: "active" });
+  });
+
+  it("keeps the install that came while its owner was removing the one before", async () => {
+    const b = await installed();
+    answers["apps.uninstall"] = async () => {
+      delete answers["apps.uninstall"];
+      answers["auth.test"] = () => Response.json({ ok: false, error: "account_inactive" });
+      await b.hear(mention({ event: { type: "app_uninstalled" } }));
+      delete answers["auth.test"];
+      expect(await b.again()).toContain("slack=connected");
+      return Response.json({ ok: true });
+    };
+    expect(await b.remove()).toMatchObject({ status: 409, body: { error: { reason: "slack_unavailable" } } });
+    expect((await b.get()).body).toMatchObject({ state: "active" });
+    expect((await b.remove()).status).toBe(204);
+  });
+
+  it("takes an interaction only signed by its own app, and has nothing to do for it yet", async () => {
+    const b = await installed();
+    const raw = `payload=${encodeURIComponent(JSON.stringify({ type: "block_actions", api_app_id: "A0BOT", team: { id: "T1" }, user: { id: "UASKS" } }))}`;
+    expect((await b.send(raw, { path: "interactivity" })).status).toBe(200);
+    expect((await b.send(raw, { path: "interactivity", secret: "guessed" })).status).toBe(401);
+  });
+});
+
+it("a Slack thread is one conversation for each bot, under a key no client can choose", () => {
+  const key = slackThreadKey({ team: "T1", channel: "C1", thread: "100.1" });
+  expect(key).toBe("slack:T1:C1:100.1");
+  expect(isClientKey(key)).toBe(false);
+  expect(conversationId("cs_0000000000000b01", key)).not.toBe(conversationId("cs_0000000000000b02", key));
+});
+
 it("a published bot that is marked Done is taken out of Slack, also when Slack does not do it at first", async () => {
   const w = await waiting();
   await back(w.state, w.session);
@@ -604,7 +863,7 @@ it("a published bot that is marked Done is taken out of Slack, also when Slack d
   answers["apps.uninstall"] = () => Response.json({ ok: true });
   await w.inOrg((sql) => sql.exec("UPDATE _owed SET at = 0 WHERE key = ?", `bot-app:${w.bot}`));
   await runDurableObjectAlarm(org);
-  await vi.waitFor(async () => expect((await w.get()).body).toEqual({ state: "none" }));
+  await vi.waitFor(async () => expect((await w.get()).body).toEqual({ state: "none", team: { id: "T1", name: "Acme" } }));
   expect(calls("apps.uninstall").at(-1)).toMatchObject({ auth: "Bearer xoxb-the-bots-token" });
   expect(await w.inOrg((sql) => sql.exec("SELECT 1 FROM _owed WHERE key = ?", `bot-app:${w.bot}`))).toHaveLength(0);
 });

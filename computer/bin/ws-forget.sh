@@ -20,7 +20,7 @@ for repo in "$@"; do
   fi
   ws_q "$clone" git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null || rc=$?
   if [ "$rc" = 1 ]; then
-    ws_ok "$repo" # not there
+    if ws_gone "$clone" "refs/heads/$branch"; then ws_ok "$repo"; else ws_failed "$repo" "$(ws_why "could not read refs/heads/$branch")"; fi
   elif [ "$rc" != 0 ]; then
     ws_failed "$repo" "$(ws_why "Command failed: git rev-parse refs/heads/$branch")"
   elif ws_q "$clone" git branch -D -- "$branch" >/dev/null; then
