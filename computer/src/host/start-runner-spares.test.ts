@@ -53,7 +53,7 @@ async function pair(answer: (m: HostToRunner & { id?: string }) => RunnerToHost 
   return { sock, got, say: (m: RunnerToHost) => send(runner, m) };
 }
 
-async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: Parameters<typeof pair>[0]; noSpares?: boolean; unbound?: boolean } = {}) {
+async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: Parameters<typeof pair>[0]; noSpares?: boolean; unbound?: boolean; creds?: object } = {}) {
   const log: string[] = [];
   /** What the model proxy was asked for a claim, and after which step. */
   const proxy: string[] = [];
@@ -94,7 +94,7 @@ async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: P
     serveTokens: (run: string, id: string) => (log.push(`tokens ${run} ${id}`), { close: () => void log.push('tokens closed') }),
     creds: () => undefined,
     models: {
-      up: true, canSpare: () => !o.noSpares, kind: (s: { sessionId: string }) => `kind-of-${s.sessionId}`, forRunner: () => undefined,
+      up: true, canSpare: () => !o.noSpares, kind: (s: { sessionId: string }) => `kind-of-${s.sessionId}`, forRunner: () => o.creds,
       claim: async (id: string, { sessionId }: { sessionId: string }, harness: string) => {
         proxy.push(`claim ${id} ${sessionId} ${harness} after ${log.at(-1)}`);
         if (o.unbound) throw new Error('the model proxy did not bind it');
@@ -135,13 +135,19 @@ describe('a new thread on a podman host with a spare', () => {
     expect(t.pool.size).toBe(1);
   });
 
-  // A spare was started with the organization's repository list and its Slack token.
-  it("a published bot's thread starts cold: the pool is not asked", async () => {
-    const t = await rig();
+  it.each(['claude', 'codex'] as const)("a published bot's %s thread takes one like a person's, and is never sent the Slack token", async (harness) => {
+    const dir = 'bot-cs_abcdefgh12345678';
+    const bound = { ...record, person: dir };
+    const session = { ...spec, harness, owner: { ...owner, dir } };
+    const t = await rig({ creds, bind: async () => ({ record: bound, run: `/run/sp/sandbox/${ID}`, session, readyMs: 2, mountMs: 3, addMs: 4 }) });
     t.log.length = 0;
-    await t.starts.startRunner({ ...spec, owner: { ...owner, dir: 'bot-cs_abcdefgh12345678' } }, {}, creds);
-    expect(t.log).toEqual(['cold start', `tokens /run/sp/sandbox/${ID} ${ID}`, `registered ${S}`, 'fill']);
-    expect(t.pool.size).toBe(1);
+    await t.starts.startRunner(session, {}, creds);
+    expect(t.log).toContain(`claimed ${ID}`);
+    expect(t.log).not.toContain('cold start');
+    expect(t.pool.size).toBe(0);
+    const sent = t.spare.got.flatMap((m) => (m.t === 'credentials' ? [m.credentials.slack] : []));
+    expect(sent.length).toBeGreaterThan(1);
+    expect(sent.every((x) => x === null)).toBe(true);
   });
 
   // A frame handled for the session '' would be asked of the gateway, the token broker and the previews under no thread's name.
@@ -177,5 +183,13 @@ describe('a new thread on a podman host with a spare', () => {
     expect(r.sock).toBe(t.cold.sock);
     expect(t.log.filter((l) => l.includes('handled'))).toEqual([`token handled for '${S}'`]);
     expect(t.pool.size).toBe(0);
+  });
+
+  it.each(['claude', 'codex'] as const)('a spare waits without the Slack token, and a %s thread that takes it has it before the claim', async (harness) => {
+    const t = await rig({ creds: { ...creds, model: { refused: 'x' } } });
+    await vi.waitFor(() => expect(t.spare.got).toEqual([{ t: 'credentials', credentials: { slack: null, model: { refused: 'x' } } }]));
+    await t.starts.startRunner({ ...spec, harness }, {}, creds);
+    const claim = t.spare.got.findIndex((m) => m.t === 'claim');
+    expect(t.spare.got.slice(1, claim)).toEqual([{ t: 'credentials', credentials: creds }]);
   });
 });

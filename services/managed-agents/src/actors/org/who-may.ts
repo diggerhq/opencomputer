@@ -41,7 +41,7 @@ export const isOwnSession = (p: Principal, sessionId: string): boolean => p.kind
  * What an agent may do with a thread (design 026 5.6), the one rule every tool and read uses:
  * `act` on itself and every thread under it; `tell` its parent; a bot's conversation as its bot, but for the bot's
  * other conversations, and `tell` the bot (design 028 5.1); a person's actor may `arrange` every
- * thread of theirs, which is to read it and to move it by `work.edit`, and nothing that `act` allows;
+ * thread of theirs that acts as them (none of a published bot's, design 031 2), which is to read it and to move it by `work.edit`, and nothing that `act` allows;
  * nothing else, which every caller answers as `not_found`.
  */
 export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent_session">): "act" | "tell" | "arrange" | null {
@@ -57,7 +57,7 @@ export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent
   }
   const own = sql.exec<{ parent_session: string | null }>("SELECT parent_session FROM session WHERE id = ?", p.session)[0];
   if (own?.parent_session === s.id) return "tell";
-  const theirs = sql.exec("SELECT 1 FROM actor a JOIN session s ON s.owner = a.owner WHERE a.session_id = ? AND s.id = ? AND s.role IS NULL", p.session, s.id);
+  const theirs = sql.exec("SELECT 1 FROM actor a JOIN session s ON s.owner = a.owner WHERE a.session_id = ? AND s.id = ? AND s.role IS NULL AND s.subject IS NULL", p.session, s.id);
   return theirs.length > 0 ? "arrange" : null;
 }
 

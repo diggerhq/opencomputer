@@ -47,9 +47,10 @@ export function saveBotList(dir: string, repos: WorkspaceRepo[]): void {
 export const definitionOf = ({ dir }: { dir: string }): Definition =>
   isBotDir(dir) ? resolveDefinition({ repos: botList(dir) ?? [] }, HOST_DATA, dir) : loadDefinition();
 
-/** What a container's `definition.json` says: its folder's definition. No folder: a spare's, which only a person's thread takes. */
+/** What a container's `definition.json` says: its folder's definition. No folder, no text: a spare is nobody's until it is bound (host/sandbox/spares.ts). */
 export function definitionText(dir?: string): string | undefined {
-  if (dir !== undefined && isBotDir(dir)) return `${JSON.stringify({ repos: botList(dir) ?? [] }, null, 2)}\n`;
+  if (dir === undefined) return;
+  if (isBotDir(dir)) return `${JSON.stringify({ repos: botList(dir) ?? [] }, null, 2)}\n`;
   const file = definitionFile();
   return file && readFileSync(file, 'utf8');
 }

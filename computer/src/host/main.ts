@@ -81,6 +81,7 @@ import { blindness, CHECK_MS, memoryRelief, readCgroupMemory, runnersSlice, slic
 import { unitName } from './sandbox/podman-args.js';
 import { runnerGone, traceFields } from './trace.js';
 import { startGate } from './start-gate.js';
+import { sendCredentials } from './runner-credentials.js';
 import { type SessionNames, sessionIndex } from './session-index.js';
 import type { Dimensions } from '../telemetry/envelope.js';
 import { assignedIdentity, codeVersion, identityFile, loadIdentity, saveIdentity } from './identity.js';
@@ -295,8 +296,7 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       if (!workspacesEnabled()) return fail('this host has no workspace definition; there is nothing to check out');
       if (!r.sandbox && !forkPath) return fail('the session has not reported its fork yet');
       // A container's worktrees are added inside it, from its record (sandbox/workspace.ts); the reported path is never used.
-      const checkout = r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos);
-      return sayCheckedOut(link, r.sessionId, checkout).then(
+      return sayCheckedOut(link, r.sessionId, r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
         (result) => send(r.sock, { t: 'checked-out', id: m.id, result } satisfies HostToRunner),
         (e) => fail(String(e?.message ?? e)),
       );
@@ -497,7 +497,7 @@ async function startSession(spec: SessionSpec, o: StartOptions) {
     await subs.ready(r); // its bind answered: its first model request finds it
     const cold = r.cold;
     r.cold = undefined;
-    if (credentials) send(r.sock, { t: 'credentials', credentials } satisfies HostToRunner);
+    sendCredentials(r, credentials);
     // Ahead of its calls on the same socket, so the turn starts with them.
     if (o.secrets) send(r.sock, { t: 'secrets', secrets: o.secrets } satisfies HostToRunner);
     // A container that started for this call serves no preview yet: its runner is told the ports its thread had (work 103, "Previews").
