@@ -58,6 +58,8 @@ export interface ManagedAgentsCaller {
   /** The key creator's (or the dashboard member's) name and email, when the auth read loaded them. */
   userName?: string | null;
   userEmail?: string | null;
+  /** For a page that says in which organization a person is. */
+  orgName?: string | null;
   /** Who is asking (tracks and threads spec 34.3), as the `oc_principal` claim. */
   ocPrincipal?: Principal;
 }
@@ -145,6 +147,7 @@ export async function mintManagedAgentsAssertion(
   // A key's creator, or a dashboard session's member (work tracking 3.10).
   if (caller.userName) payload.user_name = caller.userName;
   if (caller.userEmail) payload.user_email = caller.userEmail;
+  if (caller.orgName) payload.org_name = caller.orgName;
   if (caller.ocPrincipal) payload.oc_principal = caller.ocPrincipal;
   return signJWT(secret, payload);
 }
@@ -3301,15 +3304,39 @@ export async function handleComputerSlackConnect(
 }
 
 const CONNECTOR_PAGE =
-  /^\/api\/managed-agents\/connect\/(header|sign-in|callback|client\.json)$/;
+  /^\/api\/managed-agents\/connect\/(header|sign-in|cn_[0-9a-f]{32}\/(?:callback|client\.json))$/;
 
 /**
- * Where a person gives a connector's connection its key or signs in for it, and where the service
- * sends them back to (design 032 §5). Beside the page's link, and then its cookie, the backend wants
+ * Where a person gives a connector's connection its key or signs in for it, and where that connector's
+ * service sends them back to (design 032 §5). Beside the page's link, and then its cookie, the backend wants
  * the person who started the connection, by their dashboard session. Null for any other path.
  */
 export function connectorPage(path: string): string | null {
   return CONNECTOR_PAGE.exec(path)?.[1] ?? null;
+}
+
+/** Whom the page names, and what they may do in the organization; null for somebody who has left it. */
+async function connectingMember(
+  env: ManagedAgentsEnv,
+  { orgID, userID }: { orgID: string; userID: string },
+): Promise<ManagedAgentsCaller | null> {
+  const member = await env.OPENCOMPUTER_DB?.prepare(
+    `SELECT m.role, u.name AS user_name, u.email AS user_email, o.name AS org_name
+       FROM org_memberships m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN orgs o ON o.id = m.org_id
+      WHERE m.org_id = ?1 AND m.user_id = ?2`,
+  )
+    .bind(orgID, userID)
+    .first<{ role: string; user_name: string | null; user_email: string | null; org_name: string | null }>();
+  return member
+    ? {
+        orgID,
+        userID,
+        role: member.role === "owner" ? "admin" : member.role,
+        userName: member.user_name,
+        userEmail: member.user_email,
+        orgName: member.org_name,
+      }
+    : null;
 }
 
 export async function handleConnectorPage(
@@ -3328,7 +3355,7 @@ export async function handleConnectorPage(
     facts,
     32 * 1024,
     "__Secure-oc-connect-",
-    session && { orgID: session.orgID, userID: session.userID },
+    session && (await connectingMember(env, session)),
   );
 }
 

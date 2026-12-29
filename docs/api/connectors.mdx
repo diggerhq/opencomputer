@@ -76,7 +76,7 @@ If a server that signs people in also takes a key, add it with `"auth": "header"
 
 | `next.action` | Do this |
 | --- | --- |
-| `sign_in` | Open `next.url` in a browser, before `next.expiresAt`, and sign in there. Read the connection again for a new address. The service may first want an OAuth app of your own: the page then asks for its client ID and secret, and shows the redirect address to give it |
+| `sign_in` | Open `next.url` in a browser, before `next.expiresAt`, and sign in there. Read the connection again for a new address. The service may first want an OAuth app of your own: the page then asks for its client ID and secret, and shows the redirect address to give it, which is the connector's own. Everyone who connects then signs in with that app, so only the person who added the connector or an admin can set it |
 | `enter_header` | Open `next.url` in a browser and enter the key there, before `next.expiresAt`. Read the connection again for a new address. The key is kept once the server has accepted it, and no route returns it |
 | `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool has changed or is new |
 | `connect_again` | The service ended your sign-in, and the connection is `disconnected`. Connect again, and approve and grant the new connection's tools |

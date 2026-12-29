@@ -47,6 +47,8 @@ export interface RequestIdentity extends ManagedAgentIdentity {
   /** The key creator's name and email, when the edge loaded them. */
   userName?: string;
   userEmail?: string;
+  /** The organization's name, where the edge gives it: on the pages a person connects on. */
+  organizationName?: string;
   /** The caller's principal (spec 34.3), from the assertion's `oc_principal` claim when it has one. */
   ocPrincipal?: Principal;
 }
@@ -205,6 +207,7 @@ export async function authenticateRequest(
       if (ocPrincipal === null) return null;
       const userName = verified.payload.user_name;
       const userEmail = verified.payload.user_email;
+      const organizationName = verified.payload.org_name;
       return {
         kind: "user",
         accountId,
@@ -218,6 +221,7 @@ export async function authenticateRequest(
         ...(ocPrincipal ? { ocPrincipal } : {}),
         ...(typeof userName === "string" && userName ? { userName } : {}),
         ...(typeof userEmail === "string" && userEmail ? { userEmail } : {}),
+        ...(typeof organizationName === "string" && organizationName ? { organizationName } : {}),
       };
     } catch (error) {
       console.warn(

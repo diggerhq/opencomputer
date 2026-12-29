@@ -11108,14 +11108,18 @@ export default {
       // Where a person gives a connector's connection its credential, and where a service sends them
       // back to. The public edge says who is signed in to the dashboard: only who started one may finish it.
       if (url.pathname.startsWith("/v1/connect/")) {
-        const visitor = await authenticateRequest(request, env, url);
+        const caller = await authenticateRequest(request, env, url);
+        const person = caller && !caller.apiKey ? personOf(caller) : null;
         const deps = {
           sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
-          userId: visitor && !visitor.apiKey ? (personOf(visitor)?.userId ?? null) : null,
+          visitor: caller && person && {
+            ...person, accountId: caller.accountId, name: caller.userName, email: caller.userEmail, organization: caller.organizationName,
+          },
           origin: publicOrigin(env as Env & ComputerEdgeEnv),
           storeOf: (accountId: string) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
         };
-        switch (`${request.method} ${url.pathname.slice("/v1/connect/".length)}`) {
+        const [, connectorId = "", page] = /^\/v1\/connect\/(?:(cn_[0-9a-f]{32})\/(?=callback$|client\.json$))?([a-z.-]+)$/.exec(url.pathname) ?? [];
+        switch (`${request.method} ${connectorId && "{connector}/"}${page}`) {
           case "GET header":
             return openingPage("Enter a key");
           case "POST header":
@@ -11124,10 +11128,10 @@ export default {
             return openingPage("Sign in");
           case "POST sign-in":
             return await submitSignIn(request, deps);
-          case "GET callback":
-            return await finishSignIn(request, deps);
-          case "GET client.json":
-            return Response.json(clientDocument(deps.origin));
+          case "GET {connector}/callback":
+            return await finishSignIn(request, connectorId, deps);
+          case "GET {connector}/client.json":
+            return Response.json(clientDocument({ origin: deps.origin, connectorId }));
         }
       }
 

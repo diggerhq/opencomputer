@@ -224,7 +224,7 @@ describe("the page for a key", () => {
   const submit = async (fields: Record<string, string>, userId: string | null = "alice") => {
     const request = new Request("https://managedagents.test/v1/connect/header", { method: "POST", body: new URLSearchParams(fields) });
     return (await submitHeaderForm(request, {
-      userId, origin: "https://app.example", sealingKey: SEALING_KEY, storeOf: (accountId) => (opened.push(accountId), storeOf(accountId)),
+      visitor: userId === null ? null : { userId, admin: false, accountId: "org-a" }, origin: "https://app.example", sealingKey: SEALING_KEY, storeOf: (accountId) => (opened.push(accountId), storeOf(accountId)),
     })).status;
   };
 
@@ -236,7 +236,7 @@ describe("the page for a key", () => {
 
     const flipped = (link.link.at(-5) === "A" ? "B" : "A");
     for (const made of [{ ...link, org: "org-b" }, { ...link, link: link.link.slice(0, -5) + flipped + link.link.slice(-4) }, { org: "org-a", link: "" }, { org: "", link: link.link }]) {
-      expect(await submit(made)).toBe(404);
+      expect(await submit(made)).toBe(400);
     }
     expect(opened).toEqual([]);
 
