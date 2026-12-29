@@ -3152,6 +3152,8 @@ async function forwardProviderCallback(
   maxFormBytes = 2048,
   /** The one kind of cookie the page has, by how its name begins. No other is passed on, either way. */
   cookiePrefix?: string,
+  /** Who is signed in to the dashboard, for a page only one person may use. */
+  caller?: ManagedAgentsCaller | null,
 ): Promise<Response> {
   const post = allowFormPost && request.method === "POST";
   if (request.method !== "GET" && !post) {
@@ -3169,6 +3171,10 @@ async function forwardProviderCallback(
       status: 503,
     });
   }
+  const assertion =
+    caller && env.OC_MANAGED_AGENTS_SECRET
+      ? await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller)
+      : undefined;
   toBlue(facts);
   const isPages = (cookie: string) =>
     cookiePrefix !== undefined && cookie.startsWith(cookiePrefix);
@@ -3181,6 +3187,7 @@ async function forwardProviderCallback(
       redirect: "manual",
       headers: {
         ...(cookies ? { cookie: cookies } : {}),
+        ...(assertion ? { "x-opencomputer-agent-token": assertion } : {}),
         ...(form === undefined
           ? {}
           : { "content-type": "application/x-www-form-urlencoded" }),
@@ -3298,8 +3305,8 @@ const CONNECTOR_PAGE =
 
 /**
  * Where a person gives a connector's connection its key or signs in for it, and where the service
- * sends them back to (design 032 §5). What the page's link, and then its cookie, holds is the only
- * credential. Null for any other path.
+ * sends them back to (design 032 §5). Beside the page's link, and then its cookie, the backend wants
+ * the person who started the connection, by their dashboard session. Null for any other path.
  */
 export function connectorPage(path: string): string | null {
   return CONNECTOR_PAGE.exec(path)?.[1] ?? null;
@@ -3309,6 +3316,7 @@ export async function handleConnectorPage(
   request: Request,
   env: ManagedAgentsEnv,
   page: string,
+  session: { orgID: string; userID: string } | null,
   facts?: EdgeRequestFacts,
 ): Promise<Response> {
   return forwardProviderCallback(
@@ -3320,6 +3328,7 @@ export async function handleConnectorPage(
     facts,
     32 * 1024,
     "__Secure-oc-connect-",
+    session && { orgID: session.orgID, userID: session.userID },
   );
 }
 

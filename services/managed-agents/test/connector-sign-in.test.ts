@@ -15,7 +15,7 @@ const PAGES = `${ORIGIN}/api/managed-agents/connect`;
 const THREAD = "cs_aaaaaaaaaaaaaaaa";
 const ALICE = { kind: "user", accountId: "org-a", userId: "alice", role: "member" } as RequestIdentity;
 const storeOf = (accountId: string) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore;
-const deps = { sealingKey: btoa("k".repeat(32)), origin: ORIGIN, storeOf };
+const deps = { userId: "alice" as string | null, sealingKey: btoa("k".repeat(32)), origin: ORIGIN, storeOf };
 
 let count = 0;
 let host = "";
@@ -60,7 +60,7 @@ async function waiting(connector?: string) {
   expect(address.origin + address.pathname).toBe(`${PAGES}/sign-in`);
   return { connector, id: id as string, form: Object.fromEntries(new URLSearchParams(address.hash.slice(1))) as Record<string, string> };
 }
-const post = (form: Record<string, string>) => submitSignIn(new Request(`${PAGES}/sign-in`, { method: "POST", body: new URLSearchParams(form) }), deps);
+const post = (form: Record<string, string>, userId: string | null = "alice") => submitSignIn(new Request(`${PAGES}/sign-in`, { method: "POST", body: new URLSearchParams(form) }), { ...deps, userId });
 
 /** Sent on to the service: its address, and the cookie the browser keeps. */
 async function sent(form: Record<string, string>, entered: Record<string, string> = {}) {
@@ -69,8 +69,8 @@ async function sent(form: Record<string, string>, entered: Record<string, string
   const to = new URL(response.headers.get("refresh")!.slice("0;url=".length));
   return { to, state: to.searchParams.get("state")!, cookie: response.headers.get("set-cookie")!.split(";")[0]! };
 }
-const back = (cookie: string, answer: Record<string, string>) =>
-  finishSignIn(new Request(`${PAGES}/callback?${new URLSearchParams(answer)}`, { headers: { cookie } }), deps);
+const back = (cookie: string, answer: Record<string, string>, userId: string | null = "alice") =>
+  finishSignIn(new Request(`${PAGES}/callback?${new URLSearchParams(answer)}`, { headers: { cookie } }), { ...deps, userId });
 
 async function signedIn(connector?: string) {
   const { form, ...made } = await waiting(connector);
@@ -98,6 +98,29 @@ beforeEach(async () => {
 });
 
 describe("a sign-in", () => {
+  it("is begun and finished by who started the connection only", async () => {
+    const { id, form } = await waiting();
+    for (const go of [{}, { go: "1" }] as Array<Record<string, string>>) {
+      const stranger = await post({ ...form, ...go }, "bob");
+      expect([stranger.status, stranger.headers.get("refresh"), stranger.headers.get("set-cookie")]).toEqual([403, null, null]);
+      expect(await stranger.text()).not.toContain("Test Tracker");
+      expect((await post({ ...form, ...go }, null)).status).toBe(401);
+    }
+    const page = await (await post(form, null)).text();
+    const login = new URL(/href="([^"]+)"/.exec(page)![1]!.replace(/&amp;/g, "&"), ORIGIN);
+    const returned = new URL(login.searchParams.get("returnTo")!, ORIGIN);
+    expect([login.pathname, returned.pathname, Object.fromEntries(new URLSearchParams(returned.hash.slice(1)))]).toEqual(["/auth/login", new URL(`${PAGES}/sign-in`).pathname, form]);
+
+    for (const [userId, status] of [["bob", 403], [null, 401]] as const) {
+      const { state, cookie } = await sent(form);
+      const answer = { state, code: "c1", iss: `https://${issuer}` };
+      expect((await back(cookie, answer, userId)).status).toBe(status);
+      expect((await back(cookie, answer)).status).toBe(404);
+    }
+    expect(await tokenCalls()).toEqual([]);
+    expect((await api("GET", `/connections/${id}`)).body.state).toBe("pending");
+  });
+
   it("ends with a connection whose tools wait for review, and a token no route shows", async () => {
     const { id, to } = await signedIn();
     expect(Object.fromEntries(to.searchParams)).toMatchObject({

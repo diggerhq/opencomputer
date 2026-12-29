@@ -3,14 +3,14 @@
  * way there, and the way back.
  *
  * A sign-in ends in the browser it began in. The way back carries a state that is given once, and
- * counts only beside the cookie that browser was given for it, so nobody can have another person
- * finish a sign-in for them unseen, nor finish another's.
+ * counts only beside the cookie that browser was given for it and for the person who started the
+ * connection, so nobody can have another person sign in for them, nor finish another's sign-in.
  */
 
 import { randomToken, seal, sha256Hex, unseal } from "../../crypto/seal.js";
 import { escapeHtml } from "../connection-callback.js";
 import { readBoundedText } from "../http.js";
-import { connectHeading, GONE, linkFields, openLink, outcome, page } from "./connect-page.js";
+import { connectHeading, GONE, linkFields, NOT_YOURS, openForm, outcome, page, type ConnectDeps } from "./connect-page.js";
 import { listAgain } from "./mcp-route.js";
 import {
   authorizationAddress, callbackAddress, discoverSignIn, documentedClient, enteredClient, redeemCode, registerClient, signInTrouble,
@@ -31,23 +31,12 @@ const FAILED = 400;
 /** The service no longer knows the client, which is then no use to the next person either. */
 const CLIENT_REFUSED = ["invalid_client", "unauthorized_client"];
 
-export interface SignInDeps {
-  sealingKey: string | undefined;
-  /** Where people open this deployment. */
-  origin: string;
-  storeOf: (accountId: string) => RemoteConnectorStore;
-}
-
 /** The page's own post, which says where the person is going, and theirs, which sends them there. */
-export async function submitSignIn(request: Request, deps: SignInDeps): Promise<Response> {
+export async function submitSignIn(request: Request, deps: ConnectDeps): Promise<Response> {
   const form = new URLSearchParams((await readBoundedText(request, MAX_FORM_BYTES)) ?? "");
-  const org = form.get("org") ?? "";
-  const link = form.get("link") ?? "";
-  const connectionId = await openLink(deps.sealingKey, "oauth", org, link);
-  if (!connectionId) return outcome("The service", "error", GONE, 404);
-  const store = deps.storeOf(org);
-  const view = await store.waiting(connectionId, "oauth");
-  if (!view) return outcome("The service", "error", GONE, 404);
+  const opened = await openForm(form, "oauth", deps);
+  if (opened instanceof Response) return opened;
+  const { org, link, store, view } = opened;
   if (!form.has("go")) return consentPage(view, org, link);
 
   const { connector } = view;
@@ -60,7 +49,7 @@ export async function submitSignIn(request: Request, deps: SignInDeps): Promise<
     const state = randomToken();
     const verifier = randomToken();
     const scopes = [...new Set([...service.scopes, ...(await store.wantedScopes(connector.id))])];
-    const begun = await store.beginSignIn(connectionId, await sha256Hex(state), {
+    const begun = await store.beginSignIn(view.connection.id, await sha256Hex(state), {
       verifier,
       origin: deps.origin,
       issuer: service.issuer,
@@ -82,7 +71,7 @@ export async function submitSignIn(request: Request, deps: SignInDeps): Promise<
 }
 
 /** Where the service sends the person back to. */
-export async function finishSignIn(request: Request, deps: SignInDeps): Promise<Response> {
+export async function finishSignIn(request: Request, deps: ConnectDeps): Promise<Response> {
   const answer = new URL(request.url).searchParams;
   const state = answer.get("state") ?? "";
   const name = cookieName(state);
@@ -99,6 +88,11 @@ export async function finishSignIn(request: Request, deps: SignInDeps): Promise<
   if (!taken) return done("The service", "error", GONE, 404);
   const { view: { connector, connection }, signIn } = taken;
   const again = "Go back to where you started to try again.";
+  if (connection.ownerUserId !== deps.userId) {
+    return deps.userId
+      ? done("The service", "error", NOT_YOURS, 403)
+      : done("The service", "error", `You are no longer signed in to OpenComputer. Sign in there first. ${again}`, 401);
+  }
   // Before anything else in the answer is read: another service's says nothing about this sign-in.
   const issuer = answer.get("iss");
   if (issuer === null ? signIn.namesItself : issuer !== signIn.issuer) {
@@ -184,7 +178,6 @@ function consentPage(view: ConnectionView, org: string, link: string): Response 
       <section class="summary">
         ${connectHeading(view)}
         <p>You sign in at <code>${hostOf(connector.issuer ?? connector.url)}</code>, and the server at <code>${escapeHtml(connector.url)}</code> can then act for that account.</p>
-        <p>Go on only if you started this connection yourself: whoever did gets the use of the account.</p>
         ${linkFields(org, link)}<input type="hidden" name="go" value="1">
       </section>
       <div class="actions"><button class="button primary" type="submit" autofocus>Sign in</button></div>

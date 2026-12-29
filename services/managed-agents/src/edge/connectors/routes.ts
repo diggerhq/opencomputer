@@ -57,6 +57,12 @@ interface Caller {
   admin: boolean;
 }
 
+/** The person a request is from; null for a computer, a project or a key nobody made. */
+export function personOf({ principal, ocPrincipal, kind, projectId, userId, role }: RequestIdentity): Caller | null {
+  const person = !principal && kind === "user" && !projectId && userId !== NO_USER && (!ocPrincipal || isPerson(ocPrincipal));
+  return person ? { userId, admin: role === "admin" || ocPrincipal?.admin === true } : null;
+}
+
 /** The answer, or null when the request is not about a connector. */
 export async function routeConnectors(request: Request, identity: RequestIdentity, deps: ConnectorRoutesDeps): Promise<Response | null> {
   const response = await new ConnectorRoutes(request, new URL(request.url), identity, deps).answer();
@@ -83,9 +89,7 @@ class ConnectorRoutes {
     this.#reply = replyTo(request);
     this.#store = deps.store;
     this.#method = request.method;
-    const { principal, ocPrincipal, kind, projectId, userId, role } = identity;
-    const person = !principal && kind === "user" && !projectId && userId !== NO_USER && (!ocPrincipal || isPerson(ocPrincipal));
-    this.#person = person ? { userId, admin: role === "admin" || ocPrincipal?.admin === true } : null;
+    this.#person = personOf(identity);
   }
 
   async answer(): Promise<Response | null> {

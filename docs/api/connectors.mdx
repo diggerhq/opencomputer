@@ -79,7 +79,7 @@ If a server that signs people in also takes a key, add it with `"auth": "header"
 | `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool has changed or is new |
 | `connect_again` | The service ended your sign-in, and the connection is `disconnected`. Connect again, and approve and grant the new connection's tools |
 
-`next.url` is for the connection's owner; an admin who reads the connection gets `null`. Sign-ins are renewed for you. When a call needs more access than you gave, the session is told so: connect again, and the service asks you for it.
+`next.url` is for the connection's owner, who has to be signed in to the dashboard in that browser. Nobody else can finish the connection with it, and an admin who reads the connection gets `null`. Sign-ins are renewed for you. When a call needs more access than you gave, the session is told so: connect again, and the service asks you for it.
 
 ## Tools
 

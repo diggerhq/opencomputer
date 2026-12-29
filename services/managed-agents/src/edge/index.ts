@@ -329,7 +329,7 @@ import { openingPage } from "./connectors/connect-page.js";
 import { submitHeaderForm } from "./connectors/header-form.js";
 import { handleMcpRoute } from "./connectors/mcp-route.js";
 import { clientDocument } from "./connectors/oauth.js";
-import { routeConnectors } from "./connectors/routes.js";
+import { personOf, routeConnectors } from "./connectors/routes.js";
 import { finishSignIn, submitSignIn } from "./connectors/sign-in.js";
 import type { RemoteConnectorStore } from "./connectors/store.js";
 import { connectionCallSucceeded } from "./connection-use.js";
@@ -11105,10 +11105,12 @@ export default {
         return await computerSlackConnect(request, env);
       }
       // Where a person gives a connector's connection its credential, and where a service sends them
-      // back to: what the page's address, the state and the cookie hold is the only credential.
+      // back to. The public edge says who is signed in to the dashboard: only who started one may finish it.
       if (url.pathname.startsWith("/v1/connect/")) {
+        const visitor = await authenticateRequest(request, env, url);
         const deps = {
           sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
+          userId: visitor && !visitor.apiKey ? (personOf(visitor)?.userId ?? null) : null,
           origin: publicOrigin(env as Env & ComputerEdgeEnv),
           storeOf: (accountId: string) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
         };
@@ -11116,7 +11118,7 @@ export default {
           case "GET header":
             return openingPage("Enter a key");
           case "POST header":
-            return await submitHeaderForm(request, deps.sealingKey, deps.storeOf);
+            return await submitHeaderForm(request, deps);
           case "GET sign-in":
             return openingPage("Sign in");
           case "POST sign-in":

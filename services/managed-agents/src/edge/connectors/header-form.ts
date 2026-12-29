@@ -5,30 +5,22 @@
 
 import { escapeHtml } from "../connection-callback.js";
 import { readBoundedText } from "../http.js";
-import { connectHeading, GONE, linkFields, openLink, outcome, page } from "./connect-page.js";
+import { connectHeading, GONE, linkFields, openForm, outcome, page, type ConnectDeps } from "./connect-page.js";
 import type { HeaderCredential } from "./contract.js";
 import { mayCarryKey } from "./network.js";
 import { RemoteFailure, RemoteServer } from "./remote.js";
-import type { ConnectionView, RemoteConnectorStore } from "./store.js";
+import type { ConnectionView } from "./store.js";
 
 /** A key of the longest length with every character escaped, and the rest of the form. */
 const MAX_FORM_BYTES = 32 * 1024;
 const MAX_VALUE = 8 * 1024;
 
 /** The page's own post, which shows the form, and the form's, which holds the key. */
-export async function submitHeaderForm(
-  request: Request,
-  sealingKey: string | undefined,
-  storeOf: (accountId: string) => RemoteConnectorStore,
-): Promise<Response> {
+export async function submitHeaderForm(request: Request, deps: ConnectDeps): Promise<Response> {
   const form = new URLSearchParams((await readBoundedText(request, MAX_FORM_BYTES)) ?? "");
-  const org = form.get("org") ?? "";
-  const link = form.get("link") ?? "";
-  const connectionId = await openLink(sealingKey, "header", org, link);
-  if (!connectionId) return outcome("The service", "error", GONE, 404);
-  const store = storeOf(org);
-  const view = await store.waiting(connectionId, "header");
-  if (!view) return outcome("The service", "error", GONE, 404);
+  const opened = await openForm(form, "header", deps);
+  if (opened instanceof Response) return opened;
+  const { org, link, store, view } = opened;
   if (!form.has("value")) return formPage(view, { org, link, name: "Authorization" }, 200);
 
   const name = (form.get("name") ?? "").trim();
@@ -69,7 +61,7 @@ function formPage(
     `<form class="card" method="post" autocomplete="off">
       <section class="summary">
         ${connectHeading(view)}
-        <p>The key is sent to <code>${escapeHtml(connector.url)}</code> and nowhere else. Enter one only if you started this connection yourself.</p>
+        <p>The key is sent to <code>${escapeHtml(connector.url)}</code> and nowhere else.</p>
         ${message ? `<p class="error" role="alert">${escapeHtml(message)}</p>` : ""}
         <label for="value">Key</label>
         <input class="field" id="value" name="value" type="password" required autofocus autocomplete="off" spellcheck="false">

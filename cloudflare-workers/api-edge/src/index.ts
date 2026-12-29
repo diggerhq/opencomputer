@@ -2567,7 +2567,7 @@ const edge = {
     }
     const connectPage = connectorPage(path);
     if (connectPage && (req.method === "GET" || req.method === "POST")) {
-      return reportedEdgeCall(env, ctx, req, `/connect/${connectPage}`, "connect", (f) => handleConnectorPage(req, env, connectPage, f));
+      return reportedEdgeCall(env, ctx, req, `/connect/${connectPage}`, "connect", async (f) => handleConnectorPage(req, env, connectPage, await authDashboard(req, env), f));
     }
     if (path === "/api/managed-agents/computer/agent/connect") {
       return reportedEdgeCall(env, ctx, req, "/computer/agent/connect", "connect", (f) => handleComputerAgentConnect(req, env, f));
