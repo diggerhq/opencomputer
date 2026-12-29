@@ -10,16 +10,17 @@
 //   again only while its caller may still send it;
 // - it is the same write as the app's: the mutations and `sessions.ts` do the work, and nothing is decided twice.
 
-import type { Bot, BotDoc, BotNeed, Conversation, NeedState } from "../../api-objects/bot.js";
-import type { Principal } from "../../auth/principal.js";
+import type { Bot, BotDoc, BotNeed, BotUse, Conversation, NeedState } from "../../api-objects/bot.js";
+import { CLOSED_WORDS, type Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { idem } from "../../durable/idempotency.js";
 import type { Refusal, Reply } from "../../durable/rpc-reply.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { INBOX_MAX_WAITING } from "../session-log/contract.js";
-import { accessView } from "./audience.js";
+import { audienceOfBot, closedOf, isPublished, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage } from "./bot-feed.js";
+import { observedSince, usesOf } from "./bot-uses.js";
 import type { BotEventsQuery, BotWrite, BotWritten, CreateSession } from "./contract.js";
 import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf } from "./conversations.js";
 import { idemKey } from "./feed.js";
@@ -54,13 +55,20 @@ function botFor(sql: Sql, p: Principal, id: string): SessionRec | Refusal {
 }
 
 /** `bot` as one that is written to: who may is asked before this. */
-const unlessEnded = (bot: SessionRec): SessionRec | Refusal => (bot.done_at === null ? bot : refusal("refused", 409, "The bot has ended. POST /bots with its id as from opens it again.", { reason: "bot_ended" }));
+const unlessEnded = (bot: SessionRec): SessionRec | Refusal =>
+  bot.done_at === null ? bot : refusal("refused", 409, isPublished(bot) ? CLOSED_WORDS.bot_ended : "The bot has ended. POST /bots with its id as from opens it again.", { reason: "bot_ended" });
+
+/** `bot` as one that is sent something: a published one says no for the reason its threads' logs would (bot-state.ts). */
+function admits(sql: Sql, bot: SessionRec): SessionRec | Refusal {
+  const closed = closedOf(sql, bot);
+  return closed ? refusal("refused", 409, CLOSED_WORDS[closed], { reason: closed }) : unlessEnded(bot);
+}
 
 /** The bot of this id, for one who writes to it. */
 function writable(sql: Sql, p: Principal, id: string): SessionRec | Refusal {
   const bot = botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
-  return writesSession(sql, p, bot) ? unlessEnded(bot) : refusal("forbidden", 403, "Only a person who may write to the bot does this.", { reason: "writers_only" });
+  return writesSession(sql, p, bot) ? admits(sql, bot) : refusal("forbidden", 403, "Only a person who may write to the bot does this.", { reason: "writers_only" });
 }
 
 /** The bot of this id, for its owner; `message` is for anyone else. */
@@ -85,7 +93,7 @@ function writtenIn(sql: Sql, p: Principal, bot: SessionRec, key: string): Sessio
 
 // ------------------------------------------------------------------ rows as the API says them
 
-function botView(sql: Sql, s: SessionRec): Bot {
+function botView(sql: Sql, p: Principal, s: SessionRec): Bot {
   const summary = summaryOf(s);
   const doc = docView(sql, s);
   return {
@@ -94,7 +102,11 @@ function botView(sql: Sql, s: SessionRec): Bot {
     summary: s.page_summary?.trim().split(/\n\s*\n/)[0] || null,
     doc: { rev: doc.rev, at: doc.at },
     settings: summary.settings ?? emptySummary({}, null).settings!,
-    access: accessView(s),
+    state: stateOf(sql, s),
+    audience: audienceOfBot(s),
+    maker: s.owner,
+    publishedFrom: ownsSession(p, s) ? s.published_from : null,
+    publishedAs: ownsSession(p, s) ? publishedAs(sql, s) : null,
     metadata: parse<Record<string, string>>(s.metadata, {}),
     cursor: feedEnd(sql, s.id),
     createdAt: iso(s.created_at),
@@ -136,13 +148,15 @@ export interface BotsQuery extends PageQuery {
   archived?: boolean | "all";
 }
 
+const INVALID_CURSOR = refusal("invalid_cursor", 400, "The cursor is not valid for this list.");
+
 /** One page of sessions, the latest first by `at` (SQL over `session`), then by id. `list`: what its cursor is of. */
 function pageOf(sql: Sql, list: string, where: string, args: unknown[], at: string, q: PageQuery): { rows: SessionRec[]; nextCursor: string | null } | Refusal {
   const limit = q.limit ?? 20;
   let after = "";
   if (q.cursor !== undefined) {
     const place = cursor.read("p", q.cursor);
-    if (!place || place[0] !== list || typeof place[1] !== "number" || typeof place[2] !== "string") return refusal("invalid_cursor", 400, "The cursor is not valid for this list.");
+    if (!place || place[0] !== list || typeof place[1] !== "number" || typeof place[2] !== "string") return INVALID_CURSOR;
     after = "WHERE at < ? OR (at = ? AND id < ?)";
     args = [...args, place[1], place[1], place[2]];
   }
@@ -159,12 +173,12 @@ export function listBots(sql: Sql, p: Principal, q: BotsQuery): Reply<{ bots: Bo
   if (archived !== "all") where.push(`done_at IS ${archived ? "NOT NULL" : "NULL"}`);
   const sees = seesSql(sql, p, () => sql.exec<SessionRec>(`SELECT * FROM session WHERE ${where.join(" AND ")}`));
   const page = pageOf(sql, `bots:${archived}`, [...where, sees.sql].join(" AND "), sees.args, "COALESCE(last_active_at, created_at)", q);
-  return isRefusal(page) ? page : { ok: true, bots: page.rows.map((s) => botView(sql, s)), nextCursor: page.nextCursor };
+  return isRefusal(page) ? page : { ok: true, bots: page.rows.map((s) => botView(sql, p, s)), nextCursor: page.nextCursor };
 }
 
 export function getBot(sql: Sql, p: Principal, id: string): Reply<{ bot: Bot }> {
   const bot = botFor(sql, p, id);
-  return isRefusal(bot) ? bot : { ok: true, bot: botView(sql, bot) };
+  return isRefusal(bot) ? bot : { ok: true, bot: botView(sql, p, bot) };
 }
 
 export function readFeed(sql: Sql, p: Principal, id: string, q: BotEventsQuery): Extract<FeedPage, { ok: true }> | Refusal {
@@ -208,6 +222,15 @@ export function listNeeds(sql: Sql, p: Principal, id: string, conversation?: str
 export function getDoc(sql: Sql, p: Principal, id: string): Reply<{ doc: BotDoc }> {
   const bot = botFor(sql, p, id);
   return isRefusal(bot) ? bot : { ok: true, doc: docView(sql, bot) };
+}
+
+/** Its owner's alone: what it used says which accounts and repositories they have. */
+export function listUses(sql: Sql, p: Principal, id: string, q: PageQuery): Reply<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }> {
+  const bot = botFor(sql, p, id);
+  if (isRefusal(bot)) return bot;
+  if (!ownsSession(p, bot)) return ownerOnly("Only the bot's owner sees what it has used.");
+  const page = usesOf(sql, bot.id, q);
+  return page ? { ok: true, ...page, observedSince: observedSince(sql, bot) } : INVALID_CURSOR;
 }
 
 // ------------------------------------------------------------------ writes
@@ -259,7 +282,7 @@ function run(tx: Tx, p: Principal, w: BotWrite, edge: WriteEdge): Reply<BotWritt
       if (isRefusal(bot)) return bot;
       const { settings, ...rest } = w.patch;
       const changed = patchSession(sql, tx.now, p, bot.id, { ...rest, ...(settings ? { settings: { id: crockfordId("ie"), body: settings, ...(edge.trace ? { trace: edge.trace } : {}) } } : {}) });
-      return changed.ok ? { ok: true, op: "bot", bot: botView(sql, readSession(sql, bot.id)!), made: false } : changed;
+      return changed.ok ? { ok: true, op: "bot", bot: botView(sql, p, readSession(sql, bot.id)!), made: false } : changed;
     }
     case "delete": {
       const bot = botFor(sql, p, w.bot);
@@ -329,7 +352,7 @@ function create(tx: Tx, p: Principal, w: Extract<BotWrite, { op: "create" }>, ed
   const bound = makeBot(tx, p, { sid: bot.id, bot: true }, true);
   const refused = (bound.ok ? null : refusedAs(bound)) ?? (w.doc ? saveDoc(tx, p, bot, docOf(sql, bot).rev, w.doc) : null);
   if (refused) return refused;
-  return { ok: true, op: "bot", bot: botView(sql, readSession(sql, bot.id)!), made: true };
+  return { ok: true, op: "bot", bot: botView(sql, p, readSession(sql, bot.id)!), made: true };
 }
 
 /** `{from}`: the session is a bot from here on. One that was ended is opened again. */
@@ -346,7 +369,7 @@ function adopt(tx: Tx, p: Principal, id: string): Reply<BotWritten> {
   if (refused) return refused;
   // One that was a bot when it was ended has its owner's conversation back.
   if (!made) becomeBot(tx, readSession(sql, id)!);
-  return { ok: true, op: "bot", bot: botView(sql, readSession(sql, id)!), made };
+  return { ok: true, op: "bot", bot: botView(sql, p, readSession(sql, id)!), made };
 }
 
 const saveDoc = (tx: Tx, p: Principal, bot: SessionRec, baseRev: number, text: string): Refusal | null => mutation(tx, p, "doc.save", { sid: bot.id, baseRev, text });
@@ -361,6 +384,7 @@ const WORDS: Record<string, string> = {
   conflict: "The Doc has changed since baseRev.",
   not_open: "The need is not open any more.",
   too_many_changes: "The change is too large to keep who wrote each line. Save it in smaller parts.",
+  bot_ended: CLOSED_WORDS.bot_ended,
   owner_gone: "The bot's owner has left the organization.",
   is_conversation: "This is a conversation of a bot.",
   conversation_taken: "Another session has the id its owner's conversation with it would have.",

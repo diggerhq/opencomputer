@@ -393,6 +393,12 @@
       "scope": "sessions:write"
     },
     {
+      "name": "bots.uses.list",
+      "method": "GET",
+      "path": "/bots/{bot}/uses",
+      "scope": "sessions:read"
+    },
+    {
       "name": "bots.tell",
       "method": "POST",
       "path": "/bots/{bot}/tell",
@@ -1003,6 +1009,7 @@
     "bots.needs.answer": "POST /bots/{bot}/needs/{need}/answer",
     "bots.doc.get": "GET /bots/{bot}/doc",
     "bots.doc.put": "PUT /bots/{bot}/doc",
+    "bots.uses.list": "GET /bots/{bot}/uses",
     "bots.tell": "POST /bots/{bot}/tell",
     "schedules.listAll": "GET /schedules",
     "sessions.get": "GET /sessions/{sessionId}",
@@ -1129,6 +1136,9 @@
         "BotDoc": {
           "$ref": "#/$defs/BotDoc"
         },
+        "BotUse": {
+          "$ref": "#/$defs/BotUse"
+        },
         "Result": {
           "$ref": "#/$defs/Result"
         },
@@ -1160,6 +1170,7 @@
         "BotNeed",
         "BotEvent",
         "BotDoc",
+        "BotUse",
         "Result",
         "Error",
         "Event",
@@ -3431,6 +3442,68 @@
               },
               "required": [
                 "rev"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.uses.list": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "cursor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bot"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "uses": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/BotUse"
+                  }
+                },
+                "nextCursor": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "observedSince": {
+                  "type": "string",
+                  "description": "ISO 8601, UTC, milliseconds",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "uses",
+                "nextCursor",
+                "observedSince"
               ],
               "additionalProperties": true
             }
@@ -6814,6 +6887,7 @@
         "bots.needs.answer",
         "bots.doc.get",
         "bots.doc.put",
+        "bots.uses.list",
         "bots.tell",
         "schedules.runs.get",
         "work.threads",
@@ -9526,6 +9600,55 @@
         "rev",
         "by",
         "at"
+      ],
+      "additionalProperties": true
+    },
+    "BotUse": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "connection",
+            "repository"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "call",
+            "checkout",
+            "mint"
+          ]
+        },
+        "first": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "last": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "suggested": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "label",
+        "operation",
+        "first",
+        "last",
+        "suggested"
       ],
       "additionalProperties": true
     },

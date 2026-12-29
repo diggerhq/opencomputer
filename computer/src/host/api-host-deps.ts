@@ -2,7 +2,7 @@
 // the seams its tests use. Types only.
 
 import type { SessionSecret, SessionSpec, SessionStatus } from '../protocol.js';
-import type { HostToGateway, ModelRoute } from '../gateway-protocol.js';
+import type { HostToGateway, ModelRoute, PublishedBot } from '../gateway-protocol.js';
 import type { Telemetry } from '../telemetry/emitter.js';
 import type { ApiMeter } from './api-meter.js';
 import type { WireHooks, WireLinkLike } from './api-relay.js';
@@ -13,6 +13,8 @@ import type { HostSessionWriter, HostWriterOptions, scanJournals } from './sessi
 export interface StartOptions {
   secrets?: SessionSecret[];
   model?: ModelRoute;
+  /** The published bot it runs as; absent: a person. */
+  bot?: PublishedBot;
 }
 
 export type HostWriter = Pick<HostSessionWriter, 'sessionId' | 'call' | 'subscribe' | 'handOff'>;

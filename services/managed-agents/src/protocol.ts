@@ -1087,6 +1087,13 @@ export interface GitHubConnectionStatus {
   installation?: GitHubInstallation;
 }
 
+/** A repository a GitHub token was narrowed to. `id` is GitHub's, and stays when it is renamed. */
+export interface MintedRepository {
+  id: number;
+  /** `owner/name`. */
+  fullName: string;
+}
+
 /**
  * What minting an installation token for a project environment came to.
  * A value rather than a thrown error so the reason crosses the Durable
@@ -1094,7 +1101,7 @@ export interface GitHubConnectionStatus {
  * `GitHubMintErrorCode`.
  */
 export type GitHubTokenMint =
-  | { outcome: "minted"; token: string; expiresAt: string }
+  | { outcome: "minted"; token: string; expiresAt: string; repositories?: MintedRepository[] }
   | { outcome: "not_connected" }
   | { outcome: "app_not_configured" }
   | {
@@ -1561,7 +1568,8 @@ export type SlackSetupResult =
   | "superseded"
   | "provider_unavailable";
 
-export type ConnectionKind = "channel" | "tool";
+/** `connector`: an account at a remote MCP server the organization added (design 032). */
+export type ConnectionKind = "channel" | "tool" | "connector";
 
 export interface Connection {
   id: string;

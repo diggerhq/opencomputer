@@ -115,6 +115,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "POST", path: "/bots/{bot}/needs/{need}/answer", op: "bots.needs.answer", scope: W, actors: true },
   { method: "GET", path: "/bots/{bot}/doc", op: "bots.doc.get", scope: R, actors: true },
   { method: "PUT", path: "/bots/{bot}/doc", op: "bots.doc.put", scope: W, actors: true },
+  { method: "GET", path: "/bots/{bot}/uses", op: "bots.uses.list", scope: R, actors: true },
   { method: "POST", path: "/bots/{bot}/tell", op: "bots.tell", scope: W, actors: true },
   { method: "GET", path: "/schedules", op: "schedules.listAll", scope: R, actors: true },
   { method: "GET", path: "/sessions", op: "list", scope: R, actors: true },

@@ -18,6 +18,7 @@ import { TitleMk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
 import { pullRef, resultDetail, resultTitle } from './result-text'
+import { usedLine, useBotUses } from './bot-uses'
 import { AddSchedule, CheckIn, NoSchedule, ScheduleLine, SchedulePanel } from './Schedules'
 import { ResultIcon } from './ResultIcon'
 import { sideDrag } from './side-drag'
@@ -276,6 +277,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
           {allOpen && hidden.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
         </Section>
       )}
+      {thread.bot && <Used bot={thread.id} />}
       <Highlights sid={chat ?? thread.id} />
       {/* What the bot did when no one was talking to it is not in the conversation: here, quietly (design 028 8.3). */}
       {chat !== null && chat !== thread.id && (
@@ -298,6 +300,31 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
         </Section>
       )}
     </div>
+  )
+}
+
+// The connections and repositories the bot was seen to use, for its owner (design 031 3.4). None are listed while there are none.
+function Used({ bot }: { bot: string }) {
+  const own = useS((s) => s.rows.session.get(bot)?.owner.id === s.me)
+  const { used, more, loading, showMore } = useBotUses(bot, own)
+  if (!used.length) return null
+  return (
+    <Section title="Has used">
+      {used.map((u) => (
+        <div key={`${u.kind}:${u.id}`} data-side-use className="flex min-h-8 min-w-0 items-center gap-2 px-2 py-1 text-sm phone:min-h-11">
+          <span className="text-muted-foreground flex-none">{u.kind === 'repository' ? I.repo : I.connection}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate" title={u.label}>{u.label}</span>
+            <span className="text-muted-foreground block truncate text-xs">{usedLine(u)}</span>
+          </span>
+        </div>
+      ))}
+      {more && (
+        <Pressable type="button" className={cn(ROW, 'text-muted-foreground text-xs')} disabled={loading} onClick={showMore}>
+          Show more
+        </Pressable>
+      )}
+    </Section>
   )
 }
 

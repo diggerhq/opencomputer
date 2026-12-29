@@ -14,6 +14,8 @@ export interface ComputerInstallation {
 
 export interface ComputerRepository {
   installationId: string;
+  /** GitHub's, which stays when it is renamed. Absent in a list kept from before it was. */
+  id?: number;
   /** `owner/name`. */
   fullName: string;
   defaultBranch: string;

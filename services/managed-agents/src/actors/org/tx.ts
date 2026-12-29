@@ -16,6 +16,7 @@
 //   `tx.interrupt`, or `tx.owe` for another one. Org's Durable Object knows how to send each `call`.
 
 
+import type { BotAudience } from "../../api-objects/bot.js";
 import type { Origin } from "../../api-objects/objects.js";
 import { answersOne, type AttachmentMeta, type Row } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
@@ -124,6 +125,8 @@ export interface NewSession {
   bot?: boolean;
   /** The key it is addressed by beneath its bot (design 028 3.2): a conversation. */
   conversationKey?: string | null;
+  /** A published bot, with who may talk to it and the bot it is of (design 031 1). It takes no message until it is opened. */
+  published?: { audience: BotAudience; from: string | null };
 }
 
 /** The body of the owed `Live.publish`: the range of feed versions. */
@@ -290,6 +293,9 @@ export class Tx {
       n.bot ? n.createdBy : null,
       n.conversationKey ?? null,
     );
+    // Whom it acts as is fixed here, and never written again (bot-state.ts).
+    const subject = n.published ? `bot:${n.id}` : n.parentSession ? (readSession(this.sql, n.parentSession)?.subject ?? null) : null;
+    if (subject !== null) this.sql.exec("UPDATE session SET subject = ?, bot_audience = ?, published_from = ? WHERE id = ?", subject, n.published ? JSON.stringify(n.published.audience) : null, n.published?.from ?? null, n.id);
     if (n.parentSession) this.thing(n.parentSession);
     return readSession(this.sql, n.id)!;
   }

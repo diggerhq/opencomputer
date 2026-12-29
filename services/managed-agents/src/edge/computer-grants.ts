@@ -109,7 +109,7 @@ export function reachableGrantedConnections(
  * (the host's own, or one whose thread has ended) reaches only grants for
  * everyone.
  */
-async function grantAudience(env: Env, identity: RequestIdentity): Promise<ComputerGrantAudience | null> {
+export async function grantAudience(env: Env, identity: RequestIdentity): Promise<ComputerGrantAudience | null> {
   return identity.sessionKey && env.COMPUTERS
     ? await besideHosts(env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject>, identity.accountId, env).grantAudience(identity.sessionKey)
     : null;
