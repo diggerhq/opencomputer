@@ -42,7 +42,9 @@ export type NeedState = "open" | "answered" | "withdrawn" | "void";
 export interface BotProposal {
   kind: GrantKind;
   id: string;
-  /** "Linear as Dana". */
+  /** "Linear": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", for its owner. */
   label: string;
   /** `use` for a connection, `read` for a repository. */
   rights: string;

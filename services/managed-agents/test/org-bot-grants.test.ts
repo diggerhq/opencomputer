@@ -27,7 +27,7 @@ let worlds = 0;
 async function world(audience: BotAudience = PEOPLE) {
   const n = ++worlds;
   const org = `org_grants${n}`;
-  const [BOT, PRIVATE] = [`cs_00000000000${n.toString(16)}0f01`, `cs_00000000000${n.toString(16)}0f02`];
+  const [BOT, PRIVATE] = [`cs_${n.toString(16).padStart(12, "0")}0f01`, `cs_${n.toString(16).padStart(12, "0")}0f02`];
   const person = (subject: string): Principal => ({ org, subject, kind: "key", via: "api", scopes: ["sessions:read", "sessions:write", "work:read", "work:write"], audiences: ["org", `member:${subject}`], admin: false, credential: { id: "key_1", expiresAt: null } });
   const agent = (id: string): Principal => ({ ...person(ANA), subject: id, kind: "agent", via: "agent", audiences: [], session: id });
   const call = async (as: string | Principal, method: string, path: string, body?: unknown, idem?: string): Promise<{ status: number; body: any }> => {
@@ -60,7 +60,7 @@ async function world(audience: BotAudience = PEOPLE) {
   const connection = (owner: string, name: string): Promise<string> =>
     runInDurableObject(bindings.ACCOUNTS.getByName(org), (instance, state) => {
       const connectors = instance.connectors();
-      const connector = connectors.createConnector({ name, url: `https://${name.toLowerCase()}.example/mcp`, auth: "none", addedBy: owner });
+      const { connector } = connectors.createConnector({ name, url: `https://${name.toLowerCase()}.example/mcp`, auth: "none", addedBy: owner });
       const { id } = connectors.createConnection({ connectorId: connector.id, ownerUserId: `user_${owner}`, label: owner })!;
       const { sql } = state.storage;
       sql.exec("UPDATE connections SET status = 'connected' WHERE id = ?", id);

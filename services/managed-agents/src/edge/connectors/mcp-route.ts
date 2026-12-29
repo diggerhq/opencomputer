@@ -17,10 +17,15 @@ import { readHeaderValue, withoutMarks } from "./mirrored-headers.js";
 import { MODERN_VERSION, RemoteFailure, RemoteServer, SESSION_VERSIONS, type RpcError, type RpcMessage } from "./remote.js";
 
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
-const CALL_MS = 5 * 60_000;
+/** The harnesses give up at 5 minutes. This ends first, so that the model reads that the call may have been carried out. */
+const CALL_MS = 4 * 60_000;
 /** Below the 100 s after which a proxy gives up on a silent response. */
 const KEEPALIVE_MS = 15_000;
 const LIST_TTL_MS = 60_000;
+/** Longer than this and the machine leaves the text out. */
+const INSTRUCTIONS_MAX = 2_000;
+const INSTRUCTIONS_END = ". Search for a service's name to find its tools.";
+const SOURCE_MAX = 80;
 const SERVER_INFO = { name: "opencomputer-connectors", title: "OpenComputer connectors", version: "1.0.0" };
 const VERSIONS = [MODERN_VERSION, ...SESSION_VERSIONS];
 
@@ -99,7 +104,12 @@ export async function handleMcpRoute(request: Request, identity: RequestIdentity
     case "tools/list": {
       const { tools, stale } = await deps.connectors.offered(audience);
       for (const connectionId of stale) deps.waitUntil(listAgain(deps.connectors, connectionId).catch(() => undefined));
-      return complete({ tools: tools.map(offer), ...(modern ? { ttlMs: LIST_TTL_MS, cacheScope: "private" } : {}) });
+      const instructions = instructionsFor(tools);
+      return complete({
+        tools: tools.map(offer),
+        ...(instructions ? { _meta: { "dev.opencomputer/instructions": instructions } } : {}),
+        ...(modern ? { ttlMs: LIST_TTL_MS, cacheScope: "private" } : {}),
+      });
     }
     case "tools/call": {
       const args = params.arguments ?? {};
@@ -143,14 +153,35 @@ function progressToken(params: Record<string, unknown>): string | number | undef
   return typeof token === "string" || typeof token === "number" ? token : undefined;
 }
 
+const sourceOf = (connectorName: string, accountLabel: string): string =>
+  accountLabel && accountLabel !== connectorName ? `${connectorName} (${accountLabel})` : connectorName;
+
+/**
+ * What the machine's own server tells the model before it has searched for a tool: which services
+ * there are. Names are people's words, so each is kept to one line and short. A harness may show
+ * the text once in a conversation, or only its first 247 characters: it speaks of the start, and
+ * the names come first.
+ */
+function instructionsFor(tools: OfferedTool[]): string | null {
+  const short = (name: string) => name.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, SOURCE_MAX).replace(/\p{Cs}$/u, "");
+  const sources = [...new Set(tools.map(({ connectorName, accountLabel }) => sourceOf(short(connectorName), short(accountLabel))))];
+  if (!sources.length) return null;
+  let text = "Services connected when this conversation started: ";
+  for (const [at, source] of sources.entries()) {
+    const more = `and ${sources.length - at} more`;
+    if (text.length + source.length + 2 > INSTRUCTIONS_MAX - INSTRUCTIONS_END.length - more.length) return `${text}${more}${INSTRUCTIONS_END}`;
+    text += at < sources.length - 1 ? `${source}, ` : source;
+  }
+  return `${text}${INSTRUCTIONS_END}`;
+}
+
 /** A tool as the model reads it: under its alias, and saying whose it is. */
 function offer({ alias, connectorName, accountLabel, definition }: OfferedTool): Record<string, unknown> {
   const description = typeof definition.description === "string" ? definition.description : "";
-  const from = accountLabel && accountLabel !== connectorName ? `${connectorName} (${accountLabel})` : connectorName;
   return {
     name: alias,
     ...(typeof definition.title === "string" ? { title: definition.title } : {}),
-    description: `[${from}: ${definition.name}] ${description}`.trim(),
+    description: `[${sourceOf(connectorName, accountLabel)}: ${definition.name}] ${description}`.trim(),
     inputSchema: withoutMarks(definition.inputSchema ?? { type: "object" }),
     ...(definition.outputSchema ? { outputSchema: definition.outputSchema } : {}),
     ...(definition.annotations ? { annotations: definition.annotations } : {}),
@@ -193,7 +224,7 @@ async function callTool(
     await listAgain(connectors, admission.stale).catch(() => null);
     admission = await connectors.beginCall(audience, call.alias, note, true);
   }
-  if ("stale" in admission) return refuse("tool_not_checked");
+  if ("stale" in admission) return refuse("tool_not_checked", admission.connectorName);
   if ("refused" in admission) return refuse(admission.refused, admission.connectorName);
 
   const { lease, connectionId, connectorName, accountLabel, tool } = admission.admitted;

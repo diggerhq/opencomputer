@@ -290,8 +290,11 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "ask
   /** Set by `proposal.accept` alone, for a `move` the copy from tracks carried: the depth cap does not refuse it. */
   carried?: true;
 };
-/** One entry of what a bot can use, to be asked for (design 031 5). */
-export type AskFacts = { kind: GrantKind; id: string; label: string; rights: string };
+/**
+ * What a bot asks for (design 031 5): `name`, as its sessions may say it, and the entry of what it can use that a yes adds;
+ * null where there is none to give.
+ */
+export type AskFacts = { kind: GrantKind; name: string; entry: { id: string; label: string; rights: string } | null };
 /** What the edge looks that entry up with. `used`: the connections the bot it was made from has used, the latest first. */
 export type AskStart = { bot: string; machine: string; owner: string; ownerName: string | null; used: string[] };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */

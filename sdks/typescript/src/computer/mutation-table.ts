@@ -193,7 +193,7 @@ export interface MutationValues {
   "thread.attention": { needId: string };
   "thread.ready": { noteId: string };
   /** `owner`: the name of the person who was asked. */
-  "grant.ask": { needId: string; label: string; owner: string | null };
+  "grant.ask": { label: string; owner: string | null };
   /** The `route` op, whose `args` say where it went and why, once that is known. */
   say: { opId: string };
   "work.edit": { op: string | null; /** Whether the message it was for is answered by it. */ answered: boolean; items: WorkEditResult[] };

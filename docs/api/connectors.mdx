@@ -32,13 +32,15 @@ curl -X PUT $API/connections/con_.../grants/user/me -H "x-api-key: $KEY"
 
 | Route | What it does |
 | --- | --- |
-| `POST /connectors` | Adds a server: `name`, `url`, and `auth` where needed. `201` |
+| `POST /connectors` | Adds a server: `name`, `url`, and `auth` where needed. `201`, or `200` with the one already at that address |
 | `GET /connectors` | Lists them |
 | `GET /connectors/{connector}` | Reads one |
 | `PATCH /connectors/{connector}` | Changes its `name` |
 | `DELETE /connectors/{connector}` | Removes it. `204`. `409 connector_in_use`, with the number of `connections`, until they are disconnected |
 
 `url` is an `https://` address on the public internet, on the standard port. The server must speak MCP over Streamable HTTP. The address never changes: for another one, add another connector.
+
+An organization has one connector per address, with or without a final slash. Adding it again returns the one that is there, with the name and `auth` it has. For a second account, connect to it again with another `label`.
 
 The name of a well-known service, such as Linear or Gmail, is taken only by a server at that service's own address.
 

@@ -9,6 +9,8 @@ const ROUTES: readonly (readonly [method: string, path: RegExp])[] = [
   ["POST", /^\/v1\/mcp$/],
   ["GET", /^\/v1\/connections$/],
   ["POST", /^\/v1\/connections\/[a-z0-9_-]+\/fetch$/],
+  // A file sent to it in Slack, by the pass its delivery carried (http/api/slack-file.ts): the session's own only.
+  ["POST", /^\/v1\/computer\/sessions\/cs_[0-9a-z]+\/slack-file$/],
   ["POST", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/asks$/],
 ];
 

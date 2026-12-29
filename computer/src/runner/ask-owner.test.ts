@@ -17,14 +17,13 @@ const text = (r: unknown) => JSON.stringify(r);
 
 describe('askOwner', () => {
   it('says whom it asked for what, and to tell the person so', async () => {
-    const r = await ask(work(() => ({ value: { needId: 'nd_1', label: 'Linear', owner: 'Dana Okafor' } })));
+    const r = await ask(work(() => ({ value: { label: 'Linear', owner: 'Dana Okafor' } })));
     expect(r?.isError).toBeFalsy();
     expect(text(r)).toContain('Asked Dana Okafor to let this bot use Linear');
   });
 
   it.each([
     ['declined', 'do not ask again'],
-    ['not_reached', 'does not reach that repository'],
     ['no_secrets', 'never ask for a secret in the chat'],
   ])('refused with %s, says what to do instead', async (reason, words) => {
     const r = await ask(refuses(reason));

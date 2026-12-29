@@ -6,7 +6,8 @@ import type { BotRepository } from "../contract.js";
 
 export class BotRepositories {
   constructor(private readonly sql: SqlStorage) {
-    // `full_name`: as last seen, for a list and for a name asked for after a rename. Never what a token is minted by.
+    // `full_name`: as it was given, which stays: the host's clone is named by it (`botWorkspaceRepos`), and GitHub forwards
+    // it after a rename. Never what a token is minted by.
     sql.exec(`CREATE TABLE IF NOT EXISTS bot_repositories (
       bot TEXT NOT NULL,
       repo_id INTEGER NOT NULL,
@@ -16,8 +17,9 @@ export class BotRepositories {
     )`);
   }
 
+  /** In the order they were given. */
   of(bot: string): BotRepository[] {
-    return [...this.sql.exec<{ id: number; fullName: string }>("SELECT repo_id AS id, full_name AS fullName FROM bot_repositories WHERE bot = ? ORDER BY full_name, repo_id", bot)];
+    return [...this.sql.exec<{ id: number; fullName: string }>("SELECT repo_id AS id, full_name AS fullName FROM bot_repositories WHERE bot = ? ORDER BY rowid", bot)];
   }
 
   /** The same with when each was added, for the list its owner reads (bot-grants.ts). */
@@ -27,7 +29,7 @@ export class BotRepositories {
 
   put(bot: string, { id, fullName }: BotRepository): void {
     this.sql.exec(
-      "INSERT INTO bot_repositories (bot, repo_id, full_name, at) VALUES (?, ?, ?, ?) ON CONFLICT (bot, repo_id) DO UPDATE SET full_name = excluded.full_name",
+      "INSERT INTO bot_repositories (bot, repo_id, full_name, at) VALUES (?, ?, ?, ?) ON CONFLICT (bot, repo_id) DO NOTHING",
       bot, id, fullName, Date.now(),
     );
   }
@@ -36,10 +38,5 @@ export class BotRepositories {
   remove(bot: string, id?: number): void {
     if (id === undefined) this.sql.exec("DELETE FROM bot_repositories WHERE bot = ?", bot);
     else this.sql.exec("DELETE FROM bot_repositories WHERE bot = ? AND repo_id = ?", bot, id);
-  }
-
-  /** The names GitHub just gave for these ids. */
-  seen(repositories: readonly BotRepository[]): void {
-    for (const { id, fullName } of repositories) this.sql.exec("UPDATE bot_repositories SET full_name = ? WHERE repo_id = ? AND full_name <> ?", fullName, id, fullName);
   }
 }

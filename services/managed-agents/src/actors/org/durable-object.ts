@@ -131,13 +131,14 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (!s) return;
         const session = sessions.apiSession(sql, s);
         const scheduledBy = scheduledThread(sql, s.run_of);
+        const bot = s.subject?.slice("bot:".length);
         const spec: StartSpec = {
           session,
           settings: session.settings,
           // The only role left (design 026) is a person's actor's, whose runner gives it its own tools (org/actor.ts).
           role: s.role === "actor" ? { name: "actor" } : null,
           ...(scheduledBy ? { scheduledBy } : {}),
-          ...(s.subject ? { bot: s.subject.slice("bot:".length) } : {}),
+          ...(bot ? { bot: { id: bot, name: readSession(sql, bot)?.title ?? null } } : {}),
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
           ...(body.idle === true ? { idle: true as const } : {}),
@@ -300,12 +301,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return this.inTurn(asked.bot.id, async () => {
       const give = toGive(this.sql, needId);
       if (!give) return;
-      if (!give.allowed) return this.settle((tx) => gave(tx, needId, false, "audience"));
-      const { bot, entry } = give;
+      const { bot, entry, not } = give;
+      if (not) return this.settle((tx) => gave(tx, needId, not));
       const out = await this.out.computer(bot.machine!).putBotGrant({ bot: bot.id, owner: bot.owner, kind: entry.kind, id: entry.id });
       this.settle((tx) => {
         if (!("refused" in out)) grants.changed(tx, readSession(tx.sql, bot.id)!, out.changes);
-        gave(tx, needId, !("refused" in out));
+        gave(tx, needId, "refused" in out ? "gone" : null);
       });
     });
   }

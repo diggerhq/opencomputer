@@ -75,6 +75,8 @@ export function requestFact(env: TelemetryEnv, identity: RequestIdentity, method
         status,
         do_ms: Math.round(f.doMs),
         log_ms: Math.round(f.logMs),
+        // Before `duration_ms` begins: the door's time for a session's key (edge/session-key-door.ts).
+        ...(identity.doorMs !== undefined ? { door_ms: Math.round(identity.doorMs) } : {}),
         ...(f.events !== undefined ? { events: f.events, empty: f.events === 0 } : {}),
         ...(f.oldestAgeMs !== undefined ? { oldest_age_ms: f.oldestAgeMs } : {}),
         ...(f.newestAgeMs !== undefined ? { newest_age_ms: f.newestAgeMs } : {}),
