@@ -2,13 +2,13 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CloudKey } from './cloud.js';
-import { type Connectors, resultOf, serveConnectors } from './connectors.js';
+import { type Connectors, serveConnectors } from './connectors.js';
 
 const tool = (name: string, inputSchema: object = { type: 'object' }) => ({ name, description: name, inputSchema });
 
 /** A platform whose list and behaviour the test sets, and what it was sent. */
 async function platform() {
-  const p = { tools: [tool('a')], status: 200, sse: false, cut: false, valid: 'key-1', seen: [] as { method: string; headers: http.IncomingHttpHeaders }[], url: '', close: () => {} };
+  const p = { tools: [tool('a')], status: 200, sse: false, cut: false, hang: false, valid: 'key-1', seen: [] as { method: string; headers: http.IncomingHttpHeaders }[], url: '', close: () => {} };
   const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
@@ -16,8 +16,8 @@ async function platform() {
     p.seen.push({ method: m.method, headers: req.headers });
     if (req.url !== '/api/managed-agents/v1/mcp') return void res.writeHead(404).end('{}');
     if (req.headers['x-api-key'] !== p.valid) return void res.writeHead(401).end();
+    if (p.hang) return;
     if (p.cut && m.method === 'tools/call') return void req.socket.destroy();
-    if (m.method === 'resources/list') return void res.writeHead(404).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'unknown' } }));
     if (p.status !== 200) return void res.writeHead(p.status).end();
     const at = Number(m.params?.cursor ?? 0); // a page each, so paging is always on
     const page = { tools: p.tools.slice(at, at + 1), ...(at + 1 < p.tools.length && { nextCursor: String(at + 1) }) };
@@ -45,22 +45,20 @@ describe('the connectors endpoint', () => {
     const link = c.link();
     const post = (method: string, params: object = {}, headers: Record<string, string> = {}) =>
       fetch(link.url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-    /** Lists as a harness does, following the pages. */
-    const list = async () => {
-      let cursor: string | undefined;
-      do cursor = resultOf(await (await post('tools/list', cursor ? { cursor } : {})).text(), 1)?.nextCursor;
-      while (cursor);
-    };
+    /** Lists as a harness does: the names it is given. */
+    const list = async () => (await (await post('tools/list')).json()).result.tools.map((t: { name: string }) => t.name);
     return { p, link, post, list };
   }
 
   it("adds the session's key, passes only the protocol's headers, and asks for another key once when refused", async () => {
-    const { p, post } = await setup();
+    const { p, post, list } = await setup();
+    await list();
+    p.seen = [];
     p.valid = 'key-2';
-    const res = await post('tools/call', { name: 'a' }, { authorization: 'Bearer mine', cookie: 'c=1', 'x-destination': 'elsewhere', 'mcp-session-id': 's1' });
+    const res = await post('tools/call', { name: 'a' }, { authorization: 'Bearer mine', cookie: 'c=1', 'x-destination': 'elsewhere', 'mcp-name': 'a' });
     expect(await res.json()).toMatchObject({ result: { ran: 'tools/call' } });
     expect(p.seen.map((s) => s.headers['x-api-key'])).toEqual(['key-1', 'key-2']);
-    expect(p.seen[1].headers).toMatchObject({ 'mcp-session-id': 's1' });
+    expect(p.seen[1].headers).toMatchObject({ 'mcp-name': 'a' });
     expect(p.seen[1].headers).not.toHaveProperty('authorization');
     expect(p.seen[1].headers).not.toHaveProperty('cookie');
     expect(p.seen[1].headers).not.toHaveProperty('x-destination');
@@ -73,8 +71,8 @@ describe('the connectors endpoint', () => {
   });
 
   it('sends a call that was cut off once, and says its outcome is unknown', async () => {
-    const { p, post } = await setup();
-    await post('ping');
+    const { p, post, list } = await setup();
+    await list();
     p.cut = true;
     expect((await (await post('tools/call', { name: 'a' })).json()).error.message).toMatch(/not known/);
     expect(p.seen.filter((s) => s.method === 'tools/call')).toHaveLength(1);
@@ -99,13 +97,60 @@ describe('the connectors endpoint', () => {
     expect(await link.drift()).toBe('changed');
   });
 
-  it('goes on when the platform does not answer, and finds the tools a harness could not list', async () => {
+  it('a cold harness costs the platform one list, whichever protocol it starts with', async () => {
+    const { p, post, list } = await setup();
+    const modern = { 'mcp-protocol-version': '2026-07-28' };
+    expect((await (await post('server/discover', {}, modern)).json()).result).toMatchObject({ supportedVersions: ['2026-07-28'], capabilities: { tools: {} } });
+    expect((await (await post('initialize', { protocolVersion: '2025-06-18' })).json()).result).toMatchObject({ protocolVersion: '2025-06-18', capabilities: { tools: {} } });
+    expect((await (await post('initialize', { protocolVersion: '1999-01-01' })).json()).result.protocolVersion).toBe('2025-11-25');
+    expect((await post('resources/list', {}, modern)).status).toBe(404);
+    expect(await list()).toEqual(['a']);
+    expect(p.seen.map((s) => s.method)).toEqual(['tools/list']);
+  });
+
+  const trouble: [string, object][] = [401, 403, 404, 500, 503].map((status) => [String(status), { status }]);
+  it.each([...trouble, ['a hang', { hang: true }]])("the platform's trouble (%s) is an empty server to a harness that starts, and takes nothing from one that has tools", async (_, bad) => {
+    const cold = await setup();
+    Object.assign(cold.p, bad);
+    const t0 = Date.now();
+    expect((await cold.post('initialize', { protocolVersion: '2025-11-25' })).status).toBe(200);
+    expect(await cold.list()).toEqual([]);
+    expect(await cold.link.drift()).toBe('none');
+    expect(Date.now() - t0).toBeLessThan(2000);
+
+    let now = Date.now();
+    const warm = await setup({ now: () => now });
+    expect(await warm.list()).toEqual(['a']);
+    Object.assign(warm.p, bad);
+    now += 5000;
+    const t1 = Date.now();
+    expect(await warm.link.drift()).toBe('none');
+    expect(await warm.list()).toEqual(['a']);
+    expect(Date.now() - t1).toBeLessThan(1500);
+  });
+
+  it('finds the tools a harness could not list, once the platform answers', async () => {
     const { p, link, list } = await setup();
     p.status = 503;
-    await list();
-    expect(await link.drift()).toBe('none');
+    expect(await list()).toEqual([]);
     p.status = 200;
     expect(await link.drift()).toBe('added');
+  });
+
+  it('a harness that never lists holds up no turn', async () => {
+    const { link } = await setup();
+    const t0 = Date.now();
+    expect([await link.drift(), await link.drift()]).toEqual(['none', 'none']);
+    expect(Date.now() - t0).toBeLessThan(400);
+  });
+
+  it.each([[403, /refused .*not carried out/], [502, /not known/]])('a call the platform answers with %s fails in words, not as a status', async (status, words) => {
+    const { p, post, list } = await setup();
+    await list();
+    p.status = status;
+    const res = await post('tools/call', { name: 'a' });
+    expect(res.status).toBe(200);
+    expect((await res.json()).error.message).toMatch(words);
   });
 
   it('stops replacing a harness that never catches up', async () => {
@@ -115,29 +160,23 @@ describe('the connectors endpoint', () => {
     expect([await link.drift(), await link.drift(), await link.drift(), await link.drift()]).toEqual(['changed', 'changed', 'changed', 'none']);
   });
 
-  it('takes a 404 that answers in the protocol for an unknown method, not for a missing route', async () => {
-    const { link, post, list } = await setup();
-    const res = await post('resources/list', {});
-    expect([res.status, (await res.json()).error.code]).toEqual([404, -32601]);
-    await list();
-    expect(await link.drift()).toBe('none');
-    expect(((await (await post('tools/list', {})).json()).result.tools)).toHaveLength(1);
-  });
-
-  it('is an empty server without the route, asked again later, and without a session', async () => {
+  it('without the route is asked again only later, and a spare finds the tools once it has a session', async () => {
     let now = Date.now();
-    const { p, link, post, list } = await setup({ now: () => now });
+    const { p, link, list } = await setup({ now: () => now });
     p.status = 404;
-    expect((await (await post('initialize', { protocolVersion: '2025-11-25' })).json()).result).toMatchObject({ protocolVersion: '2025-11-25', capabilities: { tools: {} } });
-    await list();
+    expect(await list()).toEqual([]);
     expect(await link.drift()).toBe('none');
     expect(p.seen).toHaveLength(1);
     now += 11 * 60_000;
     p.status = 200;
     expect(await link.drift()).toBe('added');
 
-    const spare = await setup({ key: () => undefined });
-    expect((await (await spare.post('tools/list')).json()).result).toEqual({ tools: [] });
+    let claimed: Promise<CloudKey> | undefined;
+    const spare = await setup({ key: () => claimed });
+    expect(await spare.list()).toEqual([]);
+    expect(await spare.link.drift()).toBe('none');
     expect(spare.p.seen).toHaveLength(0);
+    claimed = Promise.resolve({ token: 'key-1', expiresAt: '2999-01-01T00:00:00Z', apiUrl: spare.p.url });
+    expect(await spare.link.drift()).toBe('added');
   });
 });

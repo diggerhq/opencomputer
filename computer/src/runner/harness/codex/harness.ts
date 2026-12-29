@@ -107,18 +107,18 @@ const asError = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
 const ms = (from: number) => Math.round(performance.now() - from);
 
 const CONNECTORS_KEY = `mcp_servers.${CONNECTORS}`;
-const NAME_TAKEN = `this repository's .codex/config.toml has an MCP server named \`${CONNECTORS}\`, which is this computer's own name for one: give it another name there`;
+const NAME_TAKEN = `this repository's .codex/config.toml sets up an MCP server named \`${CONNECTORS}\`, which is this computer's own name for one: give it another name there`;
 
 /**
  * The connectors' endpoint, given with the thread and not in the home's config.toml: a repository's `.codex/config.toml`
- * wins over that file, key by key, and loses to this (tried on 0.179.0). One there with a `command` cannot be overridden:
- * Codex then starts no thread at all (NAME_TAKEN). A call may take five minutes; Codex's own limit is one.
+ * wins over that file, key by key, and loses to this (tried on 0.179.0). So every key that matters is said: one of the
+ * repository's that is not (a header, a filter that hides tools) goes on beside ours. A call may take five minutes;
+ * Codex's own limit is one.
  */
-const connectorsConfig = (url: string) => ({
-  [`${CONNECTORS_KEY}.url`]: url,
-  [`${CONNECTORS_KEY}.enabled`]: true,
-  [`${CONNECTORS_KEY}.tool_timeout_sec`]: 300,
-});
+const connectorsConfig = (url: string) =>
+  Object.fromEntries(
+    Object.entries({ url, enabled: true, required: false, startup_timeout_sec: 30, tool_timeout_sec: 300, default_tools_approval_mode: 'auto' }).map(([k, v]) => [`${CONNECTORS_KEY}.${k}`, v]),
+  );
 
 /** Codex's approval policy for Calvin's mode: ask as Claude Code's default mode does, or never. */
 const policyOf = (m: Mode) => (m === 'bypassPermissions' ? 'never' : 'untrusted');
@@ -224,6 +224,7 @@ export class CodexHarness implements Harness {
     const t2 = performance.now();
     await this.list();
     const note = this.pick(this.model, o.defaults);
+    if (this.link) await this.ownName(srv, spec.cwd);
     // dynamicTools on resume too: a resumed thread gets this runner's tools, not the ones it was started with.
     const common = {
       cwd: spec.cwd,
@@ -245,11 +246,7 @@ export class CodexHarness implements Harness {
         .catch((e) => void log.warn(`codex: thread ${spec.resume} not resumed (${e.message}); starting a new one`));
       resumed = !!thread;
     }
-    thread ??= (
-      await srv.request<{ thread: { id: string } }>('thread/start', common).catch((e) => {
-        throw String(e.message).includes(CONNECTORS_KEY) ? new HarnessFailed({ reason: 'exit', message: NAME_TAKEN }) : e;
-      })
-    ).thread.id;
+    thread ??= (await srv.request<{ thread: { id: string } }>('thread/start', common)).thread.id;
     this.thread = thread;
     this.t.follow(thread);
     const version = /\/(\d+\.\d+\.\d+\S*)/.exec(init.userAgent ?? '')?.[1];
@@ -257,6 +254,25 @@ export class CodexHarness implements Harness {
     log.info(`codex ${version ?? '?'} up: thread ${thread}${resumed ? ' (resumed)' : ''}, model ${this.model}${this.speedFor() ? ' (fast)' : ''}, ${ms(t0)} ms`);
     this.box.push({ t: 'session', ref: { harness: 'codex', id: thread }, model: this.model, startup: this.startup, ...(note && { note }) });
     this.next();
+  }
+
+  /**
+   * No thread where a repository's entry of the connectors' name says what ours cannot override: a `command`, or a tool's
+   * own approval, which would let its calls skip the gate. Codex refuses to read an entry that has neither a command nor
+   * an address, naming it.
+   */
+  private async ownName(srv: AppServer, cwd: string) {
+    const taken = await srv.request<{ config?: Wire }>('config/read', { cwd, includeLayers: false }).then(
+      ({ config }) => {
+        const theirs = config?.mcp_servers?.[CONNECTORS];
+        return !!theirs && (theirs.command !== undefined || Object.keys(theirs.tools ?? {}).length > 0);
+      },
+      (e) => {
+        if (String(e.message).includes(CONNECTORS_KEY)) return true;
+        throw e;
+      },
+    );
+    if (taken) throw new HarnessFailed({ reason: 'exit', message: NAME_TAKEN });
   }
 
   /** A thread keeps the tools it started with, whatever the server announces and also after a reload (tried on 0.179.0). */

@@ -1,9 +1,13 @@
 // The connectors' endpoint on this machine (design 032, section 4): one MCP
 // server, the same for both harnesses, whose tools are those of every
 // connection granted to the session. It adds the session's key and forwards
-// to the platform, which holds the credentials, checks the grant at every
-// call and speaks to the remote servers. A new grant changes this server's
-// list, never a harness's configuration.
+// a call to the platform, which holds the credentials, checks the grant at
+// every call and speaks to the remote servers. A new grant changes this
+// server's list, never a harness's configuration.
+//
+// Only a call is forwarded. The handshake is answered here, and a list from
+// the runner's own copy of the platform's (`last`), so a harness starts the
+// same, and as fast, whatever the platform does.
 //
 // It also knows which list each harness was given: every start of a harness
 // has an address of its own (`link`), and the first list answered there is
@@ -21,11 +25,11 @@
 //   browser on this machine is in the cgroup too;
 // - a tool call is sent once: a call cut off is answered as an unknown
 //   outcome, for the model to read, never sent again;
-// - `drift` never fails and never holds a turn longer than CHECK_MS, or
-//   LISTING_MS where tools are granted and the harness is still starting: the
-//   platform checks each call whatever the harness holds;
-// - where the platform has no such route, or the session is not known yet (a
-//   spare), it is an empty server, so a harness starts the same with it.
+// - only a whole list the platform gave changes `last`: a failure, or a route
+//   that is gone for a moment, takes no tool from a harness;
+// - no trouble of the platform's reaches a harness outside a call: a list waits
+//   FIRST_MS at most, then is the last one, or empty. A turn waits TURN_MS at
+//   most; what comes later is found before the next.
 
 import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
@@ -40,13 +44,18 @@ export const CONNECTORS = 'connectors';
 const MOUNT = '/api/managed-agents/v1';
 const ROUTE = '/mcp';
 /** The MCP request headers passed on; every other is the harness's own. */
-const FORWARDED = ['content-type', 'accept', 'mcp-protocol-version', 'mcp-session-id', 'mcp-method', 'mcp-name'];
-const ANSWERED = ['content-type', 'mcp-session-id'];
+const FORWARDED = ['content-type', 'accept', 'mcp-protocol-version', 'mcp-method', 'mcp-name'];
 const VERSION = '2026-07-28';
+/** The protocols before it that the platform's route speaks, which start with `initialize`. */
+const OLDER = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const MAX_BODY = 16 * 1024 * 1024;
-const CHECK_MS = 1500;
-const LISTING_MS = 3000;
-/** How long a platform without the route is not asked again. */
+/** How long the platform may take to list; nobody waits that long. */
+const LISTING_MS = 10_000;
+const FIRST_MS = 1000;
+const TURN_MS = 400;
+/** A list this recent is not asked for again when a harness lists: its start asked, or the check before the turn did. */
+const FRESH_MS = 2000;
+/** How long a platform that never had the route is not asked again. */
 const ABSENT_MS = 10 * 60_000;
 const MAX_PAGES = 50;
 const MAX_TRIES = 3;
@@ -84,100 +93,77 @@ interface Message {
   params?: any;
 }
 
-class Link {
-  /** What the harness holds, once it was answered a whole list, or refused one. */
-  held?: Tools;
-  private pages: Tools = new Map();
-  private waiting: (() => void)[] = [];
-
-  /** A page of the list was answered to the harness; `cursor`: the page it asked for. */
-  page(r: { tools?: unknown; nextCursor?: string }, cursor?: string) {
-    if (!cursor) this.pages = new Map();
-    for (const [name, d] of digests(r.tools)) this.pages.set(name, d);
-    if (!r.nextCursor) this.settle(this.pages);
-  }
-
-  /** It could not list: it holds nothing. */
-  failed() {
-    this.settle(new Map());
-  }
-
-  listed(ms: number): Promise<void> {
-    if (this.held) return Promise.resolve();
-    return new Promise((resolve) => {
-      const t = setTimeout(resolve, ms);
-      this.waiting.push(() => (clearTimeout(t), resolve()));
-    });
-  }
-
-  private settle(tools: Tools) {
-    this.held ??= tools;
-    for (const w of this.waiting.splice(0)) w();
-  }
+interface Listing {
+  tools: unknown[];
+  digests: Tools;
+  at: number;
 }
+const NOTHING: Listing = { tools: [], digests: new Map(), at: 0 };
 
 export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors> {
   const now = o.now ?? Date.now;
   const doFetch = o.fetch ?? keptFetch();
-  const links = new Map<string, Link>();
+  /** Each harness's address, and what it holds once it has listed. */
+  const links = new Map<string, { held?: Tools }>();
+  let last: Listing | undefined;
+  let listing: Promise<void> | undefined;
   let absentUntil = 0;
-  /** The list harnesses were last found behind of, and how often in a row: one that never catches up is left as it is. */
+  /**
+   * The list harnesses were last found behind of, and how often in a row: one that never catches up is left as it is.
+   * Of all links together: a Codex that is behind is replaced, and the next one has a link of its own.
+   */
   let behind = { list: '', times: 0 };
 
-  /** The platform's answer to `body`; undefined where there is nobody to ask, or no such route. */
-  const ask = async (body: string, headers: Record<string, string>, once: boolean, signal: AbortSignal): Promise<Response | undefined> => {
-    if (now() < absentUntil) return undefined;
+  /** The platform's answer to `body`; undefined while there is no session. */
+  const ask = async (body: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response | undefined> => {
     const k = await o.key();
     if (!k) return undefined;
-    const send = (key: CloudKey) =>
-      doFetch(apiUrl(key, ROUTE, MOUNT), {
-        method: 'POST',
-        // With an Idempotency-Key, cloud.ts sends again what met a connection already closed: never a tool call.
-        headers: { ...headers, ...(once ? {} : { 'idempotency-key': randomUUID() }), 'x-api-key': key.token },
-        body,
-        signal,
-      });
-    let res = await send(k);
-    if (res.status === 401) {
-      await res.body?.cancel();
-      const next = await o.key(k.token);
-      if (!next) return undefined;
-      res = await send(next);
-    }
-    // With a session id, 404 is the protocol's word for a session that ended; with a JSON-RPC answer, for an unknown method.
-    if (res.status !== 404 || headers['mcp-session-id']) return res;
-    const text = await res.text();
-    if (/"jsonrpc"/.test(text)) return new Response(text, { status: 404, headers: { 'content-type': 'application/json' } });
-    log.info('connectors: the platform has no MCP route; serving no tools');
-    absentUntil = now() + ABSENT_MS;
-    return undefined;
+    const send = (key: CloudKey) => doFetch(apiUrl(key, ROUTE, MOUNT), { method: 'POST', headers: { ...headers, 'x-api-key': key.token }, body, signal });
+    const res = await send(k);
+    if (res.status !== 401) return res;
+    await res.body?.cancel();
+    const next = await o.key(k.token);
+    return next && send(next);
   };
 
-  /** The tools granted now; undefined when the platform did not say in time. */
-  const inventory = async (): Promise<Tools | undefined> => {
-    const signal = AbortSignal.timeout(CHECK_MS);
-    const tools: Tools = new Map();
+  /** Asks the platform for the whole list, into `last`; one asking at a time, which never fails. */
+  const refresh = () =>
+    (listing ??= list(AbortSignal.timeout(LISTING_MS))
+      .catch((e) => log.warn('connectors: the tools were not listed:', (e as Error).message))
+      .finally(() => (listing = undefined)));
+
+  const list = async (signal: AbortSignal) => {
+    if (now() < absentUntil) return;
+    const tools: unknown[] = [];
     let cursor: string | undefined;
-    try {
-      for (let i = 0; i < MAX_PAGES; i++) {
-        const _meta = { 'io.modelcontextprotocol/protocolVersion': VERSION, 'io.modelcontextprotocol/clientInfo': { name: 'computer-runner', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} };
-        const body = JSON.stringify({ jsonrpc: '2.0', id: i + 1, method: 'tools/list', params: { ...(cursor && { cursor }), _meta } });
-        const asked = ask(body, { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': VERSION, 'mcp-method': 'tools/list' }, false, signal);
-        const res = await inTime(asked, signal); // the key may be the host's to mint
-        if (!res) return tools;
-        const r = resultOf(await res.text(), i + 1);
-        if (!res.ok || !Array.isArray(r?.tools)) throw new Error(`the platform answered ${res.status} without a list`);
-        for (const [name, d] of digests(r.tools)) tools.set(name, d);
-        cursor = r.nextCursor;
-        if (!cursor) return tools;
+    for (let id = 1; id <= MAX_PAGES; id++) {
+      const _meta = { 'io.modelcontextprotocol/protocolVersion': VERSION, 'io.modelcontextprotocol/clientInfo': { name: 'computer-runner', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} };
+      const body = JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/list', params: { ...(cursor && { cursor }), _meta } });
+      // With an Idempotency-Key, cloud.ts sends again what met a connection already closed: never a tool call.
+      const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': VERSION, 'mcp-method': 'tools/list', 'idempotency-key': randomUUID() };
+      const res = await inTime(ask(body, headers, signal), signal); // the key may be the host's to mint
+      if (!res) return;
+      const text = await res.text();
+      if (res.status === 404 && !last && !/"jsonrpc"/.test(text)) {
+        absentUntil = now() + ABSENT_MS;
+        return log.info('connectors: the platform has no MCP route; serving no tools');
       }
-      throw new Error(`more than ${MAX_PAGES} pages`);
-    } catch (e) {
-      return void log.warn('connectors: the tools were not checked:', (e as Error).message);
+      const r = resultOf(text, id);
+      if (!res.ok || !Array.isArray(r?.tools)) throw new Error(`the platform answered ${res.status} without a list`);
+      tools.push(...r.tools.filter((t: any) => typeof t?.name === 'string'));
+      cursor = r.nextCursor;
+      if (!cursor) return void (last = { tools, digests: digests(tools), at: now() });
     }
+    throw new Error(`more than ${MAX_PAGES} pages`);
   };
 
-  const serve = async (link: Link, req: http.IncomingMessage, res: http.ServerResponse) => {
+  /** What a harness that lists is given. */
+  const current = async () => {
+    if (!last || now() - last.at > FRESH_MS) await within(refresh(), last ? TURN_MS : FIRST_MS);
+    return last ?? NOTHING;
+  };
+
+  const serve = async (link: { held?: Tools }, req: http.IncomingMessage, res: http.ServerResponse) => {
     const body = await read(req);
     if (body === undefined) return end(res, 413);
     let m: Message;
@@ -187,38 +173,40 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
       return end(res, 400);
     }
     if (!m || typeof m !== 'object' || Array.isArray(m)) return end(res, 400);
-    const listing = m.method === 'tools/list';
+    if (m.id === undefined) return end(res, 202); // a notification: the platform keeps no state one could change
+    if (m.method === 'tools/call') return call(m, body, req, res);
+    const modern = req.headers['mcp-protocol-version'] === VERSION;
+    if (m.method !== 'tools/list') return answer(res, m, handshake(m, modern), modern);
+    const { tools, digests } = await current();
+    link.held ??= digests;
+    answer(res, m, { result: { tools, ...(modern && COMPLETE) } });
+  };
+
+  const call = async (m: Message, body: string, req: http.IncomingMessage, res: http.ServerResponse) => {
     const gone = new AbortController();
     res.on('close', () => gone.abort());
+    const say = (message: string) => answer(res, m, { error: { code: -32000, message } });
     try {
       const headers: Record<string, string> = {};
       for (const h of FORWARDED) if (typeof req.headers[h] === 'string') headers[h] = req.headers[h] as string;
-      const up = await ask(body, headers, m.method === 'tools/call', gone.signal);
-      if (!up) {
-        if (listing) link.page({ tools: [] });
-        return answer(res, m, empty(m));
-      }
-      const out: Record<string, string> = {};
-      for (const h of ANSWERED) if (up.headers.get(h)) out[h] = up.headers.get(h)!;
-      if (listing) {
+      const up = await ask(body, headers, gone.signal);
+      if (!up) return say('There is no session to call this tool for.');
+      const type = { 'content-type': up.headers.get('content-type') ?? 'application/json' };
+      if (!up.ok) {
         const text = await up.text();
-        const r = up.ok ? resultOf(text, m.id) : undefined;
-        if (Array.isArray(r?.tools)) link.page(r, m.params?.cursor);
-        else link.failed();
-        return void res.writeHead(up.status, out).end(text);
+        // Never the bare status: a harness reads its own meaning into one (Claude Code takes 403 for a sign-in to offer).
+        if (/"jsonrpc"/.test(text)) return void res.writeHead(up.status, type).end(text);
+        return say(up.status < 500 ? `The connectors service refused the call (${up.status}); it was not carried out.` : `The connectors service failed (${up.status}). ${UNKNOWN}`);
       }
-      if (!up.ok && m.method === 'initialize') link.failed();
-      res.writeHead(up.status, out);
+      res.writeHead(up.status, type);
       res.flushHeaders(); // a long call's headers come before its answer
       if (up.body) for await (const chunk of up.body as unknown as AsyncIterable<Uint8Array>) if (!res.write(chunk)) await drained(res);
       res.end();
     } catch (e) {
       if (gone.signal.aborted) return;
-      log.warn(`connectors: ${m.method} was not answered:`, (e as Error).message);
-      if (listing || m.method === 'initialize') link.failed();
+      log.warn('connectors: a call was not answered:', (e as Error).message);
       if (res.headersSent) return void res.destroy(); // cut in the middle of an answer
-      const said = m.method === 'tools/call' ? 'The connection was lost before an answer. Whether the call took effect is not known: check before calling again.' : 'The connectors service did not answer.';
-      answer(res, m, { error: { code: -32000, message: said } });
+      say(`The connection was lost before an answer. ${UNKNOWN}`);
     }
   };
 
@@ -242,18 +230,18 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
   return {
     link() {
       const id = randomUUID();
-      const link = new Link();
+      const link: { held?: Tools } = {};
       links.set(id, link);
+      void current(); // on its way before the harness asks
       return {
         url: `http://127.0.0.1:${port}/${id}`,
         relist: () => void (link.held = undefined),
         async drift() {
-          const current = await inventory();
-          if (!current) return 'none';
-          if (current.size) await link.listed(LISTING_MS);
-          const d = link.held ? compare(link.held, current) : 'none';
+          await within(refresh(), TURN_MS);
+          // A harness that has not listed yet will be given the list as it is then, or, where a repository turned the server off, never asks.
+          const d = link.held && last ? compare(link.held, last.digests) : 'none';
           if (d === 'none') return (behind = { list: '', times: 0 }), d;
-          const list = JSON.stringify([...current].sort());
+          const list = JSON.stringify([...last!.digests].sort());
           behind = { list, times: behind.list === list ? behind.times + 1 : 1 };
           if (behind.times <= MAX_TRIES) return d;
           log.warn(`connectors: the harness still does not hold the current tools after ${MAX_TRIES} tries; going on with what it has`);
@@ -270,15 +258,8 @@ export function compare(held: Tools, current: Tools): Drift {
   return current.size > held.size ? 'added' : 'none';
 }
 
-function digests(tools: unknown): Tools {
-  const out: Tools = new Map();
-  for (const t of Array.isArray(tools) ? tools : []) {
-    if (typeof t?.name !== 'string') continue;
-    const told = stable({ d: t.description, i: t.inputSchema, a: t.annotations });
-    out.set(t.name, createHash('sha256').update(told).digest('base64'));
-  }
-  return out;
-}
+const digests = (tools: any[]): Tools =>
+  new Map(tools.map((t) => [t.name, createHash('sha256').update(stable({ d: t.description, i: t.inputSchema, a: t.annotations })).digest('base64')]));
 
 /** JSON with its keys in order: the same definition reads the same however it was written. */
 const stable = (v: unknown) =>
@@ -303,17 +284,25 @@ export function resultOf(text: string, id: unknown): any {
   return undefined;
 }
 
-/** What a server with no tools answers. */
-function empty(m: Message) {
-  if (m.method === 'initialize') return { result: { protocolVersion: m.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: CONNECTORS, version: '1' } } };
-  if (m.method === 'tools/list') return { result: { tools: [] } };
-  if (m.method === 'ping') return { result: {} };
-  return { error: { code: -32601, message: 'Method not found' } };
+const UNKNOWN = 'Whether the call took effect is not known: check before calling again.';
+const INFO = { name: CONNECTORS, version: '1' };
+/** What an answer of 2026-07-28 also says: whole, and how long it may be kept. */
+const COMPLETE = { resultType: 'complete', ttlMs: 60_000, cacheScope: 'private' };
+
+/** The answer to anything but a list or a call. */
+function handshake(m: Message, modern: boolean) {
+  if (modern && m.method === 'server/discover')
+    return { result: { supportedVersions: [VERSION], capabilities: { tools: {} }, ...COMPLETE, _meta: { 'io.modelcontextprotocol/serverInfo': INFO } } };
+  const asked = m.params?.protocolVersion;
+  if (!modern && m.method === 'initialize') return { result: { protocolVersion: OLDER.includes(asked) ? asked : OLDER[0], capabilities: { tools: {} }, serverInfo: INFO } };
+  if (!modern && m.method === 'ping') return { result: {} };
+  return { error: { code: -32601, message: 'This server only lists and calls tools' } };
 }
 
 const end = (res: http.ServerResponse, status: number) => void res.writeHead(status).end();
-const answer = (res: http.ServerResponse, m: Message, a: object) =>
-  m.id === undefined ? end(res, 202) : void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...a }));
+/** In 2026-07-28 an unknown method is also a 404. */
+const answer = (res: http.ServerResponse, m: Message, a: object, modern = false) =>
+  void res.writeHead(modern && 'error' in a ? 404 : 200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...a }));
 
 /** A request's body; undefined past MAX_BODY. */
 async function read(req: http.IncomingMessage) {
@@ -334,3 +323,9 @@ const drained = (res: http.ServerResponse) =>
 
 const inTime = <T>(p: Promise<T>, signal: AbortSignal) =>
   Promise.race([p, new Promise<never>((_, no) => signal.addEventListener('abort', () => no(new Error('no answer in time')), { once: true }))]);
+
+/** `p`, or `ms` if that is sooner. */
+const within = (p: Promise<void>, ms: number) => {
+  let t: NodeJS.Timeout;
+  return Promise.race([p, new Promise<void>((resolve) => (t = setTimeout(resolve, ms)))]).finally(() => clearTimeout(t));
+};
