@@ -65,8 +65,6 @@ export interface SignedIn {
 
 /** What finishing a sign-in takes, kept while the person is at the service. */
 export interface SignIn {
-  /** Digest of what the browser it began in holds, so it ends nowhere else. */
-  browserHash: string;
   verifier: string;
   origin: string;
   issuer: string;
@@ -265,8 +263,6 @@ const methodWithSecret = ({ methods }: SignInService): ClientAuthMethod =>
   !methods || methods.includes("client_secret_basic") || !methods.includes("client_secret_post") ? "client_secret_basic" : "client_secret_post";
 
 // ── Codes and tokens ─────────────────────────────────────────────────────────
-
-export const randomSecret = () => bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 
 export async function authorizationAddress(
   service: SignInService,

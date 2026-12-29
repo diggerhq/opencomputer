@@ -4,6 +4,7 @@ import { computerFamily, computerModelFallbacksFamily, computerModelKeyFamily } 
 import { computerApiFamily } from "./computer_api";
 import type { EdgeRequestFacts } from "./computer_telemetry";
 import { signJWT } from "./jwt";
+import { setCookies } from "./page_assets";
 import type { Principal } from "./principal";
 import type { RouteFamily } from "./route_family";
 import { isSelfhost, type SelfhostEnv } from "./selfhost";
@@ -3148,16 +3149,16 @@ async function forwardProviderCallback(
   /** A small form post is forwarded too (the Slack-native Connect page's button). */
   allowFormPost = false,
   facts?: EdgeRequestFacts,
-  maxFormChars = 2048,
+  maxFormBytes = 2048,
+  /** The one kind of cookie the page has, by how its name begins. No other is passed on, either way. */
+  cookiePrefix?: string,
 ): Promise<Response> {
   const post = allowFormPost && request.method === "POST";
   if (request.method !== "GET" && !post) {
     return new Response("Method not allowed", { status: 405 });
   }
-  const form = post ? await request.text() : undefined;
-  if (form !== undefined && form.length > maxFormChars) {
-    return new Response("Request too large", { status: 413 });
-  }
+  const form = post ? await boundedBody(request, maxFormBytes) : undefined;
+  if (form === null) return new Response("Request too large", { status: 413 });
   const requestURL = new URL(request.url);
   const base = (
     env.MANAGED_AGENTS_API_URL ?? DEFAULT_MANAGED_AGENTS_API_URL
@@ -3169,18 +3170,23 @@ async function forwardProviderCallback(
     });
   }
   toBlue(facts);
+  const isPages = (cookie: string) =>
+    cookiePrefix !== undefined && cookie.startsWith(cookiePrefix);
+  const cookies = (request.headers.get("cookie") ?? "")
+    .split(/;\s*/)
+    .filter(isPages)
+    .join("; ");
   try {
-    const upstream = await fetch(
-      target,
-      form === undefined
-        ? { redirect: "manual" }
-        : {
-            method: "POST",
-            headers: { "content-type": "application/x-www-form-urlencoded" },
-            body: form,
-            redirect: "manual",
-          },
-    );
+    const upstream = await fetch(target, {
+      redirect: "manual",
+      headers: {
+        ...(cookies ? { cookie: cookies } : {}),
+        ...(form === undefined
+          ? {}
+          : { "content-type": "application/x-www-form-urlencoded" }),
+      },
+      ...(form === undefined ? {} : { method: "POST", body: form }),
+    });
     const headers = new Headers();
     for (const name of [
       "content-type",
@@ -3198,6 +3204,9 @@ async function forwardProviderCallback(
     if (upstream.status >= 300 && upstream.status < 400) {
       const location = upstream.headers.get("location");
       if (location) headers.set("location", location);
+    }
+    for (const cookie of setCookies(upstream.headers)) {
+      if (isPages(cookie)) headers.append("set-cookie", cookie);
     }
     headers.set("cache-control", "no-store");
     return new Response(upstream.body, {
@@ -3284,20 +3293,33 @@ export async function handleComputerSlackConnect(
   );
 }
 
-/** Where a person enters a connector's key (design 032): the page's own link is its credential. */
-export async function handleConnectorKeyForm(
+const CONNECTOR_PAGE =
+  /^\/api\/managed-agents\/connect\/(header|sign-in|callback|client\.json)$/;
+
+/**
+ * Where a person gives a connector's connection its key or signs in for it, and where the service
+ * sends them back to (design 032 §5). What the page's link, and then its cookie, holds is the only
+ * credential. Null for any other path.
+ */
+export function connectorPage(path: string): string | null {
+  return CONNECTOR_PAGE.exec(path)?.[1] ?? null;
+}
+
+export async function handleConnectorPage(
   request: Request,
   env: ManagedAgentsEnv,
+  page: string,
   facts?: EdgeRequestFacts,
 ): Promise<Response> {
   return forwardProviderCallback(
     request,
     env,
-    "/v1/connect/header",
+    `/v1/connect/${page}`,
     "The connection",
-    true,
+    page === "header" || page === "sign-in",
     facts,
     32 * 1024,
+    "__Secure-oc-connect-",
   );
 }
 

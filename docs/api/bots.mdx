@@ -136,6 +136,38 @@ The Doc is what the bot keeps: what it is for, what it has learned, what you wan
 
 `baseRev` is the `rev` you changed the text from. If the Doc has changed since, the answer is `409 conflict` with the present `rev` and `text`: make your change in that and send it again. A change too large to tell who wrote each line is `409 refused` with `reason: "too_many_changes"`: save it in smaller parts. The lines you changed are yours, and the bot does not change a person's lines without asking.
 
+## What it has used
+
+`GET /bots/{bot}/uses` returns what the bot and everything beneath it was seen to use, the latest first. Only its owner can read it.
+
+```json
+{
+  "uses": [
+    {
+      "kind": "repository",
+      "id": "81234567",
+      "label": "acme/api",
+      "operation": "checkout",
+      "first": "2026-12-28T09:14:02.000Z",
+      "last": "2026-12-28T16:40:31.000Z",
+      "suggested": true
+    }
+  ],
+  "nextCursor": null,
+  "observedSince": "2026-12-28T08:00:00.000Z"
+}
+```
+
+| `operation` | What was seen |
+| --- | --- |
+| `call` | A request through a connection, such as Linear, that succeeded |
+| `checkout` | A session checked the repository out |
+| `mint` | A session was given a GitHub token for the repository, to pull or push. It does not say which |
+
+There is one entry for each thing used and operation. `id` stays the same when the thing is renamed, and `label` is its latest name. `last` can be a few minutes behind. `suggested` is `true` for a checkout: that alone is reason to think the bot needs the repository. It gives the bot nothing.
+
+Nothing from before `observedSince` is listed. Secrets are not listed, nor what a session reached with the `gh` command.
+
 ## Tell it something
 
 `POST /bots/{bot}/tell` with `{"text"}` gives the bot a fact from your systems, such as a finished deploy, that no person said. It owes no reply, and nothing is on the feed unless the bot decides someone should hear of it. Returns `202` with the `turnId`.
@@ -146,15 +178,17 @@ When too much waits in the bot already, the answer is `429 inbox_full`. That che
 
 | Route | What it does |
 | --- | --- |
-| `POST /bots` | Makes a bot. All optional: `name`, `doc`, `model`, `effort`, `speed`, `mode`, `access`, `metadata`. Or `from` alone: the id of a session that becomes a bot and keeps its history and Doc |
+| `POST /bots` | Makes a bot. All optional: `name`, `doc`, `model`, `effort`, `speed`, `mode`, `metadata`. Or `from` alone: the id of a session that becomes a bot and keeps its history and Doc |
 | `GET /bots` | Lists the bots you can see, the latest active first. `archived` is `false` (the default), `true` for those that have ended, or `all` |
 | `GET /bots/{bot}` | Reads one |
-| `PATCH /bots/{bot}` | Changes any of the fields above but `doc` and `from`. In `metadata`, only the keys you send change, and `null` removes one. A change of settings or access reaches its conversations too |
+| `PATCH /bots/{bot}` | Changes any of the fields above but `doc` and `from`. In `metadata`, only the keys you send change, and `null` removes one. A change of settings reaches its conversations too |
 | `DELETE /bots/{bot}` | Ends it and its conversations. `204`, also when repeated. Everything can still be read |
 
-A bot is returned with its `id`, `name`, `summary`, `doc` (`rev` and `at`), `settings`, `access`, `metadata`, `cursor`, `createdAt`, `lastActiveAt` and `endedAt`, which is `null` until it ends.
+A bot is returned with its `id`, `name`, `summary`, `doc` (`rev` and `at`), `settings`, `state`, `audience`, `maker`, `publishedFrom`, `publishedAs`, `metadata`, `cursor`, `createdAt`, `lastActiveAt` and `endedAt`, which is `null` until it ends.
 
-Settings and access mean what they mean for a [session](/api/sessions#create-and-list). A new bot is its owner's alone unless `access` or the organization's default says otherwise.
+Settings mean what they mean for a [session](/api/sessions#create-and-list).
+
+A bot is `private`: it and its conversations are its owner's alone, `maker` is the owner's member id, and `audience`, `publishedFrom` and `publishedAs` are `null`. It has no `access`, and changing the access of its session or of a conversation is `409 refused` with `reason: "bot_access"`. A shared session that becomes a bot stops being shared.
 
 `from` takes a top-level session that you own. `201` when it becomes a bot, `200` when it was one. It is `409 refused` with a `reason`: `not_top` when the session is under another, `is_conversation` when it is a conversation of a bot, `slack_thread` when it lives in a Slack thread. A session that was ended is opened again.
 
@@ -182,7 +216,7 @@ Lists take `limit`, 1 to 100, default 20, and `cursor`. Pass `nextCursor` back u
 | --- | --- |
 | Whoever can see the bot | Read it, its conversations, feed, needs and Doc. The feed and needs have only the sessions they can see |
 | Whoever may write to it | Send messages, open conversations, answer needs, tell it something |
-| Its owner | Change it, end it, write in its Doc |
+| Its owner | Change it, end it, write in its Doc, read what it has used |
 
 | Error | Cause |
 | --- | --- |
@@ -209,4 +243,4 @@ Lists take `limit`, 1 to 100, default 20, and `cursor`. Pass `nextCursor` back u
 | Open sessions one agent started | 100 |
 | Sessions under one another | 3 deep, the bot being the first |
 
-{/* Sources: services/managed-agents/src/http/api/bot-routes.ts, route-table.ts, reply.ts; services/managed-agents/src/api-objects/bot.ts; services/managed-agents/src/actors/org/bots.ts, bot-feed.ts, conversations.ts, check-in.ts, limits.ts and mutations/{need,doc,thread,table}.ts; services/managed-agents/src/actors/session-log/contract.ts (INBOX_MAX_WAITING); services/managed-agents/src/actors/org/work.ts (START_DOC_MAX); computer/src/host/host-config.ts (idle); sdks/typescript/src/computer/bot-objects.ts */}
+{/* Sources: services/managed-agents/src/http/api/bot-routes.ts, route-table.ts, reply.ts; services/managed-agents/src/api-objects/bot.ts; services/managed-agents/src/actors/org/bots.ts, bot-feed.ts, bot-uses.ts, conversations.ts, check-in.ts, limits.ts and mutations/{need,doc,thread,table}.ts; services/managed-agents/src/actors/session-log/contract.ts (INBOX_MAX_WAITING); services/managed-agents/src/actors/org/work.ts (START_DOC_MAX); computer/src/host/host-config.ts (idle); sdks/typescript/src/computer/bot-objects.ts */}

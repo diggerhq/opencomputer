@@ -15,6 +15,7 @@
 // and granted when the provider confirms it. Once they `!link`, the
 // connections their Slack user owns move to their dashboard user (`adopt`).
 
+import { serviceName } from "../../../connections/service-name.js";
 import { base64url } from "../../../encoding/base64url.js";
 import { noReplyGitEmail } from "../../../host-protocol/person.js";
 import { LOOKUP_FAILED_TEXT } from "../../../slack-api/threads.js";
@@ -134,10 +135,6 @@ export function decodeConnectionButtonId(actionId: string): ButtonData | null {
 }
 
 export const isService = (s: unknown): s is string => typeof s === "string" && (CONNECTION_SERVICES as readonly string[]).includes(s);
-
-export function serviceName(service: string): string {
-  return { linear: "Linear", gmail: "Gmail", calendar: "Google Calendar", drive: "Google Drive", sheets: "Google Sheets" }[service] ?? service;
-}
 
 type Block = Record<string, unknown>;
 const text = (t: string) => ({ type: "mrkdwn", text: t });

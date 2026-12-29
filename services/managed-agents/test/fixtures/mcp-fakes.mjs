@@ -1,6 +1,11 @@
 // Remote MCP servers and the DNS resolver, faked for the connectors' tests. Each host is one server;
 // `POST https://control.example/<host>` sets what it does, `GET` reads the requests it had.
 //   tools: its definitions   era: "modern" | "session"   down: answers 503   answer: how a call goes
+//   key: the Authorization it wants   metadata: what it answers to a GET, as text
+//   documents: what it answers to a GET, by path   challenge: its WWW-Authenticate, with a 401
+//   wants: the scopes it says a call lacks
+// One that signs people in answers a POST by path too, with the next of `forms[path]` ({status, body}, the
+// last again and again), and lists what it was sent among its requests.
 const servers = new Map();
 const server = (host) => {
   if (!servers.has(host)) servers.set(host, { era: "modern", tools: [], calls: [], sessions: new Set() });
@@ -24,9 +29,29 @@ export async function fakeMcpOutbound(request) {
   }
   const state = server(url.hostname);
   if (state.redirectTo) return new Response(null, { status: 307, headers: { location: state.redirectTo } });
+  if (request.method === "GET") {
+    const document = state.documents?.[url.pathname];
+    if (document) return Response.json(document);
+    if (!state.metadata) return new Response("none", { status: 404 });
+    // In pieces, so that nothing says how long it is.
+    const { readable, writable } = new TransformStream();
+    void new Response(state.metadata).body.pipeTo(writable).catch(() => undefined);
+    return new Response(readable, { headers: { "content-type": "application/json" } });
+  }
+  const answers = state.forms?.[url.pathname];
+  if (answers) {
+    state.calls.push({ path: url.pathname, headers: Object.fromEntries(request.headers), body: await request.text() });
+    const { status = 200, body, redirectTo } = answers.length > 1 ? answers.shift() : answers[0];
+    if (redirectTo) return new Response(null, { status: 307, headers: { location: redirectTo } });
+    return Response.json(body, { status });
+  }
   const message = await request.json();
   state.calls.push({ headers: Object.fromEntries(request.headers), message });
   if (state.down) return new Response("down", { status: 503 });
+  if (state.key && request.headers.get("authorization") !== state.key) return new Response("no", { status: 401, headers: { "www-authenticate": state.challenge ?? "Bearer" } });
+  if (state.wants && message.method === "tools/call") {
+    return new Response("no", { status: 403, headers: { "www-authenticate": `Bearer error="insufficient_scope", scope="${state.wants}"` } });
+  }
   const reply = (body, init) => Response.json({ jsonrpc: "2.0", id: message.id, ...body }, init);
   const session = request.headers.get("mcp-session-id");
   if (state.era === "session") {

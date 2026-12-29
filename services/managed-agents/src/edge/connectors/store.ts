@@ -51,6 +51,8 @@ export const CONNECT_MS = 30 * 60_000;
 /** The service's word that a sign-in is over, whatever is tried again. */
 const SIGN_IN_OVER = ["invalid_grant", "invalid_client", "unauthorized_client"];
 
+const WANTED_SCOPES_MAX = 200;
+
 type Row = Record<string, SqlStorageValue>;
 
 export function ensureConnectorSchema(sql: SqlStorage): void {
@@ -200,10 +202,7 @@ export interface Page<T> {
 /** What a connection keeps sealed: the header a person entered, or the tokens of their sign-in. */
 type Credential = { header: HeaderCredential } | { oauth: OAuthCredential };
 
-const FORMS = { header: "connector-header", oauth: "connector-sign-in" } as const;
 const bearer = (token: string): HeaderCredential => ({ name: "authorization", value: `Bearer ${token}` });
-const urlSafe = (base64: string) => base64.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-const fromUrlSafe = (value: string) => value.replaceAll("-", "+").replaceAll("_", "/");
 /** One more row than a page holds is read, to know whether there is a next one. */
 const pageOf = <T>(rows: Row[], limit: number, item: (row: Row) => T): Page<T> => ({
   items: rows.slice(0, limit).map(item),
@@ -345,26 +344,8 @@ export class ConnectorStore extends RpcTarget {
     return pageOf(rows, input.limit, (row) => this.view(String(row.connection_id))!);
   }
 
-  /**
-   * What opens the page where a person enters a connection's header, or signs in. Sealed rather than
-   * kept, so a client that reads the connection again and again never spoils the address a person has
-   * open. It is spent once the connection has its credential.
-   */
-  async connectToken(connectionId: string, auth: "header" | "oauth"): Promise<{ token: string; expiresAt: string }> {
-    const expiresAt = Date.now() + CONNECT_MS;
-    const { ciphertext, iv } = await this.#deps.encrypt(JSON.stringify({ use: FORMS[auth], connectionId, expiresAt }));
-    return { token: `${urlSafe(iv)}.${urlSafe(ciphertext)}`, expiresAt: new Date(expiresAt).toISOString() };
-  }
-
-  /** The connection a page's token is for, while it still waits for its credential. */
-  async connecting(token: string, auth: "header" | "oauth"): Promise<ConnectionView | null> {
-    const [iv = "", ciphertext = ""] = token.split(".").map(fromUrlSafe);
-    const sealed = await this.#deps.decrypt(ciphertext, iv).then(JSON.parse).catch(() => null) as Record<string, unknown> | null;
-    if (sealed?.use !== FORMS[auth] || Number(sealed.expiresAt) <= Date.now()) return null;
-    return this.#waiting(String(sealed.connectionId), auth);
-  }
-
-  #waiting(connectionId: string, auth: ConnectorAuth): ConnectionView | null {
+  /** The connection, while it still waits for the credential its owner is to give in this way. */
+  waiting(connectionId: string, auth: "header" | "oauth"): ConnectionView | null {
     const view = this.view(connectionId);
     return view && view.connector.auth === auth && view.connection.state === "pending" && !view.connection.hasCredential ? view : null;
   }
@@ -432,7 +413,7 @@ export class ConnectorStore extends RpcTarget {
   /** Keeps what the way back needs; a connection has one sign-in under way, the last begun. */
   async beginSignIn(connectionId: string, stateHash: string, signIn: SignIn): Promise<boolean> {
     const sealed = await this.#deps.encrypt(JSON.stringify(signIn));
-    if (!this.#waiting(connectionId, "oauth")) return false;
+    if (!this.waiting(connectionId, "oauth")) return false;
     this.#sql.exec("DELETE FROM connector_sign_ins WHERE expires_at <= ?", Date.now());
     this.#sql.exec(
       "INSERT OR REPLACE INTO connector_sign_ins (connection_id, state_hash, client_id, sealed_ciphertext, sealed_iv, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -446,7 +427,7 @@ export class ConnectorStore extends RpcTarget {
     const row = this.#rows("DELETE FROM connector_sign_ins WHERE state_hash = ? RETURNING *", stateHash)[0];
     if (!row || Number(row.expires_at) <= Date.now()) return null;
     const signIn = JSON.parse(await this.#deps.decrypt(String(row.sealed_ciphertext), String(row.sealed_iv))) as SignIn;
-    const view = this.#waiting(String(row.connection_id), "oauth");
+    const view = this.waiting(String(row.connection_id), "oauth");
     return view && { view, signIn };
   }
 
@@ -464,15 +445,16 @@ export class ConnectorStore extends RpcTarget {
     return this.#rows("SELECT scope FROM connector_wanted_scopes WHERE connector_id = ? ORDER BY rowid", connectorId).map((row) => String(row.scope));
   }
 
-  wantScopes(connectionId: string, scopes: string[]): void {
-    for (const scope of scopes) {
-      this.#sql.exec(
-        `INSERT OR IGNORE INTO connector_wanted_scopes (connector_id, scope)
-         SELECT connector_id, ? FROM connector_connections WHERE connection_id = ?
-         AND (SELECT count(*) FROM connector_wanted_scopes w WHERE w.connector_id = connector_connections.connector_id) < 100`,
-        scope, connectionId,
-      );
+  /** Has the next sign-in at the connection's connector ask for these too, beside what this one has; false where nobody signs in. */
+  wantScopes(connectionId: string, scopes: string[]): boolean {
+    const connection = this.connection(connectionId);
+    const connector = connection && this.connector(connection.connectorId);
+    if (connector?.auth !== "oauth" || !scopes.length) return false;
+    const wanted = this.wantedScopes(connector.id);
+    for (const scope of [...connection!.scopes, ...scopes].filter((each) => !wanted.includes(each)).slice(0, WANTED_SCOPES_MAX - wanted.length)) {
+      this.#sql.exec("INSERT OR IGNORE INTO connector_wanted_scopes (connector_id, scope) VALUES (?, ?)", connector.id, scope);
     }
+    return true;
   }
 
   // ── Tools ──────────────────────────────────────────────────────────────────
@@ -570,31 +552,39 @@ export class ConnectorStore extends RpcTarget {
 
   grants(connectionId?: string): ConnectorGrant[] {
     return this.#rows(
-      `SELECT g.* FROM connector_grants g JOIN connections c ON c.id = g.connection_id AND c.status = 'connected'
+      `SELECT g.*, c.owner_user_id FROM connector_grants g JOIN connections c ON c.id = g.connection_id AND c.status = 'connected'
        WHERE (? IS NULL OR g.connection_id = ?) ORDER BY g.connection_id, g.scope, g.scope_subject`,
       connectionId ?? null, connectionId ?? null,
     ).map(grantFromRow);
   }
 
+  /** A page of what `grants` has for one connection, in the order they were first made. */
+  listGrants(connectionId: string, after: number, limit: number): Page<ConnectorGrant> {
+    const rows = this.#rows(
+      `SELECT g.rowid AS at, g.*, c.owner_user_id FROM connector_grants g JOIN connections c ON c.id = g.connection_id AND c.status = 'connected'
+       WHERE g.connection_id = ? AND g.rowid > ? ORDER BY g.rowid LIMIT ?`,
+      connectionId, after, limit + 1,
+    );
+    return pageOf(rows, limit, grantFromRow);
+  }
+
   /**
    * Gives a connection to a thread, a person or everyone; again replaces. One that reaches anybody
    * but the connection's owner pins what it gives (all that is approved now, unless `tools` says
-   * less), so a later approval by the owner widens nobody else's reach.
+   * less), so a later approval by the owner widens nobody else's reach. A thread's grant only ever
+   * counts for the owner's own threads (./reach.ts), so it follows their approvals.
    */
   grant(input: {
     connectionId: string;
     scope: ComputerGrantScope;
     subject: string;
-    /** For a thread: whose it is, by each of their ids. Not said, it is taken for somebody else's. */
-    threadOwnerIds?: string[];
     tools?: ToolPin[];
     grantedBy: string;
   }): GrantOutcome {
     const connection = this.connection(input.connectionId);
     if (!connection) return { refused: "not_found" };
     if (connection.state !== "connected") return { refused: "not_connected" };
-    const reached = input.scope === "user" ? [input.subject] : input.scope === "session" ? (input.threadOwnerIds ?? []) : [];
-    const toOthers = !reached.includes(connection.ownerUserId);
+    const toOthers = input.scope !== "session" && !(input.scope === "user" && input.subject === connection.ownerUserId);
     const subject = input.scope === "everyone" ? "" : input.subject;
     if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     const approved = this.inventory(input.connectionId)!.tools.filter((tool) => tool.state === "approved");
@@ -693,7 +683,7 @@ export class ConnectorStore extends RpcTarget {
     const lease = crypto.randomUUID();
     this.#leases.set(lease, { connectionId, thread: audience.sessionKey, until: now + LEASE_MS });
     return {
-      admitted: { lease, connectionId, connectorName: connector.name, url: connector.url, tool: tool.definition, digest: tool.digest },
+      admitted: { lease, connectionId, connectorName: connector.name, accountLabel: connection.label, url: connector.url, tool: tool.definition, digest: tool.digest },
     };
   }
 
@@ -885,6 +875,7 @@ function toolFromRow(row: Row): ReviewedTool {
 function grantFromRow(row: Row): ConnectorGrant {
   return {
     connectionId: String(row.connection_id),
+    ownerUserId: String(row.owner_user_id),
     scope: row.scope as ComputerGrantScope,
     subject: String(row.scope_subject),
     ...(row.tools_json ? { tools: JSON.parse(String(row.tools_json)) as ToolPin[] } : {}),

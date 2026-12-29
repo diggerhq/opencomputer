@@ -10,9 +10,11 @@
 
 import type { RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
+import type { ConnectionCall } from "../connection-use.js";
 import { problem } from "../http.js";
-import type { CallAdmission, CallEnd, CallNote, CallRefusal, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
+import type { CallAdmission, CallEnd, CallNote, CallRefusal, HeaderCredential, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
 import { readHeaderValue, withoutMarks } from "./mirrored-headers.js";
+import { challengeParameter, scopesIn } from "./oauth.js";
 import { MODERN_VERSION, RemoteFailure, RemoteServer, SESSION_VERSIONS, type RpcError, type RpcMessage } from "./remote.js";
 
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
@@ -20,6 +22,10 @@ const CALL_MS = 5 * 60_000;
 /** Below the 100 s after which a proxy gives up on a silent response. */
 const KEEPALIVE_MS = 15_000;
 const LIST_TTL_MS = 60_000;
+/** Longer than this and the machine leaves the text out. */
+const INSTRUCTIONS_MAX = 2_000;
+const INSTRUCTIONS_END = ". Search for a service's name to find its tools.";
+const SOURCE_MAX = 80;
 const SERVER_INFO = { name: "opencomputer-connectors", title: "OpenComputer connectors", version: "1.0.0" };
 const VERSIONS = [MODERN_VERSION, ...SESSION_VERSIONS];
 
@@ -30,12 +36,16 @@ export interface SessionConnectors {
   endCall(lease: string, end: CallEnd): Promise<void>;
   remoteAccess(connectionId: string, thread: string): Promise<RemoteAccess | null>;
   rememberProtocol(connectionId: string, thread: string, protocol: RemoteProtocol): Promise<void>;
+  renewed(connectionId: string, refused: HeaderCredential): Promise<HeaderCredential | null>;
+  wantScopes(connectionId: string, scopes: string[]): Promise<boolean>;
   recordListing(connectionId: string, definitions: ToolDefinition[], listedAt: number): Promise<ToolInventory | null>;
 }
 
 export interface McpRouteDeps {
   connectors: SessionConnectors;
   audience: () => Promise<ComputerGrantAudience | null>;
+  /** Hears of each call a server answered well (../connection-use.ts). It never rejects. */
+  succeeded: (call: ConnectionCall) => Promise<void>;
   waitUntil: (promise: Promise<unknown>) => void;
 }
 
@@ -96,7 +106,12 @@ export async function handleMcpRoute(request: Request, identity: RequestIdentity
     case "tools/list": {
       const { tools, stale } = await deps.connectors.offered(audience);
       for (const connectionId of stale) deps.waitUntil(listAgain(deps.connectors, connectionId).catch(() => undefined));
-      return complete({ tools: tools.map(offer), ...(modern ? { ttlMs: LIST_TTL_MS, cacheScope: "private" } : {}) });
+      const instructions = instructionsFor(tools);
+      return complete({
+        tools: tools.map(offer),
+        ...(instructions ? { _meta: { "dev.opencomputer/instructions": instructions } } : {}),
+        ...(modern ? { ttlMs: LIST_TTL_MS, cacheScope: "private" } : {}),
+      });
     }
     case "tools/call": {
       const args = params.arguments ?? {};
@@ -140,26 +155,52 @@ function progressToken(params: Record<string, unknown>): string | number | undef
   return typeof token === "string" || typeof token === "number" ? token : undefined;
 }
 
+const sourceOf = (connectorName: string, accountLabel: string): string =>
+  accountLabel && accountLabel !== connectorName ? `${connectorName} (${accountLabel})` : connectorName;
+
+/**
+ * What the machine's own server tells the model before it has searched for a tool: which services
+ * there are. Names are people's words, so each is kept to one line and short.
+ */
+function instructionsFor(tools: OfferedTool[]): string | null {
+  const short = (name: string) => name.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, SOURCE_MAX);
+  const sources = [...new Set(tools.map(({ connectorName, accountLabel }) => sourceOf(short(connectorName), short(accountLabel))))];
+  if (!sources.length) return null;
+  let text = "Tools of connected services, by service and account: ";
+  for (const [at, source] of sources.entries()) {
+    const more = `and ${sources.length - at} more`;
+    if (text.length + source.length + 2 > INSTRUCTIONS_MAX - INSTRUCTIONS_END.length - more.length) return `${text}${more}${INSTRUCTIONS_END}`;
+    text += at < sources.length - 1 ? `${source}, ` : source;
+  }
+  return `${text}${INSTRUCTIONS_END}`;
+}
+
 /** A tool as the model reads it: under its alias, and saying whose it is. */
 function offer({ alias, connectorName, accountLabel, definition }: OfferedTool): Record<string, unknown> {
   const description = typeof definition.description === "string" ? definition.description : "";
-  const from = accountLabel && accountLabel !== connectorName ? `${connectorName} (${accountLabel})` : connectorName;
   return {
     name: alias,
     ...(typeof definition.title === "string" ? { title: definition.title } : {}),
-    description: `[${from}: ${definition.name}] ${description}`.trim(),
+    description: `[${sourceOf(connectorName, accountLabel)}: ${definition.name}] ${description}`.trim(),
     inputSchema: withoutMarks(definition.inputSchema ?? { type: "object" }),
     ...(definition.outputSchema ? { outputSchema: definition.outputSchema } : {}),
     ...(definition.annotations ? { annotations: definition.annotations } : {}),
   };
 }
 
+const remoteServer = (connectors: SessionConnectors, access: RemoteAccess, connectionId: string, thread: string): RemoteServer =>
+  new RemoteServer(
+    access,
+    (protocol) => connectors.rememberProtocol(connectionId, thread, protocol),
+    (refused) => connectors.renewed(connectionId, refused),
+  );
+
 /** Lists a connection's tools at its server and records what changed. */
 export async function listAgain(connectors: SessionConnectors, connectionId: string): Promise<ToolInventory | null> {
   const access = await connectors.remoteAccess(connectionId, "");
   if (!access) return null;
   const startedAt = Date.now();
-  const server = new RemoteServer(access, (protocol) => connectors.rememberProtocol(connectionId, "", protocol));
+  const server = remoteServer(connectors, access, connectionId, "");
   return connectors.recordListing(connectionId, await server.listTools(), startedAt);
 }
 
@@ -193,7 +234,7 @@ async function callTool(
   if ("stale" in admission) return refuse("tool_not_checked");
   if ("refused" in admission) return refuse(admission.refused, admission.connectorName);
 
-  const { lease, connectionId, connectorName, tool } = admission.admitted;
+  const { lease, connectionId, connectorName, accountLabel, tool } = admission.admitted;
   let end: CallEnd = { outcome: "failed", answerBytes: 0 };
   try {
     const access = await connectors.remoteAccess(connectionId, audience.sessionKey);
@@ -201,7 +242,7 @@ async function callTool(
       end = { outcome: "tool_not_available", answerBytes: 0 };
       return refuse("tool_not_available");
     }
-    const server = new RemoteServer(access, (protocol) => connectors.rememberProtocol(connectionId, audience.sessionKey, protocol));
+    const server = remoteServer(connectors, access, connectionId, audience.sessionKey);
     const answer = await server.callTool(tool, call.args, {
       signal,
       ...(call.progressToken !== undefined ? { progressToken: call.progressToken } : {}),
@@ -209,6 +250,7 @@ async function callTool(
     });
     const well = !answer.error && answer.result?.isError !== true && answer.result?.resultType !== "input_required";
     end = { outcome: well ? "answered" : "tool_error", answerBytes: bytesOf(answer.result ?? answer.error) };
+    if (well) deps.waitUntil(deps.succeeded({ service: connectorName, connection: { id: connectionId, label: accountLabel } }));
     if (answer.error) return failed(`${connectorName} refused the call: ${String(answer.error.message).slice(0, 2_000)}`);
     const result = answer.result ?? {};
     if (result.resultType === "input_required") {
@@ -224,6 +266,10 @@ async function callTool(
   } catch (error) {
     if (!(error instanceof RemoteFailure)) throw error;
     end = { outcome: error.trouble, answerBytes: 0 };
+    if (challengeParameter(error.challenge, "error") === "insufficient_scope") {
+      const asked = await connectors.wantScopes(connectionId, scopesIn(challengeParameter(error.challenge, "scope")));
+      if (asked) return failed(`${connectorName} wants more access for this than it was given. Whoever connected it can connect it again, and will be asked for that access then.`);
+    }
     return failed(
       `${connectorName}: ${error.message}.${error.maybeDone ? " Whether the call was carried out is not known: check before trying it again." : ""}`,
     );

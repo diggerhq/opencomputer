@@ -11,7 +11,7 @@
 import { Schema } from 'effect';
 import { Delta, Event, EVENT_TYPES } from './schema-events.js';
 import { ApprovalOrQuestion, CLIENT_NOTIFICATIONS, CreateBotBody, CreateScheduleBody, CreateSessionBody, HTTP_METHODS, METHODS, NOTIFICATIONS, OrganizationSettings, UpdateBotBody, UpdateScheduleBody, UpdateSessionBody } from './schema-methods.js';
-import { Actor, ApiError, Ask, Bot, BotDoc, BotEvent, BotNeed, Capabilities, Conversation, DeclineAnswer, Person, Result, Schedule, ScheduleRun, Secret, Session, SessionSurface, Turn, TurnSummary } from './schema-objects.js';
+import { Actor, ApiError, Ask, Bot, BotDoc, BotEvent, BotNeed, BotUse, Capabilities, Conversation, DeclineAnswer, Person, Result, Schedule, ScheduleRun, Secret, Session, SessionSurface, Turn, TurnSummary } from './schema-objects.js';
 
 export * from './schema-events.js';
 export * from './schema-methods.js';
@@ -24,7 +24,7 @@ export function apiJsonSchema(): Record<string, unknown> {
   const all = { ...METHODS, ...HTTP_METHODS };
   const methods = Object.fromEntries(Object.entries(all).map(([name, m]) => [name, Schema.Struct({ params: m.params, result: m.result })]));
   const root = Schema.Struct({
-    objects: Schema.Struct({ Session, SessionSurface, Turn, TurnSummary, Ask, DeclineAnswer, Actor, Person, Capabilities, Secret, Schedule, ScheduleRun, Bot, Conversation, BotNeed, BotEvent, BotDoc, Result, Error: ApiError, Event, Delta }),
+    objects: Schema.Struct({ Session, SessionSurface, Turn, TurnSummary, Ask, DeclineAnswer, Actor, Person, Capabilities, Secret, Schedule, ScheduleRun, Bot, Conversation, BotNeed, BotEvent, BotDoc, BotUse, Result, Error: ApiError, Event, Delta }),
     methods: Schema.Struct(methods),
     notifications: Schema.Struct(NOTIFICATIONS),
     clientNotifications: Schema.Struct(CLIENT_NOTIFICATIONS),

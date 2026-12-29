@@ -178,6 +178,8 @@ jobs:
               --project computer
               --project computer-pool
               --project platform-admission
+          - name: Computer model keys
+            projects: --project computer-org-model-key
           - name: Computer API
             projects: >-
               --project session-log

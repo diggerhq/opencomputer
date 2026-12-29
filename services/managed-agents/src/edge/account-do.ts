@@ -3562,7 +3562,7 @@ export class AccountDurableObject extends DurableObject<Env> {
         ...(permissions ? { permissions } : {}),
         ...(repositories?.length ? { repositories } : {}),
       });
-      return { outcome: "minted", token: minted.token, expiresAt: minted.expiresAt };
+      return { outcome: "minted", ...minted };
     } catch (error) {
       if (error instanceof GitHubMintError) return this.mintFailure(installation, error);
       throw error;

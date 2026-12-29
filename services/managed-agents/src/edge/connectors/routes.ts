@@ -14,13 +14,15 @@ import type { Reply } from "../../http/api/reply.js";
 import { asObject, bodyOf, fieldsOf, intParam, invalid, type Invalid } from "../../http/api/request-body.js";
 import { isSessionId } from "../../ids/session-ids.js";
 import type { ComputerGrantScope } from "../../protocol.js";
-import type { RequestIdentity } from "../auth.js";
+import { NO_USER, type RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
+import { connectLink } from "./connect-page.js";
 import type { Connector, ConnectorGrant, RetryKey, ToolInventory, ToolPin } from "./contract.js";
-import { headerFormAddress } from "./header-form.js";
+import { knownNameElsewhere } from "./known-names.js";
 import { listAgain } from "./mcp-route.js";
 import { AddressRefused, publicHttpsUrl } from "./network.js";
-import { authOf } from "./probe.js";
+import { discoverSignIn, signInTrouble, type SignInService } from "./oauth.js";
+import { challengeOf } from "./probe.js";
 import { allInReach } from "./reach.js";
 import { RemoteFailure } from "./remote.js";
 import type { ConnectionView, RemoteConnectorStore } from "./store.js";
@@ -40,6 +42,8 @@ export interface ConnectorRoutesDeps {
   store: RemoteConnectorStore;
   /** Where people open this deployment. */
   origin: string;
+  /** What the link to the page a person connects on is sealed with. */
+  sealingKey: string | undefined;
   /** Ends a connection of any kind: its credential and its grants. */
   disconnect: (connectionId: string) => Promise<unknown>;
   /** A running thread's names and owner; null for any other. */
@@ -64,7 +68,10 @@ class ConnectorRoutes {
   readonly #reply: Reply;
   readonly #store: RemoteConnectorStore;
   readonly #method: string;
-  /** Who asks, when it is a person of the organization. */
+  /**
+   * Who asks, when it is a person of the organization. An API key nobody is known to have made is
+   * nobody: all such keys would own one another's connections.
+   */
   readonly #person: Caller | null;
 
   constructor(
@@ -77,7 +84,7 @@ class ConnectorRoutes {
     this.#store = deps.store;
     this.#method = request.method;
     const { principal, ocPrincipal, kind, projectId, userId, role } = identity;
-    const person = !principal && kind === "user" && !projectId && (!ocPrincipal || isPerson(ocPrincipal));
+    const person = !principal && kind === "user" && !projectId && userId !== NO_USER && (!ocPrincipal || isPerson(ocPrincipal));
     this.#person = person ? { userId, admin: role === "admin" || ocPrincipal?.admin === true } : null;
   }
 
@@ -121,8 +128,7 @@ class ConnectorRoutes {
       case "tools/approve":
         return this.#method === "POST" ? this.#approve(this.#person, view) : this.#noMethod("POST");
       default:
-        if (this.#method !== "GET") return this.#noMethod("GET");
-        return this.#reply.send(200, { grants: (await this.#store.grants(id)).map(grantOf), nextCursor: null });
+        return this.#method === "GET" ? this.#listGrants(id) : this.#noMethod("GET");
     }
   }
 
@@ -150,6 +156,8 @@ class ConnectorRoutes {
       if (!(error instanceof AddressRefused)) throw error;
       return this.#refuse(invalid("url", `${error.message}.`));
     }
+    const known = knownNameElsewhere(name, url);
+    if (known) return this.#knownName(known);
     const asked = { name: name.trim(), url, auth: auth ?? null };
     const retry = await this.#retryKey(`connectors:${person.userId}`, asked);
     if (retry && "error" in retry) return this.#refuse(retry);
@@ -157,17 +165,23 @@ class ConnectorRoutes {
     if (before && "conflict" in before) return this.#reusedKey();
     if (before) return this.#reply.send(201, connectorOf((await this.#store.connector(before.id))!));
 
-    let found;
+    let challenge: string | null;
+    let service: SignInService | null = null;
     try {
-      found = await authOf(url);
+      challenge = await challengeOf(url);
+      if (challenge !== null && auth !== "header") service = await discoverSignIn(url, challenge);
     } catch (error) {
+      const trouble = signInTrouble(error);
+      if (trouble) return this.#reply.error(422, "server_not_supported", `${trouble} If the server also takes a key, add it with auth "header".`);
       return this.#serverTrouble(error);
     }
-    if (found === "oauth" && auth !== "header") {
-      return this.#reply.error(422, "sign_in_not_supported", 'This server signs people in with OAuth, which connectors do not support yet. If it also takes a key, add it with auth "header".');
-    }
     const connector = await this.#store.createConnector({
-      name: asked.name, url, auth: auth === "header" ? "header" : found, addedBy: person.userId, ...(retry ? { retry } : {}),
+      name: asked.name,
+      url,
+      auth: auth === "header" ? "header" : challenge === null ? "none" : service ? "oauth" : "header",
+      ...(service ? { issuer: service.issuer } : {}),
+      addedBy: person.userId,
+      ...(retry ? { retry } : {}),
     });
     return this.#reply.send(201, connectorOf(connector));
   }
@@ -186,6 +200,8 @@ class ConnectorRoutes {
       const read = await fieldsOf(this.request, ["name"]);
       if ("error" in read) return this.#refuse(read);
       if (!isName(read.body.name)) return this.#refuse(invalid("name", `name is a string of 1 to ${NAME_MAX} characters.`));
+      const known = knownNameElsewhere(read.body.name, connector.url);
+      if (known) return this.#knownName(known);
       const renamed = await this.#store.renameConnector(id, read.body.name.trim());
       return renamed ? this.#reply.send(200, connectorOf(renamed)) : this.#notFound("Connector");
     }
@@ -253,15 +269,16 @@ class ConnectorRoutes {
   }
 
   /** What its owner does now, or null when there is nothing to do. */
-  async #next({ connection, connector, changed }: ConnectionView): Promise<Record<string, unknown> | null> {
-    if (connection.state === "disconnected") return null;
-    if (connector.auth === "header" && !connection.hasCredential) {
-      // Only its owner's key belongs in it.
-      if (connection.ownerUserId !== this.#person?.userId) return { action: "enter_header", url: null, expiresAt: null };
-      const { token, expiresAt } = await this.#store.headerFormToken(connection.id);
-      return { action: "enter_header", url: headerFormAddress(this.deps.origin, this.identity.accountId, token), expiresAt };
+  async #next({ connection, connector, changed, lost }: ConnectionView): Promise<Record<string, unknown> | null> {
+    const next = (action: string, link: { url: string | null; expiresAt: string | null } = { url: null, expiresAt: null }) => ({ action, ...link });
+    if (connection.state === "disconnected") return lost ? next("connect_again") : null;
+    if (connector.auth !== "none" && !connection.hasCredential) {
+      const action = connector.auth === "oauth" ? "sign_in" : "enter_header";
+      // Only its owner's credential belongs in it.
+      if (connection.ownerUserId !== this.#person?.userId) return next(action);
+      return next(action, await connectLink(this.deps.sealingKey, this.deps.origin, connector.auth, this.identity.accountId, connection.id));
     }
-    return connection.state !== "connected" || changed ? { action: "review_tools", url: null, expiresAt: null } : null;
+    return connection.state !== "connected" || changed ? next("review_tools") : null;
   }
 
   // ── Tools ──────────────────────────────────────────────────────────────────
@@ -303,6 +320,13 @@ class ConnectorRoutes {
 
   // ── Grants ─────────────────────────────────────────────────────────────────
 
+  async #listGrants(connectionId: string): Promise<Response> {
+    const page = this.#page("g", connectionId);
+    if ("error" in page) return this.#refuse(page);
+    const { items, after } = await this.#store.listGrants(connectionId, page.after, page.limit);
+    return this.#reply.send(200, { grants: items.map(grantOf), nextCursor: after === null ? null : encodeCursor("g", after, connectionId) });
+  }
+
   async #oneGrant(person: Caller, { connection }: ConnectionView, scope: string, named: string): Promise<Response> {
     if (this.#method !== "PUT" && this.#method !== "DELETE") return this.#noMethod("PUT, DELETE");
     // A published bot's grants (scope `bot`, design 031) are listed here and changed on the bot.
@@ -317,18 +341,16 @@ class ConnectorRoutes {
     if (connection.ownerUserId !== person.userId) return this.#ownersOnly("grants it");
     if (scope === "everyone" && !person.admin) return this.#reply.error(403, "forbidden", "Only an admin grants a connection to everyone.");
     if (scope === "user" && subject !== person.userId) return this.#reply.error(403, "forbidden", "People grant a connection to themselves only.");
-    let threadOwnerIds: string[] = [];
     if (scope === "session") {
       const thread = await this.deps.threadAudience(subject);
-      threadOwnerIds = thread ? [thread.ownerId, ...(thread.ownerIds ?? [])] : [];
-      if (!threadOwnerIds.includes(person.userId)) return this.#notFound("Running session");
+      if (!thread || ![thread.ownerId, ...(thread.ownerIds ?? [])].includes(person.userId)) return this.#notFound("Running session");
     }
     const read = await fieldsOf(this.request, scope === "everyone" ? ["tools"] : []);
     if ("error" in read) return this.#refuse(read);
     const { tools } = read.body;
     if (tools !== undefined && !arePins(tools)) return this.#refuse(invalid("tools", "tools is a list of {name, digest}."));
     const outcome = await this.#store.grant({
-      connectionId: connection.id, scope, subject, threadOwnerIds, grantedBy: person.userId, ...(tools ? { tools } : {}),
+      connectionId: connection.id, scope, subject, grantedBy: person.userId, ...(tools ? { tools } : {}),
     });
     if ("grant" in outcome) return this.#reply.send(200, grantOf(outcome.grant));
     switch (outcome.refused) {
@@ -393,7 +415,9 @@ class ConnectorRoutes {
   #refuse = ({ error }: Invalid): Response => this.#reply.error(...error);
   #notFound = (what: string): Response => this.#reply.error(404, "not_found", `${what} not found.`);
   #reusedKey = (): Response => this.#reply.error(409, "idempotency_conflict", "This Idempotency-Key was used with another request.");
-  #peopleOnly = (): Response => this.#reply.error(403, "forbidden", "Connections are made and granted by people, not by a session's or project's key.");
+  #peopleOnly = (): Response => this.#reply.error(403, "forbidden", "Connections are made and granted by people, not by a session's or project's key, nor by an API key that names nobody as its creator.");
+  #knownName = (service: string): Response =>
+    this.#refuse(invalid("name", `${service} is the name of a service this server is not at. Choose a name that says what it is.`));
   #ownersOnly = (does: string): Response => this.#reply.error(403, "forbidden", `Only the person whose connection this is ${does}.`);
   #noMethod(allow: string): Response {
     const response = this.#reply.error(405, "method_not_allowed", `Use ${allow}.`);
