@@ -138,10 +138,12 @@ export function AddToSlack({
               )}
             </TaskStep>
           </ol>
+          <p className="text-muted-foreground px-5 pb-4 text-xs text-pretty">
+            {YOURS_IN_SLACK}
+          </p>
         </TaskBody>
         <TaskFoot
           error={notMade && !notMade.onToken ? notMade.message : undefined}
-          note={YOURS_IN_SLACK}
         >
           <Button type="button" size="choice" variant="ghost" onClick={onClose}>
             {link ? 'Later' : 'Cancel'}
