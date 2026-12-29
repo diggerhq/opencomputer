@@ -45,7 +45,6 @@ const REMOTE_SESSION_MS = 24 * 60 * 60_000;
 const MACHINE_NAME_MAX = 24;
 const AUDIT_MS = 90 * 24 * 60 * 60_000;
 const RETRY_MS = 24 * 60 * 60_000;
-export const HEADER_FORM_MS = 30 * 60_000;
 
 type Row = Record<string, SqlStorageValue>;
 
@@ -159,9 +158,6 @@ export interface Page<T> {
   after: number | null;
 }
 
-const HEADER_FORM = "connector-header";
-const urlSafe = (base64: string) => base64.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-const fromUrlSafe = (value: string) => value.replaceAll("-", "+").replaceAll("_", "/");
 /** One more row than a page holds is read, to know whether there is a next one. */
 const pageOf = <T>(rows: Row[], limit: number, item: (row: Row) => T): Page<T> => ({
   items: rows.slice(0, limit).map(item),
@@ -299,23 +295,9 @@ export class ConnectorStore extends RpcTarget {
     return pageOf(rows, input.limit, (row) => this.view(String(row.connection_id))!);
   }
 
-  /**
-   * What opens the page where a person enters a connection's header. Sealed rather than kept, so a
-   * client that reads the connection again and again never spoils the address a person has open. It
-   * is spent once the connection has its header.
-   */
-  async headerFormToken(connectionId: string): Promise<{ token: string; expiresAt: string }> {
-    const expiresAt = Date.now() + HEADER_FORM_MS;
-    const { ciphertext, iv } = await this.#deps.encrypt(JSON.stringify({ use: HEADER_FORM, connectionId, expiresAt }));
-    return { token: `${urlSafe(iv)}.${urlSafe(ciphertext)}`, expiresAt: new Date(expiresAt).toISOString() };
-  }
-
-  /** The connection a form's token is for, while it still waits for its header. */
-  async headerForm(token: string): Promise<ConnectionView | null> {
-    const [iv = "", ciphertext = ""] = token.split(".").map(fromUrlSafe);
-    const sealed = await this.#deps.decrypt(ciphertext, iv).then(JSON.parse).catch(() => null) as Record<string, unknown> | null;
-    if (sealed?.use !== HEADER_FORM || Number(sealed.expiresAt) <= Date.now()) return null;
-    const view = this.view(String(sealed.connectionId));
+  /** The connection, while it still waits for the header its owner is to enter. */
+  waitingForHeader(connectionId: string): ConnectionView | null {
+    const view = this.view(connectionId);
     return view && view.connector.auth === "header" && view.connection.state === "pending" && !view.connection.hasCredential ? view : null;
   }
 
@@ -434,31 +416,39 @@ export class ConnectorStore extends RpcTarget {
 
   grants(connectionId?: string): ConnectorGrant[] {
     return this.#rows(
-      `SELECT g.* FROM connector_grants g JOIN connections c ON c.id = g.connection_id AND c.status = 'connected'
+      `SELECT g.*, c.owner_user_id FROM connector_grants g JOIN connections c ON c.id = g.connection_id AND c.status = 'connected'
        WHERE (? IS NULL OR g.connection_id = ?) ORDER BY g.connection_id, g.scope, g.scope_subject`,
       connectionId ?? null, connectionId ?? null,
     ).map(grantFromRow);
   }
 
+  /** A page of what `grants` has for one connection, in the order they were first made. */
+  listGrants(connectionId: string, after: number, limit: number): Page<ConnectorGrant> {
+    const rows = this.#rows(
+      `SELECT g.rowid AS at, g.*, c.owner_user_id FROM connector_grants g JOIN connections c ON c.id = g.connection_id AND c.status = 'connected'
+       WHERE g.connection_id = ? AND g.rowid > ? ORDER BY g.rowid LIMIT ?`,
+      connectionId, after, limit + 1,
+    );
+    return pageOf(rows, limit, grantFromRow);
+  }
+
   /**
    * Gives a connection to a thread, a person or everyone; again replaces. One that reaches anybody
    * but the connection's owner pins what it gives (all that is approved now, unless `tools` says
-   * less), so a later approval by the owner widens nobody else's reach.
+   * less), so a later approval by the owner widens nobody else's reach. A thread's grant only ever
+   * counts for the owner's own threads (./reach.ts), so it follows their approvals.
    */
   grant(input: {
     connectionId: string;
     scope: ComputerGrantScope;
     subject: string;
-    /** For a thread: whose it is, by each of their ids. Not said, it is taken for somebody else's. */
-    threadOwnerIds?: string[];
     tools?: ToolPin[];
     grantedBy: string;
   }): GrantOutcome {
     const connection = this.connection(input.connectionId);
     if (!connection) return { refused: "not_found" };
     if (connection.state !== "connected") return { refused: "not_connected" };
-    const reached = input.scope === "user" ? [input.subject] : input.scope === "session" ? (input.threadOwnerIds ?? []) : [];
-    const toOthers = !reached.includes(connection.ownerUserId);
+    const toOthers = input.scope !== "session" && !(input.scope === "user" && input.subject === connection.ownerUserId);
     const subject = input.scope === "everyone" ? "" : input.subject;
     if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     const approved = this.inventory(input.connectionId)!.tools.filter((tool) => tool.state === "approved");
@@ -683,6 +673,7 @@ function toolFromRow(row: Row): ReviewedTool {
 function grantFromRow(row: Row): ConnectorGrant {
   return {
     connectionId: String(row.connection_id),
+    ownerUserId: String(row.owner_user_id),
     scope: row.scope as ComputerGrantScope,
     subject: String(row.scope_subject),
     ...(row.tools_json ? { tools: JSON.parse(String(row.tools_json)) as ToolPin[] } : {}),

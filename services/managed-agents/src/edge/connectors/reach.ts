@@ -4,6 +4,10 @@
  * one connection the narrowest grant says what may be used, in the order the built-in services have
  * (../computer-grants.ts): the thread, the thread its schedule is on, its owner, everyone.
  *
+ * Whose the connection is, is compared on every call and not only when it was granted: a grant to a
+ * thread counts while the thread is the connection owner's own, and one that follows the owner's
+ * approvals counts for nobody else, whatever its row says.
+ *
  * A published bot's grants (scope `bot`, design 031) come here: beneath one, only the bot's count.
  */
 
@@ -12,12 +16,14 @@ import type { ConnectorGrant } from "./contract.js";
 
 function distance(grant: ConnectorGrant, audience: ComputerGrantAudience): number | null {
   const names = (...subjects: Array<string | undefined>) => grant.subject !== "" && subjects.includes(grant.subject);
+  const owners = [audience.ownerId, ...(audience.ownerIds ?? [])];
+  if ((grant.scope === "session" || !grant.tools) && !owners.includes(grant.ownerUserId)) return null;
   switch (grant.scope) {
     case "session":
       if (names(audience.sessionKey, audience.sessionId)) return 0;
       return names(audience.scheduleKey, audience.scheduleId) ? 1 : null;
     case "user":
-      return names(audience.ownerId, ...(audience.ownerIds ?? [])) ? 2 : null;
+      return names(...owners) ? 2 : null;
     case "everyone":
       return 3;
     default:

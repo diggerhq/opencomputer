@@ -3148,16 +3148,14 @@ async function forwardProviderCallback(
   /** A small form post is forwarded too (the Slack-native Connect page's button). */
   allowFormPost = false,
   facts?: EdgeRequestFacts,
-  maxFormChars = 2048,
+  maxFormBytes = 2048,
 ): Promise<Response> {
   const post = allowFormPost && request.method === "POST";
   if (request.method !== "GET" && !post) {
     return new Response("Method not allowed", { status: 405 });
   }
-  const form = post ? await request.text() : undefined;
-  if (form !== undefined && form.length > maxFormChars) {
-    return new Response("Request too large", { status: 413 });
-  }
+  const form = post ? await boundedBody(request, maxFormBytes) : undefined;
+  if (form === null) return new Response("Request too large", { status: 413 });
   const requestURL = new URL(request.url);
   const base = (
     env.MANAGED_AGENTS_API_URL ?? DEFAULT_MANAGED_AGENTS_API_URL

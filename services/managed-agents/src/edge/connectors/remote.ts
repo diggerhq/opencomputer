@@ -78,7 +78,7 @@ export class RemoteServer {
     this.#protocol = access.protocol;
   }
 
-  /** Every tool the server lists; one that breaks the protocol's rules for its parameters is left out. */
+  /** Every tool the server lists; one that breaks the protocol's rules for its name or its parameters is left out. */
   async listTools(): Promise<ToolDefinition[]> {
     const signal = AbortSignal.timeout(LISTING_MS);
     const tools = new Map<string, ToolDefinition>();
@@ -90,7 +90,7 @@ export class RemoteServer {
       const listed = answer.result?.tools;
       if (!Array.isArray(listed)) throw new RemoteFailure("not_mcp", "The server's list of tools could not be read");
       for (const tool of listed as ToolDefinition[]) {
-        if (!tool || typeof tool.name !== "string" || !tool.name || tool.name.length > 256) continue;
+        if (!tool || typeof tool.name !== "string" || !isToolName(tool.name)) continue;
         if (hasValidMarks(tool)) tools.set(tool.name, tool);
       }
       bytes -= JSON.stringify(listed).length;
@@ -283,10 +283,13 @@ function parse(text: string): RpcMessage | RpcMessage[] | null {
   }
 }
 
+/** No spaces, line breaks or characters nobody sees: a name is shown to people and to the model as one word. */
+const isToolName = (name: string) => name.length > 0 && name.length <= 256 && !/[\s\p{C}]/u.test(name);
+
 const brief = (text: unknown) => String(text).replace(/\s+/g, " ").slice(0, 300);
 
 /** Reads until `take` has what it wants, the body ends, or it is larger than allowed. */
-async function readText(body: ReadableStream<Uint8Array>, maxBytes: number, take: (text: string) => boolean): Promise<void> {
+export async function readText(body: ReadableStream<Uint8Array>, maxBytes: number, take: (text: string) => boolean): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let bytes = 0;

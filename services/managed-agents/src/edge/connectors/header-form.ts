@@ -1,9 +1,14 @@
 /**
  * The page where a person enters a connection's key (design 032 §5), so that it passes through no
- * client, conversation or log. Its address carries a sealed token in the fragment, which no server
- * sees: opening it changes nothing, and the page posts the token to be shown what it is for.
+ * client, conversation or log. Its address carries a sealed link in the fragment, which no server
+ * sees: opening it changes nothing, and the page posts the link to be shown what it is for.
+ *
+ * The link is sealed rather than kept, so a client that reads the connection again and again never
+ * spoils the address a person has open. It is spent once the connection has its key. It names its
+ * organization and is opened here, so what somebody made up reaches no organization's object.
  */
 
+import { seal, unseal } from "../../crypto/seal.js";
 import { escapeHtml, PAGE_STYLE, renderConnectionCallback } from "../connection-callback.js";
 import { readBoundedText } from "../http.js";
 import type { HeaderCredential } from "./contract.js";
@@ -14,10 +19,30 @@ import type { ConnectionView, RemoteConnectorStore } from "./store.js";
 /** A key of the longest length with every character escaped, and the rest of the form. */
 const MAX_FORM_BYTES = 32 * 1024;
 const MAX_VALUE = 8 * 1024;
+const LINK_MS = 30 * 60_000;
 const GONE = "This link has expired or was used. Go back to where you started for a new one.";
 
-export const headerFormAddress = (origin: string, accountId: string, token: string): string =>
-  `${origin}/api/managed-agents/connect/header#${new URLSearchParams({ org: accountId, link: token })}`;
+export async function headerFormLink(
+  sealingKey: string | undefined,
+  origin: string,
+  accountId: string,
+  connectionId: string,
+): Promise<{ url: string; expiresAt: string }> {
+  const expiresAt = Date.now() + LINK_MS;
+  const link = await seal(JSON.stringify({ connectionId, expiresAt }), sealingKey, "connector-form", accountId);
+  return {
+    url: `${origin}/api/managed-agents/connect/header#${new URLSearchParams({ org: accountId, link })}`,
+    expiresAt: new Date(expiresAt).toISOString(),
+  };
+}
+
+/** The connection a link is for, or null for one that is not this organization's, or has expired. */
+async function openLink(sealingKey: string | undefined, accountId: string, link: string): Promise<string | null> {
+  const opened = await unseal(link, sealingKey, "connector-form", accountId).catch(() => null);
+  if (opened === null) return null;
+  const { connectionId, expiresAt } = JSON.parse(opened) as { connectionId: string; expiresAt: number };
+  return expiresAt > Date.now() ? connectionId : null;
+}
 
 export function headerFormPage(): Response {
   const nonce = crypto.randomUUID();
@@ -33,14 +58,17 @@ export function headerFormPage(): Response {
 /** The page's own post, which shows the form, and the form's, which holds the key. */
 export async function submitHeaderForm(
   request: Request,
-  storeOf: (accountId: string) => RemoteConnectorStore | null,
+  sealingKey: string | undefined,
+  storeOf: (accountId: string) => RemoteConnectorStore,
 ): Promise<Response> {
   const form = new URLSearchParams((await readBoundedText(request, MAX_FORM_BYTES)) ?? "");
   const org = form.get("org") ?? "";
   const link = form.get("link") ?? "";
+  const connectionId = await openLink(sealingKey, org, link);
+  if (!connectionId) return outcome("The service", "error", GONE, 404);
   const store = storeOf(org);
-  const view = store && link ? await store.headerForm(link) : null;
-  if (!store || !view) return outcome("The service", "error", GONE, 404);
+  const view = await store.waitingForHeader(connectionId);
+  if (!view) return outcome("The service", "error", GONE, 404);
   if (!form.has("value")) return formPage(view, { org, link, name: "Authorization" }, 200);
 
   const name = (form.get("name") ?? "").trim();

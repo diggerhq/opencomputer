@@ -40,6 +40,8 @@ curl -X PUT $API/connections/con_.../grants/user/me -H "x-api-key: $KEY"
 
 `url` is an `https://` address on the public internet, on the standard port. The server must speak MCP over Streamable HTTP. The address never changes: for another one, add another connector.
 
+The name of a well-known service, such as Linear or Gmail, is taken only by a server at that service's own address.
+
 `machineName` is made from the name when the connector is added and begins the names of its tools. Renaming does not change it.
 
 Adding a server asks it how people connect:
@@ -119,7 +121,7 @@ Send an `Idempotency-Key` when you add a connector or connect. A repeat within a
 
 Lists take `limit`, 1 to 200, default 50, and `cursor`. Pass `nextCursor` back until it is `null`.
 
-People and their API keys use these routes. A session's key can list connectors, no more: it never connects, approves or grants. Whoever added a connector, or an admin, renames and removes it. A connection is seen by its owner and admins, who can also disconnect it and remove its grants.
+People and their API keys use these routes. An API key acts as the person who created it, and one that records no creator can only read connectors: make a new key to connect. A session's key can also only read them: it never connects, approves or grants. Whoever added a connector, or an admin, renames and removes it. A connection is seen by its owner and admins, who can also disconnect it and remove its grants.
 
 | Error | Cause |
 | --- | --- |
@@ -132,4 +134,4 @@ People and their API keys use these routes. A session's key can list connectors,
 | `422 server_not_supported` | The address does not answer as an MCP server |
 | `502 server_unreachable` | The server did not answer. Try again |
 
-{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,header-form,probe,network,mcp-route}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}
+{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,header-form,known-names,probe,network,mcp-route}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}

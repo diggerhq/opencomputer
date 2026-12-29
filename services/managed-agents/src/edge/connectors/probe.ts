@@ -6,9 +6,10 @@
 
 import type { ConnectorAuth } from "./contract.js";
 import { publicFetch, publicHttpsUrl } from "./network.js";
-import { RemoteFailure, RemoteServer } from "./remote.js";
+import { readText, RemoteFailure, RemoteServer } from "./remote.js";
 
 const DISCOVERY_MS = 10_000;
+const MAX_METADATA_BYTES = 256 * 1024;
 
 /** Throws the `RemoteFailure` of an address that is not a server's. */
 export async function authOf(address: string): Promise<ConnectorAuth> {
@@ -39,11 +40,13 @@ async function has(address: string, field: string): Promise<boolean> {
       headers: { accept: "application/json", "user-agent": "OpenComputer" },
       signal: AbortSignal.timeout(DISCOVERY_MS),
     });
-    if (!response.ok || Number(response.headers.get("content-length") ?? 0) > 256 * 1024) {
+    if (!response.ok || !response.body) {
       await response.body?.cancel();
       return false;
     }
-    const document = (await response.json()) as Record<string, unknown> | null;
+    let text = "";
+    await readText(response.body, MAX_METADATA_BYTES, (chunk) => { text += chunk; return false; });
+    const document = JSON.parse(text) as Record<string, unknown> | null;
     return document?.[field] !== undefined;
   } catch {
     return false;

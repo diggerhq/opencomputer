@@ -11098,10 +11098,10 @@ export default {
       // Where a person enters a connector's key; its address holds the only credential.
       if (url.pathname === "/v1/connect/header" && request.method === "GET") return headerFormPage();
       if (url.pathname === "/v1/connect/header" && request.method === "POST") {
-        return await submitHeaderForm(request, (accountId) =>
-          accountId && !reservedName(accountId) && !isPoolId(accountId)
-            ? (env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore)
-            : null,
+        return await submitHeaderForm(
+          request,
+          (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
+          (accountId) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
         );
       }
 
@@ -11498,6 +11498,7 @@ export default {
         const response = await routeConnectors(request, identity, {
           store: account.connectors() as unknown as RemoteConnectorStore,
           origin: publicOrigin(env as Env & ComputerEdgeEnv),
+          sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
           disconnect: (connectionId) => account.disconnectConnection(connectionId),
           threadAudience: (sessionId) => grantAudience(env, { ...identity, sessionKey: sessionId }),
           threadNames: (sessionId) => threadNames(env, identity.accountId, sessionId),

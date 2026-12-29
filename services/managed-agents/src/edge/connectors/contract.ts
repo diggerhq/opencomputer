@@ -66,6 +66,8 @@ export interface ToolInventory {
 
 export interface ConnectorGrant {
   connectionId: string;
+  /** Whose the connection is now. */
+  ownerUserId: string;
   scope: ComputerGrantScope;
   /** A session's id or key, a person's id, or "" for everyone. */
   subject: string;
