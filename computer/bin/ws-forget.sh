@@ -13,13 +13,13 @@ clones=$1 branch=$2
 shift 2
 for repo in "$@"; do
   clone=$clones/$repo
-  if ! ws_view "$clone"; then
+  if ! ws_clone "$clone"; then
     ws_failed "$repo" "$(ws_why "no clone at $repo")"
   elif ! ws_q "$clone" git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
     ws_ok "$repo"
   elif ws_q "$clone" git branch -D -- "$branch" >/dev/null; then
     # What a session's `git push -u` wrote about it.
-    git config --file "$ws_common/config" --remove-section "branch.$branch" 2>/dev/null || :
+    timeout 10 git config --file "$ws_common/config" --remove-section "branch.$branch" 2>/dev/null </dev/null || :
     ws_ok "$repo"
   else
     ws_failed "$repo" "$(ws_why "Command failed: git branch -D $branch")"

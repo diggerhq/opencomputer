@@ -14,8 +14,9 @@ import { hostScripts } from './script-runner.js';
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'helper-git-'));
 const gitconfig = path.join(tmp, 'gitconfig');
-// `fetch.prune` as the session image's /etc/gitconfig has it (deploy/image/gitconfig).
-writeFileSync(gitconfig, '[user]\n\tname = check\n\temail = check@localhost\n[init]\n\tdefaultBranch = main\n[protocol "file"]\n\tallow = always\n[fetch]\n\tprune = true\n');
+// On top of the session image's own /etc/gitconfig, which prunes on every fetch.
+const imageConfig = path.resolve('deploy/image/gitconfig');
+writeFileSync(gitconfig, `[include]\n\tpath = ${imageConfig}\n` + '[user]\n\tname = check\n\temail = check@localhost\n[init]\n\tdefaultBranch = main\n[protocol "file"]\n\tallow = always\n');
 const env = { PATH: process.env.PATH, HOME: tmp, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: '1' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
@@ -25,6 +26,8 @@ const seed = path.join(tmp, 'seed');
 const template = path.join(tmp, 'template');
 const ran = path.join(tmp, 'ran');
 const program = path.join(tmp, 'planted.sh');
+/** As a remote's transport: it ends at once, where one that reads would wait for git as git waits for it. */
+const transport = path.join(tmp, 'transport.sh');
 /** Asks for a password, as GitHub does for a private repository: where git turns to a credential helper. */
 const locked = createServer((_, res) => void res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="x"' }).end());
 let lockedUrl = '';
@@ -34,6 +37,13 @@ let root: string;
 let clones: string;
 let clone: string;
 const run = (script: string, args: string[], stdin?: string) => hostScripts(clones).run(script, args, { stdin, timeoutMs: 20_000 });
+/** The scripts with a limit of a second on each quick git. */
+const quickScripts = () => {
+  const dir = path.join(root, 'bin');
+  execFileSync('cp', ['-a', path.resolve('bin'), dir]);
+  for (const f of readdirSync(dir).filter((x) => /^ws-.*\.sh$/.test(x))) writeFileSync(path.join(dir, f), readFileSync(path.join(dir, f), 'utf8').replace(/\bws_quick=[1-9]\d*/g, 'ws_quick=1'));
+  return dir;
+};
 const commit = (dir: string, file: string, text: string) => {
   writeFileSync(path.join(dir, file), text);
   git(dir, 'add', '-A');
@@ -45,6 +55,7 @@ beforeAll(async () => {
   await new Promise<void>((r) => locked.listen(0, '127.0.0.1', r));
   lockedUrl = `http://127.0.0.1:${(locked.address() as AddressInfo).port}/alpha.git`;
   writeFileSync(program, `#!/bin/sh\necho "$0 $*" >>${ran}\ncat 2>/dev/null\nexit 0\n`, { mode: 0o755 });
+  writeFileSync(transport, `#!/bin/sh\necho "$0 $*" >>${ran}\nexit 1\n`, { mode: 0o755 });
   for (const r of [remote, subRemote]) git(tmp, 'init', '--quiet', '--bare', r);
   git(remote, 'config', 'uploadpack.allowFilter', 'true');
   const sub = path.join(tmp, 'seed-sub');
@@ -128,12 +139,12 @@ const plants: Record<string, () => void> = {
     const packs = path.join(root, 'packs');
     execFileSync('mv', [path.join(objects, 'pack'), packs]);
     for (const f of readdirSync(packs).filter((x) => x.endsWith('.pack'))) execFileSync('git', ['unpack-objects', '-q'], { cwd: sub(), env, input: readFileSync(path.join(packs, f)) });
-    set(sub, ['remote.e.url', `ext::${program}`], ['protocol.ext.allow', 'always'], ['remote.e.promisor', 'true'], ['extensions.partialClone', 'e'])();
+    set(sub, ['remote.e.url', `ext::${transport}`], ['protocol.ext.allow', 'always'], ['remote.e.promisor', 'true'], ['extensions.partialClone', 'e'])();
     git(sub(), 'config', 'core.repositoryformatversion', '1');
     rmSync(path.join(objects, tree.slice(0, 2), tree.slice(2)));
   },
   'a promisor remote for a missing object': () => {
-    set(own, ['remote.e.url', `ext::${program}`], ['protocol.ext.allow', 'always'], ['remote.e.promisor', 'true'])();
+    set(own, ['remote.e.url', `ext::${transport}`], ['protocol.ext.allow', 'always'], ['remote.e.promisor', 'true'])();
     writeFileSync(path.join(clone, '.git', 'refs', 'remotes', 'origin', 'gone'), `${'1'.repeat(40)}\n`);
   },
   // Not configuration but a value the scripts read from a file and gave git as an argument.
@@ -184,7 +195,7 @@ describe('a helper runs nothing a session can write', () => {
     await run('ws-sync.sh', [clones, 'alpha', 'main', remote]);
     await run('ws-forget.sh', [clones, 'sp/old', 'alpha']);
     expect(existsSync(ran) ? readFileSync(ran, 'utf8') : '').toBe('');
-  });
+  }, 30_000); // some forty runs of a script
 });
 
 describe("the scripts still do their work without the clone's configuration", () => {
@@ -259,7 +270,8 @@ describe("the scripts still do their work without the clone's configuration", ()
     }
   });
 
-  it("what a person's own refspec fetched is not pruned", async () => {
+  it("what a person's own refspec fetched is not pruned, though the image's configuration prunes", async () => {
+    expect(git(clone, 'config', '--get', 'fetch.prune')).toBe('true');
     git(clone, 'config', '--add', 'remote.origin.fetch', '+refs/pull/*/head:refs/remotes/origin/pr/*');
     git(clone, 'update-ref', 'refs/remotes/origin/pr/1', 'HEAD');
     await run('ws-syncall.sh', ['fetch', clones, '10'], `alpha\t${remote}\tmain\n`);
@@ -295,6 +307,65 @@ describe("the scripts still do their work without the clone's configuration", ()
       expect(state(), link).toBe(was);
     }
   });
+
+  it("a clone whose `.git` is a file that names another clone is left alone, and so is the other", async () => {
+    const beta = path.join(clones, 'beta');
+    execFileSync('cp', ['-a', template, beta]);
+    git(beta, 'branch', 'sp/old');
+    const was = git(beta, 'for-each-ref');
+    const named = path.join(root, 'named');
+    mkdirSync(named);
+    writeFileSync(path.join(named, 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(path.join(named, 'commondir'), `${beta}/.git\n`);
+    const plants = [() => writeFileSync(path.join(clone, '.git'), `gitdir: ${named}\n`), () => (rmSync(clone, { recursive: true }), symlinkSync(beta, clone))];
+    for (const plant of plants) {
+      rmSync(path.join(clone, '.git'), { recursive: true, force: true });
+      plant();
+      const line = `alpha\t${remote}\tmain\n`;
+      const outs = [
+        await run('ws-forget.sh', [clones, 'sp/old', 'alpha']),
+        await run('ws-fetch.sh', [clones, 'alpha', remote, 'main']),
+        await run('ws-sync.sh', ['--only=fetch', clones, 'alpha', '', remote]),
+        await run('ws-sync.sh', [clones, 'alpha', 'main', remote]),
+      ];
+      for (const mode of ['fetch', 'forward', 'refresh']) outs.push(await run('ws-syncall.sh', [mode, clones, '10'], line));
+      expect(git(beta, 'for-each-ref')).toBe(was);
+      for (const out of outs) expect(out).toMatch(/^alpha\tfailed\t.*no (git directory|clone) at /);
+    }
+  });
+
+  it("a pipe where git reads objects or patterns costs no other clone its turn", async () => {
+    execFileSync('cp', ['-a', template, path.join(clones, 'beta')]);
+    const lines = `alpha\t${remote}\tmain\nbeta\t${remote}\tmain\n`;
+    for (const file of ['objects/info/alternates', 'objects/pack/pack-1.idx', 'info/exclude', 'info/attributes']) {
+      const f = path.join(clone, '.git', file);
+      rmSync(f, { force: true });
+      execFileSync('mkfifo', [f]);
+      expect(await run('ws-syncall.sh', ['fetch', clones, '10'], lines), file).toMatch(/^alpha\tfailed\tfatal: .* is a link or no plain file.*\nbeta\tok\tmain\tfetched\t/);
+      rmSync(f);
+    }
+    // One this script cannot see: in a directory the clone borrows objects from.
+    const lent = path.join(root, 'lent', 'info');
+    mkdirSync(lent, { recursive: true });
+    execFileSync('mkfifo', [path.join(lent, 'alternates')]);
+    writeFileSync(path.join(clone, '.git', 'objects', 'info', 'alternates'), `${path.dirname(lent)}\n`);
+    expect(await run('ws-syncall.sh', ['fetch', clones, '1'], lines)).toMatch(/^alpha\tok\tmain\ttimeout\t.*\nbeta\tok\tmain\tfetched\t/);
+  }, 40_000);
+
+  it('a link to a file of patterns is read, and a pipe in the worktree is waited for a limited time', async () => {
+    writeFileSync(path.join(root, 'mine'), '/new.txt\n');
+    rmSync(path.join(clone, '.git', 'info', 'exclude'), { force: true });
+    symlinkSync(path.join(root, 'mine'), path.join(clone, '.git', 'info', 'exclude'));
+    writeFileSync(path.join(clone, 'new.txt'), 'n');
+    const state = async () => (await run('ws-inspect.sh', ['--only=state', clones, clones, 'alpha'])).split('\t')[2];
+    expect(await state()).toBe('clean');
+    execFileSync('mkfifo', [path.join(clone, '.gitignore')]);
+    const t0 = Date.now();
+    const short = quickScripts();
+    expect(execFileSync('sh', [path.join(short, 'ws-sync.sh'), '--only=forward', clones, 'alpha', 'main', remote], { env, encoding: 'utf8', timeout: 20_000 })).toMatch(/^alpha\tok\tkept\t.*git gave no answer in 1 s\n$/);
+    expect(execFileSync('sh', [path.join(short, 'ws-inspect.sh'), clones, clones, 'alpha'], { env, encoding: 'utf8', timeout: 20_000, input: '1\tx\n1\ty\n1\tz\n' })).toMatch(/^1\tok\tdirty\t-\tmain\t[^\t]*\n$/);
+    expect(Date.now() - t0).toBeLessThan(15_000);
+  }, 40_000);
 
   it("a pipe or the script's own input in the git directory costs no other clone its turn", async () => {
     execFileSync('cp', ['-a', template, path.join(clones, 'beta')]);

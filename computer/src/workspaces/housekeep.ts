@@ -46,7 +46,7 @@ type RepoStatus = WorkspaceStatus['repos'][number];
 const housekeepingFetch = limit(HOUSEKEEPING_FETCHES);
 const housekeepingPass = limit(HOUSEKEEPING_FETCHES);
 /** A run of ws-syncall.sh for `n` clones: each one's git is bounded by fetchTimeout, the run by all of them. */
-const syncAllTimeout = (n: number) => n * fetchTimeout() + 60e3;
+const syncAllTimeout = (n: number) => n * (fetchTimeout() + 15e3) + 60e3;
 
 /** A fast-forward's fields (ws-sync.sh `--only=forward`): `ff` is a string that says why not, `true` that it moved; `head` is origin/<b>, short. */
 function forwarded([state, head, why]: string[]): { ff: string | boolean | undefined; head?: string } {
