@@ -31,8 +31,10 @@ import path from 'node:path';
 import { tool } from './tool.js';
 import { z } from 'zod';
 import type { SecretRequest, SessionSecret, SessionSpec } from '../protocol.js';
+import { askOwner } from './ask-owner.js';
 import { secretNameProblem } from '../secret-names.js';
 import { errorText } from '../log.js';
+import type { Work } from './work.js';
 
 export const REQUEST_SECRET_TOOL = 'mcp__calvin__request_secret';
 
@@ -220,7 +222,7 @@ export function redactingClient<T extends object>(client: T, redact: (s: string)
 }
 
 /** request_secret: the agent asks its person for a secret it needs; the gateway posts a button in the thread. */
-export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, has: () => string[]) {
+export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, has: () => string[], w?: Work) {
   let asked = 0;
   const fail = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
   return tool(
@@ -235,14 +237,17 @@ export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, ha
       reason: z.string().min(3).max(200).describe('One line: what it is for, shown to the person'),
       file: z.boolean().optional().describe('Provide it as a file (a service-account JSON, a kubeconfig, a key); $NAME holds the path'),
     },
-    async ({ name, reason, file }) => {
+    async ({ name, reason: said, file }, call) => {
       const problem = secretNameProblem(name);
       if (problem) return fail(`bad name: ${problem}`);
+      const reason = said.replace(/\s+/g, ' ').trim();
+      const owner = w && (await askOwner(w, { kind: 'secret', id: name, reason }, call));
+      if (owner) return owner;
       if (has().includes(name))
         return fail(`$${name} is already set for this session. If it is wrong, ask the person to replace it with \`!secret ${name}\`.`);
       if (asked >= 10) return fail('this session already asked for 10 secrets; ask the person in chat before asking for more');
       try {
-        await ask({ name, reason: reason.replace(/\s+/g, ' ').trim(), ...(file ? { file } : {}) });
+        await ask({ name, reason, ...(file ? { file } : {}) });
         asked++;
         return { content: [{ type: 'text' as const, text: `Asked for $${name} in the thread. End your turn now; you get a message when it is set.` }] };
       } catch (e) {

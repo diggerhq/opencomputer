@@ -11,6 +11,7 @@
 // - `n` orders a bot's rows and is never given twice (schema.ts), so a cursor names a place that stays.
 
 import { createHash } from "node:crypto";
+import type { BotProposal } from "../../api-objects/bot.js";
 import { cursor } from "../../durable/cursor.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -64,6 +65,8 @@ export interface BotNeed {
   state: NeedRec["state"];
   answer: { option?: number; text?: string } | null;
   createdAt: string;
+  /** Of a published bot that asks its owner for something it cannot reach. */
+  proposal: BotProposal | null;
 }
 
 /** Where a session's events go: its bot, and whether it is one of the bot's conversations. */
@@ -204,6 +207,7 @@ export function needOf(sql: Sql, need: NeedRec): BotNeed {
     state: need.state,
     answer: need.state === "answered" && answer ? { ...(answer.option !== undefined ? { option: answer.option } : {}), ...(answer.text !== undefined ? { text: answer.text } : {}) } : null,
     createdAt: iso(need.created_at),
+    proposal: parse<BotProposal | null>(need.proposal, null),
   };
 }
 
