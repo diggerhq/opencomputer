@@ -31,6 +31,8 @@ export interface DeliveryFields {
   org?: string;
   /** Slack's team id, once the body is verified. */
   team?: string;
+  /** A published bot's own app, by its attempt (`bsa_…`); absent for the organization's app. Sealed in the address, so known before the body is verified. */
+  app?: string;
   /** What was delivered: the parsed event's kind, or the interaction's type. */
   kind?: string;
   /** A direct message to the app. */
@@ -53,6 +55,8 @@ export interface Delivery {
 export const REJECTED_EVERY_MS = 10_000;
 /** The reason of a request whose signature did not verify: untrusted, so rate-limited and stripped. */
 export const UNVERIFIED = "invalid_signature";
+/** One sent to an address of a bot's own app that we did not make: as untrusted. */
+export const UNKNOWN_ADDRESS = "unknown_address";
 const ERROR_CHARS = 200;
 
 /** Untrusted results this isolate did not send since the last one it sent. */
@@ -89,7 +93,7 @@ export function slackDelivery(
       try {
         Object.assign(known, fields);
         const at = now();
-        const before = result === "unconfigured" || known.reason === UNVERIFIED;
+        const before = result === "unconfigured" || known.reason === UNVERIFIED || known.reason === UNKNOWN_ADDRESS;
         let skipped = 0;
         if (before) {
           if (at - untrusted.sentAt < REJECTED_EVERY_MS) return void untrusted.skipped++;
@@ -110,6 +114,7 @@ export function slackDelivery(
             route,
             result,
             ...(known.reason ? { reason: known.reason } : {}),
+            ...(known.app ? { app: known.app } : {}),
             ...(before
               ? skipped ? { skipped } : {}
               : {

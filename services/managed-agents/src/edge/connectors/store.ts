@@ -433,7 +433,7 @@ export class ConnectorStore extends RpcTarget {
   }
 
   /**
-   * Gives a connection to a thread, a person or everyone; again replaces. One that reaches anybody
+   * Gives a connection to a thread, a person, everyone or a published bot; again replaces. One that reaches anybody
    * but the connection's owner pins what it gives (all that is approved now, unless `tools` says
    * less), so a later approval by the owner widens nobody else's reach. A thread's grant only ever
    * counts for the owner's own threads (./reach.ts), so it follows their approvals.
@@ -547,7 +547,7 @@ export class ConnectorStore extends RpcTarget {
     const lease = crypto.randomUUID();
     this.#leases.set(lease, { connectionId, thread: audience.sessionKey, until: now + LEASE_MS });
     return {
-      admitted: { lease, connectionId, connectorName: connector.name, url: connector.url, tool: tool.definition, digest: tool.digest },
+      admitted: { lease, connectionId, connectorName: connector.name, accountLabel: connection.label, url: connector.url, tool: tool.definition, digest: tool.digest },
     };
   }
 

@@ -231,7 +231,14 @@ export interface WorkspaceDefinition9 {
  */
 export interface PublishedBot9 {
   id: string;
-  /** Every repository it may have, whole each time: one no longer here is taken from its folder. */
+  /**
+   * Which `repos` this is: when the list last changed, in milliseconds since the epoch, given with the change; one more
+   * than the last where the clock says no more than that. Frames may arrive out of order: the host follows no list older
+   * than one it has seen, so a repository taken away does not come back. It refuses one over a minute ahead of its own
+   * clock, so a wrong one cannot keep out the lists made after it for longer.
+   */
+  revision: number;
+  /** Every repository it may have, whole each time: one no longer here is taken from its folder. Their order says nothing. */
   repos: BotRepo9[];
 }
 

@@ -19,14 +19,17 @@ export interface BotDelivery {
 }
 
 /**
+ * - challenge: Slack checks that the address is ours
  * - accepted: it was for this app, and what it asks for is owed
  * - ignored: signed, and nothing to do: not for this app's install, or nobody spoke to the bot
  * - unverified: the signature is not this app's
  * - unknown: the attempt is gone, or its app was never made
  */
 export interface BotDelivered {
-  result: "accepted" | "ignored" | "unverified" | "unknown";
+  result: "challenge" | "accepted" | "ignored" | "unverified" | "unknown";
   reason?: string;
+  /** What Slack is to be answered with. */
+  challenge?: string;
   bot?: string;
   /** Slack's, once verified. */
   team?: string;
@@ -47,17 +50,28 @@ interface Notice {
   attempt: string;
   channel: string;
   thread: string;
+  /** Not said after this (ms): it is no answer any more. */
+  until: number;
 }
 
-export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery, seenMs: number): Promise<BotDelivered> {
+/** How long a notice Slack does not take, for its rate limit, is tried. Then it is dropped, which is no error. */
+const NOTICE_MS = 10 * 60_000;
+/** A thread is told once, and one that is still used after this once more. */
+const TOLD_MS = 30 * 24 * 60 * 60_000;
+
+export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery): Promise<BotDelivered> {
   const row = at.sql.exec<Installed & Record<string, string | null>>("SELECT bot, state, app_id, team_id, bot_user, secrets FROM bot_apps WHERE attempt = ?", attempt)[0];
-  if (!row?.secrets) return { result: "unknown" };
+  if (!row) return { result: "unknown" };
+  const said = d.route === "events" ? event(d.raw) : interaction(d.raw);
+  const challenge = said?.parsed?.kind === "challenge" ? said.parsed.challenge : null;
+  // Slack checks the address while it makes the app, before we have the secret it signs with: only then is that enough.
+  if (!row.secrets) return challenge !== null && row.state === "creating" ? { result: "challenge", challenge } : { result: "unknown" };
   const { bot } = row;
   const { signing } = await appSecrets(at, { bot, attempt, secrets: row.secrets });
   const signed = new Headers({ "x-slack-signature": d.signature, "x-slack-request-timestamp": d.timestamp });
   if (!(await verifySlackSignature(d.raw, signed, signing))) return { result: "unverified" };
 
-  const said = d.route === "events" ? event(d.raw) : interaction(d.raw);
+  if (challenge !== null) return { result: "challenge", challenge };
   if (!said) return { result: "ignored", reason: "invalid_payload", bot };
   const about = { bot, kind: said.kind, ...(said.team ? { team: said.team } : {}) };
   if (row.state !== "active") return { result: "ignored", reason: "not_installed", ...about };
@@ -73,17 +87,16 @@ export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery,
   const { job } = parsed;
   if (!job.mentioned && job.channelType !== "im" && !job.text.includes(`<@${row.bot_user}>`)) return { result: "ignored", reason: "not_spoken_to", ...about };
   const now = Date.now();
-  const fresh = at.sql.transaction(() => {
-    at.sql.exec("DELETE FROM slack_messages WHERE received_at < ?", now - seenMs);
-    // By the message and not the event: Slack sends a mention as two events, and either again when it had no answer.
-    const taken = at.sql.exec("INSERT OR IGNORE INTO slack_messages (message_key, received_at) VALUES (?, ?) RETURNING message_key", `${attempt}:${job.channelId}:${job.messageTs}`, now).length > 0;
-    if (taken) {
-      const body: Notice = { attempt, channel: job.channelId, thread: job.threadTs };
-      owed.add(at.sql, { group: `bot:${attempt}:${job.channelId}:${job.threadTs}`, call: "botNotice", body, schedule: POST_SCHEDULE });
-    }
-    return taken;
+  // Each direct message is a thread of its own to Slack, and one conversation to who writes them.
+  const place = job.channelType === "im" ? job.channelId : `${job.channelId}:${job.threadTs}`;
+  const tells = at.sql.transaction(() => {
+    at.sql.exec("DELETE FROM bot_notices WHERE at < ?", now - TOLD_MS);
+    if (!at.sql.exec("INSERT OR IGNORE INTO bot_notices (attempt, place, at) VALUES (?, ?, ?) RETURNING place", attempt, place, now).length) return false;
+    const body: Notice = { attempt, channel: job.channelId, thread: job.threadTs, until: now + NOTICE_MS };
+    owed.add(at.sql, { group: `bot:${attempt}:${place}`, call: "botNotice", body, schedule: { first: POST_SCHEDULE, every: NOTICE_MS } });
+    return true;
   });
-  return fresh ? { result: "accepted", ...about } : { result: "ignored", reason: "duplicate", ...about };
+  return tells ? { result: "accepted", ...about } : { result: "ignored", reason: "told_already", ...about };
 }
 
 interface Said {
@@ -111,21 +124,27 @@ function interaction(raw: string): Said | null {
   return i && { kind: i.type ?? "interaction", app: i.api_app_id, ...(i.team?.id ? { team: i.team.id } : {}) };
 }
 
-/** The app's token as it stands now, and its sealed form to compare with later; null when it is not in Slack. */
+/** The app's token as it stands now, and its sealed form to compare with later; null when it is not in Slack, or does not open. */
 async function tokenOf(at: BotAppsAt, attempt: string): Promise<{ bot: string; sealed: string; token: string } | null> {
-  const row = at.sql.exec<{ bot: string; bot_token: string }>("SELECT bot, bot_token FROM bot_apps WHERE attempt = ? AND state = 'active' AND bot_token IS NOT NULL", attempt)[0];
-  return row ? { bot: row.bot, sealed: row.bot_token, token: await unseal(row.bot_token, at.sealKey, "bot-slack-app", secretContext(at.org, row.bot, attempt)) } : null;
+  const row = at.sql.exec<{ bot: string; bot_token: string }>("SELECT bot, bot_token FROM bot_apps WHERE attempt = ? AND bot_token IS NOT NULL", attempt)[0];
+  if (!row) return null;
+  try {
+    return { bot: row.bot, sealed: row.bot_token, token: await unseal(row.bot_token, at.sealKey, "bot-slack-app", secretContext(at.org, row.bot, attempt)) };
+  } catch {
+    console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_unreadable", bot: row.bot, attempt }));
+    return null;
+  }
 }
 
 /** Owed: the bot's app says that it cannot answer in Slack yet (6.3). */
-export async function tellNotYet(at: BotAppsAt, { attempt, channel, thread }: Notice): Promise<void> {
+export async function tellNotYet(at: BotAppsAt, { attempt, channel, thread, until }: Notice): Promise<void> {
   const app = await tokenOf(at, attempt);
   if (!app) return;
   const text = `I can't reply in Slack yet. You can talk to me in OpenComputer: ${at.origin}/computer/work/t/${app.bot}`;
   const answer = await slackApi(app.token, "chat.postMessage", { channel, thread_ts: thread, text, unfurl_links: false });
-  if (slackRateLimited(answer)) throw new RetryAfter(`chat.postMessage: ${answer.error}`, answer.retryAfterMs ?? 0);
+  if (slackRateLimited(answer) && Date.now() < until) throw new RetryAfter(`chat.postMessage: ${answer.error}`, answer.retryAfterMs ?? 0);
   if (slackTokenDead(answer)) return gone(at, attempt, app);
-  if (!answer.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_notice_failed", bot: app.bot, attempt, error: answer.error ?? "unknown_error" }));
+  if (!answer.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_notice_dropped", bot: app.bot, attempt, error: answer.error ?? "unknown_error" }));
 }
 
 /** Owed: Slack said the app was removed. Asked with its token, as the event may be older than another install. */

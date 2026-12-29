@@ -65,6 +65,7 @@ import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-hist
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
+import { SlackToken } from "./slack-token.js";
 import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode, subjectBlocked } from "./host-bridge.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
@@ -105,6 +106,7 @@ import { sizeShape } from "./machine/placement.js";
 import { DEFAULT_HARNESS, computerHarnesses, helloProfiles, profileHarnesses } from "./held-for-org/model-access/harnesses.js";
 import { type SealPurpose, seal, unseal } from "../../crypto/seal.js";
 import { type DiskReport, diskDecision } from "./machine/disk-growth.js";
+import { filePasses } from "../../slack-api/file-pass.js";
 import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.js";
 import { type ComputerInstallation, type ComputerRepository, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { hostToken } from "./host-link/host-token.js";
@@ -441,6 +443,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private reconcileAgain = false;
   /** Unsealed values by purpose, context and ciphertext (work 068 §3d); a changed ciphertext is a new entry. Memory only. */
   private readonly unsealed = new Map<string, string>();
+  private readonly slackToken = new SlackToken(() => this.actors.slack().forHost());
   /** The size reconciliation and the billing tick in flight: run off the alarm's path, never twice at once. */
   private reconciling?: Promise<void>;
   private billingRun?: Promise<void>;
@@ -619,6 +622,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       threadNames: (subject) => this.threadNames(subject),
       // Strict: a grant needs a known driver, so a session Org has no record of is its owner's alone.
       instructs: (key, userId) => this.instructs(key, userId, true),
+      publishedBot: async (key) => {
+        const sessionId = this.sessionIdOf(key);
+        return !!sessionId && (await this.actors.org().subjectOf(sessionId)).kind === "bot";
+      },
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
@@ -733,6 +740,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       slackPerson: (slackUserId) => this.person(slackUserId),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
       secretsFor: (row) => this.secrets.forSession(row.key, this.secretsOwner(row), this.scheduleKey(row.key)),
+      filePasses: async (sessionId, files) => {
+        const token = await this.slackToken.get();
+        return token ? filePasses(files, token, { organizationId: this.accountId(), sessionId }, env.BLUE_CHANNEL_ENCRYPTION_KEY) : {};
+      },
       slackTeamId: () => this.setting("slackTeamId"),
       keys: this.keys,
       tunnelId: () => this.previews.tunnelId(),
@@ -1004,10 +1015,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
   }
 
-  /** The Slack actor's part: people and the bot's credentials (passed to the host, never kept here). Never throws. */
+  /** The Slack actor's part: people and the bot's credentials (passed to the host; the token stays in memory, slack-token.ts). Never throws. */
   private async readSlack(changed = false): Promise<void> {
     try {
-      const got = await this.actors.slack().forHost();
+      const got = await this.slackToken.read();
       await this.slackChanged(got.slack, changed);
       if (!this.socket()) return;
       if (got.people.length) this.send({ t: "people", people: got.people });
@@ -1840,8 +1851,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /**
    * Whom a computer key's connection grants are for: the live session it was
-   * minted for and the Slack user who owns it, as this gateway has them. Null
-   * when the session is not live here, so the key reaches only grants for everyone.
+   * minted for and the person who owns it, as this gateway has them (without one,
+   * the session reaches the grants for everyone). Null when the session is not live
+   * here, so the key reaches nothing.
    */
   async grantAudience(sessionKey: string): Promise<ComputerGrantAudience | null> {
     // A key of tracks and threads is minted for the session's `cs_…` id: its runner's key is the row's.
@@ -1857,7 +1869,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     // An app thread (work 080): its owner is a dashboard member, and their Slack user once `!link`ed.
     const row = runner ? this.apiGrantOwner(runner) : undefined;
-    return row ? { sessionKey: row.key, ...names, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
+    if (!row) return null;
+    return { sessionKey: row.key, ...names, ...(row.ownerIds.length ? { ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : {}) };
   }
 
   async grantSubjects(subject: string): Promise<string[]> {
@@ -1869,7 +1882,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return row ? [...new Set([row.key, row.sessionId])] : [subject];
   }
 
-  /** A live session started off Slack, and its owner's identities that user-scope grants name. */
+  /** A live session started off Slack, and its owner's identities that user-scope grants name: none when none is known. */
   private apiGrantOwner(key: string): { key: string; ownerIds: string[] } | undefined {
     const row = [...this.ctx.storage.sql.exec<{ status: string; ownerId: string | null; ownerUserId: string | null }>(
       "SELECT status, owner_id AS ownerId, owner_user_id AS ownerUserId FROM sessions WHERE runner_key = ?",
@@ -1877,7 +1890,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     )][0];
     if (!row || (row.status !== "starting" && row.status !== "idle" && row.status !== "busy")) return undefined;
     const ownerIds = grantOwnerIds(row, (member) => this.userOf(member), (member) => linkedSlackUser(this.access, member, this.userOf));
-    return ownerIds.length ? { key, ownerIds } : undefined;
+    return { key, ownerIds };
   }
 
   /** The computer as an operator sees it: why it is up or parked, and when it is looked at next. Null: none. */
@@ -3166,7 +3179,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         const { key, source } = await this.organizationModelKey();
         const model = await this.managedModel(key);
         if (model.fallback) console.warn(JSON.stringify({ level: "warn", event: "computer.model_key_fallback", accountId: this.setting("accountId") }));
-        // The bot token is the Slack actor's: asked for each time, never kept here.
+        // The bot token is the Slack actor's: asked for each time, never stored here.
         const slack = known !== undefined ? known : await this.slackForHost();
         const credentials = {
           slackBotToken: slack?.botToken ?? "",
@@ -3414,7 +3427,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The Slack actor's credentials for the host; none when it cannot be asked (the host keeps what it had until the next `credentials`). */
   private async slackForHost(): Promise<Awaited<ReturnType<SlackRpc["forHost"]>>["slack"]> {
     try {
-      return (await this.actors.slack().forHost()).slack;
+      return (await this.slackToken.read()).slack;
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.slack_read_failed", message: errorText(error) }));
       return null;

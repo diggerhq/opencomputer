@@ -41,6 +41,7 @@ const ROUTES: [op: string, method: string, path: string][] = [
   ["attachments.complete", "POST", `${S}/attachments/at_1/complete`],
   ["attachments.fail", "POST", `${S}/attachments/at_1/fail`],
   ["attachments.url", "GET", `${S}/attachments/at_1/url`],
+  ["attachments.slack", "POST", `${S}/slack-file`],
   ["schedules.listAll", "GET", "/schedules"],
   ["schedules.list", "GET", `${S}/schedules`],
   ["schedules.create", "POST", `${S}/schedules`],

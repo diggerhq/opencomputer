@@ -480,6 +480,8 @@ export default defineConfig({
             wrangler: {
               configPath: "./wrangler.jsonc",
             },
+            // What opencomputer's edge signs its assertions with (org-session-key-door.test.ts).
+            miniflare: { bindings: { OC_MANAGED_AGENTS_SECRET: "test-managed-agent-secret-at-least-32-bytes" } },
           }),
         ],
         test: {
@@ -621,6 +623,7 @@ export default defineConfig({
             "test/slack-model-text.test.ts",
             "test/host-protocol-9.test.ts",
             "test/host-bridge.test.ts",
+            "test/slack-file-pass.test.ts",
             "test/computer-telemetry.test.ts",
             "test/computer-api-telemetry.test.ts",
             "test/request-facts.test.ts",

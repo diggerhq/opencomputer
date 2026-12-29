@@ -2542,7 +2542,7 @@ const edge = {
       path === "/api/managed-agents/computer/slack/apps/callback" &&
       req.method === "GET"
     ) {
-      return reportedEdgeCall(env, ctx, req, "/computer/slack/apps/callback", "slack", (f) => handleBotSlackCallback(req, env, f));
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/apps/callback", "slack", async (f) => handleBotSlackCallback(req, env, await authDashboard(req, env), f));
     }
     if (
       path === "/api/managed-agents/computer/slack/events" &&

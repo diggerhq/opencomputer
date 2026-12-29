@@ -175,11 +175,8 @@ export default {
       url.pathname = "/v1/computer/slack/callback";
       request = new Request(url, request);
     }
-    // A published bot's own Slack app names the same proxy path (webhooks.ts botAppCallback).
-    if (url.pathname === "/api/managed-agents/computer/slack/apps/callback") {
-      url.pathname = "/v1/computer/slack/apps/callback";
-      request = new Request(url, request);
-    } else if (url.pathname.startsWith("/api/managed-agents/computer/slack/apps/")) {
+    // Where Slack sends what a published bot's own app hears (webhooks.ts botAppDelivery).
+    if (/^\/api\/managed-agents\/computer\/slack\/apps\/[^/]+\/(events|interactivity)$/.test(url.pathname)) {
       url.pathname = url.pathname.replace("/api/managed-agents/", "/v1/webhooks/");
       request = new Request(url, request);
     }

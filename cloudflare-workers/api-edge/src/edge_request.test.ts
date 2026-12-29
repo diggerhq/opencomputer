@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import worker, { type Env } from "./index";
 import { forgetUnknownCallers, UNKNOWN_EVERY_MS } from "./computer_telemetry";
+import { signJWT } from "./jwt";
 import { mintSessionKey } from "./session_key";
 
 const ORIGIN = "https://app.opencomputer.dev";
@@ -127,6 +128,20 @@ describe("edge.request", () => {
     expect(data).toHaveLength(1);
     expect(data[0].route).toBe(route);
     expect(JSON.stringify(events[0])).not.toMatch(/the-code|the-state/);
+  });
+
+  it("tells the backend who is signed in where Slack's Allow page comes back, and hands over no cookie", async () => {
+    const back = async (cookie?: string) => {
+      await call(new Request(`${ORIGIN}/api/managed-agents/computer/slack/apps/callback?code=c&state=s`, cookie ? { headers: { cookie } } : {}));
+      const asked = vi.mocked(fetch).mock.calls.find(([u]) => String(u).startsWith(BLUE))!;
+      return new Headers((asked[1] as RequestInit).headers);
+    };
+    const session = await signJWT(SECRET, { iss: "opensandbox-session", sub: "user_a", user_id: "user_a", org_id: ORG, plan: "free", iat: 1, exp: Math.floor(Date.now() / 1000) + 60 });
+    const signedIn = await back(`oc_session=${session}`);
+    expect(JSON.parse(atob(signedIn.get("x-opencomputer-agent-token")!.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")))).toMatchObject({ org_id: ORG, user_id: "user_a" });
+    expect(signedIn.get("cookie")).toBeNull();
+    expect((await back()).get("x-opencomputer-agent-token")).toBeNull();
+    expect((await back("oc_session=made.up.one")).get("x-opencomputer-agent-token")).toBeNull();
   });
 
   it("is not sent without both Tinybird settings", async () => {
