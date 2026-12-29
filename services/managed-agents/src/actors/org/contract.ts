@@ -6,7 +6,7 @@ import type { UsedEntry } from "./bot-uses.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
-import type { Access, Principal } from "../../auth/principal.js";
+import type { Access, Closed, Principal } from "../../auth/principal.js";
 import type { Subject } from "../../auth/subject.js";
 import type { Dead } from "../../durable/outbox.js";
 import type { Reply } from "../../durable/rpc-reply.js";
@@ -526,6 +526,8 @@ export interface OrgRpc {
    * `adds`: whether the caller may add it, now.
    */
   botForSlack(p: Principal, bot: string, act: BotSlackAct): Promise<Reply<{ name: string; adds: boolean }>>;
+  /** The Slack actor only: why the bot takes no message of this member's now, null where it does; `member` null for a Slack user linked to none. */
+  closedTo(bot: string, member: string | null): Promise<Closed | null>;
   /** Every write of the bots API, under one `Idempotency-Key` rule. */
   writeBot(p: Principal, w: BotWrite, edge: { idem?: string; trace?: string; person?: CreateSession["person"]; analyticsUserId?: string }): Promise<Reply<BotWritten & { replayed: boolean }>>;
 
