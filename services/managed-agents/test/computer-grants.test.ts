@@ -81,13 +81,23 @@ describe("computer connection grants (work 080)", () => {
     expect(ids(narrowestGrantedConnections(two, audience))).toEqual(["a", "b"]);
   });
 
-  it("without a live session reaches only grants for everyone", () => {
-    expect(ids(narrowestGrantedConnections(grants, null))).toEqual(["everyone"]);
+  it("without a live session reaches nothing, and without a known owner the grants for everyone", () => {
+    expect(narrowestGrantedConnections(grants, null)).toEqual([]);
+    expect(ids(narrowestGrantedConnections(grants, { sessionKey: "cs_x" }))).toEqual(["everyone"]);
+  });
+
+  it("beneath a published bot reaches what the bot was granted and nothing else; no other session reaches that", () => {
+    const beneath = { ...audience, bot: "cs_bot" };
+    const all = [...grants, grant("bots", "team", "bot", "cs_bot"), grant("other-bots", "other", "bot", "cs_other")];
+    expect(ids(narrowestGrantedConnections(all, beneath))).toEqual(["bots"]);
+    expect(ids(reachableGrantedConnections(all, beneath))).toEqual(["bots"]);
+    expect(narrowestGrantedConnections(grants, beneath)).toEqual([]);
+    expect(ids(reachableGrantedConnections(all, audience)).sort()).toEqual(["everyone", "mine", "thread"]);
   });
 
   it("lists what each service and label resolves to, and nothing out of reach", () => {
     const all = [...grants, grant("gh", "team", "everyone", "", "github"), grant("shadowed", "thread", "everyone")];
     expect(ids(reachableGrantedConnections(all, audience)).sort()).toEqual(["everyone", "gh", "mine", "thread"]);
-    expect(ids(reachableGrantedConnections(all, null)).sort()).toEqual(["everyone", "gh", "shadowed"]);
+    expect(reachableGrantedConnections(all, null)).toEqual([]);
   });
 });
