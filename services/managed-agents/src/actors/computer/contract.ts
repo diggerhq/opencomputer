@@ -1,7 +1,7 @@
 // Computer's contract (spec 36.3): the RPC methods the other actors call on a machine's Computer, and
 // their values. Implemented in durable-object.ts. Types only; nothing here runs.
 
-import type { BotConnection, GiveConnection, GiveRefusal } from "../../edge/bot-grants.js";
+import type { BotConnection, GiveConnection, GiveRefusal, NotGivable } from "../../edge/bot-grants.js";
 import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
 import type { GrantableConnection } from "./held-for-org/connections.js";
 import type { SessionSettings, SessionSurface } from "../../api-objects/objects.js";
@@ -74,6 +74,8 @@ export interface PutBotGrant {
   id: string;
   tools?: { name: string; digest: string }[];
 }
+/** An entry that would not be given, and why. */
+export type EntryRefused = Pick<BotGrant, "kind" | "id"> & Pick<NotGivable, "refused">;
 export type BotGrantChange = { change: "added" | "removed" | "changed" } & Pick<BotGrant, "kind" | "id" | "label">;
 /** A bot's list after a write, and what the write did to it: nothing, for one that was made before. */
 export interface GrantsAfter {
@@ -109,6 +111,8 @@ export interface ComputerRpc {
   // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
   // The Org decides who may call, and sends one change to a bot at a time.
   botGrants(bot: string): Promise<BotGrant[]>;
+  /** Whether a bot of `owner`'s could be given all of `grants`: the first that it could not. Writes nothing. */
+  givableToBot(q: { owner: string; grants: Pick<PutBotGrant, "kind" | "id" | "tools">[] }): Promise<EntryRefused | null>;
   putBotGrant(put: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }>;
   /** Removing what is not there is the same. */
   removeBotGrant(q: Pick<PutBotGrant, "bot" | "kind" | "id">): Promise<GrantsAfter>;
@@ -295,5 +299,6 @@ export interface AccountStub {
   moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
   botConnections(bot: string): Promise<BotConnection[]>;
   giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
+  givableToBot(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): Promise<NotGivable | null>;
   takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
 }

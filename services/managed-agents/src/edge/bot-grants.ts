@@ -4,6 +4,7 @@
 // Invariants:
 // - only a connection of the bot's owner is given (`owners`: every id they hold connections under). Who may ask for it
 //   is the Org's to decide, before it calls;
+// - what may be given is asked in one place (`refusal`), for a check that writes nothing and for the write itself;
 // - an id is a connector's where the connector store has it, and a built-in service's otherwise.
 
 import { serviceName } from "../connections/service-name.js";
@@ -35,13 +36,19 @@ export interface GiveConnection {
   tools?: ToolPin[];
 }
 
+/** Of several that are to be given together, the first that would not be, and why. */
+export interface NotGivable {
+  connectionId: string;
+  refused: GiveRefusal | "same_account";
+}
+
 interface Services {
   listComputerServiceAttachments(): ComputerServiceAttachment[];
   grantComputerServiceConnection(input: { connectionId: string; scope: "bot"; subject: string; grantedBy: string }): unknown;
   revokeComputerServiceConnection(input: { connectionId: string; scope: "bot"; subject: string }): unknown;
   getConnectionForUser(connectionId: string, ownerUserId: string): unknown;
-  /** Whether a connection can be used by a computer at all. */
-  attachable(connectionId: string): boolean;
+  /** The account a connection is to, as a computer uses it: of two that are to one, a bot has the later. Null: no computer can use it. */
+  accountOf(connectionId: string): string | null;
 }
 
 export class BotConnections {
@@ -70,18 +77,42 @@ export class BotConnections {
     return [...services, ...connectors];
   }
 
-  give({ connectionId, owners, bot, grantedBy, tools }: GiveConnection): GiveRefusal | null {
+  give(give: GiveConnection): GiveRefusal | null {
+    const refused = this.refusal(give);
+    if (refused) return refused;
+    const { connectionId, bot, grantedBy, tools } = give;
+    const to = { connectionId, scope: "bot" as const, subject: bot, grantedBy };
+    if (this.connectors.connection(connectionId)) this.connectors.grant({ ...to, ...(tools ? { tools } : {}) });
+    else this.services.grantComputerServiceConnection(to);
+    return null;
+  }
+
+  /** Whether one bot could be given all of `list`, before there is one. */
+  givable(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): NotGivable | null {
+    for (const [i, give] of list.entries()) {
+      const { connectionId } = give;
+      const refused = this.refusal(give);
+      if (refused) return { connectionId, refused };
+      const account = this.accountOf(connectionId);
+      if (account !== null && list.slice(i + 1).some((later) => this.accountOf(later.connectionId) === account)) return { connectionId, refused: "same_account" };
+    }
+    return null;
+  }
+
+  private accountOf(connectionId: string): string | null {
+    return this.connectors.connection(connectionId) ? null : this.services.accountOf(connectionId);
+  }
+
+  private refusal({ connectionId, owners, tools }: Pick<GiveConnection, "connectionId" | "owners" | "tools">): GiveRefusal | null {
     const connection = this.connectors.connection(connectionId);
     if (connection) {
       if (!owners.includes(connection.ownerUserId)) return "not_found";
-      const out = this.connectors.grant({ connectionId, scope: "bot", subject: bot, grantedBy, ...(tools ? { tools } : {}) });
+      const out = this.connectors.wouldGrant({ connectionId, scope: "bot", subject: "", ...(tools ? { tools } : {}) });
       return "refused" in out ? out.refused : null;
     }
     if (!owners.some((owner) => this.services.getConnectionForUser(connectionId, owner))) return "not_found";
     if (tools) return "no_tools";
-    if (!this.services.attachable(connectionId)) return "not_connected";
-    this.services.grantComputerServiceConnection({ connectionId, scope: "bot", subject: bot, grantedBy });
-    return null;
+    return this.services.accountOf(connectionId) === null ? "not_connected" : null;
   }
 
   take(bot: string, connectionId: string): void {
