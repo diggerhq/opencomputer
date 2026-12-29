@@ -55,7 +55,9 @@ push_turn() {
     (cd "$home" && find "$d" -type f) || return 0
   done >"$ws_tmp/files"
   while IFS= read -r f; do
-    case $f in *[[:space:]]*) continue ;; esac
+    # A name with a line break is two lines here, the second a path of its own.
+    case $f in *[[:space:]]*) continue ;; .claude/projects/* | .calvin/codex/*) ;; *) continue ;; esac
+    [ -f "$home/$f" ] || continue
     size=$(wc -c <"$home/$f" | tr -d ' ')
     sum=$(head -c "$size" "$home/$f" | sha256sum | cut -d' ' -f1)
     printf '%s %s %s\n' "$size" "$sum" "$f" >>"$ws_tmp/new"
@@ -75,9 +77,12 @@ push_turn() {
   ws_ok turn "$(wc -c <"$ws_tmp/turn.tgz" | tr -d ' ')" "$(base64 -w0 <"$ws_tmp/new")"
 }
 
-# The transcript directories of this home that hold something, relative to it.
+# The transcript directories of this home that hold something, relative to it. A session names what is in its home:
+# only a Codex home's own name (24 hex digits, codex-home.ts) is taken, so none is a pattern, two words or an option.
 transcripts() {
   for d in "$home"/.claude/projects "$home"/.calvin/codex/*/sessions; do
+    d_=${d#"$home"/.calvin/codex/}
+    case ${d_%/sessions} in "$d") ;; *[!0-9a-f]*) continue ;; ????????????????????????) ;; *) continue ;; esac
     [ -d "$d" ] && [ ! -L "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ] && printf '%s\n' "${d#"$home"/}"
   done
   return 0
@@ -87,9 +92,9 @@ case $op in
 push)
   list=$(transcripts)
   [ -n "$list" ] || { printf 'history\tnone\n'; exit 0; }
-  # The names are .claude/projects and .calvin/codex/<hex>/sessions: no spaces, safe unquoted.
+  # The names are .claude/projects and .calvin/codex/<24 hex>/sessions (transcripts): no spaces, safe unquoted.
   # shellcheck disable=SC2086
-  ws_in "$home" tar -czf "$tgz" $list || { ws_failed history "tar: $(ws_why 'failed')"; exit 0; }
+  ws_in "$home" tar -czf "$tgz" -- $list || { ws_failed history "tar: $(ws_why 'failed')"; exit 0; }
   ws_in "$ws_tmp" curl -fsS --retry 2 --max-time 300 -H 'Content-Type: application/gzip' --upload-file "$tgz" "$url" -o /dev/null ||
     { ws_failed history "upload: $(ws_why 'failed')"; exit 0; }
   ws_ok history "$(wc -c <"$tgz" | tr -d ' ')"

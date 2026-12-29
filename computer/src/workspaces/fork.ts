@@ -94,7 +94,7 @@ export async function forkSession(person: Person, names: DiskKey): Promise<strin
 async function forkRepo(clone: string, repo: RepoDef, dest: string, branch: string) {
   const queued = Date.now();
   const b = await defaultBranch(clone, repo);
-  const fetch = await forkFetch(clone, b);
+  const fetch = await forkFetch(clone, repo.remote, b);
   const fetched = Date.now();
   return serial(clone, async () => {
     const locked = Date.now();
@@ -116,7 +116,7 @@ async function forkRepo(clone: string, repo: RepoDef, dest: string, branch: stri
  * clone's fetch lane. Waiting in the lane and the fetch together are bounded
  * by SP_FORK_FETCH_TIMEOUT; past it the fork uses the cached ref.
  */
-async function forkFetch(clone: string, b: string): Promise<{ skipped: boolean; error?: string; kind?: string }> {
+async function forkFetch(clone: string, remote: string, b: string): Promise<{ skipped: boolean; error?: string; kind?: string }> {
   if (freshness.fresh(clone, forkFetchFresh())) return { skipped: true };
   const timeout = forkFetchTimeout();
   const run = fetchLane(clone, async () => {
@@ -127,7 +127,7 @@ async function forkFetch(clone: string, b: string): Promise<{ skipped: boolean; 
     if (!stale.length) return { skipped: true };
     const started = Date.now();
     const { s, repo } = scriptsFor(clone);
-    row(await s.run('ws-fetch.sh', [s.clones, repo, b], { timeoutMs: timeout }), repo);
+    row(await s.run('ws-fetch.sh', [s.clones, repo, remote, b], { timeoutMs: timeout }), repo);
     fetchSucceeded(clone, started);
     return { skipped: false };
   });
