@@ -137,7 +137,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
     return p;
   }
 
-  const slug = (r: string) => r.replace(/\.git$/, '').toLowerCase();
+  const slug = (r: string) => r.toLowerCase().replace(/\.git$/, '');
   /** The repositories a helper names. Throws when there is none, or one that is not among `allowed`. */
   function granted(sent: unknown, allowed: string[]): string[] {
     const may = new Set(allowed.map(slug));
@@ -189,7 +189,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
     serveBotHelper: (socket, allowed, session) =>
       listen(socket, async (req) => {
         if (req.kind !== undefined && req.kind !== 'github') throw new Error("a published bot's helper gets GitHub tokens only");
-        const repos = granted(req.repos, allowed()).map(slug); // one spelling, so one answer in the cache
+        const repos = [...new Set(granted(req.repos, allowed()).map(slug))]; // one spelling, once: one answer in the cache
         const own = session();
         if (!own) throw new Error('this published bot has no session to ask a token for');
         return request(own, repos);

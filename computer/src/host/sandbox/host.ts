@@ -44,6 +44,7 @@ import { launch } from '../launch.js';
 import { legacyMigration } from '../legacy-migration/migrate.js'; // ONE-TIME systemd->podman migration (work 103): delete in step 11
 import { dialSocket } from '../runner-sockets.js';
 import { runnerUser } from '../runner-user.js';
+import type { SessionNames } from '../session-index.js';
 import { sandboxArtifacts } from './artifacts.js';
 import { sandboxBots } from './bots.js';
 import { HISTORY_OBJECT, sandboxSnapshots } from './snapshots.js';
@@ -95,8 +96,8 @@ export interface SandboxHostDeps {
   historyUrls?(object: string): Promise<{ putUrl?: string; getUrl?: string }>;
   /** True while the runner with this id is connected. */
   running(id: string): boolean;
-  /** True while a runner is being started for this session. */
-  starting(sessionId: string): boolean;
+  /** The sessions a runner is being started for (session-index.ts). */
+  starting: { find(s: SessionNames): unknown };
   /** Take a runner found running at the host's start on as its record's (start-runner.ts `adopt`, verified). */
   adopt(record: SandboxRecord, run: RunRoot, sock: net.Socket): Promise<unknown>;
   /** A removed sandbox's preview name: tell the gateway (previews.ts `forget`). `from`: its thread, '' when it had no record. */
@@ -148,7 +149,7 @@ export function sandboxHost(d: SandboxHostDeps) {
       () => (workspacesEnabled() ? loadDefinition().repos.map((r) => repoSlug(r.remote)) : []),
       () => workspacesEnabled() && loadDefinition().repos.some(isMemory),
     ),
-    serveBot: (socket, dir) => d.serveBotHelper(socket, () => definitionOf({ dir }).repos.filter(isOnGitHub).map((r) => repoSlug(r.remote)), () => sessionIn(records.all(), dir, d.running, d.starting)),
+    serveBot: (socket, dir) => d.serveBotHelper(socket, () => definitionOf({ dir }).repos.filter(isOnGitHub).map((r) => repoSlug(r.remote)), () => sessionIn(records.all(), dir, d.running, (sessionId) => !!d.starting.find({ sessionId }))),
   });
   const mnt = mounts({ as, root: d.root, dataDir: d.data });
   const uses = sandboxUses({ as, records, workspace: mnt.workspace, unitActive: all.unitActive });

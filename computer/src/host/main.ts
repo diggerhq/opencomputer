@@ -199,7 +199,7 @@ const sandbox = LAUNCH === 'podman'
   ? sandboxHost({ env, image: config.image, abi: config.imageAbi, systemdRun: config.systemdRun, run: HOST_RUN, data: HOST_DATA, root: ROOT, version: VERSION, tm,
       modelSocket: config.modelSocket ?? MODEL_SOCKET, models: subs,
       mint: (spec, id, run) => api.mint(spec, id, run), serveTokens: runnerSockets,
-      serveHelper: (socket, allowed, memory) => tokens.serveHelper(socket, allowed, memory), serveBotHelper: (socket, allowed, session) => tokens.serveBotHelper(socket, allowed, session), historyUrls: (object) => tokens.request('', undefined, 'thread-history', object), running: (id) => allRunners().some((r) => r.id === id), starting: (sessionId) => !!starting.find({ sessionId }),
+      serveHelper: (socket, allowed, memory) => tokens.serveHelper(socket, allowed, memory), serveBotHelper: (socket, allowed, session) => tokens.serveBotHelper(socket, allowed, session), historyUrls: (object) => tokens.request('', undefined, 'thread-history', object), running: (id) => allRunners().some((r) => r.id === id), starting,
       adopt: (record, run, sock) => starts.adopt(record.id, sock, { verify: true, sandbox: { record, run } }),
       unpreview: (name, from) => previews.forget(name, from), sweepAgeMs: config.sweepAgeMs })
   : undefined;
@@ -374,7 +374,8 @@ setInterval(memoryRelief({
 const link = gatewayLink({
   url: () => identity.gatewayUrl,
   token: () => identity.token,
-  hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover', 'typed-input'], hostId: identity.hostId, version: VERSION,
+  // `published-bots` only with containers: nothing else keeps a bot's session from what is a person's (start-session.ts).
+  hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover', 'typed-input', ...(sandbox ? ['published-bots'] : [])], hostId: identity.hostId, version: VERSION,
     sessions: [...runners.values()].flatMap((r) => (r.report ? [gatewayReport(r.report)] : [])), profiles: subs.profiles(), journals: api.journals() }),
   message: (m) => void onGateway(m).catch((e) => log.error('gateway message', m.t, e)),
   closed: (code) => void updateOnClose(code, HOST_RUN),
