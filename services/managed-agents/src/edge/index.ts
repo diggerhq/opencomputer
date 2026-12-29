@@ -1509,6 +1509,38 @@ function projectArchived(project: Project): Response | null {
     : null;
 }
 
+/**
+ * Where a person gives a connector's connection its credential, and where a service sends them back to. The public edge
+ * says who is signed in to the dashboard: only who started a connection may finish it. Null for a path that is no page.
+ */
+async function routeConnectPages(request: Request, env: Env, url: URL, caller: RequestIdentity | null): Promise<Response | null> {
+  const person = caller && !caller.apiKey ? personOf(caller) : null;
+  const deps = {
+    sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
+    visitor: caller && person && {
+      ...person, accountId: caller.accountId, name: caller.userName, email: caller.userEmail, organization: caller.organizationName,
+    },
+    origin: publicOrigin(env as Env & ComputerEdgeEnv),
+    storeOf: (accountId: string) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
+  };
+  const [, connectorId = "", page] = /^\/v1\/connect\/(?:(cn_[0-9a-f]{32})\/(?=callback$|client\.json$))?([a-z.-]+)$/.exec(url.pathname) ?? [];
+  switch (`${request.method} ${connectorId && "{connector}/"}${page}`) {
+    case "GET header":
+      return openingPage("Enter a key");
+    case "POST header":
+      return await submitHeaderForm(request, deps);
+    case "GET sign-in":
+      return openingPage("Sign in");
+    case "POST sign-in":
+      return await submitSignIn(request, deps);
+    case "GET {connector}/callback":
+      return await finishSignIn(request, connectorId, deps);
+    case "GET {connector}/client.json":
+      return Response.json(clientDocument({ origin: deps.origin, connectorId }));
+  }
+  return null;
+}
+
 async function listManagedConnections(
   request: Request,
   env: Env,
@@ -11105,36 +11137,6 @@ export default {
       if (url.pathname === "/v1/computer/connect" && request.method === "POST") {
         return await computerSlackConnect(request, env);
       }
-      // Where a person gives a connector's connection its credential, and where a service sends them
-      // back to. The public edge says who is signed in to the dashboard: only who started one may finish it.
-      if (url.pathname.startsWith("/v1/connect/")) {
-        const caller = await authenticateRequest(request, env, url);
-        const person = caller && !caller.apiKey ? personOf(caller) : null;
-        const deps = {
-          sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
-          visitor: caller && person && {
-            ...person, accountId: caller.accountId, name: caller.userName, email: caller.userEmail, organization: caller.organizationName,
-          },
-          origin: publicOrigin(env as Env & ComputerEdgeEnv),
-          storeOf: (accountId: string) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
-        };
-        const [, connectorId = "", page] = /^\/v1\/connect\/(?:(cn_[0-9a-f]{32})\/(?=callback$|client\.json$))?([a-z.-]+)$/.exec(url.pathname) ?? [];
-        switch (`${request.method} ${connectorId && "{connector}/"}${page}`) {
-          case "GET header":
-            return openingPage("Enter a key");
-          case "POST header":
-            return await submitHeaderForm(request, deps);
-          case "GET sign-in":
-            return openingPage("Sign in");
-          case "POST sign-in":
-            return await submitSignIn(request, deps);
-          case "GET {connector}/callback":
-            return await finishSignIn(request, connectorId, deps);
-          case "GET {connector}/client.json":
-            return Response.json(clientDocument({ origin: deps.origin, connectorId }));
-        }
-      }
-
       const connectionProxyMatch = url.pathname.match(
         /^\/v1\/sessions\/([^/]+)\/connections\/([^/]+)\/fetch$/,
       );
@@ -11488,9 +11490,13 @@ export default {
         );
       }
 
+      const connecting = url.pathname.startsWith("/v1/connect/");
       const identity = url.pathname.startsWith("/v1/")
         ? await authenticateRequest(request, env as Env & ManagedAgentAuthEnv, url)
         : null;
+      // Someone signed in nowhere is shown a page that says so.
+      const signedOut = connecting && !identity ? await routeConnectPages(request, env, url, null) : null;
+      if (signedOut) return signedOut;
       if (url.pathname.startsWith("/v1/") && !identity) {
         return withCors(
           problem(401, "unauthorized", "OpenComputer authentication required"),
@@ -11513,6 +11519,9 @@ export default {
       }
       const refused = await sessionKeyDoor(request, env as Env & ActorEnv, identity, url);
       if (refused) return withCors(refused);
+
+      const page = connecting ? await routeConnectPages(request, env, url, identity) : null;
+      if (page) return page;
 
       if (url.pathname === "/v1/mcp") {
         const account = env.ACCOUNTS.getByName(identity.accountId);
