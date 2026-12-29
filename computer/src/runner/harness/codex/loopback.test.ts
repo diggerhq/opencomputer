@@ -3,8 +3,8 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { listen, type PeerCheck, SLOW_CHECK_MS } from './loopback.js';
-import type { Roots } from './peer.js';
+import { listen } from './loopback.js';
+import { type PeerCheck, type Roots, SLOW_CHECK_MS } from '../../peer.js';
 
 let dir: string | undefined;
 afterEach(() => dir && rmSync(dir, { recursive: true, force: true }));
