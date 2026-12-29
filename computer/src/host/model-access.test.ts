@@ -105,12 +105,12 @@ const request = () =>
     r.on('error', reject);
   });
 
-interface FakeRunner { id: string; sock: net.Socket; harness?: HarnessName; sent: HostToRunner[] }
+interface FakeRunner { id: string; sessionId: string; sock: net.Socket; harness?: HarnessName; sent: HostToRunner[] }
 function fakeRunner(id: string, harness?: HarnessName): FakeRunner {
   const sent: HostToRunner[] = [];
   const sock = new net.Socket();
   Object.assign(sock, { writable: true, write: (d: string) => (sent.push(JSON.parse(d)), true) });
-  return { id, sock, harness, sent };
+  return { id, sessionId: 'cs_1', sock, harness, sent };
 }
 
 function setup(o: Partial<HostModelAccessDeps> = {}) {
