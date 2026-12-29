@@ -25,6 +25,11 @@
 // from its stream (responses.go); `ttfb_ms` ends at `response.created`,
 // before the model produced anything.
 //
+// A 429 also reports which limit it says it is, from its headers
+// (limitFactsOf): `retry_after_s`, `should_retry` (x-should-retry),
+// `limit_status` (anthropic-ratelimit-unified-status: allowed |
+// allowed_warning | rejected) and `limit_claim` (its representative claim).
+//
 // Over a WebSocket (websocket.go) the handshake's model.request (status 101)
 // spans the connection and adds `transport`, `responses` (how many it
 // carried) and `closed` (idle | rebind | drain, when the proxy closed it);
@@ -37,6 +42,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptrace"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -68,7 +75,8 @@ type reqState struct {
 	resp       responsesFacts // a responses route: what its stream said (responses.go)
 	status     int
 	stream     bool
-	watched    bool // the event stream was read for its facts (responses.go): not compressed
+	limit      limitFacts // a 429's rate-limit headers (limitFactsOf)
+	watched    bool       // the event stream was read for its facts (responses.go): not compressed
 	// The upstream refused the call for credits: a 402, or OpenRouter's 403 once
 	// a key's limit is spent (creditRefusal). Set when the error body's start is
 	// read, which is before the request ends.
@@ -248,11 +256,77 @@ func (p *Proxy) requestEvent(st *reqState, r *http.Request, now time.Time, abort
 	if t := st.resp.serviceTier(); t != "" {
 		data["service_tier"] = t
 	}
+	st.limit.add(data)
 	if st.ws != nil {
 		st.ws.summary(data)
 	}
 	e.Data = data
 	return e
+}
+
+// limitFacts is what a 429 says about the limit it hit. Header values only:
+// no body, nothing from the request.
+type limitFacts struct {
+	ok          bool // a 429 was read
+	retryAfterS int  // -1: absent, or a date
+	shouldRetry string
+	status      string
+	claim       string
+}
+
+func limitFactsOf(status int, h http.Header) limitFacts {
+	if status != http.StatusTooManyRequests {
+		return limitFacts{}
+	}
+	f := limitFacts{
+		ok:          true,
+		retryAfterS: -1,
+		shouldRetry: strings.ToLower(strings.TrimSpace(h.Get("X-Should-Retry"))),
+		status:      limitName(h.Get("Anthropic-Ratelimit-Unified-Status")),
+		claim:       limitName(h.Get("Anthropic-Ratelimit-Unified-Representative-Claim")),
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(h.Get("Retry-After"))); err == nil && n >= 0 {
+		f.retryAfterS = n
+	}
+	return f
+}
+
+// limitName keeps a header's value only when it reads as a name: lower-case
+// letters, digits and `_`, at most 32 of them (after trimming and
+// lower-casing). Anything else is `other`, so no upstream free text is
+// recorded; absent is "".
+func limitName(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return ""
+	}
+	if len(v) > 32 {
+		return "other"
+	}
+	for _, c := range v {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+			return "other"
+		}
+	}
+	return v
+}
+
+func (f limitFacts) add(data map[string]any) {
+	if !f.ok {
+		return
+	}
+	if f.retryAfterS >= 0 {
+		data["retry_after_s"] = f.retryAfterS
+	}
+	if f.shouldRetry == "true" || f.shouldRetry == "false" {
+		data["should_retry"] = f.shouldRetry == "true"
+	}
+	if f.status != "" {
+		data["limit_status"] = f.status
+	}
+	if f.claim != "" {
+		data["limit_claim"] = f.claim
+	}
 }
 
 func asError(v any) error {
