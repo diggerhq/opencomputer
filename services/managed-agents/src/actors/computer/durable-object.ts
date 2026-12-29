@@ -1253,6 +1253,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // The owed drains and billing notices: one session's held delivery holds no other purpose. Claimed here, before
     // anything below is waited for, so an instance lost during another purpose leaves `owed` armed.
     if (due.includes(OWED_PURPOSE)) this.ctx.waitUntil(alarms.run(this.store, now, { [OWED_PURPOSE]: () => this.api.runOwed() }, (_purpose, error) => failed(OWED_PURPOSE)(error)));
+    // The alarm that brought us here is spent. What is not due yet is armed now, in this step, not after the purposes
+    // below: an instance lost in one of them leaves an alarm set for the rest.
+    void this.armAlarm();
     for (const purpose of due) {
       try {
         if (purpose === "lifecycle") {

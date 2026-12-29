@@ -101,36 +101,35 @@ describe("alarms", () => {
       expect(await state.storage.getAlarm(), "nothing claimed: nothing armed by a new instance").toBe(t + 3_600_000);
     });
   });
-  it("a purpose whose handler is still running is not started again: what it is set for meanwhile waits for it, and a long one is given its time again", async () => {
+  it("a purpose set again while its handler runs is run again beside it when that is due, and is done when the last of them returns", async () => {
     await withSql("alarms-live", async (sql, state) => {
       const t = Date.now() + 3_600_000;
-      let release = () => {};
-      const starts: number[] = [];
+      const release: (() => void)[] = [];
       const other: number[] = [];
       const handlers = {
-        p: () => new Promise<void>((resolve) => ((release = resolve), starts.push(starts.length))),
+        p: () => new Promise<void>((resolve) => void release.push(resolve)),
         q: () => void other.push(other.length),
       };
       alarms.set(sql, "p", t);
       const first = alarms.run(sql, t, handlers);
-      expect(starts).toEqual([0]);
-      // Set again while it runs, and other work due: a second alarm runs the other work only.
+      expect(release.length).toBe(1);
+      // Set again while it runs (an actor that does not await `run`): the alarm is for that time, not held by the handler.
       alarms.set(sql, "p", t + 2_000);
       alarms.set(sql, "q", t + 2_000);
-      expect(await state.storage.getAlarm(), "the running purpose's own time is not what the alarm waits for").toBe(t + 2_000);
-      await alarms.run(sql, t + 2_000, handlers);
-      expect([starts, other]).toEqual([[0], [0]]);
-      expect(await state.storage.getAlarm()).toBe(t + RECOVER_MS);
-      // Past the deadline and still running here: no second start, the deadline moves on from this wake.
-      await alarms.run(sql, t + RECOVER_MS, handlers);
-      expect(starts).toEqual([0]);
-      expect(await state.storage.getAlarm()).toBe(t + 2 * RECOVER_MS);
-      release();
-      await first;
-      expect(await state.storage.getAlarm(), "the time it was set for while it ran").toBe(t + 2_000);
+      expect(await state.storage.getAlarm()).toBe(t + 2_000);
       const second = alarms.run(sql, t + 2_000, handlers);
-      expect(starts).toEqual([0, 1]);
-      release();
+      expect([release.length, other]).toEqual([2, [0]]);
+      expect(await state.storage.getAlarm(), "claimed at the second start").toBe(t + 2_000 + RECOVER_MS);
+      // Past the deadline with both running here: nothing is started, the deadline moves on from this wake.
+      await alarms.run(sql, t + 2_000 + RECOVER_MS, handlers);
+      expect(release.length).toBe(2);
+      expect(await state.storage.getAlarm()).toBe(t + 2_000 + 2 * RECOVER_MS);
+      // The first returns: the purpose is still claimed, for the second.
+      release[0]!();
+      await first;
+      expect(sql.exec("SELECT purpose FROM _alarm WHERE firing IS NOT NULL")).toEqual([{ purpose: "p" }]);
+      expect(await state.storage.getAlarm()).toBe(t + 2_000 + 2 * RECOVER_MS);
+      release[1]!();
       await second;
       expect(sql.exec("SELECT purpose FROM _alarm")).toEqual([]);
       expect(await state.storage.getAlarm()).toBeNull();

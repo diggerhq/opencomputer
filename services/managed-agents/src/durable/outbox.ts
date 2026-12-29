@@ -171,8 +171,10 @@ function runGroup(sql: Sql, group: string, send: (call: string, body: unknown) =
       } while (state.again);
     } finally {
       groups.delete(group);
-      const next = sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM (SELECT at, MIN(n) FROM _owed GROUP BY grp)")[0]?.at;
-      if (next !== null && next !== undefined) alarms.set(sql, OWED_PURPOSE, next);
+      // Not for a group whose run is still going: its row in flight is due in the past, and an alarm for it now would
+      // only come back here, again and again, for as long as its send is held. That run arms for what it leaves.
+      const waiting = sql.exec<{ grp: string; at: number }>("SELECT grp, at, MIN(n) FROM _owed GROUP BY grp").filter((row) => !groups.has(row.grp));
+      if (waiting.length > 0) alarms.set(sql, OWED_PURPOSE, Math.min(...waiting.map((row) => row.at)));
     }
   })().then(settle, fail);
   return state.done;
