@@ -5,6 +5,8 @@ import { mayRead, mayWrite, NOBODY, type Principal } from "../src/auth/principal
 import { memberId } from "../src/ids/session-ids.js";
 import { accessOf } from "../src/actors/org/access.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
+import { sessionRow } from "../src/actors/org/feed-rows.js";
+import { readSession } from "../src/actors/org/records.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
@@ -172,14 +174,27 @@ describe("who can talk to it", () => {
     expect((await call(CAT, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" })).status).toBe(202);
   });
 
+  it("its owner's feed says it is published, ended too, and that their private bot is not", async () => {
+    const { BOT, PRIVATE, call, store } = await world();
+    const conversation = (await call(ANA, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" })).body.sessionId as string;
+    const published = (id: string) => store((sql) => sessionRow(sql, readSession(sql, id)!).published);
+    expect([await published(BOT), await published(PRIVATE), await published(conversation)]).toEqual([true, false, false]);
+    await store((sql) => void sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", BOT));
+    expect(await published(BOT)).toBe(true);
+  });
+
   it("they read its card: what it can use by name, without an id or a tool; nobody else does", async () => {
     const { BOT, PRIVATE, at, call, connection } = await world();
     const linear = await connection(ANA, "Linear");
     await call(ANA, "PUT", `${at}/connection/${linear}`, { rev: 0 });
     const card = await call(BEN, "GET", `/bots/${BOT}/card`);
-    expect(card).toMatchObject({ status: 200, body: { id: BOT, state: "published", maker: { id: ANA }, canUse: [{ kind: "connection", label: `Linear as ${ANA}`, rights: "use", available: true }] } });
+    expect(card).toMatchObject({ status: 200, body: { id: BOT, state: "published", maker: { id: ANA }, canUse: [{ kind: "connection", label: "Linear", rights: "use", available: true }] } });
     expect(card.body.notice).toContain("can read this chat");
     expect(JSON.stringify(card.body)).not.toContain(linear);
+    expect(JSON.stringify(card.body.canUse)).not.toContain(ANA);
+    // A second account there is the same line: that there are two says something of the owner too.
+    expect((await call(ANA, "PUT", `${at}/connection/${await connection(ANA, "Linear")}`, { rev: 1 })).body.grants).toHaveLength(2);
+    expect((await call(BEN, "GET", `/bots/${BOT}/card`)).body.canUse).toEqual(card.body.canUse);
     expect((await call(CAT, "GET", `/bots/${BOT}/card`)).status).toBe(404);
     expect((await call(BEN, "GET", `/bots/${PRIVATE}/card`)).status).toBe(404);
   });

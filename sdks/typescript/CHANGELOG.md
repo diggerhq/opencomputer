@@ -7,6 +7,7 @@
   repositories (`BotGrant`, `BotGrants`); `client.bots.card` is the bot as
   those it talks to see it (`BotCard`); `update` takes `audience`. The feed
   has a new event, `bot.grants.changed`. `grant.ask` takes `repository`.
+  `SessionRow.published` says that a bot is a published one.
 - `@opencomputer/sdk/computer`: a published bot asks its owner for what it
   cannot reach. The need says what a yes gives (`BotNeed.proposal`,
   `NeedRow.proposal`: `BotProposal`), and is answered by a choice, never in

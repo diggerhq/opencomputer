@@ -4,6 +4,7 @@ import type { Origin, Person } from "../../api-objects/objects.js";
 import type { Row, SessionRow } from "./contract.js";
 import type { Sql } from "../../durable/sql.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
+import { isPublished } from "./bot-state.js";
 import { isConversation, type Raw, type SessionRec } from "./records.js";
 import { nextCheckIn } from "./check-in.js";
 import { iso, isoOrNull } from "./iso.js";
@@ -104,6 +105,7 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     outcome: s.outcome,
     keep: s.keep === 1,
     bot: s.bot === 1,
+    published: isPublished(s),
     // Only while it is one: a thread that kept its key beneath a thread that is no bot now says nothing of it.
     conversation: isConversation(sql, s) ? s.conversation_key : null,
     botFromSeq: s.bot_from_seq,

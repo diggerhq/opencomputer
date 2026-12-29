@@ -13,7 +13,9 @@ import type { ConnectorStore } from "./connectors/store.js";
 
 export interface BotConnection {
   id: string;
-  /** "Linear as Dana". */
+  /** "Linear": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", for its owner. */
   label: string;
   /** A connector's: what the bot may call, each as it was approved. */
   tools?: ToolPin[];
@@ -47,9 +49,10 @@ export class BotConnections {
 
   of(bot: string): BotConnection[] {
     const given = (g: { scope: string; subject: string }) => g.scope === "bot" && g.subject === bot;
+    const named = (name: string, account: string) => ({ name, label: `${name} as ${account}` });
     const services = this.services.listComputerServiceAttachments().filter(given).map((a) => ({
       id: a.connectionId,
-      label: `${serviceName(a.service)} as ${a.connection.displayName ?? a.connection.label}`,
+      ...named(serviceName(a.service), a.connection.displayName ?? a.connection.label),
       available: a.connection.status === "connected",
       addedAt: a.createdAt,
     }));
@@ -58,7 +61,7 @@ export class BotConnections {
       const connection = this.connectors.connection(g.connectionId)!;
       return {
         id: g.connectionId,
-        label: `${this.connectors.connector(connection.connectorId)!.name} as ${connection.account?.name ?? connection.label}`,
+        ...named(this.connectors.connector(connection.connectorId)!.name, connection.account?.name ?? connection.label),
         tools: g.tools ?? [],
         available: true,
         addedAt: g.createdAt,
