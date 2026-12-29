@@ -4,12 +4,13 @@ import type { Ask } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { useSurface } from '../hooks'
+import { ConnectHere } from './ConnectHere'
 import { ACTS } from './pane-classes'
 
 // A service the agent asked to use (work 080): the person lets it use an
 // account of theirs, in this thread only or in all their threads, and the
 // agent is told to continue. With no account yet, they connect one in a new
-// tab and come back. A connector (design 032) is the thread's owner's alone to
+// tab: at a connector, from the card itself (ConnectHere). A connector (design 032) is the thread's owner's alone to
 // give: anyone else is told so.
 
 type Scope = 'session' | 'user'
@@ -42,11 +43,17 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
     ? picked
     : (connections[0]?.id ?? null)
   const grant = useMutation({
-    mutationFn: (scope: Scope) =>
+    mutationFn: ({
+      scope,
+      connectionId = chosen!,
+    }: {
+      scope: Scope
+      connectionId?: string
+    }) =>
       surface.grantConnection(
         ask.sessionId,
         { id: service!, name },
-        { connectionId: chosen!, scope },
+        { connectionId, scope },
       ),
   })
   const account = connections.find((c) => c.id === chosen)
@@ -78,6 +85,32 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
       </a>
     </Button>
   )
+  // A connector with no account to give yet: signed in to and given from here, on the web.
+  if (
+    options.isSuccess &&
+    connector &&
+    !account &&
+    !ownersOnly &&
+    surface.host.platform === 'web'
+  )
+    return (
+      <>
+        {label}
+        {reason && (
+          <p className="text-muted-foreground text-meta mt-1">{reason}</p>
+        )}
+        <ConnectHere
+          connector={service}
+          name={name}
+          scopes={scopes}
+          pending={grant.isPending}
+          onGrant={(connectionId, scope) =>
+            grant.mutateAsync({ scope, connectionId })
+          }
+          dismiss={<Dismiss ask={ask} />}
+        />
+      </>
+    )
   return (
     <>
       {label}
@@ -143,7 +176,7 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
                   phone="act"
                   variant={variant}
                   disabled={grant.isPending}
-                  onClick={() => grant.mutate(scope)}
+                  onClick={() => grant.mutate({ scope })}
                 >
                   {text}
                 </Button>
