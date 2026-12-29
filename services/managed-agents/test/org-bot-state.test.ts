@@ -124,6 +124,7 @@ describe("a published bot", () => {
     expect(await say(MINE, a, "ds_1", "dismiss")).not.toMatchObject(closed);
     // Opened in Org, and the log not told yet: it asks before it refuses.
     await runInDurableObject(org, (_o, state) => void sqlOf(state.storage).exec("UPDATE session SET opened_at = 1 WHERE id = ?", PUB));
+    expect(await say(PUB, platformPrincipal(name), "re_2", "resume")).toMatchObject({ ok: true });
     expect(await say(MINE, a, "tn_000000000003")).toMatchObject({ ok: true });
   });
 });
