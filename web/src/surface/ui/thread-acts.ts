@@ -1,5 +1,6 @@
 import { derive } from '@opencomputer/sdk/computer'
 import type { Surface } from '../store/surface-store'
+import { isUnfinished, whyNot } from '../store/bot-calls'
 import { whenInWords } from '../store/schedule-words'
 import { ixOf, nameOf, pinsOf, schedulesOf, type ThreadView } from '../store/views'
 import type { Ask } from './use-confirm'
@@ -55,6 +56,28 @@ const closeAsk = (surface: Surface, t: ThreadView): Ask => ({
   onConfirm: () => surface.done(t.id, { final: true }),
 })
 
+/** Whether publishing it has not finished. */
+export const unfinished = (surface: Surface, t: ThreadView): boolean => isUnfinished(surface.get().bots[t.id])
+
+/** What Done is called on it. */
+export const doneLabel = (surface: Surface, t: ThreadView): string => (unfinished(surface, t) ? 'Remove' : forLife(t) ? 'Close for good' : 'Mark done')
+
+const removeAsk = (surface: Surface, t: ThreadView): Ask => ({
+  title: `Remove ${t.title}?`,
+  description: 'It was never published, and nobody has talked to it. Your private bot stays as it is.',
+  confirmLabel: 'Remove it',
+  destructive: true,
+  onConfirm: () => {
+    const from = surface.get().bots[t.id]?.publishedFrom
+    void surface.removeUnfinished(t.id).then(
+      () => {
+        if (from && surface.get().loc.thread === t.id) surface.openThread(from)
+      },
+      (e) => surface.toast({ text: `${t.title} was not removed: ${whyNot(e)}`, tone: 'error' }),
+    )
+  },
+})
+
 // Done, said first when it closes more than this thread (design 026 5.4), ends a schedule (027 5.6), or
 // it waits on the person. Returns the question to ask, or null when it can be done at once.
 export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
@@ -105,7 +128,7 @@ export const botItem = (surface: Surface, t: ThreadView) => ({
 
 // Done, asked first where it must be. On a proposed Done this accepts it, as ⌘E does.
 export function markDone(surface: Surface, thread: ThreadView, confirm: (a: Ask) => void) {
-  if (forLife(thread)) return confirm(closeAsk(surface, thread))
+  if (forLife(thread)) return confirm(unfinished(surface, thread) ? removeAsk(surface, thread) : closeAsk(surface, thread))
   const proposed = thread.proposals.find((p) => p.type === 'done')
   if (proposed) return surface.accept(proposed.id)
   const ask = doneAsk(surface, thread)

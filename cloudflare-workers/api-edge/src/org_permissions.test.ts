@@ -1,3 +1,4 @@
+import { memberId } from "../../../services/managed-agents/src/ids/session-ids.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "./index";
 import { handleDashboard, type DashboardEnv } from "./dashboard";
@@ -158,6 +159,14 @@ describe("API key auth is bound to membership", () => {
   it("keeps a legacy key with no creator working, and refuses a stored computer key", async () => {
     expect(await keyStatus((await addKey(null)).plain)).not.toBe(401);
     expect(await keyStatus((await addKey("computer")).plain)).toBe(401);
+  });
+});
+
+describe("listing members", () => {
+  it("says the id the computer API knows each by", async () => {
+    const list = (await (await dash("member-1", "GET", "/org/members")).json()) as { id: string; memberId: string }[];
+    expect(list.find((m) => m.id === "member-2")?.memberId).toBe(await memberId("member-2"));
+    expect(list.every((m) => /^usr_/.test(m.memberId))).toBe(true);
   });
 });
 

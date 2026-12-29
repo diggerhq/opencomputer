@@ -34,13 +34,13 @@ const inInspect = () => isInspect(BASE, location.pathname)
 
 const FAKE_ALLOWED = import.meta.env.DEV || import.meta.env.VITE_PREVIEW === '1'
 
-// Members by the id the platform knows them by; one who has not signed in yet has none, and cannot be named.
+// Members by the id the computer API knows them by.
 async function people(user: AuthUser) {
   try {
     const members = await getOrgMembers()
     return {
       org: user.orgs?.find((o) => o.isActive)?.name ?? 'your organization',
-      members: members.flatMap((m) => (m.id ? [{ id: m.id, name: m.name || m.email }] : [])),
+      members: members.flatMap((m) => (m.memberId ? [{ id: m.memberId, name: m.name || m.email }] : [])),
     }
   } catch {
     return null

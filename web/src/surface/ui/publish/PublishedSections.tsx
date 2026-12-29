@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { listed } from '@/managed-agents/connectors/accounts'
 import { useS, useSurface } from '../../hooks'
 import { useIsPhone } from '../../phone/context'
+import { isUnfinished } from '../../store/bot-calls'
 import type { ThreadView } from '../../store/views'
 import { agoInWords } from '../bot-uses'
 import { I } from '../icons'
@@ -103,7 +104,8 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
   const [changing, setChanging] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   if (!about) return null
-  const open = !bot.done && !about.endedAt
+  const half = isUnfinished(about)
+  const open = !bot.done && !about.endedAt && !half
   const everyone = about.audience === 'org'
 
   const takeOff = (g: BotGrant) =>
@@ -151,12 +153,20 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
       >
         <BotLine
           icon={everyone ? I.org : I.people}
-          title={open ? whoLine(about.audience, people) : 'Nobody any more'}
+          title={
+            open
+              ? whoLine(about.audience, people)
+              : half
+                ? 'Nobody yet'
+                : 'Nobody any more'
+          }
         >
           {open && everyone && people
             ? `${people.members.length} ${people.members.length === 1 ? 'person' : 'people'}. `
             : null}
-          You can read every chat.
+          {half
+            ? 'Its publishing is not finished.'
+            : 'You can read every chat.'}
         </BotLine>
       </Section>
       <Section
@@ -210,7 +220,11 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
           </BotLine>
         ))}
         {grants?.length === 0 && !asks.length ? (
-          <Note>Nothing yet. It asks you when it needs something.</Note>
+          <Note>
+            {half
+              ? 'Nothing yet.'
+              : 'Nothing yet. It asks you when it needs something.'}
+          </Note>
         ) : null}
         {failed ? (
           <Note>
@@ -222,7 +236,7 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
         ) : null}
         {notice ? <Note alert>{notice}</Note> : null}
       </Section>
-      <Chats bot={bot.id} people={people} />
+      {half ? null : <Chats bot={bot.id} people={people} />}
       {from ? (
         <Section title="Made from">
           <Pressable

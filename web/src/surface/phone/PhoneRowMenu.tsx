@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useSurface, useThread } from '../hooks'
 import { MenuItems, type MenuItem } from '../ui/MenuButton'
-import { botItem, deleteAsk, forLife, keepItem, markDone, mayBeBot } from '../ui/thread-acts'
+import { botItem, deleteAsk, doneLabel, forLife, keepItem, markDone, mayBeBot } from '../ui/thread-acts'
 import { useConfirm } from '../ui/use-confirm'
 import { useHold } from './hold'
 
@@ -30,7 +30,7 @@ export function PhoneRowMenu() {
     if (!thread) return []
     const final = forLife(thread)
     const list: MenuItem[] = []
-    if (!thread.done && !thread.earlier) list.push({ label: final ? 'Close for good' : 'Mark done', onSelect: () => markDone(surface, thread, confirm) })
+    if (!thread.done && !thread.earlier) list.push({ label: doneLabel(surface, thread), onSelect: () => markDone(surface, thread, confirm) })
     else if (!final) list.push({ label: 'Bring back', onSelect: () => surface.reopen(thread.id) })
     if (mayBeBot(surface, thread)) list.push(botItem(surface, thread))
     const keep = keepItem(surface, thread)
