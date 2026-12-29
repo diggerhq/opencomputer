@@ -51,6 +51,12 @@
         ]
       },
       {
+        "group": "CI",
+        "pages": [
+          "ci/github-actions"
+        ]
+      },
+      {
         "group": "Self-hosting",
         "pages": [
           "self-hosting/overview",

@@ -18,7 +18,7 @@ const docs = defineDocs({
       remarkPlugins: (v) => [remarkMdxMermaid, ...v, remarkSmartypants],
       rehypeCodeOptions: { themes: { light: 'github-light-default', dark: 'dark-plus' } },
     }),
-    files: ['getting-started/**/*.mdx', 'slack/**/*.mdx', 'self-hosting/**/*.mdx', 'api/**/*.mdx', 'reference/**/*.mdx'],
+    files: ['getting-started/**/*.mdx', 'slack/**/*.mdx', 'self-hosting/**/*.mdx', 'api/**/*.mdx', 'reference/**/*.mdx', 'ci/**/*.mdx'],
   },
   meta: { files: [] },
 });

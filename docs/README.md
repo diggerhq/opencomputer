@@ -2,7 +2,7 @@
 
 The public docs at docs.opencomputer.dev, built with [Fumadocs](https://fumadocs.dev) (Next.js, static export).
 
-- Pages are the `.mdx` files under `getting-started/`, `slack/`, `self-hosting/`, `api/` and `reference/`.
+- Pages are the `.mdx` files under `getting-started/`, `slack/`, `self-hosting/`, `api/`, `reference/` and `ci/`.
 - `docs.json` is the navigation: a page appears in the sidebar only when it is listed there. Its `redirects` become `out/_redirects` and redirect pages at build time.
 - The look (Newsreader headings, Inter body, Geist Mono code, the `#f8f6f1` / `#0f0f0f` backgrounds) is in `app/global.css` and `app/mintlify.css`. The Mintlify components the pages use (`Note`, `Warning`, `Steps`, `Frame`, `ParamField`, `Expandable`) are in `components/mintlify.tsx`.
 
