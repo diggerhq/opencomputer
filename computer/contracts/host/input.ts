@@ -54,6 +54,12 @@ export type ApiInput9 = {
   | {
       as: 'slack-turn';
       turn: { userId: string; ts: string; files?: SlackFile9[]; mentioned?: boolean; mentionedInline?: boolean; context?: unknown[]; linked?: unknown[] };
+      /**
+       * A pass per file of it, by file id, that the session's own key trades for the bytes at `POST
+       * /sessions/{id}/slack-file`. New at each delivery and short-lived, so beside the turn, whose hash tells a retry.
+       * A file with none cannot be fetched.
+       */
+      passes?: Record<string, string>;
     }
   | { as: 'slack-press'; press: { userId: string; value: string } }
 );

@@ -11,7 +11,8 @@ const data = mkdtempSync(path.join(os.tmpdir(), 'sp-wsp-'));
 process.env.SP_DATA = data;
 const definition = path.join(data, 'def', 'acme.json');
 process.env.SP_DEFINITION = definition;
-const { useScripts } = await import('../../workspaces/clones.js');
+const { saveBotList } = await import('../../workspaces/bot-definition.js');
+const { serial, useScripts } = await import('../../workspaces/clones.js');
 const { mounts } = await import('./mounts.js');
 const { sandboxRecords } = await import('./records.js');
 const { sandboxWorkspaces } = await import('./workspace.js');
@@ -129,5 +130,51 @@ describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
     const tar = t.runs.at(-1)!.stdin!;
     expect(tarNames(tar)).toEqual(['.fork.json']); // AGENTS.md is the session's by now
     expect(Object.keys(JSON.parse(tarText(tar, '.fork.json')).repos)).toEqual(['alpha', 'lazy']);
+  });
+
+  it("checkout: a repository taken from a published bot while its checkout waited is not cloned again nor mounted, and fails alone", async () => {
+    const t = rig();
+    const BOT = 'bot-cs_abcdefgh12345678';
+    const m = mounts({ as: { settled: async () => {}, run: async () => '', podman: async () => '' }, root: '/opt/r1', dataDir: data });
+    const cloned: string[] = [];
+    useScripts(() => ({ clones: m.clones(BOT), workspace: () => '', run: async (_s, args) => (cloned.push(args[1]), mkdirSync(path.join(m.clone(BOT, args[1]), '.git'), { recursive: true }), `${args[1]}\tok\n`) }));
+    t.records.write({ ...t.record, person: BOT, repos: {} });
+    const [alpha, beta] = ['alpha', 'beta'].map((name) => ({ name, remote: `https://github.com/acme/${name}` }));
+    saveBotList(BOT, { repos: [alpha, beta], revision: 1, removing: [] });
+    let removed = () => {};
+    const removal = serial(m.clone(BOT, 'beta'), () => new Promise<void>((r) => (removed = r)));
+    const out = t.w.checkout(ID, ['alpha', 'beta']);
+    await new Promise((r) => setImmediate(r));
+    saveBotList(BOT, { repos: [alpha], revision: 2, removing: [] });
+    removed();
+    await removal;
+    expect((await out).map((x) => [x.name, x.error]).sort()).toEqual([['alpha', undefined], ['beta', 'beta is no longer in this workspace']]);
+    expect(cloned).toEqual(['alpha']);
+
+    // The other wait: both clones are there, and the thread's own turn has not come.
+    saveBotList(BOT, { repos: [alpha, beta], revision: 3, removing: [] });
+    let free = () => {};
+    const busy = serial(`sandbox:${ID}`, () => new Promise<void>((r) => (free = r)));
+    const again = t.w.checkout(ID, ['alpha', 'beta']);
+    await vi.waitFor(() => expect(cloned).toEqual(['alpha', 'beta']));
+    await new Promise((r) => setImmediate(r));
+    saveBotList(BOT, { repos: [alpha], revision: 4, removing: [] });
+    free();
+    await busy;
+    expect((await again).map((x) => [x.name, x.error]).sort()).toEqual([['alpha', undefined], ['beta', 'beta is no longer in this workspace']]);
+
+    // A removal that comes between that question and the mount waits until both are mounted.
+    saveBotList(BOT, { repos: [alpha, beta], revision: 5, removing: [] });
+    const order: string[] = [];
+    let taking: Promise<void> | undefined;
+    const as: AsRunner = {
+      settled: async () => {},
+      run: async () => ((taking = serial(m.clone(BOT, 'beta'), async () => void order.push('removed'))), await new Promise((r) => setImmediate(r)), ''),
+      podman: async () => (order.push('mounted'), ''),
+    };
+    const w = sandboxWorkspaces({ as, records: t.records, mounts: mounts({ as, root: '/opt/r1', dataDir: data }), pid: async () => 1, scripts: () => ({ clones: '/clones', workspace: () => '/workspace', run: async (_s, args, o) => (o.stdin ? '' : args.slice(4).map((a) => `${a}\tok\tb\tmain\tabc\t\n`).join('')) }) });
+    expect((await w.checkout(ID, ['alpha', 'beta'])).map((x) => x.error)).toEqual([undefined, undefined]);
+    await taking;
+    expect(order).toEqual(['mounted', 'removed']);
   });
 });
