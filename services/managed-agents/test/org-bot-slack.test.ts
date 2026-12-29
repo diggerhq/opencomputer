@@ -765,6 +765,7 @@ describe("what a bot's own app hears", () => {
     expect(decided()).toEqual(["taken"]);
     // Had it taken one, the next would be: for as long as the thread is not another's.
     await b.inSlack((sql) => said(sql, "C1", at("100.2"), b.bot, true));
+    await b.inSlack((sql) => said(sql, "C1", at("100.2"), b.bot, false)); // said again of a repeat: it stays taken
     await b.hear(plain("100.4"));
     expect(decided()).toEqual(["taken", "taken"]);
     await b.inSlack((sql) => whomOf(sql, { key: "T1:C1:" + at("100.1"), channel: "C1", ts: at("100.5") }, [{ app: "", place: 0 }]));

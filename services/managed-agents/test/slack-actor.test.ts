@@ -1649,7 +1649,7 @@ describe("the Slack actor: whom a message is for, with a bot's app beside it", (
     return (o as unknown as { sendOwedNow(): Promise<void> }).sendOwedNow();
   });
   let orgs = 0;
-  const person = (method: string) => (method === "users.info" ? { ok: true, user: { id: "U1", team_id: "T1", name: "ann" } } : undefined);
+  const person = (method: string, body?: Record<string, unknown>) => (method === "users.info" ? { ok: true, user: { id: body?.user ?? "U1", team_id: body?.user === "UGUEST" ? "T2" : "T1", name: "ann" } } : undefined);
   /** An organization whose bot `sp_bot` is `UBOT2` in Slack. `say`: a message as Slack sends the organization's app every one. */
   async function beside() {
     const org = `org_whom${++orgs}`;
@@ -1727,7 +1727,7 @@ describe("the Slack actor: whom a message is for, with a bot's app beside it", (
     await say("<@UBOT2> and <@UBOT> both", at(10), at(1));
     await said(org, at(10), "sp_bot", true);
     await say("for this one", at(11), at(1));
-    expect((await inputs(at(1))).slice(3)).toEqual(["and <@UBOT2> both", expect.stringContaining("both"), "for this one"]);
+    expect((await inputs(at(1))).slice(3)).toEqual(["and @UBOT2 both", expect.stringContaining("both"), "for this one"]);
   });
 
   it("a bot that never answers holds what follows for some seconds only", async () => {
@@ -1747,6 +1747,7 @@ describe("the Slack actor: whom a message is for, with a bot's app beside it", (
     const calls = await recordSlack(org, (method) =>
       method === "conversations.replies" ? { ok: true, messages: texts.map(([s, text]) => ({ type: "message", user: "U1", ts: at(s), thread_ts: at(1), text })) }
       : method === "conversations.info" ? { ok: true, channel: { id: "C1", name: "general", is_channel: true, is_member: true } }
+      : method === "auth.test" ? { ok: true, url: "https://acme.slack.com/", team_id: "T1" }
       : person(method));
     await say("<@UBOT> one", at(1));
     await say("<@UBOT2> to the bot", at(2), at(1));
@@ -1792,6 +1793,8 @@ describe("the Slack actor: whom a message is for, with a bot's app beside it", (
     await say("<@UBOT2> two", at(2), at(1));
     await said(org, at(2), "sp_bot", true);
     await say("<@UBOT>", at(3), at(1)); // a name alone is nothing to do
+    await say("<@UBOT> three", at(3).replace("0100", "0200"), at(1), { user: "UGUEST" });
+    expect(await inSlack(org, (exec) => exec("SELECT state FROM named WHERE app = '' AND ts > ?", at(3)))).toEqual([{ state: "not" }]);
     await say("four", at(4), at(1));
     expect(await inputs(at(1))).toEqual(["one"]);
   });
