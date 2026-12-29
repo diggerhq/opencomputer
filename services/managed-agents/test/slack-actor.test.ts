@@ -1016,6 +1016,8 @@ describe("the edge's Slack routes", () => {
     expect((await routeSlackPublic(await signed(JSON.stringify(e.body), "shh"), configuredEnv, context))?.status).toBe(200);
     await waitOnExecutionContext(context);
   }
+  /** The message that finds its link stale. Slack's time for it is now: a message years old is no wait the telemetry takes. */
+  const third = `${Math.floor(Date.now() / 1000)}.300000`;
   const received = (org: string) => inSlack(org, (exec) => exec("SELECT message_key FROM slack_messages ORDER BY message_key").map((r) => r.message_key));
 
   it("remembers a workspace's organization (no router call for the next event) and recovers from a stale link at once", async () => {
@@ -1035,9 +1037,49 @@ describe("the edge's Slack routes", () => {
 
     // `a` is no longer linked to TC: it answers `unlinked`, and the edge asks the router again.
     await inSlack(a, (exec) => exec("DELETE FROM settings WHERE key IN ('slackTeamId', 'slackBotToken')"));
-    await deliver("1200.3");
+    const posted = await telemetry(b);
+    await deliver(third);
     expect(await received(a)).toEqual(["C1:1200.1", "C1:1200.2"]);
-    expect(await received(b)).toEqual(["C1:1200.3"]);
+    expect(await received(b)).toEqual([`C1:${third}`]);
+    // The acknowledgement says the lookup that found `b`, the router's, not the remembered one that led to `a`.
+    let way: Record<string, any> | undefined;
+    for (let i = 0; i < 300 && !way; i++) {
+      const found = posted.find((p) => p.event_name === "ack.done" && p.dispatch_id && JSON.parse(p.data).slack_sent_at === Math.round(Number(third) * 1000));
+      if (found) way = JSON.parse(found.data);
+      else await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(way!.lookup).toBe("router");
+    expect(way!.looked_up_at).toBeGreaterThanOrEqual(way!.received_at);
+  });
+
+  it("carries the edge's times and the lookup's layer to the acknowledgement", async () => {
+    const org = "org_cache_stamps";
+    await linked(org, "TS");
+    await slackOf("slack-team:TS").claimTeam("TS", org);
+    const posted = await telemetry(org);
+    const lookups: string[] = [];
+    // Slack's time for each is now: a message years old is no wait the telemetry takes.
+    for (const n of [1, 2]) {
+      const before = Date.now();
+      const ts = `${Math.floor(before / 1000)}.${n}00000`;
+      const e = message({ text: "stamped", ts, team: "TS" });
+      const context = createExecutionContext();
+      expect((await routeSlackPublic(await signed(JSON.stringify(e.body), "shh"), configuredEnv, context))?.status).toBe(200);
+      await waitOnExecutionContext(context);
+      let data: Record<string, any> | undefined;
+      for (let i = 0; i < 300 && !data; i++) {
+        const found = posted.find((p) => p.event_name === "ack.done" && JSON.parse(p.data).slack_sent_at === Math.round(Number(ts) * 1000) && p.dispatch_id);
+        if (found) data = JSON.parse(found.data);
+        else await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(data!.received_at).toBeGreaterThanOrEqual(before);
+      expect(data!.looked_up_at).toBeGreaterThanOrEqual(data!.received_at);
+      expect(data!.entered_at).toBeGreaterThanOrEqual(before);
+      lookups.push(data!.lookup);
+    }
+    // The first asked the router; the next was answered from this isolate's memory.
+    expect(lookups).toEqual(["router", "memory"]);
+    await slackOf("slack-team:TS").releaseTeam(org);
   });
 
   it("forgets a workspace the dashboard unlinks, and never remembers an unlinked one", async () => {
@@ -1045,7 +1087,7 @@ describe("the edge's Slack routes", () => {
     expect(await unlinkFromDashboard(b)).toBe(204);
     expect(await slackOf("slack-team:TC").teamOrg()).toBeNull();
     await deliver("1210.1");
-    expect(await received(b)).toEqual(["C1:1200.3"]);
+    expect(await received(b)).toEqual([`C1:${third}`]);
 
     // Linked again elsewhere: the very next event goes there (no answer for TC was remembered).
     await linked(c, "TC");
@@ -1272,6 +1314,42 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
     expect(JSON.parse((await sent(posted, "message.handled")).data)).toEqual({ result: "failed", reason: "gave_up", addressed: "mention", surface_event_id: expect.stringMatching(/^Ev/) });
     const dead = await sent(posted, "owed.dead");
     expect(JSON.parse(dead.data)).toMatchObject({ group: "thread:C1:970.1", call: "process", tries: 5 });
+  });
+
+  it("says on ack.done when the edge had the message and how its way in went, on each one's own clock", async () => {
+    const org = "org_ack_way_in";
+    await linked(org);
+    const posted = await telemetry(org);
+    const ack = async (ts: string) => {
+      for (let i = 0; i < 300; i++) {
+        const found = posted.find((e) => e.event_name === "ack.done" && e.dispatch_id && JSON.parse(e.data).slack_sent_at === Math.round(Number(ts) * 1000));
+        if (found) return JSON.parse(found.data) as Record<string, any>;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error(`no ack.done for ${ts}`);
+    };
+    const before = Date.now();
+    // Slack's time for each is now: a message years old is no wait the telemetry takes.
+    const at = (n: number) => `${Math.floor(before / 1000)}.${n}00000`;
+    const [one, two, three] = [at(1), at(2), at(3)];
+    await slackOf(org).accept({ ...message({ text: "one", ts: one }), edge: { receivedAt: 1_600_500, lookedUpAt: 1_600_520, lookup: "colo" as const } });
+    const first = await ack(one);
+    // The edge's two times as it sent them; the actor's own are its clock's, in order.
+    expect(first).toMatchObject({ received_at: 1_600_500, looked_up_at: 1_600_520, lookup: "colo" });
+    expect(first.constructed_at).toBeGreaterThan(1_700_000_000_000);
+    expect(first.entered_at).toBeGreaterThanOrEqual(before);
+    expect(first.ready_at).toBeGreaterThanOrEqual(first.entered_at);
+    expect(first.requested_at).toBeGreaterThanOrEqual(first.ready_at);
+
+    // An edge that sends none (an older deploy), or something else: received when the actor had it, and no edge times.
+    await slackOf(org).accept(message({ text: "two", ts: two }));
+    const second = await ack(two);
+    expect(second.received_at).toBe(second.ready_at);
+    expect(second).not.toHaveProperty("looked_up_at");
+    expect(second).not.toHaveProperty("lookup");
+    expect(second.constructed_at).toBe(first.constructed_at);
+    await slackOf(org).accept({ ...message({ text: "three", ts: three }), edge: { receivedAt: "soon", lookedUpAt: 1, lookup: "colo" } } as never);
+    expect((await ack(three)).received_at).toBeGreaterThanOrEqual(before);
   });
 
   it("sends message.handled once per message: what became of it and how it was addressed, never who or where", async () => {
