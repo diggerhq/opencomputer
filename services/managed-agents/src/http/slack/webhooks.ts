@@ -9,6 +9,7 @@ import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
 import { publicOrigin, slackRedirectUri } from "../../actors/computer/config.js";
 import { randomToken, sha256Hex } from "../../crypto/seal.js";
 import type { Principal } from "../../auth/principal.js";
+import { openAddress } from "../../slack-api/bot-address.js";
 import { slackOf, type ActorEnv } from "../../actors/addresses.js";
 import { besideHosts } from "../../deployment-region.js";
 import { type Delivery, slackDelivery, UNVERIFIED } from "./delivery.js";
@@ -60,6 +61,7 @@ export async function routeSlackPublic(request: Request, env: SlackRouteEnv, con
   if (url.pathname === "/v1/webhooks/computer/slack/events" && request.method === "POST") return events(request, env, context);
   if (url.pathname === "/v1/webhooks/computer/slack/interactivity" && request.method === "POST") return interactions(request, env, context);
   if (url.pathname === "/v1/computer/slack/callback" && request.method === "GET") return callback(env, url);
+  if (url.pathname === "/v1/computer/slack/apps/callback" && request.method === "GET") return botAppCallback(env, url);
   return null;
 }
 
@@ -230,6 +232,19 @@ function redirect(env: SlackRouteEnv, outcome: { ok: true } | { ok: false; reaso
     if (outcome.notified !== undefined) target.searchParams.set("notified", outcome.notified ? "1" : "0");
   }
   return new Response(null, { status: 302, headers: { location: target.toString(), "cache-control": "no-store" } });
+}
+
+/** A published bot's own app comes back from Slack's Allow page (design 031, 6.1): to that bot's page, which says how it went. */
+async function botAppCallback(env: SlackRouteEnv, url: URL): Promise<Response> {
+  const address = await openAddress(url.searchParams.get("state") ?? "", env.BLUE_CHANNEL_ENCRYPTION_KEY);
+  const code = url.searchParams.get("code");
+  const error = url.searchParams.get("error");
+  if (!address || (!code && !error)) return redirect(env, { ok: false, reason: "invalid_state" });
+  const outcome = await slackOf(env, address.org).installBotApp(address.attempt, error ? { error } : { code: code! });
+  if (!outcome.bot) return redirect(env, { ok: false, reason: "invalid_state" });
+  const page = new URL(`${publicOrigin(env)}/computer/work/t/${encodeURIComponent(outcome.bot)}`);
+  page.searchParams.set("slack", outcome.ok ? "connected" : "error");
+  return new Response(null, { status: 302, headers: { location: page.toString(), "cache-control": "no-store" } });
 }
 
 /** The person who started the install, as a member of the organization. */

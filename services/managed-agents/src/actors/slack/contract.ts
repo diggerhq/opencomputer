@@ -4,6 +4,7 @@
 import type { ThreadWriterBinder } from "../thread-writer/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import type { BotSlack } from "../../api-objects/bot-slack.js";
+import type { InstallOutcome, InstallReturn } from "./bot-install.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
 import type { SlackResult } from "../../slack-api/web-api.js";
@@ -88,7 +89,10 @@ export interface SlackRpc extends ThreadWriterBinder {
   botApp(p: Principal, bot: string, owner: boolean): Promise<BotSlack>;
   /** `made`: Slack was asked now; otherwise the attempt that is there answers. */
   startBotApp(p: Principal, ask: { bot: string; name: string; configurationToken: string; retryKey?: string }): Promise<Reply<{ slack: BotSlack; made: boolean }>>;
+  /** Out of Slack too; `slack_unavailable` when Slack did not do it, and then it is still there. */
   dropBotApp(p: Principal, bot: string): Promise<Reply<object>>;
+  /** Slack's Allow page came back. Its sealed `state` named the attempt; there is no caller to name. */
+  installBotApp(attempt: string, back: InstallReturn): Promise<InstallOutcome>;
   // The team router: the Slack object named `slack-team:<teamId>` holds which organization a workspace links to.
   claimTeam(teamId: string, org: string): Promise<{ ok: true } | { ok: false; holder: string }>;
   teamOrg(): Promise<string | null>;

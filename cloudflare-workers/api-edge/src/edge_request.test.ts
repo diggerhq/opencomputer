@@ -118,6 +118,7 @@ describe("edge.request", () => {
     ["/computer/connect", "connect"],
     ["/computer/agent/connect", "agent_connect"],
     ["/computer/slack/callback", "slack_callback"],
+    ["/computer/slack/apps/callback", "slack_apps_callback"],
   ])("reports %s", async (path, route) => {
     const { data, events } = await call(new Request(`${ORIGIN}/api/managed-agents${path}?code=abc&state=xyz`));
     expect(data).toHaveLength(1);

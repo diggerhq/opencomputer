@@ -3263,6 +3263,25 @@ export async function handleComputerSlackCallback(
 }
 
 /**
+ * Slack's OAuth redirect for a published bot's own Slack app (design 031). Its sealed `state` names the
+ * organization; the backend redirects to the bot's page.
+ */
+export async function handleBotSlackCallback(
+  request: Request,
+  env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    "/v1/computer/slack/apps/callback",
+    "Slack",
+    false,
+    facts,
+  );
+}
+
+/**
  * A Connect link from a Slack thread's Grant button (work 080, Slack-native), opened with no
  * OpenComputer sign-in. The backend checks the one-time link and forwards to the service's
  * OAuth with a Refresh header, which passes through as is.

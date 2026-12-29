@@ -3,15 +3,16 @@
 // lost leaves `unknown`, and no second app is made while the first may be there.
 
 import type { BotSlack, BotSlackFailure, BotSlackState } from "../../api-objects/bot-slack.js";
-import { createSlackAppFromManifest, SlackApiError } from "../../channels/slack-api.js";
+import { createSlackAppFromManifest, SlackApiError, uninstallSlackApp } from "../../channels/slack-api.js";
 import { slackAuthorizationUrl, slackCreationFailure } from "../../channels/slack-setup.js";
-import { seal } from "../../crypto/seal.js";
+import { seal, unseal } from "../../crypto/seal.js";
 import type { Reply, Refusal } from "../../durable/rpc-reply.js";
 import type { Sql } from "../../durable/sql.js";
 import { mintId } from "../../ids/session-ids.js";
-import { sealAddress } from "./bot-address.js";
+import { sealAddress } from "../../slack-api/bot-address.js";
 import { BOT_SCOPES, botManifest, slackAppName } from "./bot-manifest.js";
 import { settings } from "./tables.js";
+import { slackTokenDead } from "../../slack-api/web-api.js";
 
 /** Longer than Slack's answer can take: an attempt still `creating` after it lost its answer, as when this object was reset. */
 const CREATING_MS = 120_000;
@@ -59,7 +60,7 @@ function rowOf(sql: Sql, bot: string): Row | null {
   return row.state === "creating" && row.since + CREATING_MS < Date.now() ? { ...row, state: "unknown", since: row.since + CREATING_MS } : row;
 }
 
-const redirectOf = (at: BotAppsAt) => `${at.origin}/api/managed-agents/computer/slack/apps/callback`;
+export const redirectOf = (at: BotAppsAt) => `${at.origin}/api/managed-agents/computer/slack/apps/callback`;
 
 /** `owner`: whether the bot's owner asks, who alone is given the link to allow it. */
 export async function botApp(at: BotAppsAt, bot: string, owner: boolean): Promise<BotSlack> {
@@ -125,12 +126,33 @@ export async function startBotApp(at: BotAppsAt, ask: StartBotApp): Promise<Repl
   return { ok: true, slack: await botApp(at, ask.bot, true), made: true };
 }
 
-/** Forgets the bot's app, or an attempt whose answer was lost; what is in Slack stays there. */
-export function dropBotApp(at: BotAppsAt, bot: string): Reply<object> {
+/** Takes the bot's app out of Slack and forgets it, or an attempt whose answer was lost. The app itself stays in Slack's list of apps. */
+export async function dropBotApp(at: BotAppsAt, bot: string): Promise<Reply<object>> {
   if (rowOf(at.sql, bot)?.state === "creating") return refused("creating", "Slack is still making the app. Try again in a moment.", { retryAfterMs: 5_000 });
+  const row = at.sql.exec<{ attempt: string; client_id: string; secrets: string; bot_token: string }>("SELECT attempt, client_id, secrets, bot_token FROM bot_apps WHERE bot = ? AND bot_token IS NOT NULL", bot)[0];
+  if (row) {
+    const { client } = await appSecrets(at, { bot, ...row });
+    const token = await unseal(row.bot_token, at.sealKey, "bot-slack-app", secretContext(at.org, bot, row.attempt));
+    try {
+      await uninstallSlackApp(token, { clientId: row.client_id, clientSecret: client });
+    } catch (error) {
+      const code = error instanceof SlackApiError ? error.code : "transport";
+      // Its token is all we can take it out with, so it is kept until Slack has answered. A dead one is out already.
+      if (!slackTokenDead({ ok: false, error: code })) {
+        console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_not_removed", bot, attempt: row.attempt, error: code }));
+        return refused("slack_unavailable", "Slack did not take the app out. Try again in a minute.", { retryAfterMs: 60_000 });
+      }
+    }
+    at.sql.exec("DELETE FROM bot_apps WHERE attempt = ? AND bot_token = ?", row.attempt, row.bot_token);
+    // Installed again meanwhile, with another token.
+    return rowOf(at.sql, bot) ? refused("slack_unavailable", "The app was added to Slack again just now. Try again.", { retryAfterMs: 1_000 }) : { ok: true };
+  }
   at.sql.exec("DELETE FROM bot_apps WHERE bot = ?", bot);
   return { ok: true };
 }
+
+export const appSecrets = async (at: BotAppsAt, a: { bot: string; attempt: string; secrets: string }): Promise<{ client: string; signing: string }> =>
+  JSON.parse(await unseal(a.secrets, at.sealKey, "bot-slack-app", secretContext(at.org, a.bot, a.attempt))) as { client: string; signing: string };
 
 /** What a sealed value of an attempt is bound to: it opens for no other bot and no other attempt. */
 export const secretContext = (org: string, bot: string, attempt: string) => `${org}\0${bot}\0${attempt}`;
@@ -165,6 +187,16 @@ function words(code: FailureCode, name: string, team: string): string {
       return "Slack is asking us to slow down. Try again in a minute.";
     case "app_not_accepted":
       return `Slack did not accept an app named "${name}". Rename the bot and try again.`;
+    case "not_allowed":
+      return `Nobody clicked Allow for ${name}. Open Slack's page again, or ask an admin of ${team}'s Slack to.`;
+    case "not_completed":
+      return "Slack did not finish adding the app. Click Allow again.";
+    case "permissions_missing":
+      return `${name} was not given everything it asked for in Slack. Click Allow again and leave all of it on.`;
+    case "whole_enterprise":
+      return `${name} can be added to one workspace, not to a whole Slack organization. Click Allow again and choose ${team}.`;
+    case "other_workspace":
+      return `That token was from another Slack workspace. Make one in ${team}'s Slack and paste it.`;
     case "removed_from_slack":
       return `Someone removed ${name} from ${team}'s Slack. Its Slack chats stay readable here.`;
   }

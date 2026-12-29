@@ -2,7 +2,7 @@
 // there before the app is and cannot name it: it names the organization and the attempt, sealed. One that was made up
 // does not open, so it reaches no organization's object, and no index from app to organization is kept.
 
-import { seal, unseal } from "../../crypto/seal.js";
+import { seal, unseal } from "../crypto/seal.js";
 
 export interface BotAddress {
   org: string;

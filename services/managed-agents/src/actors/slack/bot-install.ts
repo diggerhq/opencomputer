@@ -1,0 +1,84 @@
+// The install of a published bot's own Slack app (design 031, 6.1): what Slack's Allow page comes back with. It is
+// taken only for the organization's own workspace. The bot's token stays here, sealed: it reaches no machine (guarantee 9).
+
+import type { BotSlackFailure } from "../../api-objects/bot-slack.js";
+import { exchangeSlackOAuthCode, SlackApiError, uninstallSlackApp } from "../../channels/slack-api.js";
+import { validateSlackOAuthGrant } from "../../channels/slack-setup.js";
+import { seal } from "../../crypto/seal.js";
+import { appSecrets, type BotAppsAt, redirectOf, secretContext } from "./bot-apps.js";
+import { BOT_SCOPES } from "./bot-manifest.js";
+import { settings } from "./tables.js";
+
+/** What the redirect carried. */
+export type InstallReturn = { code: string } | { error: string };
+/** `bot`: whose page the person is sent to; none when the attempt is not there any more. */
+export type InstallOutcome = { ok: true; bot: string } | { ok: false; bot?: string };
+
+interface Attempt {
+  bot: string;
+  attempt: string;
+  state: string;
+  app_id: string | null;
+  client_id: string | null;
+  secrets: string | null;
+}
+
+const waiting = "state IN ('awaiting_consent', 'awaiting_approval')";
+
+/** Takes the install, or keeps why not for the bot's page. An app that is in Slack already is left as it is by a return that fails. */
+export async function installBotApp(at: BotAppsAt, attempt: string, back: InstallReturn): Promise<InstallOutcome> {
+  const row = at.sql.exec<Attempt & Record<string, string | null>>("SELECT bot, attempt, state, app_id, client_id, secrets FROM bot_apps WHERE attempt = ?", attempt)[0];
+  if (!row?.app_id || !row.client_id || !row.secrets) return { ok: false };
+  const { bot } = row;
+  const not = (code: BotSlackFailure["code"], state: "awaiting_consent" | "failed" = "awaiting_consent"): InstallOutcome => {
+    at.sql.exec(`UPDATE bot_apps SET state = ?, failure = ?, since = ? WHERE attempt = ? AND ${waiting}`, state, code, Date.now(), attempt);
+    console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_not_installed", bot, attempt, reason: code }));
+    return { ok: false, bot };
+  };
+  if ("error" in back) {
+    // Slack documents no answer for "an admin was asked"; should one come, its code names the approval.
+    if (!/approv/i.test(back.error)) return not("not_allowed");
+    at.sql.exec(`UPDATE bot_apps SET state = 'awaiting_approval', failure = NULL, since = ? WHERE attempt = ? AND ${waiting}`, Date.now(), attempt);
+    return { ok: false, bot };
+  }
+  if (!settings.get(at.sql, "slackTeamId")) return not("not_completed");
+  const app = { clientId: row.client_id, clientSecret: (await appSecrets(at, { bot, attempt, secrets: row.secrets })).client };
+  let grant;
+  try {
+    grant = await exchangeSlackOAuthCode({ ...app, code: back.code, redirectUri: redirectOf(at) });
+  } catch (error) {
+    console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_exchange_failed", bot, attempt, error: error instanceof SlackApiError ? error.code : "transport" }));
+    return not("not_completed");
+  }
+  /** Not ours to keep: taken out of the workspace it was put in, as far as Slack lets us. */
+  const undo = () => uninstallSlackApp(grant.accessToken, app).catch(() => {});
+  if (grant.isEnterpriseInstall) {
+    await undo();
+    return not("whole_enterprise");
+  }
+  if (grant.teamId !== settings.get(at.sql, "slackTeamId")) {
+    await undo();
+    // Slack puts such an app only in the workspace it was made in, so this one can never come to the organization's.
+    return not("other_workspace", "failed");
+  }
+  const valid = validateSlackOAuthGrant(grant, { appId: row.app_id, requiredScopes: BOT_SCOPES });
+  if (!valid.ok) return not(valid.failure.result === "scope_missing" ? "permissions_missing" : "not_completed");
+  const token = await seal(valid.grant.accessToken, at.sealKey, "bot-slack-app", secretContext(at.org, bot, attempt));
+  const kept = at.sql.exec<{ bot: string }>(
+    "UPDATE bot_apps SET state = 'active', failure = NULL, since = ?, team_id = ?, team_name = ?, bot_user = ?, bot_token = ?, installed_by = ? WHERE attempt = ? RETURNING bot",
+    Date.now(),
+    valid.grant.teamId,
+    valid.grant.teamName ?? null,
+    valid.grant.botUserId,
+    token,
+    grant.authedUserId ?? null,
+    attempt,
+  );
+  if (!kept.length) {
+    // Its owner took it out while Slack was asked.
+    await undo();
+    return { ok: false };
+  }
+  console.log(JSON.stringify({ level: "info", event: "slack.bot_app_installed", bot, attempt, teamId: valid.grant.teamId }));
+  return { ok: true, bot };
+}

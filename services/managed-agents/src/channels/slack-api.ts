@@ -339,6 +339,11 @@ export async function exchangeSlackOAuthCode(input: {
   };
 }
 
+/** Take the app out of the workspace `botToken` is for: every token of that installation ends. */
+export async function uninstallSlackApp(botToken: string, app: { clientId: string; clientSecret: string }): Promise<void> {
+  await slackFormRequest("apps.uninstall", { client_id: app.clientId, client_secret: app.clientSecret }, botToken);
+}
+
 /**
  * Prove a bot token is the installation an OAuth grant described, through
  * auth.test alone: its `team_id` must be the grant's workspace and its

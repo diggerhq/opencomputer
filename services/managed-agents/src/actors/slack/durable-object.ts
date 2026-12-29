@@ -58,6 +58,7 @@ import {
   sessionGoneText,
 } from "./access.js";
 import { botApp, type BotAppsAt, dropBotApp, startBotApp } from "./bot-apps.js";
+import { installBotApp } from "./bot-install.js";
 import { ACCESS_VIEW, ownerView, readOnlyView, submittedKey, submittedPeople } from "./access-view.js";
 import {
   joinRequestMessages,
@@ -1404,9 +1405,14 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   // ------------------------------------------------------------------ the published bots' own apps (bot-apps.ts)
 
   private async botAppsFor(p: Principal): Promise<BotAppsAt> {
+    const at = await this.botApps();
+    if (p.org !== at.org) throw new Error("forbidden: another organization's bot");
+    return at;
+  }
+
+  private async botApps(): Promise<BotAppsAt> {
     await this.ready();
     const org = this.org();
-    if (p.org !== org) throw new Error("forbidden: another organization's bot");
     return { sql: this.sql, org, origin: this.publicOrigin(), sealKey: this.env.BLUE_CHANNEL_ENCRYPTION_KEY };
   }
 
@@ -1420,6 +1426,10 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   async dropBotApp(p: Principal, bot: string): ReturnType<SlackRpc["dropBotApp"]> {
     return dropBotApp(await this.botAppsFor(p), bot);
+  }
+
+  async installBotApp(attempt: string, back: Parameters<SlackRpc["installBotApp"]>[1]): ReturnType<SlackRpc["installBotApp"]> {
+    return installBotApp(await this.botApps(), attempt, back);
   }
 
   // ------------------------------------------------------------------ the team router (`slack-team:<teamId>`)
