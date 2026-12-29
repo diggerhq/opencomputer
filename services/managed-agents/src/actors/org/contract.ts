@@ -170,11 +170,11 @@ export type BotWrite =
   | { op: "tell"; bot: string; text: string }
   | { op: "publish"; bot: string; doc: string; docRev: number; audience: BotAudience; grants: BotGrantAsked[]; name?: string };
 
-/** What a bot is to be able to use, as its owner names it. `tools`: of a connector, those it may call; absent, every approved one. `rights`: of a repository to write to. */
-export type BotGrantAsked = { kind: GrantKind; id: string; tools?: { name: string; digest: string }[]; rights?: "write" };
+/** What a bot is to be able to use, as its owner names it. `tools`: of a connector, those it may call; absent, every approved one. `rights`: of a repository to write to. A secret is given to the bot once it is published. */
+export type BotGrantAsked = { kind: Exclude<GrantKind, "secret">; id: string; tools?: { name: string; digest: string }[]; rights?: "write" };
 
-/** One change to what a published bot can use. `rev`: the list it was made from. */
-export type GrantWrite = { bot: string; kind: GrantKind; id: string } & ({ op: "put"; tools?: { name: string; digest: string }[]; rights?: "write"; rev: number } | { op: "delete"; rev?: number });
+/** One change to what a published bot can use. `rev`: the list it was made from. `secret`: a secret's, which Org hands on and keeps nowhere. */
+export type GrantWrite = { bot: string; kind: GrantKind; id: string } & ({ op: "put"; tools?: { name: string; digest: string }[]; rights?: "write"; secret?: { value: string; file: boolean }; rev: number } | { op: "delete"; rev?: number });
 
 export type BotWritten =
   | { op: "bot"; bot: Bot; made: boolean }
@@ -303,7 +303,7 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "ask
  * What a bot asks for (design 031 5): `name`, as its sessions may say it, and the entry of what it can use that a yes adds;
  * null where there is none to give. `connector`: the name is one a person of the organization chose.
  */
-export type AskFacts = { kind: GrantKind; name: string; connector?: boolean; entry: Pick<BotProposal, "id" | "label" | "rights" | "tools"> | null };
+export type AskFacts = { kind: GrantKind; name: string; connector?: boolean; entry: Pick<BotProposal, "id" | "label" | "rights" | "tools" | "file"> | null };
 /** What the edge looks that entry up with. `used`: the connections the bot it was made from has used, the latest first. */
 export type AskStart = { bot: string; machine: string; owner: string; used: string[] };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
@@ -491,7 +491,7 @@ export interface OrgRpc {
   result(p: Principal, id: string): Promise<ResultRow | null>;
   /** Before the edge merges or reverts a result's pull request: whether `p` may, and the row. `replay`: the reply this request already got (its `Idempotency-Key`), to send again. */
   /** Before `grant.ask`: whether the session may ask its bot's owner, and whose the entry would be. */
-  askStart(p: Principal, sessionId: string, kind: GrantKind | "secret"): Promise<Reply<AskStart>>;
+  askStart(p: Principal, sessionId: string, kind: GrantKind): Promise<Reply<AskStart>>;
   mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>>;
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;

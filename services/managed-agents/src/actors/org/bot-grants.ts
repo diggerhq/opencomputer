@@ -38,6 +38,8 @@ export const REFUSED: Record<EntryRefused["refused"], () => Refusal> = {
   no_approved_tools: () => refusal("refused", 409, "None of the connection's tools is approved now. Approve some first.", { reason: "no_approved_tools" }),
   tool_not_approved: () => refusal("refused", 409, "A tool has changed, or is not there any more. Read the connector's tools again and approve them as they are.", { reason: "tool_not_approved" }),
   no_tools: () => refusal("invalid_request", 400, "tools is for a connector: this connection is used as a whole.", { field: "tools" }),
+  limit_reached: () => refusal("refused", 409, "The bot has as many secrets as a bot can have. Take one away first.", { reason: "limit_reached" }),
+  name_not_allowed: () => refusal("invalid_request", 400, "No secret of a bot can have this name.", { field: "id" }),
   same_account: () => refusal("refused", 409, "Another connection in grants is to the same account, and a bot has one of them. Leave one out.", { reason: "same_account" }),
 };
 
@@ -61,6 +63,8 @@ export function beforeWrite(sql: Sql, p: Principal, bot: SessionRec, w: GrantWri
   if (first) return { ...(first.result as { ok: true } & BotGrants), replayed: true };
   if (w.rev !== undefined && w.rev !== bot.grants_rev) return refusal("conflict", 409, "What the bot can use, or who can talk to it, has changed since you read it.", { reason: "rev_moved", rev: bot.grants_rev });
   if (w.op === "put" && w.kind === "connection" && needsAdmin(sql, bot)) return ownerCannotGive();
+  // Finishing its publishing sets what it has anew, and that takes no secrets: one given now would be lost unsaid.
+  if (w.op === "put" && w.kind === "secret" && bot.opened_at === null) return refusal("refused", 409, "The bot is not open yet. Finish publishing it first.", { reason: "bot_closed" });
   return null;
 }
 

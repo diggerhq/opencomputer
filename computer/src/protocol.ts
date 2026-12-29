@@ -145,8 +145,8 @@ export interface PostThreadResult {
   url: string;
 }
 
-/** Where a secret applies (work 046): one session, every session of a person, or every session. */
-export type SecretScope = 'session' | 'user' | 'workspace';
+/** Where a secret applies (work 046): one session, every session of a person, every session, or every session of one published bot. */
+export type SecretScope = 'session' | 'user' | 'workspace' | 'bot';
 
 /** A secret a session gets: an environment variable, or a file whose path is in the variable. */
 export interface SessionSecret {

@@ -6297,6 +6297,9 @@
                     "read",
                     "write"
                   ]
+                },
+                "file": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -6305,7 +6308,7 @@
                 "id",
                 "reason"
               ],
-              "description": "Ask a published bot's owner to let the bot use something, for a session beneath it, by that session's own agent. `id`: a connection's service (`linear`), a repository's `owner/name`, or a secret's name. Refused `not_published` for every other thread, which asks its person instead, and `no_secrets` for a secret, which a published bot cannot be given yet."
+              "description": "Ask a published bot's owner to let the bot use something, for a session beneath it, by that session's own agent. `id`: a connection's service (`linear`), a repository's `owner/name`, or a secret's name. Refused `not_published` for every other thread, which asks its person instead."
             },
             "result": {
               "type": "object",

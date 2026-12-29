@@ -139,21 +139,21 @@ export const toHost: { [T in ToHost]: Array<Pair<Extract<CalvinGatewayToHost, { 
   credentials: [
     { eight: { t: "credentials", credentials: { slackBotToken: "xoxb-fixture", slackBotUserId: "U0BOT" }, models: { codex: { mode: "refuse", reason: "Connect ChatGPT." } } }, nine: { t: "credentials", credentials: { slack: { botToken: "xoxb-fixture", botUserId: "U0BOT" } }, models: { claude: noRoute, codex: { mode: "refuse", reason: "Connect ChatGPT." } } } },
   ],
-  secrets: [{ eight: { t: "secrets", sessionKey: SLACK_KEY, secrets }, nine: { t: "secrets", sessionId: SLACK_ID, secrets } }],
+  secrets: [{ eight: { t: "secrets", sessionKey: SLACK_KEY, secrets, secretsRev: 7 }, nine: { t: "secrets", sessionId: SLACK_ID, secrets, secretsRev: 7 } }],
   "connection-granted": [{ eight: { t: "connection-granted", sessionKey: SLACK_KEY, service: "linear" }, nine: { t: "connection-granted", sessionId: SLACK_ID, service: "linear" } }],
   model: [
     { eight: { t: "model", sessionKey: SLACK_KEY, model: { ...route, owner: "U03ANA" } }, nine: { t: "model", sessionId: SLACK_ID, model: route } },
     { eight: { t: "model", sessionKey: SLACK_KEY, model: { mode: "managed" } }, nine: { t: "model", sessionId: SLACK_ID, model: { mode: "default" } } },
   ],
   start: [
-    { eight: { t: "start", id: "r1", session: specs.plain.eight, role: { name: "track", trackId: "tk_1" }, epoch: 2, lastSeq: 14, secrets }, nine: { t: "start", id: "r1", session: specs.plain.nine, epoch: 2, lastSeq: 14, secrets } },
+    { eight: { t: "start", id: "r1", session: specs.plain.eight, role: { name: "track", trackId: "tk_1" }, epoch: 2, lastSeq: 14, secrets, secretsRev: 7 }, nine: { t: "start", id: "r1", session: specs.plain.nine, epoch: 2, lastSeq: 14, secrets, secretsRev: 7 } },
     { eight: { t: "start", id: "r2", session: specs.slack.eight, role: null, epoch: 1, lastSeq: 0 }, nine: { t: "start", id: "r2", session: specs.slack.nine, epoch: 1, lastSeq: 0 } },
     { eight: { t: "start", id: "r14", session: specs.bot.eight, bot, epoch: 1, lastSeq: 0 }, nine: { t: "start", id: "r14", session: specs.bot.nine, bot, epoch: 1, lastSeq: 0 } },
   ],
   api: [
     {
-      eight: { t: "api", id: "r3", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "hi" }, actor, member: "usr_cy", idempotencyKey: "tn_1", session: specs.slack.eight, epoch: 1, lastSeq: 3, secrets, model: route },
-      nine: { t: "api", id: "r3", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "hi" }, actor, member: "usr_cy", idempotencyKey: "tn_1", session: specs.slack.nine, epoch: 1, lastSeq: 3, secrets, model: route },
+      eight: { t: "api", id: "r3", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "hi" }, actor, member: "usr_cy", idempotencyKey: "tn_1", session: specs.slack.eight, epoch: 1, lastSeq: 3, secrets, secretsRev: 7, model: route },
+      nine: { t: "api", id: "r3", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "hi" }, actor, member: "usr_cy", idempotencyKey: "tn_1", session: specs.slack.nine, epoch: 1, lastSeq: 3, secrets, secretsRev: 7, model: route },
     },
     // From Slack: what the message was is beside the params, with whose rights it has. The surfaces are in the spec's delivery.
     {

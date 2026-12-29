@@ -21,6 +21,7 @@ import { open, publish } from "./published-bot.js";
 
 const [PUB, WORK, DEEP, OWN, UNDER] = ["cs_0000000000000d01", "cs_0000000000000d02", "cs_0000000000000d03", "cs_0000000000000d04", "cs_0000000000000d05"] as const;
 const NEW = "cs_0000000000000d09";
+const OTHER = "cs_0000000000000d06";
 const MINE = conversationId(PUB, personKey("usr_a"));
 const agentOf = (p: Principal, id: string): Principal => ({ ...p, subject: id, kind: "agent", via: "agent", audiences: [], session: id });
 const boundary = { code: "refused", reason: "bot_boundary" };
@@ -231,27 +232,29 @@ describe("a repository a thread names", () => {
       const url = (repo: string) => `https://github.com/acme/${repo}/pull/7`;
       fakes.canUse = {
         ...noGrants,
-        repositoryForBot: async (_bot, name) => {
+        repositoryForBot: async (bot, name) => {
           if (name === "acme/down") throw new Error("no answer");
-          return name === "acme/web" ? { installationId: "1", repositoryId: 101 } : null;
+          return bot === PUB && name === "acme/web" ? { installationId: "1", repositoryId: 101 } : null;
         },
       };
       await org.createSession(a, { id: OWN });
       publish(sql, PUB, "fence-pulls", OWN);
       open(sql, PUB);
+      publish(sql, OTHER, "fence-pulls", OWN);
+      open(sql, OTHER);
       expect(await org.createSession(agentOf(a, PUB), { id: WORK, input: "Look" })).toMatchObject({ ok: true });
-      const threads = [["OWN", OWN], ["PUB", PUB], ["WORK", WORK]] as const;
+      const threads = [["OWN", OWN], ["PUB", PUB], ["WORK", WORK], ["OTHER", OTHER]] as const;
       let n = 0;
       for (const [, sid] of threads)
         for (const repo of ["web", "secret", "down"])
-          expect(await org.mutate(agentOf(a, sid), { name: "result.add", args: { resultId: `res_000000000000000${(n += 1)}`, sid, kind: "pr", ref: url(repo), title: "Named" }, idem: `r${n}` })).not.toHaveProperty("error");
-      const scheduled = await org.mutate(a, { name: "schedule.set", args: { scheduleId: "sch_0000000000000001", sid: WORK, when: { type: "event", event: "pull_request.merged", resultId: "res_0000000000000008" }, action: { type: "turn" }, input: "Tell them" }, idem: "s1" });
+          expect(await org.mutate(agentOf(a, sid), { name: "result.add", args: { resultId: `res_00000000000000${(n += 1) + 10}`, sid, kind: "pr", ref: url(repo), title: "Named" }, idem: `r${n}` })).not.toHaveProperty("error");
+      const scheduled = await org.mutate(a, { name: "schedule.set", args: { scheduleId: "sch_0000000000000001", sid: WORK, when: { type: "event", event: "pull_request.merged", resultId: "res_0000000000000018" }, action: { type: "turn" }, input: "Tell them" }, idem: "s1" });
       expect(scheduled).not.toHaveProperty("error");
       for (const repo of ["web", "secret", "down"])
         await org.acceptPull({ url: url(repo), state: "merged", checks: null, title: "Its title", at: Date.now(), head: "a".repeat(40), draft: false });
+      expect(sql.exec("SELECT 1 FROM schedule_run")).toEqual([]);
       const told = (sid: string) => sql.exec<{ ref: string; title: string; state: string | null; pull: string | null }>("SELECT ref, title, state, pull FROM result WHERE session_id = ? ORDER BY id", sid).map((r) => [r.title, r.state === "merged", r.pull?.includes("aaaa") ?? false]);
       const [heard, not] = [["Its title", true, true], ["Named", false, false]];
-      expect(Object.fromEntries(threads.map(([name, sid]) => [name, told(sid)]))).toEqual({ OWN: [heard, heard, heard], PUB: [heard, not, not], WORK: [heard, not, not] });
-      expect(sql.exec("SELECT 1 FROM schedule_run")).toEqual([]);
+      expect(Object.fromEntries(threads.map(([name, sid]) => [name, told(sid)]))).toEqual({ OWN: [heard, heard, heard], PUB: [heard, not, not], WORK: [heard, not, not], OTHER: [not, not, not] });
     }));
 });

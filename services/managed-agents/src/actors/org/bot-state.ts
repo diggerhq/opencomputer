@@ -89,8 +89,12 @@ export const endedForGood = (sql: Sql, s: SessionRec): boolean => chainOf(sql, s
  */
 export function admissionChanged(tx: Tx, bot: SessionRec): void {
   if (!isPublished(bot)) return;
-  // One that ended does not open again: its own Slack app goes too (design 031 1). Asked until Slack has done it, or will not.
-  if (bot.done_at !== null) tx.owe({ group: `bot-app:${bot.id}`, key: `bot-app:${bot.id}`, call: "Slack.dropBotApp", body: { sessionId: bot.id }, schedule: { first: [5_000, 60_000, 60_000, 600_000], every: 3_600_000 } });
+  if (bot.done_at !== null) {
+    // Its secrets are deleted, and what it was handed for GitHub goes with it. Were it only refused the next token, the last would work for an hour.
+    tx.owe({ group: `bot-end:${bot.id}`, key: `bot-end:${bot.id}`, call: "Computer.endBot", body: { sessionId: bot.id } });
+    // One that ended does not open again: its own Slack app goes too (design 031 1). Asked until Slack has done it, or will not.
+    tx.owe({ group: `bot-app:${bot.id}`, key: `bot-app:${bot.id}`, call: "Slack.dropBotApp", body: { sessionId: bot.id }, schedule: { first: [5_000, 60_000, 60_000, 600_000], every: 3_600_000 } });
+  }
   // A new version: a log keeps only an access later than the one it holds.
   tx.stamp("session", bot.id);
   for (const s of [bot, ...descendantsOf(tx.sql, bot.id)]) threadChanged(tx, bot, s);
