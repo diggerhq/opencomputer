@@ -7,7 +7,7 @@ import type { CalvinApiSurface } from "../src/host-protocol/frames.js";
 import type { CalvinSessionSpec } from "../src/host-protocol/session.js";
 import type { SlackThread, ThreadOpen } from "../src/actors/thread-writer/contract.js";
 
-const thread: SlackThread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
+const thread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
 const slack: CalvinApiSurface = { id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: "2026-12-28T00:00:00Z" };
 const web: CalvinApiSurface = { id: "sf_2", kind: "web", link: { slack: null, client: "app" }, since: "2026-12-28T00:00:00Z" };
 const child: CalvinApiSurface = { id: "sf_3", kind: "slack", link: { slack: { team: "T1", channel: "C1", ts: "1700000009.000900" }, client: null }, since: "2026-12-28T00:00:00Z" };

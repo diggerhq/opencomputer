@@ -2,6 +2,7 @@
 
 import { dispatchTable } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
+import { askedTable } from "./asked.js";
 import type { ThreadAbout, ThreadHolder, ThreadOpen, ThreadState } from "./contract.js";
 import { goneTable } from "./lost.js";
 
@@ -18,6 +19,9 @@ export const STEPS: ((sql: Sql) => void)[] = [
   (sql) => sql.exec("CREATE TABLE retired (k INTEGER PRIMARY KEY CHECK (k = 1))"),
   (sql) => sql.exec("ALTER TABLE thread ADD COLUMN dispatched INTEGER NOT NULL DEFAULT 0"),
   (sql) => sql.exec("ALTER TABLE thread ADD COLUMN opened_turn TEXT"),
+  // Whose app writes here: null for the main one. A direct message as a whole has '' for its `ts`.
+  (sql) => sql.exec("ALTER TABLE thread ADD COLUMN bot TEXT"),
+  askedTable,
 ];
 
 interface Row {
@@ -26,6 +30,7 @@ interface Row {
   team: string;
   channel: string;
   ts: string;
+  bot: string | null;
   generation: number;
   holder: ThreadHolder;
   session: string;
@@ -35,10 +40,10 @@ interface Row {
 }
 
 export function read(sql: Sql): ThreadState | null {
-  const row = sql.exec<Row>("SELECT org, machine, team, channel, ts, generation, holder, session, epoch, cursor, fold FROM thread WHERE k = 1")[0];
+  const row = sql.exec<Row>("SELECT org, machine, team, channel, ts, bot, generation, holder, session, epoch, cursor, fold FROM thread WHERE k = 1")[0];
   if (!row) return null;
-  const { org, machine, team, channel, ts, generation, holder, session, epoch, cursor } = row;
-  return { org, machine, thread: { team, channel, ts }, generation, holder, session, epoch, cursor, fold: row.fold === null ? null : JSON.parse(row.fold) };
+  const { org, machine, team, channel, ts, bot, generation, holder, session, epoch, cursor } = row;
+  return { org, machine, thread: { team, channel, ts: ts || null, ...(bot === null ? {} : { bot }) }, generation, holder, session, epoch, cursor, fold: row.fold === null ? null : JSON.parse(row.fold) };
 }
 
 /**
@@ -56,12 +61,14 @@ export function read(sql: Sql): ThreadState | null {
 export function bind(sql: Sql, o: ThreadOpen): Refused | "late" | undefined {
   if (retired(sql)) return "retired";
   const now = read(sql);
-  const { team, channel, ts } = o.surface.thread;
+  const { team, channel, ts, bot } = o.surface.thread;
   if (!now) {
-    sql.exec("INSERT INTO thread (k, org, machine, team, channel, ts, surface, session, epoch, cursor, about, dispatched) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", o.org, o.machine, team, channel, ts, o.surface.id, o.session, o.epoch, o.seq ?? 0, JSON.stringify(o.about), o.dispatched);
+    // A bot's runner knows nothing of Slack, so nobody else could write there.
+    const holder: ThreadHolder = bot === undefined ? "runner" : "platform";
+    sql.exec("INSERT INTO thread (k, org, machine, team, channel, ts, bot, holder, surface, session, epoch, cursor, about, dispatched) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", o.org, o.machine, team, channel, ts ?? "", bot ?? null, holder, o.surface.id, o.session, o.epoch, o.seq ?? 0, JSON.stringify(o.about), o.dispatched);
     return undefined;
   }
-  if (now.org !== o.org || now.thread.team !== team || now.thread.channel !== channel || now.thread.ts !== ts) {
+  if (now.org !== o.org || now.thread.team !== team || now.thread.channel !== channel || now.thread.ts !== ts || now.thread.bot !== bot) {
     return "thread";
   }
   if (now.session !== o.session) return "session";

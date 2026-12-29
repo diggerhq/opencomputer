@@ -781,7 +781,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       log: (sessionId) => this.actors.log(sessionId),
       live: () => this.actors.live(),
       threadWriter: (id) => this.actors.threadWriter(id),
-      threadWriterFor: (key, sessionId, emit) => claimThreadWriter(this.env, this.actors.slack(), key, sessionId, emit),
+      threadWriterFor: (place, sessionId, emit) => claimThreadWriter(this.env, this.actors.slack(), place, sessionId, emit),
       chooseHarness: (row, harness) => {
         // The owner's default is the owner's: a bot's thread runs what it was started with.
         if (!row.bot) return this.chooseHarness(row.key, row.ownerId ?? row.ownerUserId ?? "", harness);

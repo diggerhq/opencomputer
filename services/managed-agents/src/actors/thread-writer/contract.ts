@@ -4,7 +4,9 @@
 // the session (claim.ts): one of several made, so it stores nothing before its first `open`, `post` or `erase`. It is
 // one session's in one thread for good; when the session is deleted it stays, retired.
 //
-// Until the handoff (S7) the runner holds every thread: the writer folds and reports, and calls nothing in Slack.
+// A place names the app that writes in it, and that app's token is the only one the writer sends with. A published bot's
+// place is the platform's from its first message (design 031, 6.2): its runner knows nothing of Slack. The main app's is
+// the runner's until the handoff (S7): the writer folds and reports, and calls nothing in Slack.
 
 import type { Intent, Writer } from "../../../../../computer/contracts/slack/message-writer.js";
 import type { SessionFacts } from "../../../../../computer/contracts/slack/thread-fold.js";
@@ -16,14 +18,28 @@ export { claimThreadWriter } from "./claim.js";
 /** What one Slack call should be, and the open message it comes from: the message writer's, which the runner drives too. */
 export type { Intent, Writer };
 
-/** A Slack thread: its workspace, its channel, and the `ts` of its first message. A slack surface's `link.slack`. */
+/**
+ * A place in Slack that one writer writes in, for one app: a thread, by the `ts` of its first message, or a whole
+ * direct message (`ts` null), where each turn says which thread of it is answered, if any (`ThreadOpen.asked`).
+ */
 export interface SlackThread {
   team: string;
   channel: string;
-  ts: string;
+  ts: string | null;
+  /** The published bot whose own app writes here. Absent: the organization's main app. */
+  bot?: string;
 }
 
-/** Who may write to the thread. `runner`: the session's own process, as today. */
+/** What someone asked a bot for in Slack: the turn it began, the thread it was said in, and who said it. */
+export interface AskedTurn {
+  turn: string;
+  /** Absent: where the place itself is, so the top level of a direct message. */
+  root?: string;
+  /** Their Slack user id. */
+  person?: string;
+}
+
+/** Who may write to the thread. `runner`: the session's own process, as today for the main app's. */
 export type ThreadHolder = "runner" | "platform";
 
 /** The thread's one row. Cursor and fold change in one transaction, with the intents they produce. */
@@ -103,6 +119,8 @@ export interface ThreadOpen {
   head: number;
   /** The turn sent to the host when its id is known. Several inbox entries can share one log head. */
   turnId?: string;
+  /** For a bot's place: this turn, and any whose own `open` may not have arrived. */
+  asked?: AskedTurn[];
   about: ThreadAbout;
   /**
    * The last seq the session's log held when the thread first came to show this session: the fold begins after it.
@@ -133,8 +151,11 @@ export interface ThreadWriterBinder {
    * The writer of `session` in the thread named `key` (`sessionKey`): `candidate` when it had none, else the one it
    * has. Null, for good, when another session has the thread or this one is deleted: nothing was stored. Throws while no
    * session has the thread yet.
+   *
+   * `bot`: the place is that published bot's, and `key` its conversation's (`slackKey`). It is the session's only when
+   * that conversation is the session, and who has the main app's thread there is not asked.
    */
-  threadWriter(key: string, session: string, candidate: string): Promise<string | null>;
+  threadWriter(key: string, session: string, candidate: string, bot?: string): Promise<string | null>;
 }
 
 export interface ThreadWriterRpc {

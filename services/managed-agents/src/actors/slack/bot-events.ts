@@ -194,13 +194,18 @@ export interface InSlack {
 }
 
 /** Null when it is not in Slack, or its token does not open. */
-export async function tokenOf(at: BotAppsAt, attempt: string): Promise<InSlack | null> {
-  const row = at.sql.exec<{ bot: string; team_id: string; bot_user: string; bot_token: string; since: number }>("SELECT bot, team_id, bot_user, bot_token, since FROM bot_apps WHERE attempt = ? AND bot_token IS NOT NULL", attempt)[0];
+export const tokenOf = (at: BotAppsAt, attempt: string): Promise<InSlack | null> => opened(at, "attempt", attempt);
+
+/** The same of the bot's app, whichever attempt it is. */
+export const tokenOfBot = (at: BotAppsAt, bot: string): Promise<InSlack | null> => opened(at, "bot", bot);
+
+async function opened(at: BotAppsAt, by: "attempt" | "bot", id: string): Promise<InSlack | null> {
+  const row = at.sql.exec<{ bot: string; attempt: string; team_id: string; bot_user: string; bot_token: string; since: number }>(`SELECT bot, attempt, team_id, bot_user, bot_token, since FROM bot_apps WHERE ${by} = ? AND bot_token IS NOT NULL`, id)[0];
   if (!row) return null;
   try {
-    return { bot: row.bot, team: row.team_id, user: row.bot_user, sealed: row.bot_token, since: row.since, token: await unseal(row.bot_token, at.sealKey, "bot-slack-app", secretContext(at.org, row.bot, attempt)) };
+    return { bot: row.bot, team: row.team_id, user: row.bot_user, sealed: row.bot_token, since: row.since, token: await unseal(row.bot_token, at.sealKey, "bot-slack-app", secretContext(at.org, row.bot, row.attempt)) };
   } catch {
-    unreadable(row.bot, attempt);
+    unreadable(row.bot, row.attempt);
     return null;
   }
 }

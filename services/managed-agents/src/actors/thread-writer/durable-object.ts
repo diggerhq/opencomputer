@@ -19,6 +19,7 @@ import { emitter } from "../../telemetry/log-emitter.js";
 import { cityHere } from "../../deployment-region.js";
 import { computerOf, logOf, slackOf, type ActorEnv } from "../addresses.js";
 import { REREAD_MS, REREAD_PURPOSE, type ThreadFed, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
+import { keepAsked } from "./asked.js";
 import { loadCatalog } from "./card-catalog.cjs";
 import { Fed } from "./fed.js";
 import type { At, FedDelta, FedEvent, FeedOptions } from "./feed.js";
@@ -103,6 +104,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     const platform = this.sql.transaction(() => {
       const was = read(this.sql);
       const refused = bind(this.sql, input);
+      // A late one's turn may still be to answer. Before the feed, which may send for it at once.
+      if ((!refused || refused === "late") && input.asked) keepAsked(this.sql, input.asked);
       // A later turn's is here already, and armed what this one would: taken, so that it is owed no more.
       if (refused === "late") return false;
       // Not this writer's session, or a deleted one: nothing is folded, armed or read for it.
@@ -258,6 +261,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     const slack = new SlackPlace({
       thread,
       bot: async () => {
+        if (thread.bot !== undefined) return slackOf(this.env, org).botAppToken(thread.bot, thread.team);
         const { slack: connected } = await slackOf(this.env, org).forHost();
         return connected ? { token: connected.botToken, user: connected.botUserId } : null;
       },

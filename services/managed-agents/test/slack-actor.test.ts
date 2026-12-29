@@ -1,3 +1,4 @@
+import { conversationId } from "../src/actors/org/conversations.js";
 import { createExecutionContext, env, evictDurableObject, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1346,7 +1347,10 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
 describe("a session's thread writer (design 029, S6)", () => {
   const writers = bindings as unknown as ActorEnv;
   const writerOf = (id: string) => bindings.THREAD_WRITERS.get(bindings.THREAD_WRITERS.idFromString(id));
-  const claim = (org: string, key: string, session: string) => claimThreadWriter(writers, slackOf(org) as never, key, session, () => {});
+  const claim = (org: string, key: string, session: string) => {
+    const [team, channel, ts] = key.split(":") as [string, string, string];
+    return claimThreadWriter(writers, slackOf(org) as never, { team, channel, ts }, session, () => {});
+  };
   const [team, channel] = ["T1", "C1"];
   /** Thread `ts` of a linked organization, held by `session`. */
   const thread = async (org: string, ts: string, session: string) => {
@@ -1384,6 +1388,25 @@ describe("a session's thread writer (design 029, S6)", () => {
     await inSlack("org_twice", (exec) => exec("INSERT INTO thread (key, session_id) VALUES ('T1:C1:3.2', 'cs_b')"));
     await expect((async () => slackOf("org_twice").threadWriter("T1:C1:3.2", "cs_b", id))()).rejects.toThrow("another session's");
     expect(await claim("org_twice", "T1:C1:3.2", "cs_b")).not.toBe(id);
+  });
+
+  it("is a bot's own in a thread the main app has, and in one another bot has; a bot's direct message has one", async () => {
+    const org = "org_bot_claim";
+    const main = await claim(org, await thread(org, "6.1", "cs_main"), "cs_main");
+    const at = (bot: string, ts: string | null, session: string) => claimThreadWriter(writers, slackOf(org) as never, { team, channel, ts, bot }, session, () => {});
+    const holder = (bot: string, ts: string | null) => conversationId(bot, `slack:${team}:${channel}${ts ? `:${ts}` : ""}`);
+    const ids = [main];
+    for (const [bot, ts] of [["bot_a", "6.1"], ["bot_b", "6.1"], ["bot_a", null]] as const) {
+      const id = await at(bot, ts, holder(bot, ts));
+      expect(id).toMatch(/^[0-9a-f]{64}$/);
+      expect(await at(bot, ts, holder(bot, ts))).toBe(id);
+      ids.push(id);
+    }
+    expect(new Set(ids).size).toBe(4);
+    // Neither the thread's own session, nor another bot's conversation in it, is given a bot's writer.
+    expect(await at("bot_a", "6.1", "cs_main")).toBeNull();
+    expect(await at("bot_a", "6.1", holder("bot_b", "6.1"))).toBeNull();
+    expect(await claim(org, `${team}:${channel}:6.1`, holder("bot_a", "6.1"))).toBeNull();
   });
 
   it("stores nothing until it is opened", async () => {

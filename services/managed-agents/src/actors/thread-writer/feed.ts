@@ -33,7 +33,7 @@ import { read, reader, type Reader, type Reported } from "../../../../../compute
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
 import { NOT_SENT } from "../../../../../computer/contracts/slack/message-writer.js";
 import { held, show, unmarked, type Held } from "../../../../../computer/contracts/slack/silent.js";
-import { seen, words, type Call } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { seen, words, type Call, type Fold } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Outcome } from "../../durable/dispatch.js";
 import { Show, type Saved } from "./show.js";
 
@@ -78,7 +78,7 @@ export interface Shortened {
 
 export interface FeedOptions {
   /** Send a call and say how it ended: to Slack under the generation that holds the thread, or to nobody (shadow). */
-  send(call: Call): Promise<Outcome>;
+  send(call: Call, fold?: Fold): Promise<Outcome>;
   /**
    * The log's events after a place in it, in order, and the epoch the log is in. The place is a seq and the epoch it
    * was read in (the session log's events cursor): a later epoch may have replaced events from some seq on, and only
@@ -403,7 +403,7 @@ export class Feed {
     const life = ++this.life;
     return new Show(saved, {
       hold,
-      send: (call) => this.send(call, life),
+      send: (call, fold) => this.send(call, life, fold),
       // One that was given up still says so: the answer of its last close is what takes it out of what is kept.
       gave: () => (life === this.life || this.left.has(life)) && this.settle(),
       now: this.now,
@@ -476,16 +476,16 @@ export class Feed {
 
   // ---- calls ----
 
-  private send(call: Call, life: number): Promise<Outcome> {
+  private send(call: Call, life: number, fold: Fold): Promise<Outcome> {
     // A Show that was given up waits for nothing: what it still sends ends a stream.
-    if (this.left.has(life)) return this.out(call, life);
-    if (this.queue.length === 0 && (this.applied <= this.held || early(call))) return this.out(call, life);
-    return new Promise((resolve) => this.queue.push({ call, after: this.applied, go: () => resolve(this.out(call, life)), drop: () => resolve({ type: "failed", code: NOT_SENT }) }));
+    if (this.left.has(life)) return this.out(call, life, fold);
+    if (this.queue.length === 0 && (this.applied <= this.held || early(call))) return this.out(call, life, fold);
+    return new Promise((resolve) => this.queue.push({ call, after: this.applied, go: () => resolve(this.out(call, life, fold)), drop: () => resolve({ type: "failed", code: NOT_SENT }) }));
   }
 
-  private out(call: Call, life: number): Promise<Outcome> {
+  private out(call: Call, life: number, fold: Fold): Promise<Outcome> {
     if (text(call)) this.sentText = true;
-    return this.o.send(call).then((outcome) => {
+    return this.o.send(call, fold).then((outcome) => {
       // A Show that was given up hears how its closes ended. What it owes changed: said with the next store.
       if (this.left.has(life)) {
         // The thread is another's by now: its messages are not this Show's to close, and nothing is owed.
@@ -757,7 +757,7 @@ export class Feed {
   private close(owed: Saved): void {
     const life = ++this.life;
     this.left.add(life);
-    this.gone.set(life, new Show(owed, { send: (call) => this.send(call, life), gave: () => this.settle(), now: this.now }));
+    this.gone.set(life, new Show(owed, { send: (call, fold) => this.send(call, life, fold), gave: () => this.settle(), now: this.now }));
   }
 
   /** Begin a Show from `kept`; the one before it sends and hears nothing more, unless it was given up (`leave`). */

@@ -1,5 +1,5 @@
-// One Slack thread as the place `Dispatch` sends to (durable/dispatch.ts): how a call to Slack ended, and
-// whether what a create made is in the thread. It keeps nothing but the bot's token, in memory.
+// One place in Slack (a thread, or a direct message) as the place `Dispatch` sends to (durable/dispatch.ts):
+// how a call to Slack ended, and whether what a create made is there. It keeps nothing but the bot's token, in memory.
 
 import { fileCalls, type SlackFile } from "../../../../../computer/contracts/slack/file-calls.js";
 import { fixedLength } from "../../attachments/store.js";
@@ -123,22 +123,24 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
   }
 
   /**
-   * Read the thread from when the create was sent. A post is known by its metadata. Slack documents none for a
-   * stream, so a stream is a message of ours that no other create made and that begins as this one did. A shared file
+   * Read the thread, or the top level of a direct message, from when the create was sent. A post is known by its
+   * metadata. Slack documents none for a stream, so a stream is a message of ours that no other create made and that begins as this one did. A shared file
    * is known by its id, or by its title when an instance before this one uploaded it under another.
    */
   async find(key: string, call: Call, since: number): Promise<string | undefined> {
     await this.ready();
     if (!this.bot) throw new Error("not_connected");
-    const { channel, ts } = this.o.thread;
+    const { channel } = this.o.thread;
+    // Where the call was sent, which in a direct message is its turn's to say.
+    const ts = (call.args.thread_ts as string | undefined) ?? this.o.thread.ts;
     const { token, user } = this.bot;
     const ours: Read[] = [];
     let cursor = "";
     for (let n = 0; ; n++) {
       const page = await this.request()(
         token,
-        "conversations.replies",
-        { channel, ts, oldest: ((since - SKEW_MS) / 1_000).toFixed(6), inclusive: true, include_all_metadata: true, limit: PAGE, ...(cursor ? { cursor } : {}) },
+        ts === null ? "conversations.history" : "conversations.replies",
+        { channel, ...(ts === null ? {} : { ts }), oldest: ((since - SKEW_MS) / 1_000).toFixed(6), inclusive: true, include_all_metadata: true, limit: PAGE, ...(cursor ? { cursor } : {}) },
         "GET",
       ).catch((error: unknown) => {
         if (error instanceof SlackApiError && LIMITED.has(error.code)) throw new RetryAfter("replies limited", error.retryAfterMs || 1_000);

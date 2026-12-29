@@ -7,11 +7,12 @@
 // (`shadow.call`): the method, when, the generation, and what text the call covers. No text leaves the object.
 
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
-import { seen, type Call as FoldCall, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { seen, type Call as FoldCall, type Fold, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Call, Dispatch, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
 import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, REREAD_SLOWEST_MS, type ThreadFed, type ThreadHolder, type ThreadState } from "./contract.js";
+import { places, turnOf } from "./asked.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
 import { messageCall } from "../../../../../computer/contracts/slack/slack-call.js";
 import { fresh, sender, type Sends } from "./show.js";
@@ -41,10 +42,12 @@ function chars(call: Call): number {
   return typeof text === "string" ? text.length : 0;
 }
 
-/** The turn a call's message is named by (`messageName`: a reply's `<turn>.<nth>`); none for a card, a panel, an ask, and what is no message. */
-function turnOf(call: FoldCall): string | undefined {
-  if (call.to !== "message" || /^(card|agents|ask)\./.test(call.message)) return undefined;
-  return /^(.+)\.\d+$/.exec(call.message)?.[1];
+/** What an event shows that may go out after its turn: a file, a card or an ask, by the id the fold names it by (`Lost.ref`). */
+function shownBy(e: FedEvent): string | undefined {
+  const data = e.data as Record<"attachment" | "card" | "ask", { id?: string } | undefined> | null;
+  if (e.type === "attachment.shared") return data?.attachment?.id;
+  if (e.type === "card.posted") return data?.card?.id;
+  return e.type === "ask.opened" ? data?.ask?.id : undefined;
 }
 
 export class Fed {
@@ -56,6 +59,8 @@ export class Fed {
   private readonly stopped = new Set<string>();
   /** The turn of the call that is being handed to the dispatch, when the call names one. */
   private calling: string | undefined;
+  /** The turn of each file, card and ask a bot's feed was given, by its id. In memory: an object that woke has the running turn for those before its cursor. */
+  private readonly madeIn = new Map<string, string>();
 
   constructor(private readonly o: FedOptions) {}
 
@@ -172,7 +177,16 @@ export class Fed {
     return Math.min(REREAD_SLOWEST_MS, Math.max(REREAD_MS, now - Math.max(feed.heardAt, opened.at)));
   }
 
+  /** Before the feed has them: it may send for one at once. */
+  private note(events: FedEvent[]): void {
+    for (const e of events) {
+      const ref = shownBy(e);
+      if (ref !== undefined && e.turnId) this.madeIn.set(ref, e.turnId);
+    }
+  }
+
   events(input: ThreadFed & { events: FedEvent[] }): void {
+    this.note(input.events);
     this.feed(input.session)?.events(input.epoch, input.events);
   }
 
@@ -208,7 +222,9 @@ export class Fed {
       // A read that fails is tried again by the feed, slower each time; said each time, or a writer that can never read its log looks well.
       log: async (after) => {
         try {
-          return await this.o.log(session, after);
+          const page = await this.o.log(session, after);
+          if ("events" in page) this.note(page.events);
+          return page;
         } catch (error) {
           this.o.emit("thread.log_unread", { epoch: after.epoch, seq: after.seq, message: String(error).slice(0, 200) }, "warn");
           throw error;
@@ -263,13 +279,14 @@ export class Fed {
    * Where a Feed's calls go: the thread's dispatch when the platform held the thread as the Feed was made, `shadow`
    * when it did not. A call made after the thread changed hands is not sent.
    */
-  private sender(state: ThreadState, place: ReturnType<FedOptions["place"]> | undefined, feed: () => Feed | undefined): (call: FoldCall) => Promise<Outcome> {
+  private sender(state: ThreadState, place: ReturnType<FedOptions["place"]> | undefined, feed: () => Feed | undefined): (call: FoldCall, fold?: Fold) => Promise<Outcome> {
     const held = place !== undefined;
     const send = sender({
       dispatch: place?.dispatch ?? this.shadow(state, feed),
       // Shadow's `apart` does not run the work, so nothing is uploaded.
       slack: place?.slack ?? { upload: () => async () => ({ did: "done" }) },
       thread: state.thread,
+      ...(state.thread.bot === undefined ? {} : { where: places(this.o.sql, state.thread, (ref) => this.madeIn.get(ref)) }),
       session: () => {
         const a = about(this.o.sql);
         return { id: state.session, title: a?.title ?? "", starter: a?.starter ?? "" };
@@ -279,14 +296,14 @@ export class Fed {
       // What shadow did not send did not fail: the log is told nothing.
       lost: (key, lost) => (held ? this.o.lost(state, key, lost) : Promise.resolve({ type: "done" })),
     });
-    return (call) => {
+    return (call, fold) => {
       // A writer whose session is deleted has no row (store.ts `erase`): every call a Feed still makes ends here.
       const now = read(this.o.sql);
       if (!now || now.session !== state.session || now.generation !== state.generation || now.holder !== state.holder) return Promise.resolve({ type: "stale" });
       this.calling = turnOf(call);
       if (call.to === "message" && call.intent.op === "stop") this.stopped.add(call.intent.ts);
       try {
-        return send(call);
+        return send(call, fold);
       } finally {
         this.calling = undefined;
       }
