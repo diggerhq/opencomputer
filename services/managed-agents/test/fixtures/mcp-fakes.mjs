@@ -48,6 +48,8 @@ export async function fakeMcpOutbound(request) {
   switch (state.answer) {
     case "stream":
       return stream(event({ method: "notifications/progress", params: { progressToken: message.params._meta.progressToken, progress: 1 } }) + event({ id: message.id, result: said }));
+    case "nags":
+      return stream(Array.from({ length: 50 }, (_, n) => event({ id: `ask-${n}`, method: "roots/list" })).join("") + event({ id: message.id, result: said }));
     case "cut":
       return stream(event({ method: "notifications/progress", params: { progress: 1 } }));
     case "asks":

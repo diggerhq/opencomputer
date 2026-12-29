@@ -8,6 +8,11 @@ const isObject = (value: unknown): value is Schema => !!value && typeof value ==
 const MARK = "x-mcp-header";
 const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
+/** For one call's marked arguments together: servers and proxies refuse a request with more. */
+const MAX_PARAMETER_HEADERS = 8 * 1024;
+
+export class HeadersTooLarge extends Error {}
+
 export function headerValue(value: string): string {
   const plain = /^[\x20-\x7e\t]*$/.test(value) && value === value.trim() && !/^=\?base64\?.*\?=$/.test(value);
   if (plain) return value;
@@ -67,10 +72,15 @@ export function hasValidMarks(definition: ToolDefinition): boolean {
 
 export function parameterHeaders(definition: ToolDefinition, args: Record<string, unknown>): Record<string, string> {
   const headers: Record<string, string> = {};
+  let left = MAX_PARAMETER_HEADERS;
   for (const { header, path } of markedParameters(definition) ?? []) {
     const value = path.reduce<unknown>((at, key) => (isObject(at) ? at[key] : undefined), args);
     if (value === undefined || value === null || typeof value === "object") continue;
-    headers[`Mcp-Param-${header}`] = headerValue(String(value));
+    const text = String(value);
+    // Before it is encoded, which a long one would not survive.
+    if (text.length <= left) headers[`Mcp-Param-${header}`] = headerValue(text);
+    left -= headers[`Mcp-Param-${header}`]?.length ?? Infinity;
+    if (left < 0) throw new HeadersTooLarge(`The argument ${path.join(".")} is too long for this tool`);
   }
   return headers;
 }

@@ -11,7 +11,7 @@
 import type { RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
 import { problem } from "../http.js";
-import type { CallAdmission, CallRefusal, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
+import type { CallAdmission, CallEnd, CallNote, CallRefusal, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
 import { readHeaderValue, withoutMarks } from "./mirrored-headers.js";
 import { MODERN_VERSION, RemoteFailure, RemoteServer, SESSION_VERSIONS, type RpcError, type RpcMessage } from "./remote.js";
 
@@ -26,8 +26,8 @@ const VERSIONS = [MODERN_VERSION, ...SESSION_VERSIONS];
 /** What the route needs of the organization's connector store (./store.ts). */
 export interface SessionConnectors {
   offered(audience: ComputerGrantAudience): Promise<{ tools: OfferedTool[]; stale: string[] }>;
-  beginCall(audience: ComputerGrantAudience, alias: string): Promise<CallAdmission>;
-  endCall(lease: string): Promise<void>;
+  beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote, listedAgain: boolean): Promise<CallAdmission>;
+  endCall(lease: string, end: CallEnd): Promise<void>;
   remoteAccess(connectionId: string, thread: string): Promise<RemoteAccess | null>;
   rememberProtocol(connectionId: string, thread: string, protocol: RemoteProtocol): Promise<void>;
   recordListing(connectionId: string, definitions: ToolDefinition[], listedAt: number): Promise<ToolInventory | null>;
@@ -103,9 +103,12 @@ export async function handleMcpRoute(request: Request, identity: RequestIdentity
       if (typeof params.name !== "string" || !args || typeof args !== "object" || Array.isArray(args)) {
         return failure(id, { code: -32602, message: "A tool's name and its arguments, an object, were expected" }, modern ? 400 : 200);
       }
-      const call = { alias: params.name, args: args as Record<string, unknown>, progressToken: progressToken(params) };
+      const call = { alias: params.name, args: args as Record<string, unknown>, progressToken: progressToken(params), requestId: request.headers.get("x-request-id") };
       const answer = async (signal: AbortSignal, notify?: (message: RpcMessage) => void): Promise<RpcMessage> => {
-        const outcome = await callTool(deps, audience, call, signal, notify);
+        const outcome = await callTool(deps, audience, call, signal, notify).catch((error: unknown): CallOutcome => {
+          console.error(JSON.stringify({ level: "error", event: "connectors.call_failed", error: String(error) }));
+          return { error: { code: -32603, message: "The call failed. Whether it was carried out is not known: check before trying it again." } };
+        });
         if ("error" in outcome) return { jsonrpc: "2.0", id, error: outcome.error };
         return { jsonrpc: "2.0", id, result: { ...outcome.result, ...(modern ? { resultType: "complete" } : {}) } };
       };
@@ -173,7 +176,7 @@ type CallOutcome = { result: Record<string, unknown> } | { error: RpcError };
 async function callTool(
   deps: McpRouteDeps,
   audience: ComputerGrantAudience,
-  call: { alias: string; args: Record<string, unknown>; progressToken?: string | number },
+  call: { alias: string; args: Record<string, unknown>; progressToken?: string | number; requestId: string | null },
   signal: AbortSignal,
   notify?: (message: RpcMessage) => void,
 ): Promise<CallOutcome> {
@@ -181,24 +184,31 @@ async function callTool(
   const refuse = (code: CallRefusal, connector = "The connector"): CallOutcome => ({
     error: { code: -32602, message: REFUSALS[code](connector), data: { code } },
   });
-  let admission = await connectors.beginCall(audience, call.alias);
+  const note: CallNote = { requestId: call.requestId, argumentBytes: bytesOf(call.args) };
+  let admission = await connectors.beginCall(audience, call.alias, note, false);
   if ("stale" in admission) {
     await listAgain(connectors, admission.stale).catch(() => null);
-    admission = await connectors.beginCall(audience, call.alias);
+    admission = await connectors.beginCall(audience, call.alias, note, true);
   }
   if ("stale" in admission) return refuse("tool_not_checked");
   if ("refused" in admission) return refuse(admission.refused, admission.connectorName);
 
   const { lease, connectionId, connectorName, tool } = admission.admitted;
+  let end: CallEnd = { outcome: "failed", answerBytes: 0 };
   try {
     const access = await connectors.remoteAccess(connectionId, audience.sessionKey);
-    if (!access) return refuse("tool_not_available");
+    if (!access) {
+      end = { outcome: "tool_not_available", answerBytes: 0 };
+      return refuse("tool_not_available");
+    }
     const server = new RemoteServer(access, (protocol) => connectors.rememberProtocol(connectionId, audience.sessionKey, protocol));
     const answer = await server.callTool(tool, call.args, {
       signal,
       ...(call.progressToken !== undefined ? { progressToken: call.progressToken } : {}),
       ...(notify ? { onNotification: (message) => message.method === "notifications/progress" && notify(message) } : {}),
     });
+    const well = !answer.error && answer.result?.isError !== true && answer.result?.resultType !== "input_required";
+    end = { outcome: well ? "answered" : "tool_error", answerBytes: bytesOf(answer.result ?? answer.error) };
     if (answer.error) return failed(`${connectorName} refused the call: ${String(answer.error.message).slice(0, 2_000)}`);
     const result = answer.result ?? {};
     if (result.resultType === "input_required") {
@@ -213,13 +223,16 @@ async function callTool(
     };
   } catch (error) {
     if (!(error instanceof RemoteFailure)) throw error;
+    end = { outcome: error.trouble, answerBytes: 0 };
     return failed(
       `${connectorName}: ${error.message}.${error.maybeDone ? " Whether the call was carried out is not known: check before trying it again." : ""}`,
     );
   } finally {
-    deps.waitUntil(connectors.endCall(lease));
+    deps.waitUntil(connectors.endCall(lease, end));
   }
 }
+
+const bytesOf = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value ?? null)).byteLength;
 
 /** Trouble the model should read, rather than an error of the protocol. */
 const failed = (text: string): CallOutcome => ({ result: { content: [{ type: "text", text }], isError: true } });

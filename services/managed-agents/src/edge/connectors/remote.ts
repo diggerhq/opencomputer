@@ -8,9 +8,9 @@
  * been carried out.
  */
 
-import type { RemoteAccess, RemoteProtocol, ToolDefinition } from "./contract.js";
-import { hasValidMarks, headerValue, parameterHeaders } from "./mirrored-headers.js";
-import { AddressRefused, publicFetch } from "./network.js";
+import type { RemoteAccess, RemoteProtocol, RemoteTrouble, ToolDefinition } from "./contract.js";
+import { HeadersTooLarge, hasValidMarks, headerValue, parameterHeaders } from "./mirrored-headers.js";
+import { AddressRefused, mayCarryKey, publicFetch } from "./network.js";
 
 export const MODERN_VERSION = "2026-07-28";
 export const SESSION_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -21,6 +21,8 @@ const MAX_TOOLS = 1_000;
 const MAX_LISTING_BYTES = 4 * 1024 * 1024;
 const MAX_HANDSHAKE_BYTES = 256 * 1024;
 export const MAX_RESULT_BYTES = 8 * 1024 * 1024;
+/** What a server may ask of its client while it answers one request: room for a ping every ten seconds of the longest call. */
+const MAX_ASKED = 32;
 const HANDSHAKE_MS = 15_000;
 const LISTING_MS = 30_000;
 
@@ -37,8 +39,6 @@ export interface RpcMessage {
   result?: Record<string, unknown>;
   error?: RpcError;
 }
-
-export type RemoteTrouble = "unreachable" | "address_refused" | "sign_in_refused" | "not_mcp" | "too_large" | "cut_off";
 
 export class RemoteFailure extends Error {
   constructor(
@@ -106,7 +106,7 @@ export class RemoteServer {
     return this.#request(
       "tools/call",
       { name: definition.name, arguments: args },
-      { ...options, maxBytes: MAX_RESULT_BYTES, name: definition.name, headers: parameterHeaders(definition, args) },
+      { ...options, maxBytes: MAX_RESULT_BYTES, name: definition.name, headers: () => parameterHeaders(definition, args) },
     );
   }
 
@@ -114,7 +114,7 @@ export class RemoteServer {
   async #request(
     method: string,
     params: Record<string, unknown>,
-    options: Partial<CallOptions> & { signal: AbortSignal; maxBytes: number; name?: string; headers?: Record<string, string> },
+    options: Partial<CallOptions> & { signal: AbortSignal; maxBytes: number; name?: string; headers?: () => Record<string, string> },
   ): Promise<RpcMessage> {
     for (let attempt = 0; ; attempt += 1) {
       const protocol = (this.#protocol ??= await this.#handshake(options.signal));
@@ -167,7 +167,7 @@ export class RemoteServer {
   async #send(
     protocol: RemoteProtocol,
     message: RpcMessage,
-    options: Partial<CallOptions> & { signal: AbortSignal; maxBytes: number; name?: string; headers?: Record<string, string> },
+    options: Partial<CallOptions> & { signal: AbortSignal; maxBytes: number; name?: string; headers?: () => Record<string, string> },
   ): Promise<Exchange> {
     const modern = protocol.version === MODERN_VERSION;
     const meta = {
@@ -183,6 +183,8 @@ export class RemoteServer {
     const params = Object.keys(meta).length ? { ...(message.params as object | undefined), _meta: meta } : message.params;
     // Whether the server may have the request: from when it is sent until it refuses it.
     let sent = false;
+    const { credential } = this.access;
+    if (credential && !mayCarryKey(credential.name)) throw new RemoteFailure("sign_in_refused", "The connection's key is under a header that cannot carry one");
     try {
       const response = await publicFetch(this.access.url, {
         method: "POST",
@@ -192,8 +194,8 @@ export class RemoteServer {
           "user-agent": "OpenComputer",
           ...(message.method === "initialize" ? {} : { "mcp-protocol-version": protocol.version }),
           ...(protocol.sessionId ? { "mcp-session-id": protocol.sessionId } : {}),
-          ...(modern ? { "mcp-method": message.method!, ...(options.name ? { "mcp-name": headerValue(options.name) } : {}), ...options.headers } : {}),
-          ...(this.access.credential ? { [this.access.credential.name]: this.access.credential.value } : {}),
+          ...(modern ? { "mcp-method": message.method!, ...(options.name ? { "mcp-name": headerValue(options.name) } : {}), ...options.headers?.() } : {}),
+          ...(credential ? { [credential.name]: credential.value } : {}),
         },
         body: JSON.stringify({ ...message, ...(params === undefined ? {} : { params }) }),
         signal: options.signal,
@@ -203,10 +205,11 @@ export class RemoteServer {
         throw new RemoteFailure("sign_in_refused", "The server did not accept the connection's sign-in", false, response.headers.get("www-authenticate") ?? "");
       }
       sent = response.ok;
-      const answer = message.id === undefined ? await drop(response) : await this.#answer(protocol, message.id!, response, options);
+      const answer = message.method === undefined || message.id === undefined ? await drop(response) : await this.#answer(protocol, message.id!, response, options);
       return { status: response.status, headers: response.headers, answer };
     } catch (error) {
       if (error instanceof RemoteFailure) throw error;
+      if (error instanceof HeadersTooLarge) throw new RemoteFailure("too_large", error.message);
       if (error instanceof AddressRefused) throw new RemoteFailure("address_refused", error.message);
       // A fetch that failed does not say whether its request arrived.
       if (sent) throw new RemoteFailure("cut_off", "The server's answer was cut off", true);
@@ -223,34 +226,45 @@ export class RemoteServer {
   ): Promise<RpcMessage | null> {
     const streamed = response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream");
     let answer: RpcMessage | null = null;
+    let asked = 0;
+    // One at a time, and none left running once the server has answered.
+    const done = new AbortController();
+    let declines = Promise.resolve();
     const take = (text: string) => {
       const parsed = parse(text);
       for (const message of Array.isArray(parsed) ? parsed : [parsed]) {
         if (!message || typeof message !== "object") continue;
         if (message.method !== undefined) {
           if (message.id === undefined || message.id === null) options.onNotification?.(message);
-          else if (protocol.version !== MODERN_VERSION) void this.#decline(protocol, message);
+          else if (++asked > MAX_ASKED) throw new RemoteFailure("not_mcp", "The server asked too much of its client", true);
+          else if (protocol.version !== MODERN_VERSION) declines = declines.then(() => this.#decline(protocol, message, done.signal));
         } else if (message.id === id || (!streamed && message.error && (message.id === undefined || message.id === null))) answer ??= message;
       }
       return answer !== null;
     };
     if (!response.body) return null;
-    if (streamed) {
-      await readEvents(response.body, options.maxBytes, take);
-      if (!answer) throw new RemoteFailure("cut_off", "The server's answer was cut off", true);
+    try {
+      if (streamed) {
+        await readEvents(response.body, options.maxBytes, take);
+        if (!answer) throw new RemoteFailure("cut_off", "The server's answer was cut off", true);
+        return answer;
+      }
+      let text = "";
+      await readText(response.body, options.maxBytes, (chunk) => { text += chunk; return false; });
+      take(text);
       return answer;
+    } finally {
+      done.abort();
+      await declines;
     }
-    let text = "";
-    await readText(response.body, options.maxBytes, (chunk) => { text += chunk; return false; });
-    take(text);
-    return answer;
   }
 
   /** The older protocols let a server ask its client things. It is told no, so it does not wait. */
-  async #decline(protocol: RemoteProtocol, asked: RpcMessage): Promise<void> {
+  async #decline(protocol: RemoteProtocol, asked: RpcMessage, done: AbortSignal): Promise<void> {
+    if (done.aborted) return;
     const reply = asked.method === "ping" ? { result: {} } : { error: { code: -32601, message: "Not supported by this client" } };
     await this.#send(protocol, { jsonrpc: "2.0", id: asked.id!, ...reply }, {
-      signal: AbortSignal.timeout(HANDSHAKE_MS),
+      signal: AbortSignal.any([done, AbortSignal.timeout(HANDSHAKE_MS)]),
       maxBytes: MAX_HANDSHAKE_BYTES,
     }).catch(() => undefined);
   }

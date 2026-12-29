@@ -13,6 +13,13 @@ const MAX_URL = 2_048;
 
 export class AddressRefused extends Error {}
 
+/** Headers the platform, the protocol or the network on the way sets: a key under one would change the request. */
+const NOT_FOR_KEYS =
+  /^(?:host|connection|keep-alive|te|trailer|transfer-encoding|upgrade|expect|via|forwarded|range|if-.*|accept|accept-.*|content-.*|mcp-.*|user-agent|cookie|cookie2|set-cookie|origin|referer|proxy-.*|sec-.*|cf-.*|x-forwarded-.*|x-real-ip|x-http-method.*|x-method-override)$/i;
+
+/** Whether a person may name this header to carry their key. */
+export const mayCarryKey = (name: string): boolean => /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/.test(name) && !NOT_FOR_KEYS.test(name);
+
 /** The one way an address is written down, or `AddressRefused` saying what is wrong with it. */
 export function publicHttpsUrl(value: string): URL {
   let url: URL;
@@ -23,6 +30,7 @@ export function publicHttpsUrl(value: string): URL {
   }
   if (url.protocol !== "https:") throw new AddressRefused("The address must start with https://");
   if (url.username || url.password) throw new AddressRefused("The address must not hold a name or password");
+  if (url.port) throw new AddressRefused("The address must use the standard port, 443");
   if (url.href.length > MAX_URL) throw new AddressRefused("The address is too long");
   const host = url.hostname.replace(/\.$/, "");
   if (host.startsWith("[") || /^[\d.]+$/.test(host) || !host.includes(".") || /\.(?:localhost|local|internal|home\.arpa)$/.test(host)) {

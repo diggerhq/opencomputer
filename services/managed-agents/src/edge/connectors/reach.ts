@@ -41,7 +41,11 @@ export function grantsInReach(grants: ConnectorGrant[], audience: ComputerGrantA
 export const allInReach = (grants: ConnectorGrant[], audience: ComputerGrantAudience): ConnectorGrant[] =>
   grants.filter((grant) => distance(grant, audience) !== null);
 
-/** Whether a grant gives this definition of this tool. */
-export function gives(grant: ConnectorGrant, tool: { name: string; digest: string }): boolean {
+/**
+ * Whether a grant gives this definition of this tool. One to others also ends where the account does
+ * more than when it was granted: signed in again with a wider scope, it is granted anew or not at all.
+ */
+export function gives(grant: ConnectorGrant, tool: { name: string; digest: string }, accountScopes: string[]): boolean {
+  if (grant.scopes && !accountScopes.every((scope) => grant.scopes!.includes(scope))) return false;
   return !grant.tools || grant.tools.some((pin) => pin.name === tool.name && pin.digest === tool.digest);
 }

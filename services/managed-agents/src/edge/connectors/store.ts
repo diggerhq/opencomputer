@@ -13,6 +13,8 @@ import type { ComputerGrantScope } from "../../protocol.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
 import type {
   CallAdmission,
+  CallEnd,
+  CallNote,
   Connector,
   ConnectorAuth,
   ConnectorConnection,
@@ -29,6 +31,7 @@ import type {
   ToolPin,
 } from "./contract.js";
 import { aliasCandidates, definitionDigest, nameStem } from "./definition.js";
+import { mayCarryKey } from "./network.js";
 import { gives, grantsInReach } from "./reach.js";
 
 /** How long a listing is trusted: a call after it lists the tools again first. */
@@ -40,6 +43,7 @@ const CALLS_PER_CONNECTION = 32;
 /** An older-protocol session unused this long is opened again. */
 const REMOTE_SESSION_MS = 24 * 60 * 60_000;
 const MACHINE_NAME_MAX = 24;
+const AUDIT_MS = 90 * 24 * 60 * 60_000;
 const RETRY_MS = 24 * 60 * 60_000;
 export const HEADER_FORM_MS = 30 * 60_000;
 
@@ -104,6 +108,24 @@ export function ensureConnectorSchema(sql: SqlStorage): void {
       updated_at INTEGER NOT NULL,
       PRIMARY KEY(connection_id, thread)
     );
+    -- The audit: every call a session made, refused ones too. Never its arguments or its answer.
+    CREATE TABLE IF NOT EXISTS connector_calls (
+      id TEXT PRIMARY KEY,
+      at INTEGER NOT NULL,
+      session TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      alias TEXT NOT NULL,
+      connector_id TEXT,
+      connection_id TEXT,
+      tool TEXT,
+      digest TEXT,
+      outcome TEXT NOT NULL,
+      argument_bytes INTEGER NOT NULL,
+      answer_bytes INTEGER,
+      ended_at INTEGER,
+      request_id TEXT
+    );
+    CREATE INDEX IF NOT EXISTS connector_calls_at ON connector_calls(at);
     CREATE TABLE IF NOT EXISTS connector_creates (
       caller TEXT NOT NULL,
       retry_key TEXT NOT NULL,
@@ -299,6 +321,7 @@ export class ConnectorStore extends RpcTarget {
 
   /** Gives a connection its header, once. */
   async setHeaderCredential(connectionId: string, header: HeaderCredential): Promise<boolean> {
+    if (!mayCarryKey(header.name)) throw new Error("That header cannot carry a key");
     const sealed = await this.#deps.encrypt(JSON.stringify({ header }));
     return this.#rows(
       `UPDATE connections SET credential_ciphertext = ?, credential_iv = ?, updated_at = ?
@@ -418,23 +441,26 @@ export class ConnectorStore extends RpcTarget {
   }
 
   /**
-   * Gives a connection to a thread, a person or everyone; again replaces. One to everyone pins what
-   * it gives (all that is approved now, unless `tools` says less), so a later approval by the
-   * connection's owner widens nobody else's reach.
+   * Gives a connection to a thread, a person or everyone; again replaces. One that reaches anybody
+   * but the connection's owner pins what it gives (all that is approved now, unless `tools` says
+   * less), so a later approval by the owner widens nobody else's reach.
    */
   grant(input: {
     connectionId: string;
     scope: ComputerGrantScope;
     subject: string;
+    /** For a thread: whose it is, by each of their ids. Not said, it is taken for somebody else's. */
+    threadOwnerIds?: string[];
     tools?: ToolPin[];
     grantedBy: string;
   }): GrantOutcome {
     const connection = this.connection(input.connectionId);
     if (!connection) return { refused: "not_found" };
     if (connection.state !== "connected") return { refused: "not_connected" };
-    const toOthers = input.scope === "everyone";
-    const subject = toOthers ? "" : input.subject;
-    if (!toOthers && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
+    const reached = input.scope === "user" ? [input.subject] : input.scope === "session" ? (input.threadOwnerIds ?? []) : [];
+    const toOthers = !reached.includes(connection.ownerUserId);
+    const subject = input.scope === "everyone" ? "" : input.subject;
+    if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     const approved = this.inventory(input.connectionId)!.tools.filter((tool) => tool.state === "approved");
     const pins = (input.tools ?? approved).map(({ name, digest }) => ({ name, digest }));
     if (toOthers && !pins.every((pin) => approved.some((tool) => tool.name === pin.name && tool.digest === pin.digest))) {
@@ -472,7 +498,7 @@ export class ConnectorStore extends RpcTarget {
       const connector = this.connector(connection.connectorId)!;
       if (!this.#listedLately(connectionId)) stale.push(connectionId);
       for (const tool of this.inventory(connectionId)!.tools) {
-        if (tool.state !== "approved" || !gives(grant, tool)) continue;
+        if (tool.state !== "approved" || !gives(grant, tool, connection.scopes)) continue;
         tools.push({
           alias: tool.alias,
           connectorName: connector.name,
@@ -484,15 +510,36 @@ export class ConnectorStore extends RpcTarget {
     return { tools, stale };
   }
 
-  /** Judges one call. Admitted, it holds a lease until `endCall`. */
-  beginCall(audience: ComputerGrantAudience, alias: string): CallAdmission {
+  /**
+   * Judges one call and writes it down. Admitted, it holds a lease until `endCall`. `listedAgain`: the
+   * caller has just tried to list the tools, so ones listed too long ago are a refusal.
+   */
+  beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote, listedAgain: boolean): CallAdmission {
+    const admission = this.#judge(audience, alias);
+    if ("stale" in admission && !listedAgain) return admission;
+    const answer: CallAdmission = "stale" in admission ? { refused: "tool_not_checked" } : admission;
+    const now = Date.now();
+    this.#sql.exec("DELETE FROM connector_calls WHERE at < ?", now - AUDIT_MS);
+    this.#sql.exec(
+      `INSERT INTO connector_calls (id, at, session, subject, alias, connector_id, connection_id, tool, digest, outcome, argument_bytes, ended_at, request_id)
+       SELECT ?, ?, ?, ?, ?, k.connector_id, a.connection_id, a.tool, a.digest, ?, ?, ?, ?
+       FROM (SELECT 1) LEFT JOIN connector_tool_aliases a ON a.alias = ? LEFT JOIN connector_connections k ON k.connection_id = a.connection_id`,
+      "admitted" in answer ? answer.admitted.lease : crypto.randomUUID(),
+      now, audience.sessionId ?? audience.sessionKey, audience.ownerId, alias.slice(0, 200),
+      "refused" in answer ? answer.refused : "under_way", note.argumentBytes, "refused" in answer ? now : null, note.requestId, alias,
+    );
+    return answer;
+  }
+
+  #judge(audience: ComputerGrantAudience, alias: string): CallAdmission {
     const meant = this.#rows("SELECT connection_id, tool, digest FROM connector_tool_aliases WHERE alias = ?", alias)[0];
     const connectionId = String(meant?.connection_id ?? "");
     const grant = grantsInReach(this.grants(connectionId), audience).get(connectionId);
     if (!meant || !grant) return { refused: "tool_not_available" };
     const pin = { name: String(meant.tool), digest: String(meant.digest) };
-    if (!gives(grant, pin)) return { refused: "tool_not_available" };
-    const connector = this.connector(this.connection(connectionId)!.connectorId)!;
+    const connection = this.connection(connectionId)!;
+    if (!gives(grant, pin, connection.scopes)) return { refused: "tool_not_available" };
+    const connector = this.connector(connection.connectorId)!;
     if (!this.#listedLately(connectionId)) return { stale: connectionId };
     const tool = this.inventory(connectionId)!.tools.find((candidate) => candidate.name === pin.name);
     if (tool?.digest !== pin.digest || tool.state !== "approved") {
@@ -514,8 +561,9 @@ export class ConnectorStore extends RpcTarget {
     };
   }
 
-  endCall(lease: string): void {
+  endCall(lease: string, { outcome, answerBytes }: CallEnd): void {
     this.#leases.delete(lease);
+    this.#sql.exec("UPDATE connector_calls SET outcome = ?, answer_bytes = ?, ended_at = ? WHERE id = ?", outcome, answerBytes, Date.now(), lease);
   }
 
   /** How to reach a connection's server, for one thread (or "", for listing its tools). */

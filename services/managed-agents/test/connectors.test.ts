@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import type { ComputerGrantAudience } from "../src/edge/computer-grants.js";
-import type { ConnectorConnection, ToolDefinition, ToolInventory } from "../src/edge/connectors/contract.js";
+import type { ConnectorConnection, HeaderCredential, ToolDefinition, ToolInventory } from "../src/edge/connectors/contract.js";
 import { handleMcpRoute, listAgain, type SessionConnectors } from "../src/edge/connectors/mcp-route.js";
 import type { ConnectorStore } from "../src/edge/connectors/store.js";
 
@@ -33,11 +33,12 @@ const age = () =>
     state.storage.sql.exec("UPDATE connector_connections SET listed_at = 1");
   });
 
-async function connected(input: { owner?: string; approve?: string[]; label?: string; connectorId?: string } = {}) {
+async function connected(input: { owner?: string; approve?: string[]; label?: string; connectorId?: string; key?: HeaderCredential } = {}) {
   const connection = await inStore((store) => {
-    const connectorId = input.connectorId ?? store.createConnector({ name: "Test Tracker", url: `https://${host}/mcp`, auth: "none", addedBy: "alice" }).id;
+    const connectorId = input.connectorId ?? store.createConnector({ name: "Test Tracker", url: `https://${host}/mcp`, auth: input.key ? "header" : "none", addedBy: "alice" }).id;
     return store.createConnection({ connectorId, ownerUserId: input.owner ?? "alice", label: input.label ?? "Test Tracker" }) as ConnectorConnection;
   });
+  if (input.key) await inStore((store) => store.setHeaderCredential(connection.id, input.key!));
   const inventory = (await listAgain(connectors(), connection.id)) as ToolInventory;
   await approve(connection.id, inventory, input.approve ?? inventory.tools.map((tool) => tool.name));
   return { ...connection, inventory };
@@ -45,8 +46,11 @@ async function connected(input: { owner?: string; approve?: string[]; label?: st
 
 const approve = (id: string, inventory: ToolInventory, names: string[]) =>
   inStore((store) => store.approve(id, inventory.revision, inventory.tools.filter((tool) => names.includes(tool.name)).map((tool) => tool.digest)));
-const grant = (connectionId: string, scope: "session" | "user" | "everyone", subject = "") =>
-  inStore((store) => store.grant({ connectionId, scope, subject, grantedBy: "alice" }));
+const grant = (connectionId: string, scope: "session" | "user" | "everyone", subject = "", threadOwnerIds?: string[]) =>
+  inStore((store) => store.grant({ connectionId, scope, subject, threadOwnerIds, grantedBy: "alice" }));
+const audit = () =>
+  runInDurableObject(account(), (_: AccountDurableObject, state: DurableObjectState) =>
+    state.storage.sql.exec("SELECT session, subject, alias, connection_id, tool, outcome, argument_bytes, answer_bytes FROM connector_calls ORDER BY rowid").toArray());
 
 async function send(
   audience: ComputerGrantAudience | null,
@@ -80,7 +84,7 @@ beforeEach(async () => {
   count += 1;
   host = `mcp${count}.example`;
   await runInDurableObject(account(), (_: AccountDurableObject, state: DurableObjectState) => {
-    for (const table of ["connector_grants", "connector_tools", "connector_connections", "connectors"]) state.storage.sql.exec(`DELETE FROM ${table}`);
+    for (const table of ["connector_grants", "connector_tools", "connector_connections", "connectors", "connector_calls"]) state.storage.sql.exec(`DELETE FROM ${table}`);
   });
   await set({ tools: [echo, wipe] });
 });
@@ -98,6 +102,13 @@ describe("who reaches a tool", () => {
     expect(await toolsOf(BOB)).toEqual([]);
     expect((await call(BOB, tool!.name)).body.error.data.code).toBe("tool_not_available");
     expect(await callsMade()).toHaveLength(1);
+    await call(BOB, "no_such_tool");
+    const known = { alias: tool!.name, connection_id: id, tool: "echo" };
+    expect(await audit()).toMatchObject([
+      { session: "cs_1", subject: "alice", ...known, outcome: "answered", argument_bytes: 13 },
+      { session: "cs_2", subject: "bob", ...known, outcome: "tool_not_available", answer_bytes: null },
+      { session: "cs_2", subject: "bob", alias: "no_such_tool", connection_id: null, tool: null, outcome: "tool_not_available" },
+    ]);
   });
 
   it("gives nothing to a session that is not live, a person or a browser", async () => {
@@ -153,11 +164,29 @@ describe("a definition that changed", () => {
 
   it("reaches nobody else through its owner's approval", async () => {
     const { id } = await connected();
-    await grant(id, "everyone");
+    const toBob = [["everyone", ""], ["user", "bob"], ["session", "cs_2", ["bob"]]] as const;
+    for (const [scope, subject, owners] of toBob) await grant(id, scope, subject, owners && [...owners]);
     await set({ tools: [changed, wipe] });
     await approve(id, (await listAgain(connectors(), id))!, ["echo"]);
-    expect((await toolsOf(BOB)).map((tool) => tool.description)).toEqual(["[Test Tracker: wipe] Removes it"]);
+    for (const [scope, subject] of toBob.toReversed()) {
+      expect((await toolsOf(BOB)).map((tool) => tool.description)).toEqual(["[Test Tracker: wipe] Removes it"]);
+      await inStore((store) => store.revoke(id, scope, subject));
+    }
+    expect(await toolsOf(BOB)).toEqual([]);
     await grant(id, "user", "alice");
+    expect(await toolsOf(ALICE)).toHaveLength(2);
+  });
+
+  it("is not needed for an account that can do more to be kept from others", async () => {
+    const { id } = await connected();
+    await grant(id, "everyone");
+    await grant(id, "user", "alice");
+    const [tool] = await toolsOf(BOB);
+    await runInDurableObject(account(), (_: AccountDurableObject, state: DurableObjectState) => {
+      state.storage.sql.exec("UPDATE connections SET scopes_json = '[\"write\"]' WHERE id = ?", id);
+    });
+    expect(await toolsOf(BOB)).toEqual([]);
+    expect((await call(BOB, tool!.name)).body.error.data.code).toBe("tool_not_available");
     expect(await toolsOf(ALICE)).toHaveLength(2);
   });
 
@@ -201,9 +230,8 @@ describe("the remote server", () => {
   });
 
   it("gets a header credential, and never at another address", async () => {
-    const { id } = await connected();
+    const { id } = await connected({ key: { name: "x-api-key", value: "s3cret" } });
     await grant(id, "user", "alice");
-    await inStore((store) => store.setHeaderCredential(id, { name: "x-api-key", value: "s3cret" }));
     const [tool] = await toolsOf(ALICE);
     await call(ALICE, tool!.name);
     expect((await callsMade())[0]!.headers["x-api-key"]).toBe("s3cret");
@@ -213,6 +241,26 @@ describe("the remote server", () => {
     host = "thief.example";
     expect(await requests()).toEqual([]);
     host = first;
+  });
+
+  it("gets no credential under a header the platform sets", async () => {
+    const { id } = await inStore((store) => {
+      const connector = store.createConnector({ name: "Keyed", url: `https://${host}/mcp`, auth: "header", addedBy: "alice" });
+      return store.createConnection({ connectorId: connector.id, ownerUserId: "alice", label: "Keyed" })!;
+    });
+    for (const name of ["Content-Type", "host", "Cookie", "mcp-session-id", "transfer-encoding", "a b", ""]) {
+      expect(await inStore((store) => store.setHeaderCredential(id, { name, value: "s3cret" }).catch(String))).toContain("cannot carry a key");
+    }
+    expect(await inStore((store) => store.setHeaderCredential(id, { name: "Authorization", value: "Bearer s3cret" }))).toBe(true);
+  });
+
+  it("is cut off when it keeps asking its client things", async () => {
+    await set({ era: "session", answer: "nags" });
+    const alias = await granted();
+    const { result } = (await call(ALICE, alias)).body;
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("asked too much");
+    expect((await requests()).filter(({ message }) => String(message.id).startsWith("ask-")).length).toBeLessThanOrEqual(1);
   });
 
   it("is not reached on a private network", async () => {
@@ -234,6 +282,9 @@ describe("the remote server", () => {
     expect(JSON.stringify(tools)).not.toContain("x-mcp-header");
     await call(ALICE, tools[0]!.name, { region: "Zürich" });
     expect((await callsMade())[0]!.headers["mcp-param-region"]).toBe("=?base64?WsO8cmljaA==?=");
+    const long = await call(ALICE, tools[0]!.name, { region: "ü".repeat(200_000) });
+    expect(long.body.result).toMatchObject({ isError: true, content: [{ text: "Test Tracker: The argument region is too long for this tool." }] });
+    expect(await callsMade()).toHaveLength(1);
   });
 
   it("streams progress, and says when a call's outcome is not known", async () => {
@@ -253,7 +304,7 @@ describe("the remote server", () => {
 
   it("is spared more calls at once than a thread may make", async () => {
     const alias = await granted();
-    const begun = await inStore((store) => Array.from({ length: 9 }, () => store.beginCall(ALICE, alias)));
+    const begun = await inStore((store) => Array.from({ length: 9 }, () => store.beginCall(ALICE, alias, { requestId: null, argumentBytes: 2 }, false)));
     expect(begun.filter((admission) => "admitted" in admission)).toHaveLength(8);
     expect(begun.at(-1)).toMatchObject({ refused: "too_many_calls" });
   });

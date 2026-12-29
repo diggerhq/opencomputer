@@ -7,6 +7,7 @@
 import { escapeHtml, PAGE_STYLE, renderConnectionCallback } from "../connection-callback.js";
 import { readBoundedText } from "../http.js";
 import type { HeaderCredential } from "./contract.js";
+import { mayCarryKey } from "./network.js";
 import { RemoteFailure, RemoteServer } from "./remote.js";
 import type { ConnectionView, RemoteConnectorStore } from "./store.js";
 
@@ -14,8 +15,6 @@ import type { ConnectionView, RemoteConnectorStore } from "./store.js";
 const MAX_FORM_BYTES = 32 * 1024;
 const MAX_VALUE = 8 * 1024;
 const GONE = "This link has expired or was used. Go back to where you started for a new one.";
-/** Headers that say how a request is carried, which a key must not replace. */
-const RESERVED = /^(?:host|connection|keep-alive|te|trailer|transfer-encoding|upgrade|expect|accept|accept-.*|content-.*|mcp-.*|user-agent|cookie|origin|referer|proxy-.*|sec-.*|cf-.*|x-forwarded-.*)$/i;
 
 export const headerFormAddress = (origin: string, accountId: string, token: string): string =>
   `${origin}/api/managed-agents/connect/header#${new URLSearchParams({ org: accountId, link: token })}`;
@@ -64,7 +63,7 @@ export async function submitHeaderForm(
 
 /** The header to send, or what is wrong with it. */
 function headerOf(name: string, value: string): HeaderCredential | string {
-  if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/.test(name) || RESERVED.test(name)) return "That header cannot carry a key.";
+  if (!mayCarryKey(name)) return "That header cannot carry a key.";
   if (!value) return "Enter the key.";
   if (value.length > MAX_VALUE || !/^[\x20-\x7e]+$/.test(value)) return "That does not look like a key: it is too long, or has characters a header cannot hold.";
   // What people are given is the key alone; the scheme before it is easily missed.

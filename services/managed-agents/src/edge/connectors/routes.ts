@@ -12,6 +12,7 @@ import { isPerson } from "../../auth/principal.js";
 import { replyTo } from "../../http/api/dispatch.js";
 import type { Reply } from "../../http/api/reply.js";
 import { asObject, bodyOf, fieldsOf, intParam, invalid, type Invalid } from "../../http/api/request-body.js";
+import { isSessionId } from "../../ids/session-ids.js";
 import type { ComputerGrantScope } from "../../protocol.js";
 import type { RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
@@ -108,7 +109,7 @@ class ConnectorRoutes {
     if (!view) return this.#method === "GET" || part || scope ? this.#notFound("Connection") : null;
     if (!this.#person) return this.#peopleOnly();
     if (view.connection.ownerUserId !== this.#person.userId && !this.#person.admin) return this.#notFound("Connection");
-    if (scope) return this.#oneGrant(this.#person, view, scope, decodeURIComponent(subject));
+    if (scope) return this.#oneGrant(this.#person, view, scope, subject);
     switch (part) {
       case undefined:
         if (this.#method === "GET") return this.#reply.send(200, await this.#connectionOf(view));
@@ -307,7 +308,7 @@ class ConnectorRoutes {
     // A published bot's grants (scope `bot`, design 031) are listed here and changed on the bot.
     if (scope !== "session" && scope !== "user" && scope !== "everyone") return this.#notFound("Grant scope");
     if (scope === "everyone" && named !== "all") return this.#refuse(invalid("subject", "everyone's one subject is all."));
-    if (scope === "session" && !/^cs_[0-9A-Za-z]+$/.test(named)) return this.#refuse(invalid("subject", "A session is named by its cs_ id."));
+    if (scope === "session" && !isSessionId(named)) return this.#refuse(invalid("subject", "A session is named by its cs_ id."));
     const subject = scope === "user" && named === "me" ? person.userId : named;
     return this.#method === "PUT" ? this.#grant(person, connection, scope, subject) : this.#revoke(connection.id, scope, subject);
   }
@@ -316,16 +317,18 @@ class ConnectorRoutes {
     if (connection.ownerUserId !== person.userId) return this.#ownersOnly("grants it");
     if (scope === "everyone" && !person.admin) return this.#reply.error(403, "forbidden", "Only an admin grants a connection to everyone.");
     if (scope === "user" && subject !== person.userId) return this.#reply.error(403, "forbidden", "People grant a connection to themselves only.");
+    let threadOwnerIds: string[] = [];
     if (scope === "session") {
       const thread = await this.deps.threadAudience(subject);
-      if (!thread || ![thread.ownerId, ...(thread.ownerIds ?? [])].includes(person.userId)) return this.#notFound("Running session");
+      threadOwnerIds = thread ? [thread.ownerId, ...(thread.ownerIds ?? [])] : [];
+      if (!threadOwnerIds.includes(person.userId)) return this.#notFound("Running session");
     }
     const read = await fieldsOf(this.request, scope === "everyone" ? ["tools"] : []);
     if ("error" in read) return this.#refuse(read);
     const { tools } = read.body;
     if (tools !== undefined && !arePins(tools)) return this.#refuse(invalid("tools", "tools is a list of {name, digest}."));
     const outcome = await this.#store.grant({
-      connectionId: connection.id, scope, subject, grantedBy: person.userId, ...(tools ? { tools } : {}),
+      connectionId: connection.id, scope, subject, threadOwnerIds, grantedBy: person.userId, ...(tools ? { tools } : {}),
     });
     if ("grant" in outcome) return this.#reply.send(200, grantOf(outcome.grant));
     switch (outcome.refused) {

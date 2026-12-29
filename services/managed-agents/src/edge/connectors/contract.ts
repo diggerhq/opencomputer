@@ -69,7 +69,7 @@ export interface ConnectorGrant {
   scope: ComputerGrantScope;
   /** A session's id or key, a person's id, or "" for everyone. */
   subject: string;
-  /** What a grant to others gives. Absent on a person's own grants, which follow their approvals. */
+  /** What a grant to others than the connection's owner gives. Absent on the owner's own, which follow their approvals. */
   tools?: ToolPin[];
   /** The provider scopes the connection had when a grant to others was made. */
   scopes?: string[];
@@ -117,6 +117,18 @@ export type CallRefusal =
   | "tool_not_checked"
   | "too_many_calls";
 
+/** What the audit keeps of a call as it arrives. */
+export interface CallNote {
+  requestId: string | null;
+  argumentBytes: number;
+}
+
+/** How an admitted call ended: `answered`, or why not. `under_way` stays when nobody could say. */
+export interface CallEnd {
+  outcome: "answered" | "tool_error" | "failed" | CallRefusal | RemoteTrouble;
+  answerBytes: number;
+}
+
 export interface CallTarget {
   lease: string;
   connectionId: string;
@@ -131,6 +143,8 @@ export type CallAdmission =
   | { refused: CallRefusal; connectorName?: string }
   /** The tools must be listed again before this call can be judged. */
   | { stale: string };
+
+export type RemoteTrouble = "unreachable" | "address_refused" | "sign_in_refused" | "not_mcp" | "too_large" | "cut_off";
 
 /** What listing a connection's tools, or calling one, needs of the store. */
 export interface RemoteAccess {
