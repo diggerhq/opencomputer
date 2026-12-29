@@ -147,7 +147,11 @@ describe("a published bot asks its owner", () => {
       await w.answer(ana(), id, { option: 1 });
       expect(await texts(w)).toEqual([expect.stringContaining("said no to Linear as Ana")]);
       expect(why(await w.ask(w.ben))).toEqual([409, "declined"]);
-      expect((await w.ask(w.cat)).status).toBe(200);
+      const next = await w.ask(w.cat);
+      expect(next.status).toBe(200);
+      // Taken off the owner's list is a no as well.
+      expect(await w.mutate(ana(), "page.dismiss", { sid: w.BOT, needId: next.body.value.needId })).not.toHaveProperty("code");
+      expect(why(await w.ask(w.cat))).toEqual([409, "declined"]);
       expect(w.gave).toEqual([]);
     });
   });
