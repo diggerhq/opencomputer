@@ -506,9 +506,8 @@ async function startSession(spec: SessionSpec, o: StartOptions) {
     r.lastDelivery = Date.now();
     r.owner = spec.owner;
     // Retention counts from the latest use; never awaited, so the start doesn't wait on the disk.
-    const { forkPath } = r.report ?? {};
     if (r.sandbox) sandbox!.touch(r.id); // its record is its fork record
-    else if (forkPath && workspacesEnabled()) void touchFork(forkPath);
+    else if (r.report?.forkPath && workspacesEnabled()) void touchFork(r.report.forkPath);
     r.exiting = false;
     return runners.find(spec)?.report?.status; // its turns come through the session's writer (`api`)
   }
