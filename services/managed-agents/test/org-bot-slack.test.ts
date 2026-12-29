@@ -863,7 +863,7 @@ it("a published bot that is marked Done is taken out of Slack, also when Slack d
   answers["apps.uninstall"] = () => Response.json({ ok: true });
   await w.inOrg((sql) => sql.exec("UPDATE _owed SET at = 0 WHERE key = ?", `bot-app:${w.bot}`));
   await runDurableObjectAlarm(org);
-  await vi.waitFor(async () => expect((await w.get()).body).toEqual({ state: "none" }));
+  await vi.waitFor(async () => expect((await w.get()).body).toEqual({ state: "none", team: { id: "T1", name: "Acme" } }));
   expect(calls("apps.uninstall").at(-1)).toMatchObject({ auth: "Bearer xoxb-the-bots-token" });
   expect(await w.inOrg((sql) => sql.exec("SELECT 1 FROM _owed WHERE key = ?", `bot-app:${w.bot}`))).toHaveLength(0);
 });
