@@ -120,10 +120,11 @@ describe('token relay', () => {
     const tm = () => createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} });
     const good = (token: string) => ({ token, expiresAt: new Date(Date.now() + 3600_000).toISOString() });
     /** A relay on a link the test opens and closes: `asked` is what reached the gateway. */
-    function onLink() {
+    function onLink(dialed = true) {
       const asked: string[] = [];
       const link = { up: false };
       const relay = tokenRelay((m) => link.up && (asked.push(m.id), true), tm());
+      if (dialed) relay.dialing();
       return { asked, link, relay };
     }
 
@@ -141,6 +142,31 @@ describe('token relay', () => {
         expect((await p).token).toBe('t1');
         await vi.advanceTimersByTimeAsync(HOLD_MS); // the hold's end does nothing to an answered request
         expect((await relay.request('s', ['acme/site'])).token).toBe('t1');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('counts the 5 s of a request made during boot from the first dial', async () => {
+      vi.useFakeTimers();
+      try {
+        const { asked, link, relay } = onLink(false);
+        let failed: string | undefined;
+        const p = relay.request('s', ['acme/site']);
+        p.catch((e) => (failed = e.message));
+        await vi.advanceTimersByTimeAsync(HOLD_MS + 2000); // boot outlasts the hold
+        expect(failed).toBeUndefined();
+        relay.dialing();
+        await vi.advanceTimersByTimeAsync(1000);
+        link.up = true;
+        relay.linked();
+        relay.answer({ id: asked[0]!, result: good('t1') });
+        expect((await p).token).toBe('t1');
+        // With no link after the dial, a second one fails 5 s after the dial, and the whole request still ends at 15 s.
+        link.up = false;
+        relay.request('s2', ['acme/site']).catch((e) => (failed = e.message));
+        await vi.advanceTimersByTimeAsync(HOLD_MS);
+        expect(failed).toBe('gateway not connected');
       } finally {
         vi.useRealTimers();
       }
