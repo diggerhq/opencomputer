@@ -552,11 +552,11 @@ describe("what a bot has used", () => {
     expect(error(await w.call("GET", `/bots/${id}/uses?cursor=other`))).toEqual([400, "invalid_cursor", undefined]);
   });
 
-  it("is its owner's to read: refused to another who sees the bot", async () => {
+  it("is its owner's to read: to anyone else there is no such bot", async () => {
     const w = world();
-    const { id } = await w.made({ access: { mode: "org" } });
+    const { id } = await w.made();
     await w.store((sql) => recordUses(sql, T, id, [LINEAR]));
-    expect(await w.call("GET", `/bots/${id}/uses`, undefined, { as: w.person("usr_b") })).toMatchObject({ status: 403 });
+    expect(await w.call("GET", `/bots/${id}/uses`, undefined, { as: w.person("usr_b") })).toMatchObject({ status: 404 });
   });
 });
 
