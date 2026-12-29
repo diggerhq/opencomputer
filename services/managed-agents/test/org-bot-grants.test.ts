@@ -3,11 +3,12 @@ import { mayRead, mayWrite, NOBODY, type Principal } from "../src/auth/principal
 import { memberId } from "../src/ids/session-ids.js";
 import { accessOf } from "../src/actors/org/access.js";
 import { sessionRow } from "../src/actors/org/feed-rows.js";
-import { addNeed } from "../src/actors/org/needs.js";
+import { addNeed, hearing, needsFor } from "../src/actors/org/needs.js";
 import { readSession } from "../src/actors/org/records.js";
 import { summaryOf } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { ANA, BEN, CAT, error, PEOPLE, world } from "./bot-world.js";
+import { open, publish } from "./published-bot.js";
 
 /**
  * What a published bot can use, over the API (design 031 3.1, 7). Permissions: an entry gives everyone who can talk to
@@ -267,6 +268,23 @@ describe("what each reader is given of its needs and events", () => {
     await w.call(ANA, "PUT", `${w.at}/repository/77`, { rev: 0 });
     await w.store((sql) => void sql.exec("UPDATE session SET audience = 'org' WHERE id = ?", w.BOT));
     for (const path of [`/bots/${w.BOT}/needs`, `/bots/${w.BOT}/events?limit=500`]) expect(JSON.stringify(await w.read(BEN, path)), path).not.toContain("acme/billing");
+  });
+
+  // No read gets this far today: whoever is not the owner is not shown the bot's own thread, nor a bot's agent another bot.
+  it("what a bot asks its owner is no other person's, and what one bot's threads need no other bot's agents'", async () => {
+    const w = await asked();
+    expect((await w.repository()).status).toBe(200);
+    const OTHER = w.id("b1");
+    await w.store((sql) => (publish(sql, OTHER, w.person(ANA).org, null, { people: [ANA, BEN, CAT] }), open(sql, OTHER)));
+    const theirs = (await w.call(BEN, "POST", `/bots/${OTHER}/conversations/me/messages`, { text: "Hello" })).body.sessionId as string;
+    const [asks, heard] = await w.store((sql) => {
+      const bot = readSession(sql, w.BOT)!;
+      const hears = (as: string) => [w.BOT, w.ben, w.cat].filter((sid) => hearing(sql, w.agent(as))(readSession(sql, sid)!));
+      return [[ANA, BEN, CAT].map((who) => needsFor(sql, w.person(who), bot).length), { bot: hears(w.BOT), ben: hears(w.ben), other: hears(OTHER), theirs: hears(theirs) }];
+    });
+    expect(asks).toEqual([1, 0, 0]);
+    // Ben talks to both, under the same key.
+    expect(heard).toEqual({ bot: [w.BOT, w.ben, w.cat], ben: [w.ben], other: [], theirs: [] });
   });
 
   it("nor does a cursor say that the owner was asked: it names an event of the reader's own", async () => {

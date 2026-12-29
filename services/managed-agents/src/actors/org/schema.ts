@@ -289,7 +289,11 @@ function addGrantsRev(sql: Sql): void {
   if (columnsOf(sql, "bot_ask").has("owner_user")) sql.exec("ALTER TABLE bot_ask DROP COLUMN owner_user");
 }
 
-/** `bot_event_gone` (bot-feed.ts `placeOf`): no content, only the place. `IF NOT EXISTS`, so `completeFolded` may run it too. */
+/**
+ * `bot_event_gone` (bot-feed.ts `placeOf`): no content, only the place. Kept as `bot_event` is, for good: a client may
+ * come back with a cursor after any time, and a deleted thread leaves less than it took while it was there.
+ * `IF NOT EXISTS`, so `completeFolded` may run it too.
+ */
 function goneEvents(sql: Sql): void {
   sql.exec("CREATE TABLE IF NOT EXISTS bot_event_gone (key TEXT PRIMARY KEY, bot TEXT NOT NULL, n INTEGER NOT NULL)");
 }

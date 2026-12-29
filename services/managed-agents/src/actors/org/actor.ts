@@ -18,6 +18,7 @@ import { owed } from "../../durable/outbox.js";
 import type { LogSummary } from "../../api-objects/objects.js";
 import type { Sql } from "../../durable/sql.js";
 import { BEGAN_DEBOUNCE_MS, NOTICE_RETRY_MS, ROUTE_DEADLINE_MS } from "./limits.js";
+import { toldToAgent } from "./needs.js";
 import { startRefusal } from "./placement.js";
 import { IS_CONVERSATION, chainOf, descendantsOf, isConversation, readSession, type SessionRec } from "./records.js";
 import { isPublished } from "./bot-state.js";
@@ -161,7 +162,7 @@ function catalogue(sql: Sql, owner: string): string {
       const where = s.parent_session ? `, under ${s.parent_session}` : "";
       // What a published bot last said may be from another person's conversation with it.
       const last = summary.lastText && !isPublished(s) ? `; its agent last said "${line(summary.lastText, 160).replaceAll('"', "'")}"` : "";
-      return `- ${s.id} ${titled(s)}${where}${s.blocked === 1 ? ", waits on them" : ""}${working(summary) ? ", working now" : ""}${isShared(s) || channelOf(s) ? ", others read it" : ""}${last}`;
+      return `- ${s.id} ${titled(s)}${where}${toldToAgent(sql, s).blocked === 1 ? ", waits on them" : ""}${working(summary) ? ", working now" : ""}${isShared(s) || channelOf(s) ? ", others read it" : ""}${last}`;
     }),
   ].join("\n");
 }

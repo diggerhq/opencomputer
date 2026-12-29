@@ -77,12 +77,14 @@ export function needsFor(sql: Sql, p: Principal, s: SessionRec): NeedRec[] {
   return shown.length > 0 && hearing(sql, p)(s) ? shown : [];
 }
 
+/** A thread as `p` is told what it waits on. */
+export const toldTo = (sql: Sql, p: Principal, s: SessionRec): SessionRec => (p.kind === "agent" ? toldToAgent(sql, s) : s);
 /**
- * A thread as `p` is told what it waits on. An agent hears of no ask a published bot made of its owner (`needsFor`), so
- * for one `blocked` is what it would be without them (`Tx.reblock`): neither that there is one, nor that nothing else waits.
+ * And as any agent is, a person's own actor too. An agent hears of no ask a published bot made of its owner (`needsFor`),
+ * so for one `blocked` is what it would be without them (`Tx.reblock`): neither that there is one, nor that nothing else waits.
  */
-export const toldTo = (sql: Sql, p: Principal, s: SessionRec): SessionRec =>
-  p.kind === "agent" && s.blocked === 1 && s.subject !== null && !waitsBesideNeeds(summaryOf(s)) && shownNeeds(sql, s.id).every((n) => n.proposal !== null) ? { ...s, blocked: 0 } : s;
+export const toldToAgent = (sql: Sql, s: SessionRec): SessionRec =>
+  s.blocked === 1 && s.subject !== null && !waitsBesideNeeds(summaryOf(s)) && shownNeeds(sql, s.id).every((n) => n.proposal !== null) ? { ...s, blocked: 0 } : s;
 
 /** After a thread's needs changed: `blocked`. */
 export function settle(tx: Tx, sessionId: string): void {
