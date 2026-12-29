@@ -53,6 +53,10 @@ export const grantsOf = (entries: readonly Entry[]) =>
     rights: kind === 'repository' ? ('read' as const) : ('use' as const),
   }))
 
+/** What a repository it was given is for. */
+export const rightsLine = (rights: BotGrant['rights']) =>
+  rights === 'write' ? 'Can read, push and merge' : 'Read only'
+
 const NAMED = 2
 
 /** "It can read acme/api and act through Linear as Dana." Many are counted. */

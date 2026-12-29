@@ -86,8 +86,18 @@ function withTools({ tools, toolsLeftOut }: Tools): string {
   return toolsLeftOut ? ` with the first ${tools.length} of the ${tools.length + toolsLeftOut} tools you approved: ${names}` : ` with ${tools.length} tool${tools.length === 1 ? "" : "s"}: ${names}`;
 }
 
-const question = (bot: SessionRec, e: Pick<BotProposal, "kind" | "label"> & Tools): { what: string; options: { label: string }[] } => {
-  const verb = e.kind === "repository" ? "read" : "use";
+type Entry = Pick<BotProposal, "kind" | "rights">;
+const writes = (e: Entry): boolean => e.kind === "repository" && e.rights === "write";
+const verbOf = (e: Entry): string => (writes(e) ? "write to" : e.kind === "repository" ? "read" : "use");
+
+/** A write is bounded only by the repository: whoever talks to the bot can bring it to push, and what it pushed is run by others. */
+const question = (bot: SessionRec, e: Entry & Pick<BotProposal, "label"> & Tools): { what: string; options: { label: string }[] } => {
+  const verb = verbOf(e);
+  if (writes(e))
+    return {
+      what: `Let ${titleOf(bot).slice(0, 60)} push to ${e.label}, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. Its approval counts as a review: where one is enough, they can have it merge their own pull request. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.`.slice(0, 500),
+      options: [{ label: "Yes, it can write to it" }, { label: "No" }],
+    };
   return { what: `Let ${titleOf(bot)} ${verb} ${e.label}${withTools(e)}?`, options: [{ label: `Yes, it can ${verb} it` }, { label: "No" }] };
 };
 
@@ -104,9 +114,12 @@ export function ask(tx: Tx, p: Principal, args: { sid: unknown; kind: unknown; r
     return reply;
   }
   const audience = bot.bot_audience!;
-  const earlier = asksFor(tx.sql, bot, { kind, id: entry.id });
+  const all = asksFor(tx.sql, bot, { kind, id: entry.id });
+  // A no to reading a repository is one to writing to it too, and not the other way.
+  const covers = (n: NeedRec) => !writes(proposalOf(n)!) || writes({ kind, rights: entry.rights });
+  if (all.some((n) => n.state === "answered" && sameAudience(n, bot) && covers(n) && saidNo(n) && askers(tx.sql, n.id).length > 0)) return refuse("refused", "declined");
+  const earlier = all.filter((n) => proposalOf(n)!.rights === entry.rights);
   const current = earlier.filter((n) => sameAudience(n, bot));
-  if (current.some((n) => n.state === "answered" && saidNo(n) && askers(tx.sql, n.id).length > 0)) return refuse("refused", "declined");
   // Open, or said yes to and on its way to the entry's store: this session hears of it with the others.
   const waiting = current.find((n) => n.state === "open" || (n.state === "answered" && owed.pending(tx.sql, giveGroup(n.id))));
   if (waiting) {
@@ -123,7 +136,7 @@ export function ask(tx: Tx, p: Principal, args: { sid: unknown; kind: unknown; r
   return reply;
 }
 
-/** Every ask of `bot` for one entry, the latest first. */
+/** Every ask of `bot` for one entry, whichever rights it asked for, the latest first. */
 const asksFor = (sql: Sql, bot: SessionRec, e: { kind: GrantKind; id: string }): NeedRec[] =>
   sql.exec<NeedRec>("SELECT * FROM need WHERE session_id = ? AND json_extract(proposal, '$.kind') = ? AND json_extract(proposal, '$.id') = ? ORDER BY created_at DESC, id", bot.id, e.kind, e.id);
 
@@ -135,7 +148,7 @@ const UNREACHED_A_DAY = 5;
 function noneToGive(tx: Tx, bot: SessionRec, { kind, name, connector }: AskFacts): void {
   const repository = kind === "repository";
   const what = repository
-    ? `${titleOf(bot)} asked to read ${name}, and ${UNREACHED}. Once it does, the bot can ask you for it.`
+    ? `${titleOf(bot)} asked for ${name}, and ${UNREACHED}. Once it does, the bot can ask you for it.`
     : connector
       ? `${titleOf(bot)} asked to use ${called(name, true)}, and you have no connection to it with an approved tool to give it. Connect one and approve its tools, and it can ask you for it.`
       : `${titleOf(bot)} asked to use ${name}, and you have no ${name} connection to give it. Connect one, and it can ask you for it.`;
@@ -165,7 +178,7 @@ function tell(tx: Tx, needId: string, lines: readonly string[]): void {
 function lapse(tx: Tx, bot: SessionRec, need: NeedRec): void {
   if (!closeNeed(tx, need, "void", "platform")) return;
   settle(tx, bot.id);
-  tell(tx, need.id, [`You asked for ${calledIn(proposalOf(need)!)}. Who can talk to this bot changed before its owner answered, so nothing was added.`, "If you still need it, ask again with request_connection."]);
+  tell(tx, need.id, [`You asked to ${verbOf(proposalOf(need)!)} ${calledIn(proposalOf(need)!)}. Who can talk to this bot changed before its owner answered, so nothing was added.`, "If you still need it, ask again with request_connection."]);
 }
 
 /**
@@ -184,7 +197,7 @@ export function answerAsk(tx: Tx, p: Principal, need: NeedRec, bot: SessionRec, 
   closeNeed(tx, need, "answered", byOf(p), { option, via: "choice" });
   settle(tx, bot.id);
   if (option === YES) tx.owe({ group: giveGroup(need.id), call: GIVE_CALL, body: { needId: need.id } });
-  else tell(tx, need.id, [`This bot's owner said no to ${calledIn(entry)}, which you asked for.`, "Tell the person here in one line that you cannot reach it, and do not ask for it again."]);
+  else tell(tx, need.id, [`You asked to ${verbOf(entry)} ${calledIn(entry)}. This bot's owner said no.`, "Tell the person here in one line that you cannot, and do not ask for it again."]);
   return applied();
 }
 
@@ -193,15 +206,17 @@ export function answerAsk(tx: Tx, p: Principal, need: NeedRec, bot: SessionRec, 
  * no more once the list has `changed`, and a yes still on its way gives nothing after a removal. Put there, whoever asked
  * for it has it.
  */
-export function ownerChanged(tx: Tx, p: Principal, bot: SessionRec, w: { op: "put" | "delete"; kind: GrantKind; id: string }, changed: boolean): void {
+export function ownerChanged(tx: Tx, p: Principal, bot: SessionRec, w: { op: "put" | "delete"; kind: GrantKind; id: string; rights?: "write" }, changed: boolean): void {
   for (const need of asksFor(tx.sql, bot, w)) {
-    if (need.state === "open" && w.op === "put") {
+    // Given for reading, a bot that asked to write has not what it asked for: that ask stays open.
+    const has = w.op === "put" && (w.rights === "write" || !writes(proposalOf(need)!));
+    if (need.state === "open" && has) {
       if (!closeNeed(tx, need, "answered", byOf(p), { option: YES, via: "choice" })) continue;
       settle(tx, bot.id);
       tellGiven(tx, need);
     } else if (changed && need.state === "answered" && saidNo(need)) {
       tx.sql.exec("DELETE FROM bot_ask WHERE need_id = ?", need.id);
-    } else if (w.op === "delete" && owed.pending(tx.sql, giveGroup(need.id))) {
+    } else if ((w.op === "delete" || !has) && owed.pending(tx.sql, giveGroup(need.id))) {
       owed.drop(tx.sql, { group: giveGroup(need.id) });
       tellNotGiven(tx, need);
     }
@@ -237,7 +252,7 @@ export function toGive(sql: Sql, needId: string): { bot: SessionRec; entry: BotP
 }
 
 const tellGiven = (tx: Tx, need: NeedRec): void =>
-  tell(tx, need.id, [`This bot can now ${proposalOf(need)!.kind === "repository" ? "read" : "use"} ${calledIn(proposalOf(need)!)}: its owner said yes.`, "Go on with what needed it, and answer the person here."]);
+  tell(tx, need.id, [`This bot can now ${verbOf(proposalOf(need)!)} ${calledIn(proposalOf(need)!)}: its owner said yes.`, "Go on with what needed it, and answer the person here."]);
 const tellNotGiven = (tx: Tx, need: NeedRec): void =>
   tell(tx, need.id, [`${calledIn(proposalOf(need)!)} could not be given to this bot.`, "Tell the person here in one line that you cannot reach it."]);
 

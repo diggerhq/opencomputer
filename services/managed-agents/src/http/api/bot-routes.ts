@@ -80,7 +80,9 @@ async function docOf(request: Request, bot: string): Promise<BotWrite | Invalid>
   return { op: "doc", bot, text, baseRev: baseRev as number };
 }
 
-const RIGHTS: Record<GrantKind, string> = { connection: "use", repository: "read" };
+/** The first is what an entry has when none is said. */
+const RIGHTS: Record<GrantKind, readonly unknown[]> = { connection: ["use"], repository: ["read", "write"] };
+const writes = (rights: unknown) => (rights === "write" ? { rights } as const : {});
 const isGrantKind = (kind: string | undefined): kind is GrantKind => kind !== undefined && Object.hasOwn(RIGHTS, kind);
 const TOOLS_MAX = 1_000;
 const areTools = (v: unknown): v is { name: string; digest: string }[] =>
@@ -98,24 +100,24 @@ async function grantOf(request: Request, query: URLSearchParams, entry: Pick<Gra
   const read = await fieldsOf(request, ["rights", "tools", "rev"]);
   if ("error" in read) return read;
   const { rights, tools, rev } = read.body;
-  if (rights !== undefined && rights !== RIGHTS[entry.kind]) return invalid("rights", `rights of a ${entry.kind} is ${RIGHTS[entry.kind]}.`);
+  if (rights !== undefined && !RIGHTS[entry.kind].includes(rights)) return invalid("rights", `rights of a ${entry.kind} is ${RIGHTS[entry.kind].join(" or ")}.`);
   if (tools !== undefined && entry.kind !== "connection") return invalid("tools", "tools is for a connector.");
   if (tools !== undefined && !areTools(tools)) return invalid("tools", `tools is a list of 1 to ${TOOLS_MAX} of a connector's tools, each {name, digest} as the connector lists it.`);
   if (!Number.isInteger(rev) || (rev as number) < 0) return invalid("rev", REV);
-  return { ...entry, op: "put", rev: rev as number, ...(tools !== undefined ? { tools } : {}) };
+  return { ...entry, op: "put", rev: rev as number, ...(tools !== undefined ? { tools } : {}), ...writes(rights) };
 }
 const REV = "rev is the one of the list the change was made from.";
 
 const GRANTS_MAX = 50;
-const GRANT = `grants is a list of at most ${GRANTS_MAX}, each {kind, id, rights}: kind is connection or repository, and rights its own. A connector's takes tools too.`;
+const GRANT = `grants is a list of at most ${GRANTS_MAX}, each {kind, id, rights}: kind is connection or repository, and rights is use of a connection, read or write of a repository. A connector's takes tools too.`;
 
 /** An entry of `grants`, as the list of a published bot has it; null when it is none. */
 function askedGrant(raw: unknown): BotGrantAsked | null {
   if (!raw || typeof raw !== "object") return null;
   const { kind, id, rights, tools, ...rest } = raw as Record<string, unknown>;
-  if (Object.keys(rest).length > 0 || typeof kind !== "string" || !isGrantKind(kind) || rights !== RIGHTS[kind]) return null;
+  if (Object.keys(rest).length > 0 || typeof kind !== "string" || !isGrantKind(kind) || !RIGHTS[kind].includes(rights)) return null;
   if (typeof id !== "string" || id === "" || id.length > 200 || (tools !== undefined && (kind !== "connection" || !areTools(tools)))) return null;
-  return { kind, id, ...(tools !== undefined ? { tools: tools as BotGrantAsked["tools"] } : {}) };
+  return { kind, id, ...(tools !== undefined ? { tools: tools as BotGrantAsked["tools"] } : {}), ...writes(rights) };
 }
 
 /** `POST …/publish`: all of what the published bot is to be, as its owner saw it. */

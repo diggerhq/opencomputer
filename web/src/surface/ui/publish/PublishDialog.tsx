@@ -217,8 +217,8 @@ export function PublishDialog({
               </Not>
             ) : null}
             <Not icon={I.x}>
-              A published bot can read code but can’t push it, and can’t hold
-              secrets.
+              It starts able to read code, not push it: it asks you when it
+              needs to write to a repository. It can’t hold secrets.
             </Not>
             <Not icon={I.x}>
               Only members of {org} can talk to it; in Slack, only in public

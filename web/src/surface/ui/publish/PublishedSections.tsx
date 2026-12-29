@@ -17,7 +17,7 @@ import { useConfirm } from '../use-confirm'
 import { AddAccount } from './AddAccount'
 import { AudienceDialog } from './AudienceDialog'
 import { usePeople, type People } from './people'
-import { keyOf } from './publish-form'
+import { keyOf, rightsLine } from './publish-form'
 import { useAsks, useGrants } from './use-grants'
 
 // What a published bot's page tells its owner (design 031 7): who can talk to it, what it can use, who has.
@@ -86,7 +86,7 @@ function whoLine(audience: BotAudience | null, people: People | null) {
 const aboutGrant = (g: BotGrant) =>
   g.available
     ? g.kind === 'repository'
-      ? 'Read only'
+      ? rightsLine(g.rights)
       : `Added ${agoInWords(g.addedAt)}`
     : g.kind === 'repository'
       ? 'Out of reach: OpenComputer’s GitHub App is not on it'
@@ -115,7 +115,7 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
       title: `Take ${g.label} off?`,
       description: `${
         g.kind === 'repository'
-          ? `${bot.title} may still read ${g.label} for up to an hour. Commits it has not pushed to this repository will be lost.`
+          ? `${bot.title} can’t reach ${g.label} any more. Commits it has not pushed to this repository will be lost.`
           : `${bot.title} stops acting through ${g.label} at once.`
       } What it already read stays in what it knows and in its chats. For a clean break, close this bot and publish afresh.`,
       confirmLabel: 'Take it off',
@@ -193,7 +193,9 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
                 icon={iconOf(proposal.kind)}
                 title={proposal.label}
               >
-                Asked for, waiting for your yes
+                {proposal.rights === 'write'
+                  ? 'Asked to write to it, waiting for your yes'
+                  : 'Asked for, waiting for your yes'}
               </BotLine>
             ))
           : null}

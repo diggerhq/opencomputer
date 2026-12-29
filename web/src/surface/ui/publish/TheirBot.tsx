@@ -28,7 +28,7 @@ import { replyTo } from '../thread-acts'
 import { Tray } from '../Tray'
 import { NoBox } from './NoBox'
 import { BotLine } from './PublishedSections'
-import { sentence } from './publish-form'
+import { rightsLine, sentence } from './publish-form'
 
 const firstOf = (name: string) => name.split(' ')[0]
 const nameOf = (card: BotCard) => card.name ?? 'This bot'
@@ -381,7 +381,7 @@ function About({ card }: { card: BotCard }) {
             >
               {u.available
                 ? u.kind === 'repository'
-                  ? 'Read only'
+                  ? rightsLine(u.rights)
                   : null
                 : 'Out of its reach now'}
             </BotLine>

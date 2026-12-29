@@ -314,7 +314,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       if (!give) return;
       const { bot, entry, not } = give;
       if (not) return this.settle((tx) => gave(tx, needId, not));
-      const out = await this.out.computer(bot.machine!).putBotGrant({ bot: bot.id, owner: bot.owner, kind: entry.kind, id: entry.id, ...(entry.tools ? { tools: entry.tools } : {}) });
+      const out = await this.out.computer(bot.machine!).putBotGrant({ bot: bot.id, owner: bot.owner, kind: entry.kind, id: entry.id, asked: true, ...(entry.tools ? { tools: entry.tools } : {}), ...(entry.rights === "write" ? { rights: entry.rights } : {}) });
       this.settle((tx) => {
         if (!("refused" in out)) grants.changed(tx, readSession(tx.sql, bot.id)!, out.changes);
         gave(tx, needId, !("refused" in out) ? null : out.refused === "tool_not_approved" || out.refused === "no_approved_tools" ? "tools" : "gone");
@@ -754,7 +754,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       if (before) return before;
       const computer = this.out.computer(bot.machine!);
       const entry = { bot: bot.id, kind: w.kind, id: w.id };
-      const out = w.op === "put" ? await computer.putBotGrant({ ...entry, owner: bot.owner, ...(w.tools ? { tools: w.tools } : {}) }) : await computer.removeBotGrant(entry);
+      const out = w.op === "put" ? await computer.putBotGrant({ ...entry, owner: bot.owner, ...(w.tools ? { tools: w.tools } : {}), ...(w.rights ? { rights: w.rights } : {}) }) : await computer.removeBotGrant(entry);
       return this.settle((tx) => grants.afterWrite(tx, p, w, out, edge.idem, hash));
     });
   }

@@ -68,7 +68,8 @@ function AskCard({
   const [sending, setSending] = useState(false)
   // Refused as it stood: no second press gives it.
   const [over, setOver] = useState(false)
-  const { kind, label, asked, audience, tools } = ask.proposal
+  const { kind, label, rights, asked, audience, tools } = ask.proposal
+  const reads = kind === 'repository' && rights === 'read'
   const from = useS((s) => s.rows.session.get(asked.sessionId)?.conversation)
   const who = people?.members.find((m) => `user:${m.id}` === from)?.name
   const answer = async (option: number) => {
@@ -96,7 +97,7 @@ function AskCard({
       className="phone:mx-0 phone:rounded-2xl mx-[max(1rem,calc(50%-22.5rem))] mb-2 rounded-lg border px-4 py-3"
     >
       <div className="text-reading">
-        {kind === 'repository' ? (
+        {reads ? (
           <>
             Let {name} read{' '}
             <code className="bg-muted rounded px-1 py-0.5 text-sm">
@@ -104,7 +105,8 @@ function AskCard({
             </code>
             ?
           </>
-        ) : tools ? (
+        ) : tools || kind === 'repository' ? (
+          // A write in the platform's own words: they say all that a yes gives.
           <NeedAsk need={ask} />
         ) : (
           `Let ${name} act through ${label}?`
@@ -117,8 +119,7 @@ function AskCard({
         )}
       >
         It asked {who ? `while talking with ${who}, ` : ''}
-        {agoInWords(asked.at)}: “{asked.reason}”.{' '}
-        {kind === 'repository' ? 'Read only. ' : ''}
+        {agoInWords(asked.at)}: “{asked.reason}”. {reads ? 'Read only. ' : ''}
         {audience === 'org'
           ? `Everyone who can talk to ${name} gets`
           : `The ${audience.people.length === 1 ? 'person' : `${audience.people.length} people`} who can talk to ${name} ${audience.people.length === 1 ? 'gets' : 'get'}`}{' '}
