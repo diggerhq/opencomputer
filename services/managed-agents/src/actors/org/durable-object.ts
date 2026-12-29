@@ -20,6 +20,7 @@ import { type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
+import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as bots from "./bots.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
@@ -39,6 +40,7 @@ import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { checkIn } from "./check-in.js";
+import { PRIVATE_DUE, privateBots } from "./bot-state.js";
 import { convertBots } from "./conversations.js";
 import { runMutation } from "./mutations/run.js";
 import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, dismissOf, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
@@ -299,6 +301,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     this.ctx.waitUntil(this.drain().catch(() => undefined));
   }
 
+  /** Each purpose that is due. One that throws runs again in a second, and says so each time. */
   override async alarm(): Promise<void> {
     const sql = this.sql;
     await alarms.run(sql, Date.now(), {
@@ -350,6 +353,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       },
       // Armed once by a migration step: the threads the removed limit on unattended turns held go on (unattended.ts).
       [HELD_DUE]: () => this.settle(releaseHeld),
+      // Armed once by a migration step: bots that were shared before a bot was private or published (bot-state.ts).
+      [PRIVATE_DUE]: () => this.settle(privateBots),
       age: () => {
         work.age(sql, Date.now());
         // One an Undo of its Done brought back as held is let go here.
@@ -366,7 +371,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         attachments.sweep(sql, Date.now());
         this.flush();
       },
-    });
+    }, (purpose, error) => this.emit("org.alarm_failed", { purpose, error: errorText(error) }, "error"));
   }
 
   /** Who called, recorded (sessions.ts `seen`) before what they asked. */
@@ -668,13 +673,14 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return bots.getDoc(this.sql, p, bot);
   }
 
+  async botUses(p: Principal, bot: string, q: Parameters<OrgRpc["botUses"]>[2]): ReturnType<OrgRpc["botUses"]> {
+    this.seen(p);
+    return bots.listUses(this.sql, p, bot, q);
+  }
+
   async writeBot(p: Principal, w: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
     this.seen(p);
     const hash = await hashOf(w);
-    if (w.op === "create" && w.body.access !== undefined) w = { ...w, body: { ...w.body, access: await memberIds(w.body.access) } };
-    if (w.op === "update" && w.patch.access !== undefined) w = { ...w, patch: { ...w.patch, access: await memberIds(w.patch.access) } };
-    const access = w.op === "update" ? w.patch.access : undefined;
-    const beforeWriters = w.op === "update" && access ? readSession(this.sql, w.bot)?.writers : undefined;
     const id = mintId("cs");
     const out = bots.write(this.sql, Date.now(), p, w, edge.idem, hash, {
       id,
@@ -684,7 +690,6 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       ...(edge.trace ? { trace: edge.trace } : {}),
     });
     if (out.ok && !out.replayed && w.op === "create") this.reportSessionCreated(p, id, edge.analyticsUserId, false);
-    if (out.ok && w.op === "update" && access && readSession(this.sql, w.bot)?.writers !== beforeWriters) this.reportShare(p, w.bot, access.mode, access.mode === "people" ? (access.people?.length ?? 0) : 0);
     this.flush();
     return out;
   }
@@ -734,6 +739,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async addSurface(sessionId: string, surface: SurfaceSpec): Promise<void> {
     sessions.addSurface(this.sql, Date.now(), sessionId, surface);
     this.flush();
+  }
+
+  async recordUses(sessionId: string, uses: UsedEntry[]): Promise<void> {
+    recordUses(this.sql, Date.now(), sessionId, uses);
   }
 
   async isAdmin(member: string): Promise<boolean> {

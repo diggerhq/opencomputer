@@ -251,6 +251,10 @@ describe("computer grant routes", () => {
     for (const [method, path] of <[string, string][]>[
       ["POST", "/v1/connections"],
       ["DELETE", "/v1/connections/conn_1"],
+      ["POST", "/v1/connections/con_1/tools/approve"],
+      ["PUT", "/v1/connections/con_1/grants/user/me"],
+      ["POST", "/v1/connectors"],
+      ["DELETE", "/v1/connectors/cn_1"],
       ["POST", "/v1/projects/p1/service-connections"],
       ["POST", "/v1/computer/service-connections"],
       ["DELETE", "/v1/computer/service-connections"],
@@ -266,6 +270,8 @@ describe("computer grant routes", () => {
     }
     for (const [method, path] of <[string, string][]>[
       ["GET", "/v1/connections"],
+      ["POST", "/v1/mcp"],
+      ["GET", "/v1/connectors"],
       ["post", "/v1/connections/linear/fetch"],
       ["POST", "/v1/projects"],
       ["POST", "/v1/projects/p1/deployments"],

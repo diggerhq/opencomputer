@@ -40,7 +40,7 @@
 // Public responses never name the cloud, region, VM size or private host
 // (002, forbidden vocabulary).
 
-import type { RequestIdentity } from "../../edge/auth.js";
+import { NO_USER, type RequestIdentity } from "../../edge/auth.js";
 import { json, problem } from "../../edge/http.js";
 import { AGENT_CHOICES, type AgentChoice } from "../../actors/computer/held-for-org/model-access/model-access.js";
 import type { GitHubInstallation } from "../../protocol.js";
@@ -120,8 +120,8 @@ function syncedKeyOf(value: unknown): { id: string; hash: string; kind: "user" |
 /** `POST /v1/internal/live/revoke {org, credentialId}`: from the edge only, never an API key or the session API's mount. */
 async function liveRevoke(request: Request, env: ComputerEdgeEnv, identity: RequestIdentity): Promise<Response> {
   if (request.method !== "POST") return problem(405, "method_not_allowed", "POST only");
-  // The edge asserts the organization with no user: `authenticateRequest` names that caller "opencomputer-edge".
-  if (identity.kind !== "user" || identity.userId !== "opencomputer-edge" || identity.principal || identity.projectId || identity.apiKey) return problem(403, "forbidden", "Revocations come from the edge");
+  // The edge asserts the organization with no user: `authenticateRequest` names that caller `NO_USER`.
+  if (identity.kind !== "user" || identity.userId !== NO_USER || identity.principal || identity.projectId || identity.apiKey) return problem(403, "forbidden", "Revocations come from the edge");
   const input = await agentBody(request);
   if (input instanceof Response) return input;
   if (input.org !== identity.accountId) return problem(403, "forbidden", "org is not the asserted organization");

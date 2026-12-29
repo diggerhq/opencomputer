@@ -1,7 +1,12 @@
 // Bots over the HTTP API (design 028 7): what `/bots` takes and answers. Every field of an answer is there, null when empty.
 
 import type { WriteOptions } from "./client-interface.js";
-import type { AccessInput, Ask, Session, SessionAccess, SessionStatus } from "./session-objects.js";
+import type { Ask, Session, SessionStatus } from "./session-objects.js";
+
+/** `suspended`: published, and its owner has left the organization. */
+export type BotState = "private" | "published" | "suspended";
+/** Who may talk to a published bot: every member of the organization, or these, by member id. */
+export type BotAudience = "org" | { people: string[] };
 
 export interface Bot {
   /** Also the id of its session. */
@@ -11,7 +16,15 @@ export interface Bot {
   summary: string | null;
   doc: { rev: number; at: string | null };
   settings: Session["settings"];
-  access: SessionAccess;
+  state: BotState;
+  /** Null for a private bot, which is its owner's alone. */
+  audience: BotAudience | null;
+  /** The member who made it, and answers for it. */
+  maker: string;
+  /** To its owner: the private bot this one was published from. */
+  publishedFrom: string | null;
+  /** To its owner: the bot published from this one. */
+  publishedAs: string | null;
   metadata: Record<string, string>;
   /** The end of its feed when this was read. */
   cursor: string;
@@ -95,14 +108,29 @@ export interface BotDoc {
   at: string | null;
 }
 
-/** A bot's name, settings and access. A `metadata` key set to null is taken away. */
+/** Something a bot was seen to do with a connection or a repository. */
+export interface BotUse {
+  kind: "connection" | "repository";
+  /** The connection's id, or the repository's id at GitHub: the same when its name changes. */
+  id: string;
+  /** Its name when it was last used: `Linear as Dana`, `acme/api`. */
+  label: string;
+  /** `call`: a request through the connection. `checkout`: a session checked the repository out. `mint`: it was given a GitHub token for it. */
+  operation: "call" | "checkout" | "mint";
+  first: string;
+  /** May be a few minutes behind. */
+  last: string;
+  /** Whether this alone is reason to propose the bot be given it: only a checkout is. Advice, not a right. */
+  suggested: boolean;
+}
+
+/** A bot's name and settings. A `metadata` key set to null is taken away. */
 export interface BotSettings {
   name?: string;
   model?: string;
   effort?: string;
   speed?: string;
   mode?: string;
-  access?: AccessInput;
   metadata?: Record<string, string | null>;
 }
 
@@ -168,6 +196,8 @@ export interface BotsClient {
     /** With one of its options (from 0), words or both. `turnId` is absent when the answer started no turn. */
     answer(bot: string, need: string, answer: { option?: number; text?: string }, o?: WriteOptions): Promise<{ state: BotNeedState; turnId?: string }>;
   };
+  /** What it and everything beneath it was seen to use since `observedSince`, the latest first. For its owner. */
+  uses(bot: string, q?: PageQuery): Promise<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }>;
   doc: {
     get(bot: string): Promise<BotDoc>;
     /** `baseRev`: the `rev` the text was changed from. `Refused` with `conflict` when it has moved. */

@@ -81,6 +81,7 @@ import { blindness, CHECK_MS, memoryRelief, readCgroupMemory, runnersSlice, slic
 import { unitName } from './sandbox/podman-args.js';
 import { runnerGone, traceFields } from './trace.js';
 import { startGate } from './start-gate.js';
+import { sessionStart } from './start-session.js';
 import { type SessionNames, sessionIndex } from './session-index.js';
 import type { Dimensions } from '../telemetry/envelope.js';
 import { assignedIdentity, codeVersion, identityFile, loadIdentity, saveIdentity } from './identity.js';
@@ -91,9 +92,10 @@ import { runnerUser } from './runner-user.js';
 import { gatewayLink } from './gateway-link.js';
 import { OLD_RELEASE_IDLE_MS, OLD_RELEASE_JITTER_MS, Fenced, ofAnotherRelease, runnerWire, updateOnClose, updateOnWelcome } from './release.js';
 import { gatewayUpdates } from './gateway-updates.js';
+import { sayCheckedOut } from './repository-use.js';
 import { callRunner as call } from './runner-call.js';
 import { relayed } from './spare-frames.js';
-import { apiHost, type StartOptions } from './api-host.js';
+import { apiHost } from './api-host.js';
 import { wireFor } from './api-wire.js';
 import { sandboxHost, sandboxWorkspace } from './sandbox/host.js';
 import { sessionOf } from './sandbox/records.js';
@@ -294,7 +296,7 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       if (!workspacesEnabled()) return fail('this host has no workspace definition; there is nothing to check out');
       if (!r.sandbox && !forkPath) return fail('the session has not reported its fork yet');
       // A container's worktrees are added inside it, from its record (sandbox/workspace.ts); the reported path is never used.
-      return (r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
+      return sayCheckedOut(link, r.sessionId, r.sandbox?.record.person, r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
         (result) => send(r.sock, { t: 'checked-out', id: m.id, result } satisfies HostToRunner),
         (e) => fail(String(e?.message ?? e)),
       );
@@ -382,7 +384,7 @@ function toGateway(m: HostToGateway) {
 }
 const ci = ciLink({ ask: (req) => askCi(req), send: toGateway, want: (state) => writeFileSync(path.join(HOST_RUN, 'ci-want'), `${state}\n`), warn: (m) => log.warn(m) });
 const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'state', 'host-api'), // the host's own (`/data` is root's)
-  send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: startSession, retire: retireRunner,
+  send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: (spec, o) => startSession(spec, o), retire: retireRunner,
   // A runner of the session the API side does not hold (kept across a restart) is retired too when the session's epoch moves on.
   retireSession: async (sessionId, skip) => {
     const found = [...runners.values()].filter((r) => !skip.has(r.id) && (api.sessionOf(r.id) === sessionId || r.sessionId === sessionId));
@@ -473,43 +475,14 @@ async function onGateway(m: GatewayToHost) {
   }
 }
 
-/** Work 084: start the session's runner for the API (`start`, an `api` call that needs the agent), or find it running; tell it the credentials, secrets and preview ports; its status. */
-async function startSession(spec: SessionSpec, o: StartOptions) {
-  const f = traceFields(spec);
-  const credentials = await subs.delivered(spec, o.model, spec.harness);
-  for (let attempt = 0; ; attempt++) {
-    let r = await ensureRunner(spec, f, credentials);
-    if (r.switching || (r.harness ?? 'claude') !== (spec.harness ?? 'claude')) {
-      // On the other harness or route still (busy past the switch's wait, or started before it): not told this start.
-      if (attempt) throw new Error(`session ${spec.sessionId}: its runner is still on its previous agent or model; try again when its turn ends`);
-      switchRunner(spec, r);
-      await closed(r.sock); // at most 5 s
-      continue;
-    }
-    // Reported `stopped` (idle exit, !restart): let it go, then start a new one from the current release.
-    if (r.report?.status === 'stopped') {
-      await closed(r.sock);
-      r = await ensureRunner(spec, f, credentials);
-    }
-    await subs.ready(r); // its bind answered: its first model request finds it
-    const cold = r.cold;
-    r.cold = undefined;
-    if (credentials) send(r.sock, { t: 'credentials', credentials } satisfies HostToRunner);
-    // Ahead of its calls on the same socket, so the turn starts with them.
-    if (o.secrets) send(r.sock, { t: 'secrets', secrets: o.secrets } satisfies HostToRunner);
-    // A container that started for this call serves no preview yet: its runner is told the ports its thread had (work 103, "Previews").
-    const ports = cold && r.sandbox ? sandbox!.previews.ports.all().flatMap((e) => (e.id === r.id && e.name ? [{ port: e.port, name: e.name }] : [])) : [];
-    if (ports.length) send(r.sock, { t: 'preview-ports', ports } satisfies HostToRunner);
-    r.lastDelivery = Date.now();
-    r.owner = spec.owner;
-    // Retention counts from the latest use; never awaited, so the start doesn't wait on the disk.
-    const { forkPath } = r.report ?? {};
-    if (r.sandbox) sandbox!.touch(r.id); // its record is its fork record
-    else if (forkPath && workspacesEnabled()) void touchFork(forkPath);
-    r.exiting = false;
-    return runners.find(spec)?.report?.status; // its turns come through the session's writer (`api`)
-  }
-}
+/** Work 084: a session's start for the API (start-session.ts). */
+const startSession = sessionStart({
+  sandbox: sandbox && { bots: sandbox.bots, touch: (id) => sandbox.touch(id),
+    ports: (id) => sandbox.previews.ports.all().flatMap((e) => (e.id === id && e.name ? [{ port: e.port, name: e.name }] : [])) },
+  credentials: (spec, model) => subs.delivered(spec, model, spec.harness), runner: (spec, first) => ensureRunner(spec, traceFields(spec), first),
+  leave: switchRunner, closed, ready: (r) => subs.ready(r), touchFork: (forkPath) => workspacesEnabled() && void touchFork(forkPath),
+  status: (spec) => runners.find(spec)?.report?.status,
+});
 
 let housekeeper: { now(): void; stop(): void } | undefined;
 function housekeeping() {

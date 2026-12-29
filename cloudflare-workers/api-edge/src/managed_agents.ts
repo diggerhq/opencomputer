@@ -148,6 +148,10 @@ export async function mintManagedAgentsAssertion(
   return signJWT(secret, payload);
 }
 
+/** What MCP says in headers; `origin` so that the route can refuse a browser. */
+const MCP_REQUEST_HEADERS = ["mcp-protocol-version", "mcp-method", "mcp-name", "origin"];
+const MCP_RESPONSE_HEADERS = ["content-type", "cache-control", "allow", "www-authenticate", "retry-after"];
+
 function copyRequestHeaders(request: Request): Headers {
   const headers = new Headers();
   for (const name of [
@@ -2737,6 +2741,7 @@ export function isGrantRoute(method: string, suffix: string): boolean {
   return (
     /^\/projects\/[^/]+\/service-connections$/.test(suffix) ||
     suffix === "/computer/service-connections" ||
+    /^\/connectors(?:\/|$)/.test(suffix) ||
     /^\/(?:projects\/[^/]+\/)?model-access(?:\/|$)/.test(suffix) ||
     isLinearRouteSuffix(suffix) ||
     /^\/channels(?:\/|$)/.test(suffix) ||
@@ -2963,6 +2968,10 @@ function isAllowedManagedAgentsRoute(
     return true;
   }
   if (suffix.startsWith("/openrouter/")) return true;
+  // Connectors' tools for a session (design 032): MCP, whose own answer to a GET or DELETE is a 405.
+  if (suffix === "/mcp") return ["POST", "GET", "DELETE"].includes(method);
+  if (suffix === "/connectors") return method === "GET" || method === "POST";
+  if (/^\/connectors\/[^/]+$/.test(suffix)) return ["GET", "PATCH", "DELETE"].includes(method);
   if (method === "POST" && suffix === "/sessions") return true;
   if (method === "GET" && suffix === "/sessions") return true;
   if (method === "GET" && suffix === "/billing/sessions") return true;
@@ -3139,15 +3148,14 @@ async function forwardProviderCallback(
   /** A small form post is forwarded too (the Slack-native Connect page's button). */
   allowFormPost = false,
   facts?: EdgeRequestFacts,
+  maxFormBytes = 2048,
 ): Promise<Response> {
   const post = allowFormPost && request.method === "POST";
   if (request.method !== "GET" && !post) {
     return new Response("Method not allowed", { status: 405 });
   }
-  const form = post ? await request.text() : undefined;
-  if (form !== undefined && form.length > 2048) {
-    return new Response("Request too large", { status: 413 });
-  }
+  const form = post ? await boundedBody(request, maxFormBytes) : undefined;
+  if (form === null) return new Response("Request too large", { status: 413 });
   const requestURL = new URL(request.url);
   const base = (
     env.MANAGED_AGENTS_API_URL ?? DEFAULT_MANAGED_AGENTS_API_URL
@@ -3271,6 +3279,23 @@ export async function handleComputerSlackConnect(
     "The connection",
     true,
     facts,
+  );
+}
+
+/** Where a person enters a connector's key (design 032): the page's own link is its credential. */
+export async function handleConnectorKeyForm(
+  request: Request,
+  env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    "/v1/connect/header",
+    "The connection",
+    true,
+    facts,
+    32 * 1024,
   );
 }
 
@@ -4067,6 +4092,12 @@ export async function proxyManagedAgents(
       );
     }
   }
+  if (suffix === "/mcp") {
+    for (const name of MCP_REQUEST_HEADERS) {
+      const value = request.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+  }
   const memoryRoute = isMemoryRoute(method, suffix);
   if (memoryRoute) {
     for (const name of MEMORY_CONDITIONAL_REQUEST_HEADERS) {
@@ -4110,6 +4141,21 @@ export async function proxyManagedAgents(
   try {
     const upstream = await fetch(target, init);
     if (memoryRoute) return memoryResponse(upstream, method, suffix);
+    // Its errors are the protocol's, status and body both.
+    if (suffix === "/mcp") {
+      const answer = new Headers();
+      for (const name of MCP_RESPONSE_HEADERS) {
+        const value = upstream.headers.get(name);
+        if (value) answer.set(name, value);
+      }
+      return new Response(upstream.body, { status: upstream.status, headers: answer });
+    }
+    // Connectors' routes (design 032) share a path with the built-in services', and say which answers are theirs.
+    if (/^\/connect(?:ors|ions)(?:\/|$)/.test(suffix) && upstream.headers.has("x-opencomputer-public")) {
+      const answer = new Response(upstream.body, upstream);
+      answer.headers.delete("x-opencomputer-public");
+      return answer;
+    }
     if (
       method === "GET" &&
       /^\/sessions\/[^/]+\/workspace\/download$/.test(suffix) &&

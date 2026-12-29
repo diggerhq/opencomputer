@@ -3,7 +3,7 @@
 // inbox; every write to a session (Org, the Slack actor, the HTTP API) enters through `accept`; the
 // HTTP API and Live read it. Implemented in durable-object.ts. Types only; nothing here runs.
 
-import type { Access, Principal } from "../../auth/principal.js";
+import type { Access, Closed, Principal } from "../../auth/principal.js";
 import type { ApiEvent, Ask, LogSummary, Subagent, SubagentProgress, Turn, TurnStatus } from "../../api-objects/objects.js";
 
 export interface SessionLogIdentity {
@@ -191,6 +191,8 @@ export interface RecoverInput extends SessionLogIdentity {
 
 /** What an inbox entry asks of the session's writer; every write reaches a host this way (spec 36.3). */
 export type InboxKind = "turn" | "answer" | "dismiss" | "interrupt" | "settings" | "compact" | "suspend" | "resume" | "cancel" | "stop";
+/** What puts a thread to work: a message, the answer it waits on, or a compaction. The rest stops it or sets it. */
+export const isMessage = (kind: InboxKind): boolean => kind === "turn" || kind === "answer" || kind === "compact";
 export interface InboxEntry {
   id: string;
   kind: InboxKind;
@@ -212,7 +214,9 @@ export type AcceptResult =
   | { ok: true; id: string; duplicate: boolean; outcome: EntryOutcome }
   | { ok: false; code: "not_found" | "forbidden" | "idempotency_conflict" | "inbox_full" }
   /** A person's turn to a bot's own thread (design 028 4.1): it goes to their conversation with the bot. */
-  | { ok: false; code: "refused"; reason: "use_conversation" };
+  | { ok: false; code: "refused"; reason: "use_conversation" }
+  /** A message to a published bot that takes none now (design 031 1), whichever of its threads it is for and whoever sends it. */
+  | { ok: false; code: "refused"; reason: Closed };
 /** A refused entry's error as the host (or the drain) gave it: its HTTP `status` when it has one, and its other fields (`turn`, `feature`, …). */
 export type EntryError = { code: string; message: string; status?: number; [field: string]: unknown };
 export type DeliveredOutcome = { ok: true; result?: unknown } | ({ ok: false } & EntryError);

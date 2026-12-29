@@ -23,6 +23,11 @@ export const FEATURES_9 = [
   'previews',
   /** A runner: lets its delivery go when asked. A host: answers `delivery-drain`. */
   'delivery-handover',
+  /**
+   * A host: a session that comes with `bot` gets the bot's folder and listed repositories and nothing of a person's or
+   * the organization's, its Slack token included. Without it the gateway sends no such session.
+   */
+  'published-bots',
 ] as const;
 
 // ---------------------------------------------------------------- people, secrets, tokens
@@ -220,6 +225,24 @@ export interface WorkspaceDefinition9 {
   rootFiles?: Record<string, string>;
 }
 
+/**
+ * The published bot a session runs as, in place of a person. `session.owner` is then the bot's: its folder (`botDir`,
+ * subject.ts) and how its commits are signed.
+ */
+export interface PublishedBot9 {
+  id: string;
+  /**
+   * Which `repos` this is: a whole number that grows each time the list changes, given with the change. Frames may arrive
+   * out of order: the host follows no list older than one it has seen, so a repository taken away does not come back.
+   */
+  revision: number;
+  /** Every repository it may have, whole each time: one no longer here is taken from its folder. */
+  repos: BotRepo9[];
+}
+
+/** One of them. No role, as the organization's memory and knowledge are not a bot's, and no `clone`: the host decides that. */
+export type BotRepo9 = Pick<WorkspaceRepo9, 'name' | 'remote' | 'branch'>;
+
 /** Preview URLs: the host runs the tunnel with `tunnelToken`, and forwards only `ports`, only requests signed with `key` (base64url, 32 bytes). */
 export interface PreviewConfig9 {
   tunnelToken: string;
@@ -326,7 +349,17 @@ export type GatewayToHost9 =
   | { t: 'connection-granted'; sessionId: string; service: string }
   | { t: 'model'; sessionId: string; model: ModelRoute9 }
   /** Have a runner up with no input. The role is the spec's. Answered by `started`. */
-  | { t: 'start'; id: string; session: SessionSpec9; epoch: number; lastSeq: number; secrets?: SessionSecret9[]; model?: ModelRoute9 }
+  | {
+      t: 'start';
+      id: string;
+      session: SessionSpec9;
+      /** Absent: it runs as a person. */
+      bot?: PublishedBot9;
+      epoch: number;
+      lastSeq: number;
+      secrets?: SessionSecret9[];
+      model?: ModelRoute9;
+    }
   /** One operation of the session API, named by its method. Answered by `api-result`. */
   | {
       t: 'api';
@@ -345,6 +378,8 @@ export type GatewayToHost9 =
       requestId?: string;
       /** For a host that may not know the session. `session.sessionId` is `sessionId`. */
       session?: SessionSpec9;
+      /** With `session` only. Absent beside it: it runs as a person. */
+      bot?: PublishedBot9;
       epoch?: number;
       lastSeq?: number;
       secrets?: SessionSecret9[];
@@ -403,6 +438,8 @@ export type HostToGateway9 =
       features?: string[];
     })
   | { t: 'session'; report: SessionReport9 }
+  /** A session checked repositories out: `owner/name` of each that is at GitHub. Answered by nothing. */
+  | { t: 'checked-out'; sessionId: string; repos: string[] }
   /** `sessionId` is absent when a helper several sessions share asks. `history` is a storage path of its own, never made from the id. */
   | { t: 'token'; id: string; sessionId?: string; repos?: string[]; history?: string; kind?: TokenKind9 }
   /** Register a port's public URL (`name`: one DNS label, else one is made), or release a name. */

@@ -4,6 +4,7 @@
 import { crockfordId } from "../../../ids/crockford.js";
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
+import { endedForGood, isPublished } from "../bot-state.js";
 import { startCheckIns, thought } from "../check-in.js";
 import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
@@ -62,8 +63,8 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
 
   if (p.kind === "agent") {
     // It moves itself and what is under it, to under itself or a thread under it, to the top level, or
-    // to another top-level thread of the same owner (where it may also start one).
-    const into = parent === null || reach(tx.sql, p, parent) === "act" || (parent.parent_session === null && parent.owner === s.owner);
+    // to another top-level thread of the same owner that acts as it does (where it may also start one).
+    const into = parent === null || reach(tx.sql, p, parent) === "act" || (parent.parent_session === null && parent.owner === s.owner && parent.subject === s.subject);
     if (reach(tx.sql, p, s) !== "act" || !into) return refuse("not_found");
     if (isPerson(s.placed_by) && (s.parent_session ?? null) !== (parent?.id ?? null)) return refuse("refused", "user_set");
   } else if (p.kind !== "platform") {
@@ -150,6 +151,7 @@ const threadReopen: MutationFn = (tx, p, args) => {
   // Asked of a conversation, it is asked of its bot: it is open with its bot and no other way (design 028 3.4), and so are the bot's others.
   const s = selfOf(tx.sql, t.s) ?? t.s;
   if (!ownerOnly(p, s)) return refuse("not_found");
+  if (endedForGood(tx.sql, s)) return refuse("refused", "bot_ended");
   const ch = new Changes(tx, byFor(p, args));
   reopenChain(ch, s);
   if (s.id !== t.s.id) ch.endedAs(readSession(tx.sql, s.id)!);
@@ -184,6 +186,8 @@ export const makeBot = (tx: Tx, p: Principal, args: Record<string, unknown>, cre
   if (!s || s.role === "actor" || !(ownerOnly(p, s) || ownAgent(p, s) || starter)) return refuse("not_found");
   if (isConversation(tx.sql, s)) return refuse("refused", "is_conversation");
   if ((s.bot === 1) === args.bot) return applied();
+  // Published is for life (design 031 1).
+  if (isPublished(s)) return refuse("refused", "published");
   if (p.kind === "agent" && s.bot_by !== null && isPerson(s.bot_by)) return refuse("refused", "user_set");
   if (args.bot && s.parent_session !== null) return refuse("refused", "not_top");
   // Its place in Slack cannot move to a conversation yet (conversations.ts), and a bot's own thread takes no person's words.
@@ -292,9 +296,10 @@ const threadWriters: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!(p.kind === "platform" || ownsSession(p, t.s) || (isMember(p) && p.admin))) return refuse("not_found");
+  // A bot is its owner's alone, and so is each of its conversations (design 031 1); of a published one, everything beneath it.
+  const { s } = t;
+  if (isSelf(s) || isConversation(tx.sql, s) || s.subject !== null) return refuse("refused", "bot_access");
   const ch = new Changes(tx, byFor(p, args));
-  // Asked of a conversation, it is asked of its bot, and a bot's are each of its conversations' (design 028 5.1): one op, so Undo restores them all.
-  const s = selfOf(tx.sql, t.s) ?? t.s;
   const writers = JSON.stringify(w === "members" ? "members" : [...new Set(w as string[])]);
   ch.set("session", s.id, { writers });
   const op = ch.op({ name: "thread.writers", args: { sid: s.id, writers: w }, sessionId: s.id, audience: s.audience });
@@ -330,6 +335,8 @@ const threadDelete: MutationFn = (tx, p, args) => {
   const under = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key === null);
   const seen = under.filter((c) => seesSession(tx.sql, p, c));
   if (seen.length > 0 && !threads) return refuse("refused", "choose_threads", { threads: seen.map((c) => c.id) });
+  // Kept, they would be at the top level, which nothing beneath a published bot leaves for (design 031 2).
+  if (under.length > 0 && threads !== "delete" && t.s.subject !== null) return refuse("refused", "bot_boundary");
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   const top = (c: SessionRec) => ch.set("session", c.id, { parent_session: null, placed_by: by, position: tx.now });

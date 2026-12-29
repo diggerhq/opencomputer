@@ -13,6 +13,7 @@ export type {
   ModelRoutes9 as ModelRoutes,
   OpenBlock9 as OpenBlock,
   PreviewConfig9 as PreviewConfig,
+  PublishedBot9 as PublishedBot,
 } from '../contracts/host/frames.js';
 export { FEATURES_9 } from '../contracts/host/frames.js';
 

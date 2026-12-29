@@ -1,6 +1,11 @@
 // Bots, their conversations and their feed, as the API says them (design 028 7.1). Every field is there, null when empty.
 
-import type { SessionAccess, SessionSettings, SessionStatus } from "./objects.js";
+import type { SessionSettings, SessionStatus } from "./objects.js";
+
+/** `suspended`: published, and its owner has left the organization. */
+export type BotState = "private" | "published" | "suspended";
+/** Who may talk to a published bot: every member of the organization, or these, by member id. */
+export type BotAudience = "org" | { people: string[] };
 
 export interface Bot {
   /** Also the id of its session. */
@@ -10,7 +15,15 @@ export interface Bot {
   summary: string | null;
   doc: { rev: number; at: string | null };
   settings: SessionSettings;
-  access: SessionAccess;
+  state: BotState;
+  /** Null for a private bot, which is its owner's alone. */
+  audience: BotAudience | null;
+  /** The member who made it, and answers for it. */
+  maker: string;
+  /** To its owner: the private bot this one was published from. */
+  publishedFrom: string | null;
+  /** To its owner: the bot published from this one. */
+  publishedAs: string | null;
   metadata: Record<string, string>;
   /** The end of its feed when this was read. */
   cursor: string;
@@ -70,4 +83,20 @@ export interface BotDoc {
   rev: number;
   by: string | null;
   at: string | null;
+}
+
+/** Something a bot was seen to do with a connection or a repository. */
+export interface BotUse {
+  kind: "connection" | "repository";
+  /** The connection's id, or the repository's id at GitHub: the same when its name changes. */
+  id: string;
+  /** Its name when it was last used: `Linear as Dana`, `acme/api`. */
+  label: string;
+  /** `call`: a request through the connection. `checkout`: a session checked the repository out. `mint`: it was given a GitHub token for it. */
+  operation: "call" | "checkout" | "mint";
+  first: string;
+  /** May be a few minutes behind. */
+  last: string;
+  /** Whether this alone is reason to propose the bot be given it: only a checkout is. Advice, not a right. */
+  suggested: boolean;
 }

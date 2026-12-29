@@ -30,6 +30,14 @@ export interface WorkspaceRepo {
   pushedAt?: string;
 }
 
+/** The published bot a session runs as, and every repository it may have (`PublishedBot9`, computer/contracts/host/frames.ts). */
+export interface PublishedBot {
+  id: string;
+  /** Which `repos` this is: grows each time the list changes. The host follows none older than one it has seen. */
+  revision: number;
+  repos: Pick<WorkspaceRepo, "name" | "remote" | "branch">[];
+}
+
 /**
  * The organization's workspace definition, sent in `welcome` (calvin
  * `WorkspaceDefinition`, the shape of definitions/opencomputer.json). The host

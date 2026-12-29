@@ -27,6 +27,7 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { log } from '../log.js';
 import { HOST_DATA, type Person, type WorkspaceStatus } from '../protocol.js';
+import { definitionOf } from './bot-definition.js';
 import { isLazy, loadDefinition, type RepoDef, repoSlug, workspacesEnabled } from './definition.js';
 import { mkdir } from './as-runner.js';
 import {
@@ -201,7 +202,7 @@ export const useForkKeeper = (f: ForkKeeper) => void (keepForks = f);
  * and the build and dependency directories of forks idle a day, except forks in `active` (with a live runner).
  */
 export async function housekeep(person: Person, active: Set<string> = new Set()): Promise<WorkspaceStatus> {
-  const def = loadDefinition();
+  const def = definitionOf(person);
   const ws = workspaceDir(person);
   await mkdir(ws, { recursive: true });
   await copyRootFiles(def, ws);

@@ -25,7 +25,8 @@ import {
   errText, fetchErrorOf, fetchErrorType, fetchSucceeded, forkFetchFresh, forkFetchTimeout, freshness, isClone, knownBranch, observe, observed, type Owner,
   prepareInBackground, type RefreshTimes, rememberBranch, scriptsIn, workspaceDir, workspacePrepared,
 } from './clones.js';
-import { isLazy, loadDefinition } from './definition.js';
+import { definitionOf } from './bot-definition.js';
+import { isLazy } from './definition.js';
 import { limit } from './fetch-schedule.js';
 import { rows } from './script-runner.js';
 
@@ -104,7 +105,7 @@ export async function refreshClones(person: Owner): Promise<void> {
 
 /** One refresh: which clones need it, the script's run, and what came of each clone. */
 async function refresh(person: Owner, ws: string): Promise<RefreshTimes> {
-  const defs = loadDefinition().repos.filter((r) => !r.unpublished);
+  const defs = definitionOf(person).repos.filter((r) => !r.unpublished);
   const clones = defs.map((repo) => ({ repo, clone: path.join(ws, repo.name) })).filter((c) => isClone(c.clone));
   const missing = defs.filter((r) => !isLazy(r) && !clones.some((c) => c.repo === r)).length;
   if (missing || !workspacePrepared(person)) prepareInBackground(person);

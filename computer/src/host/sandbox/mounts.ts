@@ -37,8 +37,11 @@ export interface MountsDeps {
 
 export type Mounts = ReturnType<typeof mounts>;
 
+/** Whether a directory of that name can be a repository's clone. */
+export const isRepoName = (name: string) => NAME.test(name);
+
 const named = (kind: string, name: string) => {
-  if (!NAME.test(name) || name === '.git') throw new Error(`bad ${kind} name: ${name}`);
+  if (!NAME.test(name)) throw new Error(`bad ${kind} name: ${name}`);
   return name;
 };
 
