@@ -243,11 +243,11 @@ export function demoPublish(o: {
     if (part === 'uses') return ok({ uses: id === PRIVATE ? uses : [], nextCursor: null, observedSince: iso(now - 8 * DAY) })
     if (part === 'conversations' && method === 'GET' && !a) return ok({ conversations: id === PUBLISHED ? [...chats].sort((x, y) => (y.lastMessageAt ?? '').localeCompare(x.lastMessageAt ?? '')) : [], nextCursor: null })
     if (part === 'conversations' && method === 'GET' && a === 'me')
-      return id === DANAS && o.logs[DANAS_CHAT] ? ok(chat(DANAS, DANAS_CHAT, ME, now - 2 * DAY)) : refuse(404, 'conversation_not_found', 'You have not talked to it yet.')
+      return id === DANAS && o.logs[DANAS_CHAT] ? ok(chat(DANAS, DANAS_CHAT, `user:${ME}`, now - 2 * DAY)) : refuse(404, 'conversation_not_found', 'You have not talked to it yet.')
     if (part === 'conversations' && method === 'PUT' && id === DANAS) {
       if (asked.get('access') === 'removed') return refuse(409, 'refused', 'You can no longer write to this bot. What was said here stays yours to read.', { reason: 'not_in_audience' })
       o.logs[DANAS_CHAT] ??= []
-      return ok(chat(DANAS, DANAS_CHAT, ME, null))
+      return ok(chat(DANAS, DANAS_CHAT, `user:${ME}`, null))
     }
     if (part === 'grants' && id === PUBLISHED) {
       if (method !== 'GET' && Number(body.rev ?? url.searchParams.get('rev')) !== rev) return refuse(409, 'conflict', 'What it can use changed meanwhile.')

@@ -39,7 +39,11 @@ const nameOf = (people: People | null, id: string) =>
     : 'A teammate'
 
 /** Whose a chat is, by its key. A direct message in Slack goes by its person once its row says who that is; a thread there has several. */
-function chatOf(key: string, holder: string | null | undefined, people: People | null) {
+function chatOf(
+  key: string,
+  holder: string | null | undefined,
+  people: People | null,
+) {
   const [, channel] = /^slack:[^:]+:([^:]+)/.exec(key) ?? []
   if (!channel) return nameOf(people, key.replace(/^user:/, ''))
   if (!channel.startsWith('D')) return 'Thread in Slack'
