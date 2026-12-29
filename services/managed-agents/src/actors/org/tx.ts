@@ -80,6 +80,8 @@ export interface StartInput {
   /** Whose words the first input is. Default: the platform. */
   as?: Principal;
   attachments?: AttachmentMeta[];
+  /** What the first input answers in Slack, for a published bot: the message it goes under, if any, and the Slack user who wrote it. */
+  asked?: { root?: string; person?: string };
   /** Why the first input's turn runs, when it is not just its sender's message: a need's answer (`answer:<need>`). */
   cause?: string;
   /** The run of a schedule the first input is of (design 027): its cause, and what its sender writes back to. */
@@ -90,6 +92,9 @@ export interface StartInput {
    */
   idle?: true;
 }
+
+/** A turn's body as the edge's own `accept` of it sends it (http/api/session-routes.ts), so a duplicate's hash matches. `asked` is of a message from Slack, which the edge sends none of. */
+export const firstTurn = ({ firstInput, attachments, asked }: StartInput) => ({ input: firstInput, ifBusy: "queue", ...(attachments?.length ? { attachments } : {}), ...(asked ? { asked } : {}) });
 
 export interface NewSession {
   id: string;
@@ -354,9 +359,7 @@ export class Tx {
    */
   start(sessionId: string, extra: StartInput = {}): void {
     if (extra.firstInput !== undefined) {
-      // The same body the edge's own `accept` of this turn sends (http/api/session-routes.ts), so a duplicate's hash matches.
-      const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}) };
-      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace, runId: extra.runId, cause: extra.cause, starts: true }, extra.as);
+      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: firstTurn(extra), trace: extra.trace, runId: extra.runId, cause: extra.cause, starts: true }, extra.as);
     }
     this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace, ...(extra.idle ? { idle: true } : {}) } });
   }

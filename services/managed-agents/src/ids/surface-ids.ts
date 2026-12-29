@@ -10,6 +10,9 @@ import { crockford, crockfordNow } from "./slack-ids.js";
 
 export const surfaceIdFor = async (sessionId: string, kind: string, key = ""): Promise<string> => `sf_${await crockford(`${sessionId}\0${kind}\0${key}`, 16)}`;
 
+/** The same id while assembling a start from one synchronous snapshot of the session. */
+export const surfaceIdForNow = (sessionId: string, kind: string, key = ""): string => `sf_${crockfordNow(`${sessionId}\0${kind}\0${key}`, 16)}`;
+
 /** Whether a string is a surface id of the form above: what the SessionLog stores of one it is handed. */
 export const isSurfaceId = (s: unknown): s is string => typeof s === "string" && /^sf_[0-9a-hjkmnp-tv-z]{16}$/.test(s);
 
@@ -22,7 +25,7 @@ const NO_LINK: SessionSurface["link"] = { slack: null, client: null };
 export const appSurface = async (sessionId: string): Promise<SurfaceSpec> => appSurfaceNow(sessionId);
 
 /** `appSurface`, at once: for a session whose id is minted inside a transaction (a track's agent). */
-export const appSurfaceNow = (sessionId: string): SurfaceSpec => ({ id: `sf_${crockfordNow(`${sessionId}\0app\0`, 16)}`, kind: "app", link: NO_LINK });
+export const appSurfaceNow = (sessionId: string): SurfaceSpec => ({ id: surfaceIdForNow(sessionId, "app"), kind: "app", link: NO_LINK });
 
 /** A Slack thread's surface, by its key (`team:channel:ts`, host-protocol/session-key.ts); none for a malformed key. */
 export async function slackSurface(sessionId: string, threadKey: string): Promise<SurfaceSpec | null> {

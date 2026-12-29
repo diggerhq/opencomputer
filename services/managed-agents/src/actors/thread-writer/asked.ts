@@ -11,10 +11,10 @@
 
 import type { Call, Fold } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Sql } from "../../durable/sql.js";
-import type { AskedTurn, SlackThread } from "./contract.js";
+import { ASKED_MOST, type AskedTurn, type SlackThread } from "./contract.js";
 
 /** Turns kept after they ran, for what the log may still say of one. More are kept only while something names them. */
-export const KEPT = 50;
+export const KEPT = ASKED_MOST;
 /** Turns the harness began by itself that are remembered after they ran. */
 const SELF_KEPT = 8;
 

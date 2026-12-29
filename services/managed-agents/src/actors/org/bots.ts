@@ -368,6 +368,8 @@ export function forSlack(sql: Sql, p: Principal, id: string, act: BotSlackAct): 
 export function takeFromSlack(sql: Sql, now: number, p: Principal, m: SlackMessage, hash: string): Reply<{ sessionId: string; made: boolean }> {
   for (const field of ["team", "channel", "thread"] as const)
     if (!(field === "thread" && m.thread === null) && !/^[A-Za-z0-9.]+$/.test(m[field] ?? "")) return refusal("invalid_request", 400, `${field} is not Slack's.`, { field });
+  // A channel's conversation is a thread there already, and answers in it.
+  if (m.root !== undefined && (m.thread !== null || !/^\d+\.\d+$/.test(m.root))) return refusal("invalid_request", 400, "root is the ts of a message, in a direct message only.", { field: "root" });
   if (!isId("tn", m.id)) return refusal("invalid_request", 400, "id must be tn_ and 12 lowercase Crockford base32 characters.", { field: "id" });
   if (typeof m.text !== "string" || !m.text.trim() || m.text.length > MESSAGE_TEXT_MAX) return refusal("invalid_request", 400, `text is 1 to ${MESSAGE_TEXT_MAX} characters.`, { field: "text" });
   const bot = readSession(sql, m.bot);
@@ -379,8 +381,11 @@ export function takeFromSlack(sql: Sql, now: number, p: Principal, m: SlackMessa
   const stored = `slack-message:${bot.id}:${m.id}`;
   const before = idem.get(sql, stored, hash);
   if (before) return "conflict" in before ? refusal("idempotency_conflict", 409, "This id was used for another message.") : { ok: true, sessionId: before.result as string, made: false };
+  // Who wrote it, as Slack knows them: the status and the streamed answer in the thread are shown to them.
+  const person = p.via === "slack" ? /^slack:[^:]+:([A-Z0-9]+)$/.exec(p.credential.id)?.[1] : undefined;
+  const asked = { ...(m.root === undefined ? {} : { root: m.root }), ...(person ? { person } : {}) };
   return transact(sql, now, (tx) => {
-    const at = slackConversation(tx, bot, m, p.subject, { firstInput: m.text, turnId: m.id, as: p, ...(m.trace ? { trace: m.trace } : {}) });
+    const at = slackConversation(tx, bot, m, p.subject, { firstInput: m.text, turnId: m.id, as: p, asked, ...(m.trace ? { trace: m.trace } : {}) });
     if (!at) return noConversation();
     idem.put(sql, stored, hash, at.s.id, IDEM_TTL_MS);
     return { ok: true, sessionId: at.s.id, made: at.made };

@@ -4,7 +4,7 @@ import type { BotAudience, BotProposal } from "../src/api-objects/bot.js";
 import { NOBODY, type Principal } from "../src/auth/principal.js";
 import { ComputerSessionsApi } from "../src/actors/computer/session-drain.js";
 import { accessOf } from "../src/actors/org/access.js";
-import { conversationId, conversationOf } from "../src/actors/org/conversations.js";
+import { conversationId, conversationOf, slackPlaceOf } from "../src/actors/org/conversations.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { addNeed, readNeed } from "../src/actors/org/needs.js";
 import { mayMerge } from "../src/actors/org/pulls.js";
@@ -363,14 +363,46 @@ describe("who may talk to it", () => {
 async function slackWorld(audience: BotAudience = "org") {
   const w = await world(audience);
   let n = 0;
-  const from = (subject: string): Principal => ({ ...w.person(subject), kind: "member", via: "slack" });
-  const wrote = async (who: string, at: { channel?: string; thread?: string | null; id?: string; text?: string } = {}): Promise<any> =>
+  const from = (subject: string): Principal => ({ ...w.person(subject), kind: "member", via: "slack", credential: { id: `slack:T1:U${{ usr_a: "ANA", usr_b: "BEN", usr_c: "CAT" }[subject] ?? "X"}`, expiresAt: null } });
+  const wrote = async (who: string, at: { channel?: string; thread?: string | null; root?: string; id?: string; text?: string } = {}): Promise<any> =>
     w.stub.takeFromSlack(from(who), { bot: w.BOT, team: "T1", channel: "C1", thread: "100.1", text: `From ${who}`, id: `tn_${String(++n).padStart(12, "0")}`, ...at });
   const inLog = (sid: string) => runInDurableObject(bindings.SESSION_LOG.getByName(sid), (_i, state) => state.storage.sql.exec<{ writers: string; closed: string | null }>("SELECT writers, closed FROM access").one());
   const writers = (sid: string) => w.store((sql) => JSON.parse(readSession(sql, sid)!.writers) as string[]);
   const state = (need: string) => w.store((sql) => readNeed(sql, need)!.state);
   return { ...w, wrote, inLog, writers, state };
 }
+
+describe("what a message from Slack is answered under", () => {
+  const turns = (sid: string) => runInDurableObject(bindings.SESSION_LOG.getByName(sid), (_i, state) => state.storage.sql.exec<{ body: string }>("SELECT body FROM inbox WHERE kind = 'turn' ORDER BY rowid").toArray().map((r) => JSON.parse(r.body)));
+
+  it("goes to the log beside the turn's input: the root it names in a direct message, and who wrote it", async () => {
+    const { wrote } = await slackWorld();
+    const dm = { channel: "D1", thread: null };
+    const sid = (await wrote(BEN!, { ...dm, text: "one", root: "10.1" })).sessionId as string;
+    expect((await wrote(BEN!, { ...dm, text: "two" })).sessionId, "one conversation, whatever thread of it is written in").toBe(sid);
+    await vi.waitFor(async () => expect(await turns(sid)).toEqual([
+      { input: "one", ifBusy: "queue", asked: { root: "10.1", person: "UBEN" } },
+      { input: "two", ifBusy: "queue", asked: { person: "UBEN" } },
+    ]));
+  });
+
+  it("is refused in a channel, whose thread is the root, and when it is no message's; under one id it is the message's own", async () => {
+    const { wrote } = await slackWorld();
+    expect(await wrote(BEN!, { root: "10.1" })).toMatchObject({ ok: false, code: "invalid_request", field: "root" });
+    for (const root of ["", "x", "10.1;"]) expect(await wrote(BEN!, { channel: "D1", thread: null, root })).toMatchObject({ ok: false, code: "invalid_request" });
+    const id = "tn_0123456789ab";
+    const dm = { channel: "D1", thread: null, id };
+    expect(await wrote(BEN!, { ...dm, root: "10.1" })).toMatchObject({ ok: true });
+    expect(await wrote(BEN!, { ...dm, root: "10.1" })).toMatchObject({ ok: true, made: false });
+    for (const other of [{}, { root: "20.2" }]) expect(await wrote(BEN!, { ...dm, ...other })).toMatchObject({ ok: false, code: "idempotency_conflict" });
+  });
+
+  it("the place of a conversation is read from its key, and no other thread has one", () => {
+    const at = (conversation_key: string | null, subject: string | null = "bot:cs_b") => slackPlaceOf({ subject, conversation_key });
+    expect([at("slack:T1:C1:100.1"), at("slack:T1:D1")]).toEqual([{ team: "T1", channel: "C1", thread: "100.1" }, { team: "T1", channel: "D1", thread: null }]);
+    expect([at("me"), at("slack:T1"), at("slack:T1:C1:1.1:2"), at(null), at("slack:T1:C1:100.1", null)]).toEqual([null, null, null, null, null]);
+  });
+});
 
 describe("a published bot's conversation in a Slack channel's thread", () => {
   const KEY = "slack:T1:C1:100.1";

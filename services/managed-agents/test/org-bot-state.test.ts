@@ -13,6 +13,7 @@ import { ownerGone } from "../src/actors/org/schedule-turns.js";
 import { transact } from "../src/actors/org/tx.js";
 import type { SessionLogDurableObject as SessionLog } from "../src/actors/session-log/durable-object.js";
 import { migrate } from "../src/durable/migrations.js";
+import { surfaceIdFor } from "../src/ids/surface-ids.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { member, withActor } from "./org.test.js";
 import { open, publish } from "./published-bot.js";
@@ -54,6 +55,30 @@ describe("a published bot", () => {
       await org.drain();
       const said = Object.fromEntries(fakes.calls.filter((c) => c[0] === "Computer.start").map((c) => c[1] as { session: { id: string }; bot: unknown }).map((spec) => [spec.session.id, spec.bot]));
       expect([said[WORK], said[BOT]]).toEqual([{ id: PUB, name: "Triage" }, null]);
+    });
+  });
+
+  it("tells the computer the place in Slack a conversation is shown in, by its key; no other thread is told one", async () => {
+    await withActor("state-place", async (org, fakes, sql) => {
+      const a = member("usr_a", "state-place");
+      await org.createSession(a, { id: BOT, input: "Mine" });
+      publish(sql, PUB, "state-place");
+      open(sql, PUB);
+      await org.createSession(agentOf(a, PUB), { id: WORK, input: "Look" });
+      const ana: Principal = { ...a, via: "slack", credential: { id: "slack:T1:UANA", expiresAt: null } };
+      const wrote = (id: string, at: { channel: string; thread: string | null; root?: string }) => org.takeFromSlack(ana, { bot: PUB, team: "T1", text: "Hi", id, ...at });
+      expect(await wrote("tn_0000000000a1", { channel: "C1", thread: "100.1" })).toMatchObject({ ok: true });
+      expect(await wrote("tn_0000000000a2", { channel: "D1", thread: null, root: "10.1" })).toMatchObject({ ok: true });
+      await org.drain();
+      const specs = fakes.calls.filter((c) => c[0] === "Computer.start").map((c) => c[1] as { session: { id: string }; place?: unknown });
+      const said = Object.fromEntries(specs.map((spec) => [spec.session.id, spec.place]));
+      const [inChannel, inDirect] = [conversationId(PUB, "slack:T1:C1:100.1"), conversationId(PUB, "slack:T1:D1")];
+      expect(said).toEqual({
+        [BOT]: undefined,
+        [WORK]: undefined,
+        [inChannel]: { id: await surfaceIdFor(inChannel, "slack", "slack:T1:C1:100.1"), thread: { team: "T1", channel: "C1", ts: "100.1", bot: PUB } },
+        [inDirect]: { id: await surfaceIdFor(inDirect, "slack", "slack:T1:D1"), thread: { team: "T1", channel: "D1", ts: null, bot: PUB } },
+      });
     });
   });
 

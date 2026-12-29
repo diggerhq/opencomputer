@@ -2,7 +2,7 @@
 // with what the writer's fold needs, and never in the way of the frame that caused it.
 
 import { describe, expect, it } from "vitest";
-import { LIVE_MOST, ThreadFeed, slackThreads, WATCH_MS, WATCH_RENEW_MS } from "../src/actors/computer/thread-feed.js";
+import { ASKED_MOST, LIVE_MOST, ThreadFeed, slackThreads, WATCH_MS, WATCH_RENEW_MS } from "../src/actors/computer/thread-feed.js";
 import type { CalvinApiSurface } from "../src/host-protocol/frames.js";
 import type { CalvinSessionSpec } from "../src/host-protocol/session.js";
 import type { SlackThread, ThreadOpen } from "../src/actors/thread-writer/contract.js";
@@ -543,5 +543,84 @@ describe("the Computer's thread feed", () => {
     const w = world({ row: "{" });
     w.feed.committed("cs_1", 2, 5);
     expect(w.said).toEqual([]);
+  });
+});
+
+/** A published bot's conversation in a direct message: its runner's spec names no thread, and no surface is Slack's. */
+describe("the feed of a published bot's conversation", () => {
+  const place = { id: "sf_dm", thread: { team: "T1", channel: "D1", ts: null, bot: "cs_bot" } };
+  const runs = { key: "api:cs_1", sessionId: "cs_1", kind: "api", title: "A question", mode: "default", model: "claude-opus-5-6", owner: { slackUserId: "U-owner" } } as unknown as CalvinSessionSpec;
+  const turn = (w: ReturnType<typeof world>, id: string, asked: { root?: string; person?: string } | undefined, writer: string | null = W, lastSeq = 7) => w.feed.open("cs_1", runs, [web], { epoch: 2, lastSeq }, writer, id, { place, ...(asked ? { asked } : {}) });
+  const opens = (w: ReturnType<typeof world>) => w.said.filter((s) => s.what === "open").map((s) => s.input as ThreadOpen);
+  const asked = (w: ReturnType<typeof world>) => opens(w).map((o) => o.asked!.map((a) => [a.turn, a.dispatched, a.root]));
+
+  it("opens the bot's place with what the turn answers and who asked, and not the bot's owner", async () => {
+    const w = world();
+    turn(w, "tn_a", { root: "10.1", person: "U-ann" });
+    turn(w, "tn_b", undefined);
+    await w.settle();
+    expect(opens(w).map((o) => [o.surface, o.turnId, o.about!.starter])).toEqual([[place, "tn_a", "U-ann"], [place, "tn_b", ""]]);
+    expect(opens(w)[0]!.asked).toEqual([{ turn: "tn_a", dispatched: 1, root: "10.1", person: "U-ann" }]);
+    expect(opens(w)[1]!.asked!.at(-1), "a turn nobody wrote in Slack is answered at the top level").toEqual({ turn: "tn_b", dispatched: 2 });
+    expect([...w.slots.keys()]).toEqual([]);
+  });
+
+  it("feeds what its host says after a wake, from the row", async () => {
+    const w = world();
+    const feed = new ThreadFeed({ ...(w.feed as unknown as { deps: ConstructorParameters<typeof ThreadFeed>[0] }).deps, row: () => ({ surfaces: JSON.stringify([web]), own: undefined, place, writer: W }) });
+    feed.events("cs_1", 2, [event]);
+    feed.committed("cs_1", 2, 5);
+    await w.settle();
+    expect(w.said.map((s) => s.what)).toEqual(["events", "committed"]);
+  });
+
+  it("claims with the bot's place, and the turns dispatched meanwhile are all told, in the order of their dispatches", async () => {
+    let answer!: (id: string) => void;
+    const w = world({ bound: [new Promise<string>((r) => (answer = r))] });
+    turn(w, "tn_a", { root: "10.1" }, null);
+    turn(w, "tn_b", { root: "20.2" }, null, 9);
+    turn(w, "tn_c", undefined, null, 9);
+    answer(W);
+    await w.settle();
+    expect(w.asked).toEqual([[place.thread, "cs_1"]]);
+    expect(asked(w)).toEqual([[["tn_a", 1, "10.1"], ["tn_b", 2, "20.2"], ["tn_c", 3, undefined]]]);
+    expect(opens(w)[0]).toMatchObject({ turnId: "tn_c", dispatched: 3, seq: 7, head: 9 });
+  });
+
+  it("a later turn's `open` that arrives first tells of the one still on its way", async () => {
+    let failed = false;
+    const w = world({ fail: (input) => (input as ThreadOpen).turnId === "tn_a" && !failed && (failed = true) });
+    turn(w, "tn_a", { root: "10.1" });
+    turn(w, "tn_b", { root: "20.2" });
+    await w.settle();
+    expect(asked(w)).toEqual([[["tn_a", 1, "10.1"], ["tn_b", 2, "20.2"]]]);
+    expect(w.slots.size).toBe(0);
+    // The next one has nothing owed to tell of.
+    turn(w, "tn_c", { root: "30.3" });
+    await w.settle();
+    expect(asked(w)[1]).toEqual([["tn_c", 3, "30.3"]]);
+  });
+
+  it("keeps the turns of an `open` owed from another epoch, where its place is not kept", async () => {
+    const w = world({ fail: true });
+    turn(w, "tn_a", { root: "10.1" });
+    await w.settle();
+    w.mend();
+    w.feed.open("cs_1", runs, [web], { epoch: 3, lastSeq: 1 }, W, "tn_b", { place, asked: { root: "20.2" } });
+    await w.settle();
+    expect(asked(w)).toEqual([[["tn_a", 1, "10.1"], ["tn_b", 2, "20.2"]]]);
+    expect(opens(w)[0]).toMatchObject({ epoch: 3, seq: 1 });
+  });
+
+  it("a turn dispatched again is told as it was first, and an unreached writer is owed no more than the last of them", async () => {
+    const w = world({ fail: true });
+    turn(w, "tn_0", { root: "1.0" });
+    turn(w, "tn_0", { root: "9.9" });
+    await w.settle();
+    expect(w.slots.get("cs_1:sf_dm")!.asked).toEqual([{ turn: "tn_0", dispatched: 1, root: "1.0" }]);
+    for (let n = 1; n <= ASKED_MOST; n++) turn(w, `tn_${n}`, { root: `${n}.0` });
+    await w.settle();
+    const kept = w.slots.get("cs_1:sf_dm")!.asked!;
+    expect([kept.length, kept[0]!.turn, kept.at(-1)!.turn]).toEqual([ASKED_MOST, "tn_1", `tn_${ASKED_MOST}`]);
   });
 });

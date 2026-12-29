@@ -4,6 +4,8 @@ import type { ThreadOpen, ThreadPost, ThreadState } from "../src/actors/thread-w
 import { SlackPlace } from "../src/actors/thread-writer/slack-thread.js";
 import { cursor } from "../src/durable/cursor.js";
 import type { Sql } from "../src/durable/sql.js";
+import { type Asked as Answers, ThreadFeed } from "../src/actors/computer/thread-feed.js";
+import type { CalvinSessionSpec } from "../src/host-protocol/session.js";
 import { migrate } from "../src/durable/migrations.js";
 import { STEPS as SLACK_STEPS } from "../src/actors/slack/schema.js";
 import { writers } from "../src/actors/slack/writers.js";
@@ -154,6 +156,64 @@ class Writer {
     return this;
   }
 
+  /** The session's Computer: once here, what it tells its writer goes through the production feed. */
+  feed: ThreadFeed | undefined;
+  /** Each `open` waits for this before it arrives. */
+  onItsWay: (o: ThreadOpen) => Promise<void> = async () => undefined;
+  opened: ThreadOpen[] = [];
+  private get rpc(): Pick<Writer["object"], "events" | "deltas" | "committed"> {
+    const { feed } = this;
+    if (!feed) return this.object;
+    // biome-ignore lint/suspicious/noExplicitAny: a host's frames, as they come
+    const pass = (to: (i: any) => void) => async (i: unknown) => (to(i), tick(0) as unknown as Promise<void>);
+    return {
+      events: pass((i) => feed.events(this.session, i.epoch, i.events)),
+      deltas: pass((i) => feed.deltas(this.session, i.epoch, i.deltas)),
+      committed: pass((i) => feed.committed(this.session, i.epoch, i.seq)),
+    };
+  }
+
+  /** From here on told by a Computer's feed, whose claim answers this writer. */
+  fed(): this {
+    const slots = new Map<string, ThreadOpen>();
+    let id: string | null = null;
+    let n = 0;
+    const row = () => (this.thread.bot ? { surfaces: null, own: undefined, place: { id: "sf_1", thread: this.thread }, writer: id } : undefined);
+    this.feed = new ThreadFeed({
+      organizationId: () => "org_1",
+      machine: () => "m_1",
+      writer: () => ({
+        open: async (o) => {
+          await this.onItsWay(o);
+          this.opened.push(o);
+          await this.object.open(o);
+        },
+        events: (i) => this.object.events(i),
+        deltas: (i) => this.object.deltas(i),
+        committed: (i) => this.object.committed(i),
+      }),
+      row,
+      bound: async () => "w",
+      keep: (_s, w) => void (id = w),
+      dispatched: () => ++n,
+      owe: (_s, _w, o) => void slots.set(o.surface.id, o),
+      settled: (_s, surface) => void slots.delete(surface),
+      owed: (_s, surface) => slots.get(surface),
+      waitUntil: (p) => void waited.push(p),
+      now: () => Date.now(),
+      watch: () => undefined,
+    });
+    this.dispatch = (turn, asked) => {
+      const { team, channel, ts, bot } = this.thread;
+      const spec = { key: this.session, sessionId: this.session, title: "A question", mode: "default", cwd: "/w", owner: { slackUserId: "U-first" }, ...(bot ? { kind: "api" } : { kind: "thread", teamId: team, channel, threadTs: ts }) } as unknown as CalvinSessionSpec;
+      const surfaces = bot ? [] : [{ id: "sf_1", kind: "slack", link: { slack: { team, channel, ts: ts! }, client: null }, since: "2026-12-29T00:00:00Z" } as const];
+      this.feed!.open(this.session, spec, surfaces, { epoch: 1, lastSeq: this.seq }, id, turn, bot ? { place: { id: "sf_1", thread: this.thread }, ...(asked ? { asked } : {}) } : undefined);
+    };
+    return this;
+  }
+  /** A turn goes to the host, and the feed tells of it. */
+  dispatch!: (turn: string, asked?: Answers) => void;
+
   state = () => this.object.state();
 
   alarm = () => this.object.alarm();
@@ -174,28 +234,44 @@ class Writer {
   event = (turn: string, type: string, data: unknown) => this.together([[turn, type, data]]);
 
   async together(events: [turn: string, type: string, data: unknown][]) {
-    const batch = events.map(([turnId, type, data]) => ({ id: `ev_${++this.seq}`, seq: this.seq, type, turnId, data }));
-    this.log.push(...batch);
-    await this.object.events({ session: this.session, epoch: 1, events: batch });
-    await this.object.committed({ session: this.session, epoch: 1, seq: this.seq });
+    await this.tell(events);
     await tick(20);
   }
 
+  private async tell(events: [turn: string, type: string, data: unknown][]) {
+    const batch = events.map(([turnId, type, data]) => ({ id: `ev_${++this.seq}`, seq: this.seq, type, turnId, data }));
+    this.log.push(...batch);
+    await this.rpc.events({ session: this.session, epoch: 1, events: batch });
+    await this.rpc.committed({ session: this.session, epoch: 1, seq: this.seq });
+  }
+
   /** A turn that says `from`..`to`, a word each 100 ms, and ends. */
-  async answer(turn: string, input: string, from: number, to: number) {
-    await this.event(turn, "message.received", { input });
+  answer = (turn: string, input: string, from: number, to: number) => play(this.steps(turn, input, from, to));
+
+  /** What is said of such a turn, and how long until the next. */
+  steps(turn: string, input: string, from: number, to: number): Step[] {
     let text = "";
-    for (let n = from; n <= to; n++) {
-      await this.object.deltas({ session: this.session, epoch: 1, deltas: [{ type: "message.delta", turnId: turn, data: { blockId: `b-${turn}`, text: `w${n} ` }, offset: text.length, afterSeq: this.seq }] });
-      text += `w${n} `;
-      await tick(100);
-    }
-    await this.event(turn, "message.completed", { blockId: `b-${turn}`, text });
-    await this.event(turn, "turn.completed", {});
-    await tick(5_000);
+    const event = (type: string, data: () => unknown, ms = 20): Step => [() => this.tell([[turn, type, data()]]), ms];
+    const word = (n: number): Step => [
+      async () => {
+        await this.rpc.deltas({ session: this.session, epoch: 1, deltas: [{ type: "message.delta", turnId: turn, data: { blockId: `b-${turn}`, text: `w${n} ` }, offset: text.length, afterSeq: this.seq }] });
+        text += `w${n} `;
+      },
+      100,
+    ];
+    const said = Array.from({ length: to - from + 1 }, (_, i) => word(from + i));
+    return [event("message.received", () => ({ input })), ...said, event("message.completed", () => ({ blockId: `b-${turn}`, text })), event("turn.completed", () => ({}), 5_020)];
   }
 }
 
+type Step = [say: () => Promise<void>, ms: number];
+/** Turns of the same length beside each other, on the one clock. */
+async function play(...turns: Step[][]) {
+  for (const [i, [, ms]] of turns[0]!.entries()) {
+    for (const steps of turns) await steps[i]![0]();
+    await tick(ms);
+  }
+}
 const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const words = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `w${from + i}`).join(" ");
 const channel = (bot?: string) => ({ team: "T1", channel: "C1", ts: ROOT, ...(bot ? { bot } : {}) });
@@ -838,5 +914,101 @@ describe("a writer from before bots had one", () => {
     migrate(db, SLACK_STEPS);
     expect([writers.idOf(db, "cs_old"), writers.idOf(db, "cs_gone")]).toEqual(["w_1", undefined]);
     expect(db.exec("SELECT id FROM writer WHERE session_id = 'cs_old'")).toEqual([{ id: "w_1" }]);
+  });
+});
+
+describe("a published bot's conversation, from its Computer's feed to Slack", () => {
+  const HELLO = "[Slack: from Ann (<@U1>) in #eng, mentions you]\nhello";
+  /** Each call the main app's shadow makes: which, when, and the text it carries. */
+  const shadow = () => lines.filter((l) => l.event === "shadow.call" && l.session_key === "cs_main");
+
+  it("is written with the bot's token from its first word, while the main app's thread beside it is told and shadowed as it is alone", async () => {
+    const alone = (await new Writer("cs_main", channel()).wake()).fed();
+    alone.dispatch("t1");
+    await alone.answer("t1", HELLO, 101, 130);
+    const [was, told] = [shadow(), alone.opened];
+    expect(was.length).toBeGreaterThan(3);
+    expect(slack.calls).toEqual([]);
+
+    lines = [];
+    vi.setSystemTime(START);
+    const main = (await new Writer("cs_main", channel()).wake()).fed();
+    const bot = (await new Writer("cs_docs", channel("th_docs")).wake()).fed();
+    main.dispatch("t1");
+    bot.dispatch("t1", { person: "U-ann" });
+    await play(main.steps("t1", HELLO, 101, 130), bot.steps("t1", "hello", 1, 30));
+    expect(slack.shown).toEqual([{ token: "token-docs", root: ROOT, words: words(1, 30), open: false }]);
+    expect(new Set(slack.calls.map((c) => c.token))).toEqual(new Set(["token-docs"]));
+    expect(slack.of("chat.startStream")[0]!.args).toMatchObject({ channel: "C1", thread_ts: ROOT, recipient_user_id: "U-ann" });
+    expect(shadow()).toEqual(was);
+    expect(main.opened).toEqual(told);
+    expect(main.opened[0]).not.toHaveProperty("asked");
+    expect([(await main.state())!.holder, main.kept()]).toEqual(["runner", []]);
+    expect(JSON.stringify([lines, main.opened, bot.opened])).not.toContain("token-");
+  });
+
+  it("in a direct message one writer answers at the top level, then under a root, then at the top level", async () => {
+    const dm = (await new Writer("cs_dm", direct).wake()).fed();
+    const turns: [string, string | undefined, number][] = [["t1", undefined, 1], ["t2", ROOT, 21], ["t3", undefined, 41]];
+    for (const [turn, root, from] of turns) {
+      dm.dispatch(turn, { person: "U-ann", ...(root ? { root } : {}) });
+      await dm.answer(turn, "hello", from, from + 19);
+    }
+    expect(slack.shown).toEqual(turns.map(([, root, from]) => ({ token: "token-docs", root, words: words(from, from + 19), open: false })));
+  });
+
+  // What a call that arrives out of its order may not do: address the wrong thread of a direct message.
+  it("a turn's words that come before its `open` wait for it, with an earlier turn's root still the last one known", async () => {
+    const dm = (await new Writer("cs_dm", direct).wake()).fed();
+    dm.dispatch("t1", { root: "10.000001" });
+    await dm.answer("t1", "hello", 1, 5);
+    let arrive!: () => void;
+    dm.onItsWay = (o) => (o.turnId === "t2" ? new Promise((r) => (arrive = r)) : Promise.resolve());
+    dm.dispatch("t2", { root: "20.000002" });
+    await dm.event("t2", "message.received", { input: "again" });
+    await dm.event("t2", "message.completed", { blockId: "b-t2", text: "w6 w7" });
+    expect(slack.shown.map((m) => m.root)).toEqual(["10.000001"]);
+    arrive();
+    await dm.event("t2", "turn.completed", {});
+    await tick(5_000);
+    expect(slack.shown.map((m) => [m.root, m.words, m.open])).toEqual([["10.000001", words(1, 5), false], ["20.000002", "w6 w7", false]]);
+  });
+
+  it("a later turn's `open` that arrives first places the one before it; that one's own, late, moves nothing for the turn after", async () => {
+    const dm = (await new Writer("cs_dm", direct).wake()).fed();
+    dm.dispatch("t0");
+    await dm.answer("t0", "hello", 1, 2);
+    let late!: () => void;
+    dm.onItsWay = (o) => (o.turnId === "t1" ? new Promise((r) => (late = r)) : Promise.resolve());
+    dm.dispatch("t1", { root: "10.000001" });
+    dm.dispatch("t2", { root: "20.000002" });
+    await tick(0);
+    expect(dm.opened.at(-1)!.asked!.map((a) => a.turn)).toEqual(["t1", "t2"]);
+    await dm.answer("t1", "one", 11, 15);
+    await dm.answer("t2", "two", 21, 25);
+    late();
+    dm.dispatch("t3", { root: "30.000003" });
+    await dm.answer("t3", "three", 31, 35);
+    expect(slack.shown.map((m) => [m.root, m.words])).toEqual([[undefined, words(1, 2)], ["10.000001", words(11, 15)], ["20.000002", words(21, 25)], ["30.000003", words(31, 35)]]);
+    for (const root of ["10.000001", "20.000002", "30.000003"]) expect(status(root)).not.toBe("in_progress");
+  });
+
+  it("a turn whose `open` failed until its wait had ended is refused in the next turn's `open`, which places that turn and is owed no more", async () => {
+    const dm = (await new Writer("cs_dm", direct).wake()).fed();
+    dm.dispatch("t1", { root: "10.000001" });
+    await dm.answer("t1", "one", 1, 5);
+    dm.onItsWay = () => Promise.reject(new Error("not reached"));
+    dm.dispatch("t2", { root: "20.000002" });
+    await dm.answer("t2", "two", 11, 15);
+    await tick(31_000);
+    expect(lines.filter((l) => l.event === "thread.no_place" && l.public_turn_id === "t2")).toHaveLength(1);
+    dm.onItsWay = async () => undefined;
+    dm.dispatch("t3", { root: "30.000003" });
+    await dm.answer("t3", "three", 21, 25);
+    dm.dispatch("t4");
+    await dm.answer("t4", "four", 31, 35);
+    expect(dm.opened.map((o) => o.asked!.map((a) => a.turn))).toEqual([["t1"], ["t2", "t3"], ["t4"]]);
+    expect(lines.filter((l) => l.event === "thread.open_refused").map((l) => l.public_turn_id)).toEqual(["t2"]);
+    expect(slack.shown.map((m) => [m.root, m.words, m.open])).toEqual([["10.000001", words(1, 5), false], ["30.000003", words(21, 25), false], [undefined, words(31, 35), false]]);
   });
 });

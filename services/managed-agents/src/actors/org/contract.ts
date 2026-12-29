@@ -458,6 +458,8 @@ export interface SlackMessage extends SpokenAt {
   bot: string;
   text: string;
   id: string;
+  /** In a direct message, the message it is answered under: the one that began the thread there. Absent: at the top level. */
+  root?: string;
   trace?: string;
 }
 
