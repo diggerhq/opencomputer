@@ -77,8 +77,8 @@ async function world(o: { published?: boolean; slack?: boolean; name?: string; o
   return {
     org, bot, call, inOrg, inSlack, person,
     get: (by?: string | Principal) => call("GET", path, undefined, by),
-    add: (token: unknown = TOKEN, by?: string, idem?: string) => call("POST", path, { configurationToken: token }, by, idem),
-    remove: (by?: string) => call("DELETE", path, undefined, by),
+    add: (token: unknown = TOKEN, by?: string | Principal, idem?: string) => call("POST", path, { configurationToken: token }, by, idem),
+    remove: (by?: string | Principal) => call("DELETE", path, undefined, by),
   };
 }
 const EDGE_SECRET = "test-managed-agent-secret-at-least-32-bytes";
@@ -243,6 +243,29 @@ describe("a published bot's own Slack app", () => {
     const seen = (await w.get("usr_b")).body;
     expect(seen).toMatchObject({ state: "awaiting_consent" });
     expect(seen).not.toHaveProperty("installUrl");
+  });
+
+  it("is taken away by an organization's admin too, who sees the bot or not, and is added by none", async () => {
+    const w = await world();
+    const admin: Principal = { ...w.person("usr_admin"), kind: "member", admin: true };
+    const member: Principal = { ...admin, subject: "usr_b", admin: false };
+    await w.add();
+    // Its owner has left, and it was for a few people only.
+    await w.inOrg((sql) => sql.exec("UPDATE session SET audience = 'member:usr_a', bot_audience = '[]' WHERE id = ?", w.bot));
+    await w.inOrg((sql) => sql.exec("INSERT INTO departed (member, at) VALUES ('usr_a', 1)"));
+    expect((await w.remove(member)).status).toBe(404);
+    await w.inOrg((sql) => sql.exec("UPDATE session SET audience = 'org' WHERE id = ?", w.bot));
+    expect(await w.remove(member)).toMatchObject({ status: 403, body: { error: { reason: "owner_only" } } });
+    expect(await w.add(TOKEN, admin)).toMatchObject({ status: 403, body: { error: { reason: "owner_only" } } });
+    await w.inOrg((sql) => sql.exec("UPDATE session SET audience = 'member:usr_a' WHERE id = ?", w.bot));
+    const seen = (await w.get(admin)).body;
+    expect(seen).toMatchObject({ state: "awaiting_consent" });
+    expect(seen).not.toHaveProperty("installUrl");
+    expect((await w.remove(admin)).status).toBe(204);
+    expect((await w.get(admin)).body).toMatchObject({ state: "none" });
+    // Before it is published it is its owner's alone.
+    const own = await world({ published: false });
+    expect((await own.remove({ ...own.person("usr_admin"), admin: true })).status).toBe(404);
   });
 
   it.each([
