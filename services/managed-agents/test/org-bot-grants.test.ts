@@ -675,14 +675,18 @@ describe("a published bot's secret", () => {
     const again = (value: string) => w.call(ANA, "PUT", `${w.at}/secret/STRIPE_KEY`, { rev: 0, value }, "k1");
     expect(await again(VALUE)).toEqual(first);
     expect(error(await again("another"))).toEqual([409, "idempotency_conflict", undefined]);
-    const { sha256Hex } = await import("../src/crypto/seal.js");
+    const { macOf, sha256Hex } = await import("../src/crypto/seal.js");
+    const { hashOf } = await import("../src/encoding/canonical-json.js");
+    const digestOf = (value: string) => hashOf({ op: "put", bot: w.BOT, kind: "secret", id: "STRIPE_KEY", rev: 0, secret: { value, file: false } });
     const everything = (state: DurableObjectState) =>
       JSON.stringify([...state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\' AND name NOT LIKE '%fts%'")].map(({ name }) => [...state.storage.sql.exec(`SELECT * FROM "${name}"`)]), (_k, v) => (v instanceof ArrayBuffer ? new TextDecoder().decode(v) : v));
     for (const stored of [await runInDurableObject(w.stub, (_i, state) => everything(state)), await w.computer(async (_i, state) => everything(state))]) {
       expect(stored).toContain("STRIPE_KEY");
       expect(stored).not.toContain(VALUE);
-      expect(stored).not.toContain(await sha256Hex(VALUE));
+      for (const guess of [await sha256Hex(VALUE), await digestOf(VALUE), await digestOf(await sha256Hex(VALUE))]) expect(stored).not.toContain(guess);
     }
+    // The digests above are of the write as it is kept: with the key, it is found.
+    expect(await runInDurableObject(w.stub, (_i, state) => everything(state))).toContain(await digestOf(await macOf(VALUE, (bindings as any).BLUE_CHANNEL_ENCRYPTION_KEY, "bot-secret-write")));
   });
 
   it("is the bot's alone: nothing of its owner's or the organization's, and nothing of another bot's", async () => {
