@@ -30,6 +30,9 @@ export interface SlackThread {
   bot?: string;
 }
 
+/** Dispatches retained by the bot feed and its writer for late opens. */
+export const ASKED_MOST = 50;
+
 /** What someone asked a bot for in Slack: the turn it began, the thread it was said in, and who said it. */
 export interface AskedTurn {
   turn: string;

@@ -42,7 +42,7 @@ import { runSchedules } from "./schedules.js";
 import { completeFolded, START_PURGE, STEPS, turnless } from "./schema.js";
 import * as sessions from "./sessions.js";
 import * as surfaces from "./surfaces.js";
-import { slackSurface, surfaceIdFor, type SurfaceSpec } from "../../ids/surface-ids.js";
+import { slackSurface, surfaceIdForNow, type SurfaceSpec } from "../../ids/surface-ids.js";
 import { ciSettings } from "./ci-settings.js";
 import { accessOf } from "./access.js";
 import { sessionCreatedFact, shareFact } from "./session-analytics.js";
@@ -141,7 +141,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const scheduledBy = scheduledThread(sql, s.run_of);
         const bot = s.subject?.slice("bot:".length);
         const at = bot === undefined ? null : slackPlaceOf(s);
-        const place = at ? { id: await surfaceIdFor(s.id, "slack", s.conversation_key!), thread: { team: at.team, channel: at.channel, ts: at.thread, bot: bot! } } : null;
+        const place = at ? { id: surfaceIdForNow(s.id, "slack", s.conversation_key!), thread: { team: at.team, channel: at.channel, ts: at.thread, bot: bot! } } : null;
         const spec: StartSpec = {
           session,
           settings: session.settings,

@@ -44,7 +44,7 @@ import type { SessionFacts } from "../../../../../computer/contracts/slack/threa
 import type { CalvinDelta, CalvinJournalEvent } from "../../host-protocol/api-shapes.js";
 import type { CalvinApiSurface } from "../../host-protocol/frames.js";
 import type { CalvinSessionSpec } from "../../host-protocol/session.js";
-import type { AskedTurn, SlackThread, ThreadOpen, ThreadWriterRpc } from "../thread-writer/contract.js";
+import { ASKED_MOST, type AskedTurn, type SlackThread, type ThreadOpen, type ThreadWriterRpc } from "../thread-writer/contract.js";
 
 /** Where a session is shown in Slack: the surface's id and its place. */
 export interface Shown {
@@ -379,7 +379,7 @@ interface Claim {
 }
 
 /** The most turns one `open` tells of: what a writer that is not reached is owed of a bot's place. The oldest go first, and a file or a card of one is then lost and said (`thread.no_place`). */
-export const ASKED_MOST = 50;
+export { ASKED_MOST };
 
 /**
  * `next`, from where `first` began when that is an `open` of the same epoch and an earlier place, and with the turns
