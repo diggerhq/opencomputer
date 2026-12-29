@@ -20,7 +20,8 @@ const SELF_KEPT = 8;
 
 export function askedTable(sql: Sql): void {
   sql.exec("CREATE TABLE asked (turn TEXT PRIMARY KEY, dispatched INTEGER NOT NULL, root TEXT, person TEXT)");
-  // Only missing opens. A failed turn keeps its id until session deletion so a replay cannot revive it.
+  sql.exec("CREATE INDEX asked_order ON asked(dispatched)");
+  // Live waits and the last KEPT failures. Successful waits leave no row.
   sql.exec("CREATE TABLE missing (turn TEXT PRIMARY KEY, since INTEGER NOT NULL, ended INTEGER)");
   sql.exec("CREATE INDEX waiting ON missing(since) WHERE ended IS NULL");
 }

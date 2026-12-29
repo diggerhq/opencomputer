@@ -13,7 +13,7 @@ import type { Call, Dispatch, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
 import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, REREAD_SLOWEST_MS, type ThreadFed, type ThreadHolder, type ThreadState } from "./contract.js";
-import { noTurns, placeOf, trimAsked, trimmable, turnOf, type Where, type Whose } from "./asked.js";
+import { KEPT, noTurns, placeOf, trimAsked, trimmable, turnOf, type Where, type Whose } from "./asked.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
 import { messageCall } from "../../../../../computer/contracts/slack/slack-call.js";
 import { fresh, sender, type Sends } from "./show.js";
@@ -137,9 +137,13 @@ export class Fed {
   }
 
   /** Record the deadline even across eviction. An answered turn needs no extra row. */
-  accepts(turn: string): boolean {
+  accepts(turn: string, dispatched: number): boolean {
     const row = this.o.sql.exec<{ since: number; ended: number | null }>("SELECT since, ended FROM missing WHERE turn = ?", turn)[0];
-    if (!row) return true;
+    if (!row) {
+      // Even an RPC already in flight cannot restore an unknown root behind the last KEPT known dispatches.
+      // Do not forget a known root still referenced by a delayed file or ask.
+      return !this.o.sql.exec("SELECT 1 FROM asked WHERE dispatched > ? AND NOT EXISTS (SELECT 1 FROM asked WHERE turn = ?) LIMIT 1 OFFSET ?", dispatched, turn, KEPT - 1).length;
+    }
     if (row.ended !== null) return false;
     if ((this.o.now ?? Date.now)() >= row.since + PLACE_MS) {
       this.fail(turn);
@@ -152,7 +156,9 @@ export class Fed {
   private fail(turn: string): void {
     const now = (this.o.now ?? Date.now)();
     const [row] = this.o.sql.exec<{ since: number }>("UPDATE missing SET ended = ? WHERE turn = ? AND ended IS NULL RETURNING since", now, turn);
-    if (row) this.o.emit("thread.no_place", { gateway_session_id: read(this.o.sql)?.session, public_turn_id: turn, waited_ms: now - row.since }, "warn");
+    if (!row) return;
+    this.o.sql.exec("DELETE FROM missing WHERE rowid IN (SELECT rowid FROM missing WHERE ended IS NOT NULL ORDER BY ended DESC, rowid DESC LIMIT -1 OFFSET ?)", KEPT);
+    this.o.emit("thread.no_place", { gateway_session_id: read(this.o.sql)?.session, public_turn_id: turn, waited_ms: now - row.since }, "warn");
   }
 
   /** A cold writer also ends the wait without traffic. */
@@ -200,7 +206,9 @@ export class Fed {
     if (!row || row.ended !== null) return Promise.resolve(undefined);
     const until = row.since + PLACE_MS;
     const bytes = new TextEncoder().encode(JSON.stringify({ whose, call })).length;
-    if (now >= until || this.unplaced.length >= MAX_WAITING || this.unplaced.reduce((n, w) => n + w.bytes, bytes) > MAX_BYTES) {
+    // The in-memory calls disappear on eviction, so bound the durable waits independently too.
+    const full = this.o.sql.exec("SELECT 1 FROM missing WHERE ended IS NULL LIMIT 1 OFFSET ?", MAX_WAITING).length;
+    if (full || now >= until || this.unplaced.length >= MAX_WAITING || this.unplaced.reduce((n, w) => n + w.bytes, bytes) > MAX_BYTES) {
       this.fail(turn);
       this.placed(false, undefined, true);
       return Promise.resolve(undefined);

@@ -601,6 +601,14 @@ describe("an `open` overtaken on its way", () => {
     expect(ended).toEqual([]);
     await tick(1_500);
     expect(ended).toEqual(Array(120).fill(undefined));
+    expect(dm.db.exec("SELECT turn FROM missing ORDER BY rowid")).toEqual(Array.from({ length: 50 }, (_, i) => ({ turn: `lost-${i + 70}` })));
+    await dm.wake();
+    const recent = Array.from({ length: 50 }, (_, i) => ({ turn: `known-${i}`, dispatched: 200 + i }));
+    await dm.open("known-49", recent, 249);
+    // An old RPC still in flight, even for a failure whose row was trimmed.
+    await dm.open("lost-0", [{ turn: "lost-0", root: "2.2" }], 2);
+    expect(dm.kept()).not.toContain("lost-0");
+    expect(lines).toContainEqual(expect.objectContaining({ event: "thread.open_refused", public_turn_id: "lost-0" }));
   });
 });
 

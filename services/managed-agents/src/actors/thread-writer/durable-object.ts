@@ -107,8 +107,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       const refused = bind(this.sql, input);
       // A late one's turn may still be to answer. Before the feed, which may send for it at once.
       if ((!refused || refused === "late") && bot && input.asked) {
-        const accepted = input.asked.filter(({ turn }) => {
-          if (this.fed.accepts(turn)) return true;
+        const accepted = input.asked.filter(({ turn, dispatched }) => {
+          if (this.fed.accepts(turn, dispatched)) return true;
           this.emit("thread.open_refused", { reason: "no_place", public_turn_id: turn }, "warn");
           return false;
         });
