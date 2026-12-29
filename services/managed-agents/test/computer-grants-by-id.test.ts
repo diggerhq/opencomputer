@@ -5,7 +5,11 @@ import type { ComputerDurableObject } from "../src/actors/computer/durable-objec
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { narrowestGrantedConnections } from "../src/edge/computer-grants.js";
 import { routeComputerServiceConnections } from "../src/edge/computer-service-connections.js";
+import type { ConnectorGrant } from "../src/edge/connectors/contract.js";
+import { grantsInReach } from "../src/edge/connectors/reach.js";
+import { routeConnectors } from "../src/edge/connectors/routes.js";
 import type { ComputerServiceAttachment } from "../src/protocol.js";
+import { apiSessionOf } from "./fixtures/api-session.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 
 /**
@@ -143,5 +147,53 @@ describe("a thread's grants by its key or its id", () => {
     const down = { ...env, COMPUTERS: { getByName: () => ({ grantSubjects: async () => { throw new Error("down"); } }) } };
     expect((await revoke(org, ID, down)).status).toBe(204);
     expect(await left()).toEqual([]);
+  });
+});
+
+describe("a person who only ever used an API key", () => {
+  it("reaches from their own sessions what they grant to themselves, or to one of those", async () => {
+    const org = "grants-api-only";
+    const userId = "6f0c2a4e-1111-4222-8333-444455556666"; // No WorkOS id: only its hash names a session's owner.
+    const stub = (env as unknown as { COMPUTERS: DurableObjectNamespace<ComputerDurableObject> }).COMPUTERS.getByName(org);
+    const now = new Date().toISOString();
+    const mine = await apiSessionOf(org, userId);
+    const another = await apiSessionOf(org, "another-api-user");
+    // Live, as a host would report them.
+    await runInDurableObject(stub, (_instance, state) => void state.storage.sql.exec("UPDATE sessions SET status = 'idle'"));
+
+    const id = `con_${"a".repeat(32)}`;
+    const reach = async (thread: string, given: ConnectorGrant) => {
+      const audience = await stub.grantAudience(thread);
+      return audience ? [...grantsInReach([given], audience).keys()] : [];
+    };
+    const view = { connection: { id, ownerUserId: userId }, connector: {} };
+    const given: ConnectorGrant[] = [];
+    const store = {
+      view: async () => view,
+      grant: async (input: { connectionId: string; scope: ConnectorGrant["scope"]; subject: string; grantedBy: string }) => {
+        const grant = { ...input, ownerUserId: userId, createdAt: now } as unknown as ConnectorGrant;
+        given.push(grant);
+        return { grant };
+      },
+    };
+    const put = (at: string) =>
+      routeConnectors(new Request(`https://managedagents.test/v1/connections/${id}/grants/${at}`, { method: "PUT" }), { kind: "user", accountId: org, userId }, {
+        store: store as never, origin: "https://app.example", sealingKey: undefined, disconnect: async () => null,
+        threadAudience: (thread) => stub.grantAudience(thread) as never,
+        threadNames: async (thread) => [thread],
+      });
+    // Both are known, so what keeps them apart is who they are, not that one is nobody.
+    for (const [thread, owner] of [[mine, userId], [another, "another-api-user"]] as const) {
+      const { ownerId, ownerIds } = (await stub.grantAudience(thread))!;
+      expect([ownerId, ...(ownerIds ?? [])]).toContain(owner);
+    }
+    expect((await put(`session/${mine}`))!.status).toBe(200);
+    expect((await put(`session/${another}`))!.status).toBe(404);
+    expect((await put("user/me"))!.status).toBe(200);
+    expect(given.map((grant) => grant.scope)).toEqual(["session", "user"]);
+    for (const grant of given) {
+      expect(await reach(mine, grant), grant.scope).toEqual([id]);
+      expect(await reach(another, grant), grant.scope).toEqual([]);
+    }
   });
 });

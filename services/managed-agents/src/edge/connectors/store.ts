@@ -134,6 +134,10 @@ export function ensureConnectorSchema(sql: SqlStorage): void {
       PRIMARY KEY(caller, retry_key)
     );
   `);
+  // Whether the request made it, or found it already there.
+  if (![...sql.exec("PRAGMA table_info(connector_creates)")].some((column) => column.name === "found")) {
+    sql.exec("ALTER TABLE connector_creates ADD COLUMN found INTEGER NOT NULL DEFAULT 0");
+  }
 }
 
 export interface ConnectorStoreDeps {
@@ -163,6 +167,14 @@ const pageOf = <T>(rows: Row[], limit: number, item: (row: Row) => T): Page<T> =
   items: rows.slice(0, limit).map(item),
   after: rows.length > limit ? Number(rows[limit - 1]!.at) : null,
 });
+/** An address with and without its last slash is one server's, and `%6d` is an `m` (RFC 3986 6.2.2). */
+const sameAddress = (href: string) => {
+  const url = new URL(href);
+  return `${url.host}${url.pathname.replace(/\/+$/, "")}${url.search}`.replace(/%[0-9a-f]{2}/gi, (code) => {
+    const plain = String.fromCharCode(parseInt(code.slice(1), 16));
+    return /[\w.~-]/.test(plain) ? plain : code.toUpperCase();
+  });
+};
 const opaque = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
 
 export class ConnectorStore extends RpcTarget {
@@ -177,10 +189,15 @@ export class ConnectorStore extends RpcTarget {
 
   // ── Connectors ─────────────────────────────────────────────────────────────
 
-  createConnector(input: { name: string; url: string; auth: ConnectorAuth; issuer?: string; addedBy: string; retry?: RetryKey }): Connector {
+  /** Adds a server, or answers with the one already at its address: a second account there is a second connection. */
+  createConnector(
+    input: { name: string; url: string; auth: ConnectorAuth; issuer?: string; addedBy: string; retry?: RetryKey },
+  ): { connector: Connector; made: boolean } {
     return this.#deps.storage().transactionSync(() => {
       const before = input.retry && this.madeBefore(input.retry);
-      if (before && "id" in before) return this.connector(before.id)!;
+      if (before && "id" in before) return { connector: this.connector(before.id)!, made: before.made };
+      const there = this.connectorAt(input.url, input.retry);
+      if (there) return { connector: there, made: false };
       const id = opaque("cn");
       const now = new Date().toISOString();
       this.#sql.exec(
@@ -189,8 +206,20 @@ export class ConnectorStore extends RpcTarget {
         id, input.name, this.#freeMachineName(input.name), input.url, input.auth, input.issuer ?? null, input.addedBy, now, now,
       );
       if (input.retry) this.#remember(input.retry, id);
-      return this.connector(id)!;
+      return { connector: this.connector(id)!, made: true };
     });
+  }
+
+  /**
+   * The connector at an address that `publicHttpsUrl` wrote down; the oldest, where there were two before this was so.
+   * A create that finds one is answered with it, so its retry key is kept like any other's.
+   */
+  connectorAt(url: string, retry?: RetryKey): Connector | null {
+    const same = sameAddress(url);
+    const row = this.#rows("SELECT id, url FROM connectors ORDER BY rowid").find((each) => sameAddress(String(each.url)) === same);
+    if (!row) return null;
+    if (retry) this.#remember(retry, String(row.id), false);
+    return this.connector(String(row.id));
   }
 
   connector(id: string): Connector | null {
@@ -226,23 +255,23 @@ export class ConnectorStore extends RpcTarget {
     });
   }
 
-  /** What a create with this retry key made, if it did and that is still there. */
-  madeBefore(retry: RetryKey): { id: string } | { conflict: true } | null {
+  /** What a create with this retry key made or found, if it did and that is still there. */
+  madeBefore(retry: RetryKey): { id: string; made: boolean } | { conflict: true } | null {
     const row = this.#rows(
-      "SELECT body, made_id FROM connector_creates WHERE caller = ? AND retry_key = ? AND created_at > ?",
+      "SELECT body, made_id, found FROM connector_creates WHERE caller = ? AND retry_key = ? AND created_at > ?",
       retry.caller, retry.key, Date.now() - RETRY_MS,
     )[0];
     if (!row) return null;
     if (row.body !== retry.body) return { conflict: true };
     const id = String(row.made_id);
-    return this.connector(id) || this.connection(id) ? { id } : null;
+    return this.connector(id) || this.connection(id) ? { id, made: !row.found } : null;
   }
 
-  #remember(retry: RetryKey, madeId: string): void {
+  #remember(retry: RetryKey, id: string, made = true): void {
     this.#sql.exec("DELETE FROM connector_creates WHERE created_at <= ?", Date.now() - RETRY_MS);
     this.#sql.exec(
-      "INSERT OR REPLACE INTO connector_creates (caller, retry_key, body, made_id, created_at) VALUES (?, ?, ?, ?, ?)",
-      retry.caller, retry.key, retry.body, madeId, Date.now(),
+      "INSERT OR REPLACE INTO connector_creates (caller, retry_key, body, made_id, created_at, found) VALUES (?, ?, ?, ?, ?, ?)",
+      retry.caller, retry.key, retry.body, id, Date.now(), made ? 0 : 1,
     );
   }
 

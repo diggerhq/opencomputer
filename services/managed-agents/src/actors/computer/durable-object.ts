@@ -804,7 +804,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     );
   }
 
-  /** The dashboard user id behind a member id: a WorkOS member's own, else the one a dashboard call recorded. */
+  /** The same from the session API (http/api/dispatch.ts): who only ever used an API key is in no dashboard call. */
+  async notePerson(accountId: string, userId: string): Promise<void> {
+    this.bind(accountId);
+    await this.noteDashboardUser(userId);
+  }
+
+  /** The dashboard user id behind a member id: a WorkOS member's own, else the one a call of theirs recorded. */
   private readonly userOf = (member: string): string | null =>
     workOsUserOf(member) ??
     [...this.ctx.storage.sql.exec<{ userId: string }>("SELECT user_id AS userId FROM dashboard_members WHERE member = ?", member)][0]?.userId ??
