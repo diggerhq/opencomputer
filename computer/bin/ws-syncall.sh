@@ -9,8 +9,8 @@
 #
 # stdin: one line per clone, `<repo><TAB><url><TAB><base>`: the remote, from
 # the definition (ws_view in ws-lib.sh), and an empty base is origin/HEAD.
-# Each repository's fetch or fast-forward is bounded by <seconds>, and every
-# other git by less, so one that hangs does not cost the others their turn.
+# Each repository's fetch or fast-forward is bounded by <seconds>, the question
+# for its base by 20 s and every other git by less, so one that hangs does not cost the others their turn.
 #
 #   fetch    find the base, fetch --prune (after ws_keep), and say whether the
 #            checkout needs a fast-forward:
@@ -36,6 +36,8 @@ usage() { echo "usage: ws-syncall.sh fetch|forward|refresh <clones> <seconds> < 
 [ $# -eq 3 ] || usage
 mode=$1 clones=$2 secs=$3
 ws_max=$secs ws_quick=10
+# The remote's default branch is one short question, and a clone that has the answer keeps it.
+[ "$ws_max" -le 20 ] || ws_max=20
 case $mode in fetch | forward | refresh) ;; *) usage ;; esac
 # Milliseconds of a clock that only goes forward: the wall clock may be stepped during a fetch.
 ms() {
