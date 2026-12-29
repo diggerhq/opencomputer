@@ -114,8 +114,17 @@ check("the felt moments in 4.8's order, one row per start", [line.split(" | ")[0
 check("a moment's numbers are the pipe's", "| Sent → first text, `send_to_first_text` | new | 1 | 3,200 | 3,200 | 3,200 |  |  |  |" in text and "|  | warm | 19 | 3,200 | 3,200 | 3,200 |  |  |  |" in text, text)
 check("a moment nobody had is a row with no samples", "| File asked for → shown, `file_shown` |  | 0 |" in text and "| Card asked for → shown, `card_shown` |  | 0 |" in text, text)
 check("the writer ahead with the text is no rise", "| `text` | mean wait per character | warm | 19 | -20 | -20 | -20 |  |  |  |" in text, text)
-check("the writer later with the stop is a rise, and the cohort fails", code == 1 and "| `stream` | reply final | new | 1 | +30 | +30 | +30 |  |  | p50 +30, p95 +30 |" in text
+check("the writer later with the stop is a rise, and the cohort fails", code == 1 and "| `stream` | reply final | new | 1 | +30 | +30 | +30 |  |  | p50 +30 over +15, p95 +30 over +15 |" in text
       and "**ahead: fail: 20 turns compared, 2 `ready_lag` rows rise, 0 parity rows differ.**" in text, text)
+
+near = file(turns(20, (12, 15)))
+code, text = run(f"near={near}")
+check("up to 15 ms more on first text, the stream and the close is no rise, and needs no A/A run", "**near: pass: 20 turns compared, 0 `ready_lag` rows rise" in text
+      and "| `stream` | reply final | new | 1 | +15 | +15 | +15 |  |  |  |" in text and "| `first_text` | first text | warm | 19 | +12 | +12 | +12 |  |  |  |" in text, text)
+code, text = run(f"over={file(turns(20, (12, 16)))}")
+check("16 ms more on the close is a rise", "| `stream` | reply final | new | 1 | +16 | +16 | +16 |  |  | p50 +16 over +15, p95 +16 over +15 |" in text and "**over: fail:" in text, text)
+check("the working status has no allowance", slack_gate.lag([dict(measure="ready_lag", split="status", start="warm", n=20, p50=1, p95=1, max=1, missing=0)], [])[1] == ["status"]
+      and slack_gate.lag([dict(measure="ready_lag", split=k, start="warm", n=20, p50=1, p95=1, max=1, missing=0) for k in ("edit", "other")], [])[1] == ["edit", "other"])
 
 code, text = run(f"late={late}", f"ahead={good}@2026-10-14 12:00:30/2026-10-14 13:00:00")
 check("a call the writer did not make is a parity row, and a hold: its lag is not known", "| `calls` | warm | chat.stopStream | 19 | 1 |  |  |" in text
@@ -142,7 +151,7 @@ code, text = run(f"tie={file(tie)}")
 check("an ambiguous final block holds", code == 1 and "hold: 1 turns have no unambiguous final text block" in text, text)
 lines, rises, _ = slack_gate.lag([dict(measure="ready_lag", split="worst_character", start="warm", n=1,
                                       p50=5000, p95=5000, max=5000, missing=0)], [])
-check("a stalled character fails its own timing bar", rises == 1 and "+5,000" in str(lines), lines)
+check("a stalled character fails its own timing bar", rises == ["worst_character"] and "+5,000" in str(lines), lines)
 
 code, text = run(f"plain={ahead}")
 check("a passing cohort does not pass the gate over a moment nobody saw", code == 1 and "**plain: pass: 20 turns" in text
@@ -183,10 +192,10 @@ check("a single +40 A/A explains +30 provisionally, so the cohort holds", "| `st
       and "A/A over 20 turns" in text and "**ahead: hold: positive lag within one A/A bar" in text, text)
 tight = file(second(turns(20, name="tm"), stop=10))
 code, text = run(f"ahead={good}", "--aa", f"ahead={tight}")
-check("above its A/A row is a rise, and says over what", code == 1 and "| +10 / +10 (n 1) | p50 +30 over +10, p95 +30 over +10 |" in text and "**ahead: fail:" in text, text)
+check("above its A/A row and what 4.8 allows is a rise, and says over what", code == 1 and "| +10 / +10 (n 1) | p50 +30 over +15, p95 +30 over +15 |" in text and "**ahead: fail:" in text, text)
 early = file(second(turns(20, name="tm"), stop=-15))
 code, text = run(f"ahead={good}", "--aa", f"ahead={early}")
-check("an A/A row below zero does not lower the bar under zero", code == 1 and "| -15 / -15 (n 1) | p50 +30 over +0, p95 +30 over +0 |" in text, text)
+check("an A/A row below zero does not lower the bar under what 4.8 allows", code == 1 and "| -15 / -15 (n 1) | p50 +30 over +15, p95 +30 over +15 |" in text, text)
 
 # A/A must not silently align a shortened or reordered replay with the wrong turn.
 slow = file(turns(20, (-20, 30), more=True))
@@ -246,7 +255,35 @@ short = [e | {"data": json.dumps(json.loads(e["data"]) | {"last_offset": 37})} i
 code, text = run(f"replay={slow}", "--aa", f"replay={file(short)}")
 check("A/A holds on a text that ends short", code == 1 and "A/A calls did not pair completely" in text, text)
 code, text = run(f"replay={halves}", "--aa", f"replay={file(repeat)}")
-check("A/A holds on a missing write", code == 1 and "A/A mismatch" in text, text)
+check("A/A does not hold on one write fewer where its neighbour has the text", "A/A mismatch" not in text and "A/A calls did not pair" not in text and "A/A over 20 turns" in text, text)
+
+
+def tail(events, by, to=40):
+    """Turn 3's text ends in the stop (`by` "stop"), in an append before it ("append"), or nowhere ("none"): the start has it up to 17."""
+    out = []
+    for e in events:
+        d = json.loads(e["data"])
+        if e["event_name"] == "surface.call" and e["turn_id"] == "r_tm3" and d["method"] == "chat.startStream":
+            rest = d | {"method": "chat.appendStream", "requested_at": d["requested_at"] + 100, "first_offset": 17, "last_offset": to}
+            out += [e | {"data": json.dumps(d | {"last_offset": 17})}] + ([e | {"event_id": e["event_id"] + "-rest", "data": json.dumps(rest)}] if by == "append" else [])
+        elif e["event_name"] == "surface.call" and e["turn_id"] == "r_tm3" and d["method"] == "chat.stopStream" and by == "stop":
+            out.append(e | {"data": json.dumps(d | dict(offset_unit="shown", first_item=BLOCK(events), first_offset=17, last_item=BLOCK(events), last_offset=to))})
+        else:
+            out.append(e)
+    return out
+
+
+def BLOCK(events):
+    return next(d["last_item"] for d in (json.loads(e["data"]) for e in events) if d.get("last_item"))
+
+
+stopped = file(tail(turns(20, (-20, 30), more=True, name="tm"), "stop"))
+code, text = run(f"replay={stopped}", "--aa", f"replay={file(tail(repeat, 'append'))}")
+check("A/A does not hold on one append fewer where the stop has its text", "A/A mismatch" not in text and "A/A calls did not pair" not in text and "A/A over 20 turns" in text, text)
+code, text = run(f"replay={stopped}", "--aa", f"replay={file(tail(repeat, 'none'))}")
+check("A/A holds on one append fewer where no call has its text", code == 1 and "A/A calls did not pair completely" in text, text)
+code, text = run(f"replay={stopped}", "--aa", f"replay={file(tail(repeat, 'stop', 37))}")
+check("A/A holds on a stop that has less of the text", code == 1 and "A/A calls did not pair completely" in text, text)
 code, text = run(f"unknown={none}")
 check("the unknown writer start is visible", code == 1 and "writer_start_unknown" in text and "hold:" in text, text)
 code, text = run(f"noisy={slow}", "--aa", f"noisy={file(repeat)}")
@@ -260,7 +297,7 @@ code, text = run(f"slow={slow}", "--aa", f"slow={repeat1}", "--aa", f"slow={repe
 check("repeating one file is not independent evidence", code == 1 and "same turn events" in text, text)
 strict = file(second(turns(20, more=True, name="strict"), stop=10))
 code, text = run(f"slow={slow}", "--aa", f"slow={repeat1}", "--aa", f"slow={strict}")
-check("one noisy run cannot override a stricter repeat", code == 1 and "p95 +30 over +10" in text, text)
+check("one noisy run cannot override a stricter repeat", code == 1 and "p95 +30 over +15" in text, text)
 
 # The old ack row lacked both the public id and the send timestamp. Its duration still measures status.
 old_ack = file([e | {"dispatch_id": "", "data": json.dumps({"by": "person"})} if e["event_name"] == "ack.done" else e

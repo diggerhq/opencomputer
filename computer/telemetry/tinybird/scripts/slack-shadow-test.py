@@ -114,8 +114,8 @@ def check(name, key, **want):
 check("a turn both made is neither missing nor extra", ("turns", "cold", ""), n=1, missing=0, extra=0)
 check("a turn the writer never made is missing, in a thread it folds and in one it never did", ("turns", "warm", ""), n=3, missing=2, extra=0)
 check("a turn no runner names is extra, start unknown", ("turns", "unknown", ""), n=1, missing=0, extra=1)
-check("a refused runner call is not a call", ("calls", "cold", "chat.appendStream"), n=1, missing=0, extra=0)
-check("one appendStream fewer is a cut, not a miss", ("calls", "warm", "chat.appendStream"), n=1, missing=0, extra=0)
+check("a refused runner call is not a call", ("calls", "cold", "chat.appendStream with text"), n=1, missing=0, extra=0)
+check("one appendStream fewer is a cut, not a miss", ("calls", "warm", "chat.appendStream with text"), n=1, missing=0, extra=0)
 check("the runner append count is visible", ("appends", "warm", "runner"), n=2, missing=0, extra=0)
 check("the writer append count is visible too", ("appends", "warm", "writer"), n=1, missing=0, extra=0)
 check("one chat.update more", ("calls", "warm", "chat.update"), n=0, missing=0, extra=1)
@@ -285,7 +285,7 @@ same("a second append separated by a post is still owed",
 same("append order across blocks is strict",
      named(titled + [runner("tt", 1200, "chat.appendStream", "a", 5), runner("tt", 1400, "chat.appendStream", "b", 5),
                      shadow("tt", 1200, "chat.appendStream", "b", 5), shadow("tt", 1400, "chat.appendStream", "a", 5)])[0],
-     {"chat.appendStream": (2, 2, 2)})
+     {"chat.appendStream with text": (2, 2, 2)})
 
 same("two runner renames in a turn count it once, with nothing missing, ordered or timed",
      named(titled + [runner("tt", 1050, RENAME), runner("tt", 1500, RENAME)]), ({RENAME: (1, 0, 0)}, [(2, 0)], []))

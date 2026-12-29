@@ -128,6 +128,12 @@ compare consecutive `chat.appendStream` calls ending in the same block as one ru
 rows show the raw counts for runner and writer. A different block or intervening method starts another
 run. Every cut still contributes to the text comparison.
 
+An append that carries text is counted in its own `calls` row, `chat.appendStream with text`, apart from an
+append that carries none. Which call takes a piece of text (the start, an append or the stop) is the clock's
+doing, so `slack_gate.py` does not count a write missing or extra in that row as a difference where every
+`text` row is clean and the close (`stream`, `last_text`) does not rise. Text that no call carries shows in
+`text`, and an append without text that one side did not make is a difference as before.
+
 The `text` lag averages the writer's added wait over the UTF-16 positions observed on both sides of a turn.
 Each pair of adjacent cuts contributes its width times the difference in request times of the writes
 covering those positions. The nearest covering offset wins even if a later write was requested earlier.
