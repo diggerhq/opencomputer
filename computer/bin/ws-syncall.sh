@@ -133,16 +133,20 @@ while IFS="$ws_tab" read -r repo url b || [ -n "${repo:-}" ]; do
     124 | 137) fetch=timeout why='fetch: timed out' ;;
     *) fetch=failed why="fetch: $(ws_why 'Command failed: git fetch --quiet --prune origin')" ;;
   esac
-  state=current
-  cur=$(ws_branch "$clone") || cur=
-  head=$(ws_q "$clone" git rev-parse --verify --quiet HEAD) || head=
-  remote=$(ws_q "$clone" git rev-parse --verify --quiet "refs/remotes/origin/$b") || remote=
-  if [ "$cur" != "$b" ]; then
+  state=current head= remote= short= rc=0
+  # One that gets no answer is the last asked: each of the others would wait as long.
+  cur=$(ws_branch "$clone") || rc=$?
+  [ "$rc" = 124 ] || short=$(ws_q "$clone" git rev-parse --short --verify "refs/remotes/origin/$b") || rc=$?
+  [ "$rc" = 124 ] || head=$(ws_q "$clone" git rev-parse --verify --quiet HEAD) || rc=$?
+  [ "$rc" = 124 ] || remote=$(ws_q "$clone" git rev-parse --verify --quiet "refs/remotes/origin/$b") || rc=$?
+  if [ "$rc" = 124 ]; then
+    state=kept
+    why=${why:+$why; }$(ws_why 'git gave no answer')
+  elif [ "$cur" != "$b" ]; then
     state=kept
     why=${why:+$why; }"checkout is on ${cur:-a detached HEAD}, not $b; not fast-forwarded"
   elif [ "$head" != "$remote" ]; then
     state=behind
   fi
-  short=$(ws_q "$clone" git rev-parse --short --verify "refs/remotes/origin/$b") || short=
   ws_ok "$repo" "$b" "$fetch" "$took" "$state" "$short" "$why"
 done

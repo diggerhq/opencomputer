@@ -234,7 +234,7 @@ ws_github() {
 # ws_branch <dir>: the branch checked out there; fails when detached. Not
 # `--short`, which says `heads/x` when a tag is called x.
 ws_branch() {
-  ws_m=$(ws_q "$1" git symbolic-ref --quiet HEAD) || return 1
+  ws_m=$(ws_q "$1" git symbolic-ref --quiet HEAD) || return $?
   printf '%s' "${ws_m#refs/heads/}"
 }
 
@@ -242,10 +242,11 @@ ws_branch() {
 # container sees its own registry over .git/worktrees; work 103) must never
 # drop what only they reach, and has the directory the registries mount over.
 # Written only when it differs: a session's git may hold the configuration's lock.
+# GIT_DIR names no repository: git 2.56 opens the one it names even for --file.
 ws_keep() {
   for ws_k in gc.pruneExpire gc.worktreePruneExpire; do
-    [ "$(timeout 10 git config --file "$1/.git/config" --get "$ws_k" 2>/dev/null </dev/null)" = never ] ||
-      timeout 10 git config --file "$1/.git/config" "$ws_k" never 2>/dev/null </dev/null || :
+    [ "$(GIT_DIR=$ws_tmp/none timeout 10 git config --file "$1/.git/config" --get "$ws_k" 2>/dev/null </dev/null)" = never ] ||
+      GIT_DIR=$ws_tmp/none timeout 10 git config --file "$1/.git/config" "$ws_k" never 2>/dev/null </dev/null || :
   done
   mkdir -p -- "$1/.git/worktrees" 2>/dev/null || :
 }
@@ -256,12 +257,13 @@ ws_keep() {
 # option, counts as not known.
 ws_base() {
   ws_origin_head "$1" || {
+    [ $? != 124 ] || return 1 # no answer: not asked again
     ws_in "$1" timeout --kill-after=5 "$ws_max" git remote set-head origin --auto >/dev/null || return 1
     ws_origin_head "$1" || return 1
   }
 }
 ws_origin_head() {
-  ws_b=$(ws_q "$1" git symbolic-ref refs/remotes/origin/HEAD) || return 1
+  ws_b=$(ws_q "$1" git symbolic-ref refs/remotes/origin/HEAD) || return $?
   case $ws_b in
     refs/remotes/origin/-* | *["$ws_breaks"]*) ;;
     refs/remotes/origin/?*)
