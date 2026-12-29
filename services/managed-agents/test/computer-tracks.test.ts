@@ -608,6 +608,30 @@ describe("the Computer actor of tracks and threads", () => {
     expect(fakes.billing).toEqual([{ kind: "paywall", sessionId: SESSION(1), onPro: false, haltReason: null }]);
   });
 
+  it("a refusal for credits after the owner's Claude plan hit its limit says so (work 216)", async () => {
+    const { stub, fakes } = await computer("tt-planlimit");
+    await stub.start(slackSpec("tt-planlimit", SESSION(1)));
+    await inside(stub, (instance) => {
+      const owners: string[] = [];
+      instance.access.models.seatLimited = (owner: string) => (owners.push(owner), true);
+      return instance.outOfCredits("Ttt-planlimit:C1:1.2").then(() => expect(owners).toHaveLength(1));
+    });
+    await until(() => fakes.billing, (all) => all.length === 1, "paywall owed");
+    expect(fakes.billing).toEqual([{ kind: "paywall", sessionId: SESSION(1), onPro: false, haltReason: "plan_limit" }]);
+  });
+
+  it("a Codex session refused for credits keeps the plain paywall, whatever its owner's Claude seat (work 216)", async () => {
+    const { stub, fakes } = await computer("tt-planlimit-codex");
+    await stub.start(slackSpec("tt-planlimit-codex", SESSION(1)));
+    await inside(stub, (instance) => {
+      instance.access.models.seatLimited = () => true;
+      instance.access.models.harness = () => "codex";
+      return instance.outOfCredits("Ttt-planlimit-codex:C1:1.2");
+    });
+    await until(() => fakes.billing, (all) => all.length === 1, "paywall owed");
+    expect(fakes.billing).toEqual([{ kind: "paywall", sessionId: SESSION(1), onPro: false, haltReason: null }]);
+  });
+
   it("forwards deltas to Live only for a session with a runner row, and relays watch and block", async () => {
     const { stub, fakes } = await computer("tt-delta");
     const { frames, socket } = await host("tt-delta");

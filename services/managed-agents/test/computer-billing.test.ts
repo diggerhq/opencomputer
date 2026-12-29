@@ -300,6 +300,17 @@ describe("the computer's credit gate", () => {
     }
     expect(outOfCreditsNotice("https://o", false, "credits_exhausted")).toBe(outOfCreditsNotice("https://o"));
   });
+
+  it("tells a turn that fell back from a Claude plan at its limit, with no credits, in Igor's words (work 216)", () => {
+    expect(outOfCreditsMessage("https://o", true, "plan_limit").blocks[0]).toEqual({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: ":information_source: Your Claude plan has hit its limit, and this workspace has no credits to continue on. Buy credits to keep going, then mention me again. Or connect your own model key, and I'll run on it.",
+      },
+    });
+    expect(outOfCreditsNotice("https://o", false, "plan_limit")).toContain("Buy credits at https://o/billing to keep going");
+  });
 });
 
 /** The paywall's text alone. */

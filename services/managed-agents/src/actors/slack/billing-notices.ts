@@ -2,7 +2,7 @@
 // session's thread, the warning before the stop, and forgetting both when the organization is
 // admitted again. Computer owes them (Slack.billing); the texts and the once-only rules live here.
 
-import type { BillingNotice, BillingNoticeResult } from "./contract.js";
+import { type BillingNotice, type BillingNoticeResult, PLAN_LIMIT } from "./contract.js";
 import type { SlackResult } from "../../slack-api/web-api.js";
 import { parseSessionKey } from "../../host-protocol/session-key.js";
 import type { Sql } from "../../durable/sql.js";
@@ -28,7 +28,9 @@ function notice(emoji: string, lead: string, verb: string, url: string, rest: st
 /**
  * The paywall, by why the organization is halted (`haltReason`, the edge's
  * orgs.halt_reason). Work-minute halts (work 086) name the
- * limit hit; the credit rule keeps its wording. Free (and the retired $20
+ * limit hit; the credit rule keeps its wording. `plan_limit` is the
+ * gateway's own: the owner's Claude plan hit its limit and the turn fell back
+ * to our models with no credits (work 216). Free (and the retired $20
  * Pro) is told to upgrade to Pro, the $200 plan; Pro is told its month's
  * credits are used (work 070: no top-ups).
  */
@@ -49,6 +51,9 @@ export function outOfCreditsMessage(origin: string, onPro = false, haltReason: s
       return say("You've used this month's work minutes and your credits, so I can't take this on.", "Buy credits or upgrade", ", then mention me again.");
     case "payment":
       return say("Your last payment didn't go through, so I can't take this on.", "Update your payment method", ", then mention me again.");
+    case PLAN_LIMIT:
+      // Igor's words (work 216, 2026-12-28).
+      return say("Your Claude plan has hit its limit, and this workspace has no credits to continue on.", "Buy credits", again);
     case "no_plan":
       // No trial since work 169: the workspace subscribes to Max before anything runs.
       return say("This workspace has no plan yet, so I can't take this on.", "Subscribe to Max", again);

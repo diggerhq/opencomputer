@@ -321,6 +321,8 @@ export interface ModelAccessModels {
   observed?(observed: ModelObserved): Promise<void>;
   /** `model-response` from the host: the answer to a `model-request` of this implementation's. */
   responded?(response: ModelResponse): void;
+  /** Whether `owner`'s Claude subscription is at its usage limit now (work 216: their turns fell back to the managed route). */
+  seatLimited?(owner: string): boolean;
 }
 
 /** The person's agent from the dashboard (work 081) and the link between a dashboard user and their Slack identity. */
