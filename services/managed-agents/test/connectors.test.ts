@@ -213,6 +213,18 @@ describe("a definition that changed", () => {
     expect((await call(ALICE, after)).body.result.isError).toBeUndefined();
   });
 
+  it("is not what a tool taken back is said to have", async () => {
+    const { id, inventory } = await connected();
+    await grant(id, "user", "alice");
+    const [tool] = await toolsOf(ALICE);
+    await inStore((store) => store.unapprove(id, [inventory.tools[0]!.digest]));
+    expect((await call(ALICE, tool!.name)).body.error.data.code).toBe("tool_not_available");
+    expect(await callsMade()).toHaveLength(0);
+    await inStore((store) => store.unapprove(id, [inventory.tools[1]!.digest]));
+    expect(await inStore((store) => store.grant({ connectionId: id, scope: "user", subject: "alice", grantedBy: "alice" }))).toHaveProperty("grant");
+    expect(await inStore((store) => store.grant({ connectionId: id, scope: "user", subject: "bob", grantedBy: "alice" }))).toEqual({ refused: "no_approved_tools" });
+  });
+
   it("reaches nobody else through its owner's approval", async () => {
     const { id } = await connected();
     const toBob = [["everyone", ""], ["user", "bob"]] as const;

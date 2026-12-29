@@ -48,6 +48,9 @@ export interface BotRepository {
 }
 
 /** Every RPC method of Computer, grouped by its caller. */
+/** One of the owner's own connections, for a published bot to ask for; `given`: the bot can use one of theirs already. */
+export type ConnectionToAsk = { id: string; label: string; displayName?: string; ownerUserId: string } | "given" | "none" | "no_service";
+
 export interface ComputerRpc {
   // ---------------------------------------------------------------- Org
   start(spec: StartSpec): Promise<void>;
@@ -76,6 +79,10 @@ export interface ComputerRpc {
   // ---------------------------------------------------------------- the API's `/work/results/{id}/file`
   /** One file of the session's workspace read as `member` (workspace-file.ts); 503 while the computer is not reachable. */
   workspaceFile(q: { member: string; sessionId: string; path: string; ifNoneMatch?: string | null }): Promise<Response>;
+
+  // ---------------------------------------------------------------- the API's `/work/threads/{sid}/asks`
+  /** The connection to `service` that the published bot of `member` would ask them for (app-connections.ts). */
+  connectionToAsk(q: { member: string; service: string; bot: string; used: string[] }): Promise<ConnectionToAsk>;
 
   // ---------------------------------------------------------------- Live
   watch(sessionId: string, until: number): Promise<void>;
@@ -123,6 +130,8 @@ export interface ComputerRpc {
    * A name of no session here is only itself.
    */
   grantSubjects(subject: string): Promise<string[]>;
+  /** The names a person's own grants of a built-in service may be stored under, the one a new one is stored under first. */
+  grantorNames(accountId: string, userId: string): Promise<string[]>;
   /** Told who a person of the session API is, before what they ask for: their sessions name them by the member id alone. */
   notePerson(accountId: string, userId: string): Promise<void>;
 

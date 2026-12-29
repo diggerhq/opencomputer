@@ -11,6 +11,7 @@ import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { sessionKeyDoor } from "../src/edge/session-key-door.js";
+import { MUTATION_ROUTES_ALSO, MUTATION_TABLE } from "../src/actors/org/mutations/table.js";
 import { API_ROUTES } from "../src/http/api/route-table.js";
 import type { Sql } from "../src/durable/sql.js";
 import { member, withActor } from "./org.test.js";
@@ -95,12 +96,40 @@ describe("a session's key at the platform's door", () => {
     });
   });
 
+  // The door leaves this read open; the route behind it is for people only, whoever's thread asks.
+  it("shows a session none of the organization's grants, on either surface", async () => {
+    await seeded("door-grants", async () => {
+      const account = env.ACCOUNTS.getByName("door-grants");
+      await account.upsertManagedToolConnection({ id: "door-linear", provider: "linear", label: "default", ownerUserId: "someone", externalAccountId: "ca_door", scopes: ["read"] });
+      await account.grantComputerServiceConnection({ connectionId: "door-linear", scope: "everyone", subject: "", grantedBy: "someone" });
+      for (const api of [false, true]) {
+        const response = await SELF.fetch("https://managedagents.test/v1/computer/service-connections", {
+          headers: { "x-opencomputer-agent-token": await keyed("door-grants", THREAD), ...(api ? { "x-opencomputer-surface": "api" } : {}) },
+        });
+        expect(response.status).toBe(403);
+        expect(await response.text()).not.toMatch(/door-linear|attachments/);
+      }
+    });
+  });
+
   // A request per route of the table, so more time than most.
-  it("opens none of the session API beneath a published bot, and all of it as before for a person's thread", { timeout: 20_000 }, async () => {
+  it("opens none of the session API beneath a published bot but asking its owner, and all of it as before for a person's thread", { timeout: 20_000 }, async () => {
     await seeded("door-api", async () => {
       expect(await each(SESSION_API, (r) => refused("door-api", WORK, r, true))).toEqual(all(SESSION_API, "403 published_bot"));
+      // The mutations have routes of their own: of those, only asking the owner.
+      expect(await refused("door-api", WORK, `POST /computer/work/threads/${WORK}/asks`, true)).toBeNull();
+      expect(await refused("door-api", WORK, `PUT /computer/work/threads/${WORK}/doc`, true)).toBe("403 published_bot");
       expect(await each(SESSION_API, (r) => refused("door-api", THREAD, r, true))).toEqual(all(SESSION_API, null));
     });
+  });
+
+  it("lists, of the whole mutation table, only asking the owner, and nothing beneath it", () => {
+    const at = (path: string) => `/v1/computer${path.replace(/\{\w+\}/g, WORK)}`;
+    const mutations = [...MUTATION_TABLE, ...Object.values(MUTATION_ROUTES_ALSO).map(([method, path]) => ({ method, path }))];
+    expect(mutations.length).toBeGreaterThan(40);
+    expect(mutations.filter((m) => publishedMayCall(m.method, at(m.path))).map((m) => `${m.method} ${m.path}`)).toEqual(["POST /work/threads/{sid}/asks"]);
+    const asks = at("/work/threads/{sid}/asks");
+    for (const [method, path] of [["GET", asks], ["POST", `${asks}/x`], ["POST", `${asks}x`], ["POST", `/v1/x${asks}`], ["POST", at("/work/threads/{sid}/x/asks")]] as const) expect(publishedMayCall(method, path)).toBe(false);
   });
 
   it("opens nothing for a session that does not exist, a key that names none, or a bot that has ended, from the next call", async () => {

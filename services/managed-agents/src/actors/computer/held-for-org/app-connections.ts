@@ -10,7 +10,8 @@
  * dashboard user. A session's owner is matched under both (grantOwnerIds).
  */
 
-import type { ApiReply, ApiRequest, ConnectionsApiOp } from "../contract.js";
+import type { OwnComputerConnection } from "../../../protocol.js";
+import type { ApiReply, ApiRequest, ConnectionsApiOp, ConnectionToAsk } from "../contract.js";
 
 export type { ConnectionsApiOp };
 import { CONNECTION_SERVICES, type GrantableConnection, type GrantScope, isService } from "./connections.js";
@@ -33,6 +34,8 @@ export interface AppConnectionDeps {
   /** The Slack user a member `!link`ed, if any. */
   slackOf(member: string): string | undefined;
   grantable(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
+  /** The owners' connections, each with where it is granted. */
+  owned(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
   grant(input: { connectionId: string; ownerUserId: string; scope: GrantScope; subject: string; grantedBy: string }): Promise<void>;
   /** Tell the session's runner (if one runs) that `service` was granted. */
   granted(sessionKey: string, service: string): void;
@@ -94,10 +97,24 @@ export class AppConnections {
     return { status: 200, body: { granted: { connectionId: connection.id, label: connection.label, service: op.service, scope } } };
   }
 
+  /**
+   * What a published bot would ask its owner for (design 031 5), of the owner's own connections: the one the bot it was
+   * made from used last (`used`, the latest first), else their first. An account is never the agent's to name.
+   */
+  async toAsk(q: { member: string; service: string; bot: string; used: string[] }): Promise<ConnectionToAsk> {
+    if (!isService(q.service)) return "no_service";
+    const own = await this.own(q.member, this.deps.userOf(q.member), q.service);
+    if (!own.length) return "none";
+    const granted = await this.deps.owned([...new Set(own.map((c) => c.ownerUserId))]);
+    const given = new Set(granted.filter((c) => c.grants.some((g) => g.scope === "bot" && g.subject === q.bot)).map((c) => c.connectionId));
+    if (own.some((c) => given.has(c.id))) return "given";
+    return q.used.map((id) => own.find((c) => c.id === id)).find((c) => c !== undefined) ?? own[0]!;
+  }
+
   /** The caller's connections for a service: their dashboard user's, and their linked Slack user's not yet adopted. */
-  private async own(member: string, user: string, service: string): Promise<Array<GrantableConnection & { ownerUserId: string }>> {
+  private async own(member: string, user: string | null, service: string): Promise<Array<GrantableConnection & { ownerUserId: string }>> {
     const slack = this.deps.slackOf(member);
-    const owners = [user, ...(slack ? [slackOwner(slack)] : [])];
+    const owners = [...(user ? [user] : []), ...(slack ? [slackOwner(slack)] : [])];
     const lists = await Promise.all(owners.map(async (ownerUserId) => (await this.deps.grantable(ownerUserId, service)).map((c) => ({ ...c, ownerUserId }))));
     return lists.flat();
   }

@@ -1321,6 +1321,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     storage: () => this.ctx.storage,
     encrypt: (value) => this.encryptSecret(value),
     decrypt: (ciphertext, iv) => this.decryptSecret(ciphertext, iv),
+    disconnect: (id) => void this.disconnectConnection(id),
   });
 
   /** The connector store, over RPC: `account.connectors().offered(…)` is one round trip. */
@@ -7019,24 +7020,31 @@ export class AccountDurableObject extends DurableObject<Env> {
 
   /** The service a connection serves, if it may be attached to a project or granted to the computer. */
   private attachableService(connectionId: string, target: string): { connection: Connection; service: string } {
+    const found = this.attachable(connectionId, target);
+    if (typeof found === "string") throw new Error(found);
+    return found;
+  }
+
+  /** As `attachableService`, answering why not. */
+  private attachable(connectionId: string, target: string): { connection: Connection; service: string } | string {
     const connection = this.getConnection(connectionId);
     if (
       !connection ||
       connection.kind !== "tool" ||
       connection.status !== "connected"
     ) {
-      throw new Error("A connected tool connection is required");
+      return "A connected tool connection is required";
     }
     const row = this.connectionRow(connection.id);
     if (!row || row.credential_ciphertext) {
-      throw new Error(`Only managed OAuth connections can be attached to ${target}`);
+      return `Only managed OAuth connections can be attached to ${target}`;
     }
     const service =
       connection.provider === "google"
         ? googleServiceForScopes(connection.scopes)
         : connection.provider;
     if (!service || !["gmail", "calendar", "drive", "sheets", "github", "linear"].includes(service)) {
-      throw new Error(`Connection service cannot be attached to ${target}`);
+      return `Connection service cannot be attached to ${target}`;
     }
     return { connection, service };
   }
@@ -7093,7 +7101,7 @@ export class AccountDurableObject extends DurableObject<Env> {
   // user or everyone on it. Who may grant is the caller's check (the dashboard route, or
   // the gateway from Slack); this stores and lists.
 
-  listComputerServiceAttachments(service?: string): ComputerServiceAttachment[] {
+  listComputerServiceAttachments(service?: string, connectionId?: string): ComputerServiceAttachment[] {
     return this.ctx.storage.sql
       .exec<ComputerServiceAttachmentRow>(
         `SELECT a.connection_id,
@@ -7110,10 +7118,12 @@ export class AccountDurableObject extends DurableObject<Env> {
                 c.status, c.created_at, c.updated_at
          FROM computer_service_attachments a
          JOIN connections c ON c.id = a.connection_id
-         WHERE (? IS NULL OR a.service = ?)
+         WHERE (? IS NULL OR a.service = ?) AND (? IS NULL OR a.connection_id = ?)
          ORDER BY a.service, a.label, a.scope, a.scope_subject`,
         service ?? null,
         service ?? null,
+        connectionId ?? null,
+        connectionId ?? null,
       )
       .toArray()
       .map((row) => ({
@@ -7128,6 +7138,10 @@ export class AccountDurableObject extends DurableObject<Env> {
         createdAt: row.attachment_created_at,
         updatedAt: row.attachment_updated_at,
       }));
+  }
+
+  computerMayBeGranted(connectionId: string): boolean {
+    return typeof this.attachable(connectionId, "the computer") !== "string";
   }
 
   /** One grant per service, label and audience: granting again replaces the connection behind it. */
@@ -7200,6 +7214,25 @@ export class AccountDurableObject extends DurableObject<Env> {
       subject: input.subject,
       grantedBy: input.grantedBy,
     });
+  }
+
+  /**
+   * What a published bot's owner said yes to (design 031 5): the bot may use a connection of theirs. False when it is no
+   * longer theirs, or no longer one that can be given: asking again would not help.
+   */
+  giveConnectionToBot(input: { connectionId: string; ownerUserId: string; bot: string; grantedBy: string }): boolean {
+    if (!this.grantableTo(input.ownerUserId, input.connectionId)) return false;
+    this.grantComputerServiceConnection({ connectionId: input.connectionId, scope: "bot", subject: input.bot, grantedBy: input.grantedBy });
+    return true;
+  }
+
+  private grantableTo(ownerUserId: string, connectionId: string): boolean {
+    if (!this.getConnectionForUser(connectionId, ownerUserId)) return false;
+    try {
+      return Boolean(this.attachableService(connectionId, "the computer"));
+    } catch {
+      return false;
+    }
   }
 
   /** The owners' connections the computer can use, each with where it is granted (work 080, `!connections`). */

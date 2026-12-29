@@ -26,11 +26,13 @@
 
 import { copyFile, link, mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { slackHosted } from '../../contracts/slack/file-hosts.js';
 import type { LinkedMessage } from '../links.js';
 import { log } from '../log.js';
 import type { SlackFile } from '../protocol.js';
 import { mintId } from '../session-ids.js';
-import { fetchAttachments, safeName } from './attachments.js';
+import { LIMITS } from './attachment-download.js';
+import { fetchAttachments, fileOf, httpReason, type Open, type PassedFile, safeName } from './attachments.js';
 import type { CloudApi } from './cloud.js';
 import type { PersonFile, Waiting } from './api/person-files.js';
 import type { SentFrom } from './api/tap.js';
@@ -96,8 +98,6 @@ export interface CopyDeps {
   cwd: () => string;
   sessionId: () => string | undefined;
   api: () => CloudApi | undefined;
-  /** The bot token, for Slack's file hosts only (attachments.ts). */
-  slackToken: () => string | undefined;
   /** The session's attachments directory: a file the message's download put there is not fetched again. */
   dir: () => string;
   /** Uploads running, for the idle report. */
@@ -105,6 +105,15 @@ export interface CopyDeps {
   /** The store retries' wait; tests pass one that does not. */
   sleep?: (ms: number) => Promise<void>;
 }
+
+/**
+ * Whether the store last refused a person's file because the organization keeps them in Slack (`slackFiles: 'link'`).
+ * Nothing tells a runner the setting, so it learns it from that answer, and unlearns it from a copy that is taken:
+ * while it holds, no file is downloaded for a copy nobody will read. A file the message's own download put here is
+ * still offered, which costs one refused call and is how a change back to `copy` is seen.
+ */
+let inSlack = false;
+export const keptInSlack = () => inSlack;
 
 /** Copies taken files into the store, off the turn; resolves when every one has settled. Never throws. */
 export async function copyPersonFiles(files: Waiting[], d: CopyDeps): Promise<void> {
@@ -123,6 +132,7 @@ async function copyOne({ file, eventId, turnId }: Waiting, api: CloudApi, sessio
   let settled = false;
   const base = { attachmentId: ref.id, eventId, turnId, name: ref.name, mimetype: ref.mimetype };
   try {
+    if (inSlack && !(await stat(fileOf(d.dir(), copy.file)).catch(() => undefined))) return void log.info(`slack files: ${ref.id} not downloaded: the organization keeps people's files in Slack`);
     const local = await downloaded(copy.file, d);
     // No row: the chip stays the link to Slack, as under `slackFiles: link`, which the runner cannot tell from here.
     if ('error' in local) return void log.info(`slack files: ${ref.id} not copied from Slack: ${local.error}`);
@@ -130,6 +140,8 @@ async function copyOne({ file, eventId, turnId }: Waiting, api: CloudApi, sessio
     at = await stage(local.path, d.cwd(), meta);
     const o = await uploadToStore(api, sessionId, meta, at, { sleep: d.sleep });
     settled = o.ok || o.rowFailed;
+    if (o.ok) inSlack = false;
+    else if (o.kept) inSlack = true;
     if (!o.ok) log.info(`slack files: ${ref.id} not copied: ${o.reason}`);
   } catch (e: any) {
     log.warn(`slack files: ${ref.id} not copied:`, e?.message ?? e);
@@ -141,12 +153,63 @@ async function copyOne({ file, eventId, turnId }: Waiting, api: CloudApi, sessio
 }
 
 /** The file on disk, as the message's download left it (or finishes it): its path and size, or why not. */
-async function downloaded(f: SlackFile, d: CopyDeps): Promise<{ path: string; bytes: number } | { error: string }> {
-  const [a] = await fetchAttachments([f], { slack: d.slackToken() }, d.dir());
+async function downloaded(f: PassedFile, d: CopyDeps): Promise<{ path: string; bytes: number } | { error: string }> {
+  const [a] = await fetchAttachments([f], { slack: byPass(d.api(), d.sessionId()) }, d.dir());
   if (!a?.path) return { error: a?.error ?? 'no download' };
   if (a.pending) await a.pending;
   const st = await stat(a.path).catch(() => undefined);
   return st ? { path: a.path, bytes: st.size } : { error: 'the download did not finish' };
+}
+
+/** A Slack file's fetch: its pass, for the bytes, at the session's own route. The API asks Slack, and checks what it answers; this machine never does. */
+export const byPass = (api: CloudApi | undefined, sessionId: string | undefined) => (f: PassedFile): Open => {
+  const { pass } = f;
+  const stream = api?.stream;
+  if (!stream || !sessionId) throw new Error('no session credential');
+  if (!pass) throw new Error(noPass(f));
+  return async (signal) => {
+    const r = await stream(`/sessions/${encodeURIComponent(sessionId)}/slack-file`, { pass }, signal);
+    // Its message, which says what a person can do about it (a missing scope).
+    if (!r.ok) throw new Error(await httpReason(r, 'message'));
+    return r;
+  };
+};
+
+/** Why a file came with no pass. The platform makes one for every file on Slack's hosts, so for one of those it is the platform that did not. */
+function noPass(f: SlackFile): string {
+  const url = f.url_private_download ?? f.url_private;
+  if (!url) return 'Slack gave no address for it';
+  if (slackHosted(url)) return 'the platform sent no pass to download it with: it could not make one, or is older than this machine';
+  return `it is not kept in Slack${URL.canParse(url) ? ` but at ${new URL(url).host}` : ''}, so only its link can be had`;
+}
+
+/** `m` with each file's pass on the file itself, so it goes wherever the file does. */
+export function withPasses<M extends SlackFiles>(m: M, passes: Record<string, string> = {}): M {
+  const passed = (f: SlackFile): PassedFile => (passes[f.id] ? { ...f, pass: passes[f.id] } : f);
+  const held = (msg: LinkedMessage) => (msg.slackFiles ? { ...msg, slackFiles: msg.slackFiles.map(passed) } : msg);
+  return {
+    ...m,
+    ...(m.files && { files: m.files.map(passed) }),
+    ...(m.context && { context: m.context.map((c) => (c.messages ? { ...c, messages: c.messages.map(held) } : c)) }),
+  };
+}
+
+/**
+ * The files of the messages held for the thread since its last turn that are downloaded as the message arrives: the
+ * newest that fit `room` together, by the sizes Slack gave (one with none counts as the largest a download may be).
+ * Anyone in the thread can have a message held, forty of them, so what they attached is bounded here: by the
+ * directory's own bound, which the download does not apply to the files it was asked for, less what the message's own
+ * files (`own`) take, so that these never push one of those out. None while the organization keeps files in Slack.
+ */
+export function heldFiles(m: SlackFiles, own: PassedFile[] = [], room = LIMITS.dirBytes): PassedFile[] {
+  if (inSlack) return [];
+  const sizeOf = (f: PassedFile) => f.size ?? LIMITS.maxBytes;
+  room -= own.reduce((n, f) => n + sizeOf(f), 0);
+  const all = (m.context ?? []).flatMap((c) => (c.ok ? (c.messages ?? []).flatMap((msg) => msg.slackFiles ?? []) : []));
+  let left = room;
+  const fits = all.toReversed().filter((f) => (left -= sizeOf(f)) >= 0);
+  if (fits.length < all.length) log.info(`slack files: ${all.length - fits.length} of ${all.length} held files not downloaded: over ${room} bytes together`);
+  return fits.reverse();
 }
 
 /** The copy the upload reads, under `.sent/<id>/` with what it is (sent-copy.ts), so the re-drive on start finds it. */
