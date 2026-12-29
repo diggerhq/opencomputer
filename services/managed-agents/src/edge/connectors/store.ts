@@ -34,6 +34,7 @@ import type {
 } from "./contract.js";
 import { aliasCandidates, definitionDigest, nameStem } from "./definition.js";
 import { mayCarryKey } from "./network.js";
+import { catalogueForget, type CatalogueCredential } from "./catalogue.js";
 import { discoverSignIn, NoTokensThere, noTokensThere, RENEW_BEFORE_MS, renewTokens, type OAuthClient, type OAuthCredential, type SignedIn, type SignIn } from "./oauth.js";
 import { challengeOf } from "./probe.js";
 import { gives, grantsInReach } from "./reach.js";
@@ -190,6 +191,8 @@ export interface ConnectorStoreDeps {
   decrypt: (ciphertext: string, iv: string) => Promise<string>;
   /** Ends a connection, with its credential and grants. */
   disconnect: (connectionId: string) => void;
+  /** The Composio project's key, which reaches a catalogue connection's session; absent where there is no catalogue. */
+  catalogueKey?: () => string | undefined;
 }
 
 export type ApprovalOutcome = { inventory: ToolInventory } | { refused: "not_found" | "revision_moved" | "unknown_digest" };
@@ -220,7 +223,7 @@ export interface Page<T> {
   after: number | null;
 }
 /** What a connection keeps sealed: the header a person entered, or the tokens of their sign-in. */
-type Credential = { header: HeaderCredential } | { oauth: OAuthCredential };
+type Credential = { header: HeaderCredential } | { oauth: OAuthCredential } | { catalogue: CatalogueCredential };
 
 const bearer = (token: string): HeaderCredential => ({ name: "authorization", value: `Bearer ${token}` });
 /** One more row than a page holds is read, to know whether there is a next one. */
@@ -416,7 +419,7 @@ export class ConnectorStore extends RpcTarget {
   }
 
   /** The connection, while it still waits for the credential its owner is to give in this way. */
-  waiting(connectionId: string, auth: "header" | "oauth"): ConnectionView | null {
+  waiting(connectionId: string, auth: "header" | "oauth" | "catalogue"): ConnectionView | null {
     const view = this.view(connectionId);
     return view && view.connector.auth === auth && view.connection.state === "pending" && !view.connection.hasCredential ? view : null;
   }
@@ -484,12 +487,21 @@ export class ConnectorStore extends RpcTarget {
 
   /** Keeps what the way back needs; a connection has one sign-in under way, the last begun. */
   async beginSignIn(connectionId: string, stateHash: string, signIn: SignIn): Promise<boolean> {
+    return this.#beginSignIn(connectionId, stateHash, signIn, signIn.client.id, "oauth");
+  }
+
+  /** A catalogue sign-in under way: nothing is kept for it but its state, given once like any other's. */
+  async beginCatalogueSignIn(connectionId: string, stateHash: string): Promise<boolean> {
+    return this.#beginSignIn(connectionId, stateHash, {}, "catalogue", "catalogue");
+  }
+
+  async #beginSignIn(connectionId: string, stateHash: string, signIn: unknown, clientId: string, way: "oauth" | "catalogue"): Promise<boolean> {
     const sealed = await this.#deps.encrypt(JSON.stringify(signIn));
-    if (!this.waiting(connectionId, "oauth")) return false;
+    if (!this.waiting(connectionId, way)) return false;
     this.#sql.exec("DELETE FROM connector_sign_ins WHERE expires_at <= ?", Date.now());
     this.#sql.exec(
       "INSERT OR REPLACE INTO connector_sign_ins (connection_id, state_hash, client_id, sealed_ciphertext, sealed_iv, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-      connectionId, stateHash, signIn.client.id, sealed.ciphertext, sealed.iv, Date.now() + CONNECT_MS,
+      connectionId, stateHash, clientId, sealed.ciphertext, sealed.iv, Date.now() + CONNECT_MS,
     );
     return true;
   }
@@ -497,10 +509,39 @@ export class ConnectorStore extends RpcTarget {
   /** The sign-in a state belongs to, given once: whatever comes of it, the state is spent. */
   async takeSignIn(stateHash: string): Promise<{ view: ConnectionView; signIn: SignIn } | null> {
     const row = this.#rows("DELETE FROM connector_sign_ins WHERE state_hash = ? RETURNING *", stateHash)[0];
-    if (!row || Number(row.expires_at) <= Date.now()) return null;
+    if (!row || Number(row.expires_at) <= Date.now() || row.client_id === "catalogue") return null;
     const signIn = JSON.parse(await this.#deps.decrypt(String(row.sealed_ciphertext), String(row.sealed_iv))) as SignIn;
     const view = this.waiting(String(row.connection_id), "oauth");
     return view && { view, signIn };
+  }
+
+  /** The catalogue connection a state belongs to, given once. */
+  takeCatalogueSignIn(stateHash: string): ConnectionView | null {
+    const row = this.#rows("DELETE FROM connector_sign_ins WHERE state_hash = ? RETURNING *", stateHash)[0];
+    if (!row || Number(row.expires_at) <= Date.now() || row.client_id !== "catalogue") return null;
+    return this.waiting(String(row.connection_id), "catalogue");
+  }
+
+  /** Gives a catalogue connection the account it is pinned to and the session that serves it, once. */
+  async setCatalogueSignedIn(connectionId: string, credential: CatalogueCredential, account?: { id: string; name: string }): Promise<boolean> {
+    if (!(await this.#setCredential(connectionId, { catalogue: credential }))) return false;
+    this.#sql.exec(
+      "UPDATE connections SET external_account_id = ?, display_name = ? WHERE id = ?",
+      account?.id ?? credential.connectedAccountId, account?.name ?? null, connectionId,
+    );
+    return true;
+  }
+
+  /**
+   * Lets go of a catalogue connection's account at Composio. Read before the credential is wiped: what
+   * runs before the first wait runs at once. Nothing is said when it fails; the account is unused then.
+   */
+  async releaseCatalogue(connectionId: string): Promise<void> {
+    const row = this.#rows("SELECT credential_ciphertext, credential_iv FROM connections WHERE id = ?", connectionId)[0];
+    const key = this.#deps.catalogueKey?.();
+    if (!row?.credential_ciphertext || !row.credential_iv || !key) return;
+    const held = JSON.parse(await this.#deps.decrypt(String(row.credential_ciphertext), String(row.credential_iv))) as Credential;
+    if ("catalogue" in held) await catalogueForget(key, held.catalogue.connectedAccountId).catch(() => undefined);
   }
 
   /** Gives a connection its tokens, once, with the account and scopes they are for. */
@@ -838,6 +879,14 @@ export class ConnectorStore extends RpcTarget {
       connectionId, thread, Date.now() - REMOTE_SESSION_MS, thread,
     )[0];
     const held = await this.#credential(connectionId);
+    if (held && "catalogue" in held) {
+      const key = this.#deps.catalogueKey?.();
+      return {
+        url: held.catalogue.mcpUrl,
+        ...(key ? { credential: { name: "x-api-key", value: key } } : {}),
+        ...(known ? { protocol: { version: String(known.version), ...(known.session_id ? { sessionId: String(known.session_id) } : {}) } } : {}),
+      };
+    }
     let credential = held && "header" in held ? held.header : undefined;
     if (held && "oauth" in held) {
       let { oauth } = held;

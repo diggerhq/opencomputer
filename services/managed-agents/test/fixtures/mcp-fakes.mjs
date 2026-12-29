@@ -13,6 +13,27 @@ const server = (host) => {
 };
 const PRIVATE = { "private.example": "10.0.0.7" };
 
+// Composio's API, for the catalogue (src/edge/connectors/catalogue.ts). `POST https://control.example/composio`
+// sets `accounts` (by id, as GET describes them); its requests are read like any server's. Its sessions are
+// served at `composio-mcp.example`, which wants the project's key in x-api-key.
+export const COMPOSIO_KEY = "test-composio-key";
+async function fakeComposio(request, url) {
+  const state = server("composio");
+  const body = request.method === "GET" || request.method === "DELETE" ? null : await request.json();
+  state.calls.push({ method: request.method, path: url.pathname, headers: Object.fromEntries(request.headers), body });
+  if (request.headers.get("x-api-key") !== COMPOSIO_KEY) return Response.json({ error: { message: "no" } }, { status: 401 });
+  if (url.pathname === "/api/v3/connected_accounts/link") {
+    return Response.json({ redirect_url: `https://connect.composio.example/link?user=${encodeURIComponent(body.user_id)}`, connected_account_id: "ca_new" });
+  }
+  if (url.pathname === "/api/v3.1/tool_router/session") {
+    return Response.json({ session_id: "trs_1", mcp: { type: "http", url: `https://composio-mcp.example/${body.connected_accounts[Object.keys(body.connected_accounts)[0]][0]}/mcp` } });
+  }
+  const account = /^\/api\/v3\/connected_accounts\/([^/]+)$/.exec(url.pathname)?.[1];
+  if (account && request.method === "DELETE") return Response.json({ success: true });
+  const known = account && state.accounts?.[account];
+  return known ? Response.json(known) : Response.json({ error: { message: "not found" } }, { status: 404 });
+}
+
 export async function fakeMcpOutbound(request) {
   const url = new URL(request.url);
   if (url.hostname === "cloudflare-dns.com") {
@@ -27,7 +48,9 @@ export async function fakeMcpOutbound(request) {
     state.endSessions = false;
     return new Response(null, { status: 204 });
   }
+  if (url.hostname === "backend.composio.dev") return fakeComposio(request, url);
   const state = server(url.hostname);
+  if (url.hostname === "composio-mcp.example" && request.headers.get("x-api-key") !== COMPOSIO_KEY) return new Response("no", { status: 401 });
   if (state.redirectTo) return new Response(null, { status: 307, headers: { location: state.redirectTo } });
   if (request.method === "GET") {
     const document = state.documents?.[url.pathname];
