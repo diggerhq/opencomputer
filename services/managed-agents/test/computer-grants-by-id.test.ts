@@ -32,7 +32,7 @@ async function start(stub: DurableObjectStub<ComputerDurableObject>, org: string
       origin: { type: "slack", client: null, slack: { teamId: `T${org}`, channelId: "C1", channelName: null, threadTs, url: "https://slack.test/t" } },
       settings, metadata: {}, machine: org, role: null, createdAt: now, lastActiveAt: now,
     },
-    settings, role: null,
+    settings, role: null, bot: null,
   } as never);
 }
 

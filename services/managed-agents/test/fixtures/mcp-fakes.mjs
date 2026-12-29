@@ -3,7 +3,7 @@
 //   tools: its definitions   era: "modern" | "session"   down: answers 503   answer: how a call goes
 //   key: the Authorization it wants   metadata: what it answers to a GET, as text
 //   documents: what it answers to a GET, by path   challenge: its WWW-Authenticate, with a 401
-//   wants: the scopes it says a call lacks
+//   wants: the scopes it says a call lacks   cancels: how it takes a cancellation, {after: ms, status}
 // One that signs people in answers a POST by path too, with the next of `forms[path]` ({status, body}, the
 // last again and again), and lists what it was sent among its requests.
 const servers = new Map();
@@ -46,7 +46,10 @@ export async function fakeMcpOutbound(request) {
     return Response.json(body, { status });
   }
   const message = await request.json();
+  const cancels = message.method === "notifications/cancelled" ? state.cancels : undefined;
+  if (cancels) await new Promise((resolve) => setTimeout(resolve, cancels.after));
   state.calls.push({ headers: Object.fromEntries(request.headers), message });
+  if (cancels) return new Response(null, { status: cancels.status });
   if (state.down) return new Response("down", { status: 503 });
   if (state.key && request.headers.get("authorization") !== state.key) return new Response("no", { status: 401, headers: { "www-authenticate": state.challenge ?? "Bearer" } });
   if (state.wants && message.method === "tools/call") {
@@ -80,6 +83,11 @@ export async function fakeMcpOutbound(request) {
     case "silent":
       await new Promise((resolve) => setTimeout(resolve, 3_000));
       return reply({ result: said });
+    case "stalls":
+      // Its headers and a first byte, and then nothing.
+      return new Response(new ReadableStream({ start: (body) => (body.enqueue(new TextEncoder().encode(" ")), void setTimeout(() => body.close(), 3_000)) }), { headers: { "content-type": "application/json" } });
+    case "refuses":
+      return reply({ error: { code: -32000, message: "No" } });
     case "asks":
       return reply({ result: { resultType: "input_required", inputRequests: {} } });
     case "large":

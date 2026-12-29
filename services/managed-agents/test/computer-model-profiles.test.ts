@@ -47,11 +47,11 @@ describe("managedModelRoute", () => {
   });
 
   it("refuses a free organization, with its key or the shared one, and says how to go on", async () => {
-    const free = { origin: "https://app.example" };
+    const free = freePlanRefusal("https://app.example");
     for (const key of ["sk-or-org", null]) {
-      expect(await managedModelRoute(key, env, LISTED, free)).toEqual({ route: { mode: "refuse", reason: freePlanRefusal(free.origin) }, fallback: false });
+      expect(await managedModelRoute(key, env, LISTED, free)).toEqual({ route: { mode: "refuse", reason: free }, fallback: false });
     }
-    expect(freePlanRefusal(free.origin)).toContain("https://app.example/billing");
+    expect(free).toContain("https://app.example/billing");
   });
 
   it("refuses, in the backend's words, a profile the host's hello does not list", async () => {
@@ -81,7 +81,7 @@ describe("managedModelRoute", () => {
     };
     expect(await managedModelRoute("sk-or-org", env, LISTED, undefined, org)).toEqual(expected);
     expect(await managedModelRoute(null, env, LISTED, undefined, org)).toEqual(expected);
-    expect(await managedModelRoute("sk-or-org", env, LISTED, { origin: "https://app.example" }, org)).toEqual(expected);
+    expect(await managedModelRoute("sk-or-org", env, LISTED, "no plan", org)).toEqual(expected);
     // Without one: what it was before.
     expect(await managedModelRoute("sk-or-org", env, LISTED, undefined, null)).toEqual(await managedModelRoute("sk-or-org", env, LISTED));
   });
