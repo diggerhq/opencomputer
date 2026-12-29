@@ -67,6 +67,13 @@ export interface Records {
 /** The session a record is of; undefined for one from before ids whose key is not one. */
 export const sessionOf = (r: SandboxRecord): string | undefined => r.sessionId ?? (isSessionId(r.key) ? r.key : undefined);
 
+/** A session of `person` to ask in the name of: one whose runner is connected (`running`), else the last used. */
+export function sessionIn(all: SandboxRecord[], person: string, running: (id: string) => boolean): string | undefined {
+  const own = all.filter((r) => r.person === person && sessionOf(r));
+  const last = [...own].sort((a, b) => Number(running(b.id)) - Number(running(a.id)) || Date.parse(b.usedAt) - Date.parse(a.usedAt))[0];
+  return last && sessionOf(last);
+}
+
 const ID = /^[0-9a-f]{16}$/;
 const valid = (r: Partial<SandboxRecord> | null, id: string): r is SandboxRecord =>
   !!r && r.id === id && typeof r.person === 'string' && typeof r.key === 'string' && typeof r.createdAt === 'string' && typeof r.usedAt === 'string';
