@@ -4,6 +4,7 @@ import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
 
 import { fakeWorkerdRuntime } from "./test/fixtures/fake-workerd-runtime.mjs";
+import { fakeMcpOutbound } from "./test/fixtures/mcp-fakes.mjs";
 import { fakeSlackOutbound } from "./test/fixtures/slack-fakes.mjs";
 import { fakeComputerOutbound, fakeComputerPlatform } from "./test/fixtures/computer-fakes.mjs";
 import { artifactBundle, mockModel } from "./test/fixtures/memory-integrated-fixture.mjs";
@@ -56,6 +57,16 @@ export default defineConfig({
           }),
         ],
         test: { name: "slack", include: ["test/slack-actor.test.ts"] },
+      },
+      {
+        // Connectors (design 032): the route and the Account object's store, with fake MCP servers.
+        plugins: [
+          cloudflareTest({
+            wrangler: { configPath: "./wrangler.jsonc" },
+            miniflare: { outboundService: fakeMcpOutbound },
+          }),
+        ],
+        test: { name: "connectors", include: ["test/connectors.test.ts", "test/connector-routes.test.ts", "test/connector-sign-in.test.ts"] },
       },
       {
         plugins: [
@@ -459,7 +470,7 @@ export default defineConfig({
         ],
         test: {
           name: "session-log",
-          include: ["test/session-log*.test.ts", "test/actor-shells.test.ts", "test/actor-module.test.ts"],
+          include: ["test/session-log*.test.ts", "test/actor-shells.test.ts", "test/actor-module.test.ts", "test/dispatch.test.ts"],
         },
       },
       {
@@ -469,6 +480,8 @@ export default defineConfig({
             wrangler: {
               configPath: "./wrangler.jsonc",
             },
+            // What opencomputer's edge signs its assertions with (org-session-key-door.test.ts).
+            miniflare: { bindings: { OC_MANAGED_AGENTS_SECRET: "test-managed-agent-secret-at-least-32-bytes" } },
           }),
         ],
         test: {
@@ -511,6 +524,13 @@ export default defineConfig({
             "test/computer-org-model-key.test.ts",
             "test/computer-disk-growth.test.ts",
             "test/deployment-region.test.ts",
+            "test/object-moved.test.ts",
+            "test/thread-writer.test.ts",
+            "test/thread-writer-show.test.ts",
+            "test/thread-writer-fed.test.ts",
+            "test/thread-feed.test.ts",
+            "test/thread-live-text.test.ts",
+            "test/thread-writer-feed.test.ts",
             "test/session-runtime-selection.test.ts",
             "test/egress-exit.test.ts",
             "test/egress-exits.test.ts",
@@ -601,8 +621,10 @@ export default defineConfig({
             "test/computer-units.test.ts",
             "test/session-fold.test.ts",
             "test/computer-calvin-contract.test.ts",
+            "test/slack-model-text.test.ts",
             "test/host-protocol-9.test.ts",
             "test/host-bridge.test.ts",
+            "test/slack-file-pass.test.ts",
             "test/computer-telemetry.test.ts",
             "test/computer-api-telemetry.test.ts",
             "test/request-facts.test.ts",

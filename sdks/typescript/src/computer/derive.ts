@@ -207,6 +207,26 @@ export function isConversation(ix: Index, id: string): boolean {
   return t !== undefined && t.conversation != null && t.parentSession != null && isBot(ix, t.parentSession);
 }
 
+/**
+ * The conversation a member has with a bot (design 028 3.3, 8.3): the thread beneath it under the key `user:<member>`,
+ * which is where that person's words go and what the bot's page shows as its chat. Null when they have none yet.
+ */
+export function conversationOf<T extends ThreadIn>(ix: Index<T>, bot: string, member: string): T | null {
+  if (!isBot(ix, bot)) return null;
+  const key = `user:${member}`;
+  return childrenOf(ix, bot).find((c) => c.conversation === key) ?? null;
+}
+
+/**
+ * Whose a thread is on home (design 028 8.1): a conversation under the key `user:<member>` is that member's, though the
+ * bot's owner owns it; any other thread is its owner's. A bot whose row is not here is another's, published: only its
+ * owner is sent it (design 031 2).
+ */
+export function holderOf(ix: Index, t: ThreadIn): string {
+  const member = /^user:([^:]+)/.exec(t.conversation ?? "")?.[1];
+  return member !== undefined && (isConversation(ix, t.id) || (t.parentSession != null && !ix.threads.has(t.parentSession))) ? member : t.owner.id;
+}
+
 /** The bot a thread is or is beneath, else null. Whatever is beneath a bot and is no conversation is its work. */
 export function botOf(ix: Index, id: string): string | null {
   const top = topOf(ix, id);
@@ -456,6 +476,8 @@ export interface UnderLine {
 export function lineUnder(ix: Index, id: string): UnderLine {
   const line: UnderLine = { working: 0, needsYou: 0, finished: 0 };
   for (const d of descendantsOf(ix, id)) {
+    // A conversation is not a thread of the bot's: what waits in one shows on the bot's own row, to whose it is.
+    if (isConversation(ix, d.id)) continue;
     const s = stateOf(ix, d.id);
     if (s === "working") line.working++;
     else if (s === "needs_you") line.needsYou++;
@@ -506,10 +528,14 @@ export interface ThreadsUnder<T extends ThreadIn = ThreadIn> {
   done: T[];
 }
 
-/** The threads directly under a thread, as its row in the list and its page's Threads section show them. */
+/**
+ * The threads directly under a thread, as its row in the list and its page's Threads section show them. A bot's
+ * conversations are not among them (design 028 8.1): a conversation is the bot's chat, never a row.
+ */
 export function threadsUnder<T extends ThreadIn>(ix: Index<T>, id: string): ThreadsUnder<T> {
   const under: ThreadsUnder<T> = { open: [], finished: [], done: [] };
   for (const c of childrenOf(ix, id)) {
+    if (isConversation(ix, c.id)) continue;
     if (isDone(c)) under.done.push(c);
     else if (stateOf(ix, c.id) === "finished") under.finished.push(c);
     else under.open.push(c);
@@ -572,6 +598,19 @@ export interface HomeView {
   toLookAt: ToLookAtRow[];
 }
 
+const needRow = (n: NeedIn, topId: string): NeedsYouRow => ({
+  kind: "need",
+  id: n.id,
+  threadId: n.sessionId,
+  topId,
+  what: n.what,
+  holds: n.holds ?? null,
+  atSeq: n.atSeq,
+  atCall: n.atCall ?? null,
+  turnId: null,
+  since: n.createdAt ?? null,
+});
+
 /** The rows one thread puts in Needs you, whoever owns it: the same rows its page's Needs you section shows. */
 export function needsYouRows(ix: Index, id: string): NeedsYouRow[] {
   const t = ix.threads.get(id);
@@ -580,7 +619,7 @@ export function needsYouRows(ix: Index, id: string): NeedsYouRow[] {
   const base = { threadId: id, topId, holds: null, atSeq: null, atCall: null, turnId: null };
   const rows: NeedsYouRow[] = [];
   for (const n of openNeeds(ix, id)) {
-    rows.push({ ...base, kind: "need", id: n.id, what: n.what, holds: n.holds ?? null, atSeq: n.atSeq, atCall: n.atCall ?? null, since: n.createdAt ?? null });
+    rows.push(needRow(n, topId));
   }
   for (const a of openAsks(t)) rows.push({ ...base, kind: "ask", id: a.id, what: null, atCall: a.id, turnId: a.turnId ?? null, since: a.createdAt ?? null });
   if (t.lastTurn && failed(t)) rows.push({ ...base, kind: "failure", id: t.lastTurn.id, what: null, turnId: t.lastTurn.id, since: t.lastTurn.endedAt ?? null });
@@ -600,7 +639,7 @@ function newer(a: NoteIn, b: NoteIn): boolean {
  * Home for one person (design 026 4.2): three queries over the rows the client already holds.
  *
  * - Needs you: one row for each open need, open harness ask or failure on a thread the person owns,
- *   at any depth. Done threads have none.
+ *   at any depth. Done threads have none. A bot's conversation counts as its member's (`holderOf`).
  * - Suggested: the open proposals on the person's top-level threads. A child's finish is on its
  *   parent's page (`threadsUnder`) and never here.
  * - To look at: one row per top-level thread with unseen notes anywhere under it.
@@ -611,13 +650,15 @@ function newer(a: NoteIn, b: NoteIn): boolean {
 export function homeOf(ix: Index, person: string): HomeView {
   const home: HomeView = { needsYou: [], suggested: [], toLookAt: [] };
   for (const top of ix.top) {
-    const under = [top, ...descendantsOf(ix, top.id)].filter((t) => t.owner.id === person && !isDone(t));
+    const under = [top, ...descendantsOf(ix, top.id)].filter((t) => holderOf(ix, t) === person && !isDone(t));
     for (const t of under) home.needsYou.push(...needsYouRows(ix, t.id));
-    if (top.owner.id !== person || isDone(top)) continue;
-    for (const p of ix.proposals.get(top.id) ?? NONE) home.suggested.push({ proposal: p, threadId: top.id, raisedIn: raisedIn(p) });
+    if (isDone(top)) continue;
+    const mine = top.owner.id === person;
+    if (mine) for (const p of ix.proposals.get(top.id) ?? NONE) home.suggested.push({ proposal: p, threadId: top.id, raisedIn: raisedIn(p) });
     let newest: NoteIn | null = null;
     let count = 0;
-    for (const t of under) {
+    // Under another's bot, only the person's own conversation with it is theirs to look at.
+    for (const t of mine ? under : under.filter((t) => isConversation(ix, t.id))) {
       for (const n of unseenNotes(ix, person, t.id)) {
         count++;
         if (newest === null || newer(n, newest)) newest = n;
@@ -625,5 +666,8 @@ export function homeOf(ix: Index, person: string): HomeView {
     }
     if (newest) home.toLookAt.push({ topId: top.id, note: newest, count });
   }
+  // A question of another's published bot in the person's conversation with it: they are sent the need, and not the
+  // conversation's row, which is among its owner's (design 031 2).
+  for (const [id, needs] of ix.needs) if (!ix.threads.has(id)) for (const n of needs) home.needsYou.push(needRow(n, id));
   return home;
 }

@@ -1,5 +1,5 @@
 import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
@@ -81,6 +81,7 @@ async function computer(org: string): Promise<{ stub: Stub; fakes: Fakes }> {
         gt.emit = (name: string, fields: unknown) => (name.startsWith("billing.") && fakes.events.push([name, fields]), emit(name, fields));
         return fn(gt);
       });
+    instance.wiredRoute = instance.api.deps.routeSession;
     instance.api.deps.routeSession = async (session: unknown) =>
       fakes.refused
         ? { session, refused: true, error: { code: "model_unavailable", message: "No subscription.", status: 409, retryable: false } }
@@ -90,7 +91,7 @@ async function computer(org: string): Promise<{ stub: Stub; fakes: Fakes }> {
 }
 
 /** A fake host: says hello at `protocol`, collects frames, answers each `api` frame. */
-async function host(org: string, protocol = 6): Promise<{ frames: any[]; socket: WebSocket; closed: Promise<number> }> {
+async function host(org: string, protocol = 6, answer: (frame: any) => Record<string, unknown> = (frame) => ({ result: { accepted: frame.idempotencyKey } })): Promise<{ frames: any[]; socket: WebSocket; closed: Promise<number> }> {
   const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${org}`, {
     headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, org)}` },
   });
@@ -101,7 +102,7 @@ async function host(org: string, protocol = 6): Promise<{ frames: any[]; socket:
   socket.addEventListener("message", (event) => {
     const frame = JSON.parse(String(event.data));
     frames.push(frame);
-    if (frame.t === "api") socket.send(JSON.stringify({ t: "api-result", id: frame.id, result: { accepted: frame.idempotencyKey } }));
+    if (frame.t === "api") socket.send(JSON.stringify({ t: "api-result", id: frame.id, ...answer(frame) }));
     if (frame.t === "start") socket.send(JSON.stringify({ t: "started", id: frame.id, sessionId: frame.session.sessionId, status: "idle" }));
   });
   socket.send(JSON.stringify({ t: "hello", protocol, hostId: org, version: "test", sessions: [] }));
@@ -128,6 +129,7 @@ function spec(org: string, id: string, role: unknown = null) {
     },
     settings: { model: null, effort: null, mode: "auto", speed: null },
     role,
+    bot: null,
   } as never;
 }
 
@@ -361,34 +363,6 @@ describe("the Computer actor of tracks and threads", () => {
     ]);
   });
 
-  it("counts the rows a host at 9 could not be told of as it wakes, by reason, until there are none", async () => {
-    const org = "tt-unsayable";
-    const { stub } = await computer(org);
-    const logged: string[] = [];
-    const { log } = console;
-    console.log = (line: unknown) => void logged.push(String(line));
-    try {
-      await inside(stub, (instance, state) => {
-        const wake = () => new instance.constructor(state, instance.env);
-        wake(); // no rows yet: nothing to say
-        insertOld(state, "T1:C1:1", SESSION(1));
-        insertOld(state, "T2:C1:1", SESSION(2));
-        insertOld(state, "::", SESSION(3));
-        wake();
-        state.storage.sql.exec("DELETE FROM sessions WHERE session_id != ?", SESSION(1));
-        wake();
-        wake();
-      });
-    } finally {
-      console.log = log;
-    }
-    const said = logged.filter((line) => line.includes("computer.sessions_unsayable")).map((line) => JSON.parse(line));
-    expect(said).toMatchObject([
-      { rows: 3, held: 2, reasons: { "its row and its key name different Slack workspaces": 1, "its files have no stored names": 1 } },
-      { rows: 1, held: 0, reasons: {} },
-    ]);
-  });
-
   it("pins a row's folder as it wakes: where the host has it, else its owner's of today, and never again", async () => {
     const org = "tt-owner-dir";
     const { stub } = await computer(org);
@@ -497,6 +471,22 @@ describe("the Computer actor of tracks and threads", () => {
     fakes.entries = [entry("in_3")];
     await stub.drain(SESSION(9));
     expect(fakes.delivered).toHaveLength(2);
+  });
+
+  it("an idle start sends no start frame, and delivers what was accepted before its row was there (design 028 6.4)", async () => {
+    const { stub, fakes } = await computer("tt-idle");
+    const { frames } = await host("tt-idle");
+    // Nothing waiting: nothing is sent, and no runner is started.
+    await stub.start({ ...(spec("tt-idle", SESSION(1)) as object), idle: true } as never);
+    await sleep(50);
+    expect(frames.filter((frame) => frame.t === "start" || frame.t === "api")).toEqual([]);
+    // The first message's drain came before the row and was dropped; the idle start reads the inbox once.
+    fakes.entries = [entry("in_1")];
+    await stub.drain(SESSION(2));
+    expect(fakes.delivered).toEqual([]);
+    await stub.start({ ...(spec("tt-idle", SESSION(2)) as object), idle: true } as never);
+    await until(() => fakes.delivered, (all) => all.length === 1, "delivered");
+    expect(frames.filter((frame) => frame.t === "api").map((frame) => frame.idempotencyKey)).toEqual(["in_1"]);
   });
 
   it("a turn entry's id is the turnId the host is sent (spec 40.2): one id from the inbox to the log", async () => {
@@ -637,12 +627,415 @@ describe("the Computer actor of tracks and threads", () => {
     expect(bad).toBeNull();
     const lease = Date.now() + 60_000;
     await stub.watch(SESSION(1), lease);
+    // Older renewals arriving late cannot shorten the newer lease or erase it on redial.
+    await stub.watch(SESSION(1), lease - 1_000);
     await stub.watch(SESSION(1), Date.now() - 1);
     await stub.watch(SESSION(2), lease);
     await stub.block(SESSION(1), "blk_1");
     await until(() => frames, (all) => all.some((frame) => frame.t === "block"), "block frame");
     expect(frames.filter((frame) => frame.t === "watch")).toEqual([{ t: "watch", sessionId: SESSION(1), until: lease }]);
     expect(frames.filter((frame) => frame.t === "block")).toEqual([{ t: "block", sessionId: SESSION(1), blockId: "blk_1" }]);
+  });
+
+  // The thread feed's watch has the host send a Slack turn's live text with no browser open: Live says nobody reads it,
+  // and the Computer publishes no more of that session until a browser's watch. No timer and nothing kept: an object
+  // that woke publishes once and is told again.
+  it("stops publishing live text Live says nobody reads, until a browser watches", async () => {
+    const { stub, fakes } = await computer("tt-unread");
+    const { socket } = await host("tt-unread");
+    await stub.start(spec("tt-unread", SESSION(1)));
+    await stub.start(spec("tt-unread", SESSION(2)));
+    let watched = false;
+    const answers: (() => void)[] = [];
+    let hold = false;
+    await inside(stub, (instance) => {
+      instance.actors.live = () => ({
+        publish: async (stream: string, frame: unknown) => {
+          fakes.published.push({ stream, frame });
+          // The second session only marks where the frames have got to: it is always read.
+          const said = { head: "", watched: watched || stream === `deltas:${SESSION(2)}` };
+          if (hold) await new Promise<void>((resolve) => answers.push(resolve));
+          return said;
+        },
+      });
+    });
+    const delta = (sessionId: string, text: string) => socket.send(JSON.stringify({ t: "delta", sessionId, epoch: 3, deltas: [{ type: "text", turnId: "turn_1", data: text, offset: 0 }] }));
+    const texts = () => fakes.published.map(({ stream, frame }) => `${stream.slice(-1)}:${frame.deltas[0].data}`);
+    const settled = async () => {
+      delta(SESSION(2), "mark");
+      await until(texts, (all) => all.at(-1) === "2:mark", "frames before the mark handled");
+      await sleep(20);
+      fakes.published.pop();
+    };
+    watched = true;
+    delta(SESSION(1), "a");
+    delta(SESSION(1), "b");
+    await settled();
+    expect(texts()).toEqual(["1:a", "1:b"]);
+    // Nobody reads: the one that learns it is the last.
+    watched = false;
+    delta(SESSION(1), "c");
+    await settled();
+    delta(SESSION(1), "d");
+    delta(SESSION(1), "e");
+    await settled();
+    expect(texts()).toEqual(["1:a", "1:b", "1:c"]);
+    // A browser subscribes: Live sends its watch, and the next text is published.
+    watched = true;
+    await stub.watch(SESSION(1), Date.now() + 60_000);
+    delta(SESSION(1), "f");
+    await settled();
+    expect(texts()).toEqual(["1:a", "1:b", "1:c", "1:f"]);
+    // The browser briefly leaves and returns while its previous host lease still runs.
+    // Its new watch has not arrived yet. Main would have published that first text.
+    watched = false;
+    delta(SESSION(1), "left");
+    await settled();
+    watched = true;
+    delta(SESSION(1), "back");
+    await settled();
+    expect(texts().slice(-2)).toEqual(["1:left", "1:back"]);
+    // A "nobody reads" that left Live before the browser's watch and arrives after it is not believed.
+    watched = false;
+    hold = true;
+    delta(SESSION(1), "g");
+    await until(() => answers, (all) => all.length === 1, "publish held");
+    hold = false;
+    watched = true;
+    await stub.watch(SESSION(1), Date.now() + 60_000);
+    // Answered from inside the object that waits on it.
+    // A stale reply must still be harmless after the lease expires.
+    await inside(stub, (instance) => {
+      instance.api.now = () => Date.now() + 120_000;
+      answers[0]!();
+    });
+    await sleep(20);
+    delta(SESSION(1), "h");
+    await settled();
+    expect(texts()).toEqual(["1:a", "1:b", "1:c", "1:f", "1:left", "1:back", "1:g", "1:h"]);
+  });
+
+  // The thread's writer reads live text as a browser does, and the host sends it only under a watch: the Computer
+  // holds one for a session whose thread is fed, and tells the host the later of it and a browser's.
+  it("watches a session for its thread's writer, and a browser's shorter lease does not cut that short", async () => {
+    const org = "tt-thread-watch";
+    const { stub } = await computer(org);
+    const { frames, socket } = await host(org);
+    const start = slackSpec(org, SESSION(1)) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: { team: `T${org}`, channel: "C1", ts: "1.2" }, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    await inside(stub, (instance, state) => {
+      state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", "ab".repeat(32), SESSION(1));
+      const say = () => Promise.resolve();
+      instance.actors.threadWriter = () => ({ open: say, events: say, deltas: say, committed: say });
+    });
+    const watches = () => frames.filter((frame) => frame.t === "watch") as { sessionId: string; until: number }[];
+    const from = Date.now();
+    socket.send(JSON.stringify({ t: "delta", sessionId: SESSION(1), epoch: 3, deltas: [{ type: "message.delta", turnId: "turn_1", data: { blockId: "b1", text: "he" }, offset: 0 }] }));
+    await until(watches, (all) => all.length > 0, "the feed's watch");
+    const fed = watches().at(-1)!;
+    expect(fed.sessionId).toBe(SESSION(1));
+    expect(fed.until).toBeGreaterThanOrEqual(from + 3_600_000);
+    const told = watches().length;
+    // A browser that watches for less, then one that watches for longer.
+    await stub.watch(SESSION(1), Date.now() + 30_000);
+    await until(watches, (all) => all.length > told, "the browser's watch relayed");
+    expect(watches().at(-1)!.until).toBe(fed.until);
+    const longer = fed.until + 600_000;
+    await stub.watch(SESSION(1), longer);
+    await until(watches, (all) => all.length > told + 1, "the longer watch relayed");
+    expect(watches().at(-1)!.until).toBe(longer);
+  });
+
+  // Design 029, S4, decision 4 at the Computer's seam: the thread's writer hears events beside the append and
+  // `committed` only with the log's own answer, and nothing on the journal's path waits for the writer.
+  it("says a batch to the thread's writer beside the append, and `committed` only when the log answered that it holds it", async () => {
+    const org = "tt-thread-feed";
+    const { stub } = await computer(org);
+    const { frames, socket } = await host(org);
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    const start = slackSpec(org, SESSION(1)) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    // The writer's id is in the session's row from its claim (design 029, S6): it is all the feed reaches the writer by.
+    await inside(stub, (_instance, state) => void state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", "ab".repeat(32), SESSION(1)));
+    const said: [string, any][] = [];
+    const answers: ((result: unknown) => void)[] = [];
+    let hang = false;
+    await inside(stub, (instance) => {
+      const log = instance.actors.log();
+      instance.actors.log = () => ({ ...log, append: () => new Promise((resolve) => answers.push(resolve)) });
+      const say = (what: string) => (input: unknown) => (said.push([what, input]), hang ? new Promise<void>(() => undefined) : Promise.resolve());
+      instance.actors.threadWriter = (to: unknown) => (expect(to).toBe("ab".repeat(32)), { open: say("open"), events: say("events"), deltas: say("deltas"), committed: say("committed") });
+    });
+    const event = (seq: number) => ({ id: `ev_${seq}`, seq, createdAt: new Date().toISOString(), sessionId: SESSION(1), turnId: "turn_1", type: "message.completed", actor: null, data: { blockId: `b${seq}`, text: "hello" } });
+    const batch = (epoch: number, ...seqs: number[]) => socket.send(JSON.stringify({ t: "journal", sessionId: SESSION(1), epoch, events: seqs.map(event) }));
+    const summary = { lastSeq: 8, logEpoch: 3, epochStartSeq: 1, status: "idle", title: null, settings: null, activeTurnId: null, queued: [], asks: [], subagents: [], lastTurn: null, lastText: null, context: { usedTokens: null, windowTokens: null }, lastActiveAt: null, syncedAt: null };
+    const acks = () => frames.filter((frame) => frame.t === "journal-ack");
+    // Answered inside the object: a promise made there is settled there.
+    const answer = (result: unknown) => inside(stub, () => answers.shift()!(result));
+
+    // An append that is late: the writer has the events while the log has not answered, and is not told they are held.
+    batch(3, 8);
+    await until(() => said, (all) => all.length === 1, "events said");
+    expect(said[0]).toEqual(["events", { session: SESSION(1), epoch: 3, events: [{ id: "ev_8", seq: 8, type: "message.completed", turnId: "turn_1", actor: null, data: { blockId: "b8", text: "hello" } }] }]);
+    await sleep(40);
+    expect(said).toHaveLength(1);
+    expect(acks()).toEqual([]);
+    await answer({ ok: true, ack: 8, summary });
+    await until(acks, (all) => all.length === 1, "journal-ack");
+    expect(said[1]).toEqual(["committed", { session: SESSION(1), epoch: 3, seq: 8 }]);
+
+    // The batch said again (a host that reconnected, a Computer that restarted): said again, and `committed` is the
+    // log's answer, not the batch's last seq.
+    batch(3, 8, 9);
+    await until(() => said, (all) => all.length === 3, "events said again");
+    await answer({ ok: true, ack: 8, summary });
+    await until(acks, (all) => all.length === 2, "second journal-ack");
+    expect(said[3]).toEqual(["committed", { session: SESSION(1), epoch: 3, seq: 8 }]);
+
+    // An append the log refuses (a writer of an older generation): the events were said, and are never said to be held.
+    batch(2, 9);
+    await until(() => said, (all) => all.length === 5, "refused events said");
+    await answer({ ok: false, reason: "stale_epoch", logEpoch: 3, ack: 8 });
+    await sleep(60);
+    expect(said.map(([what]) => what)).toEqual(["events", "committed", "events", "committed", "events"]);
+    expect(acks()).toHaveLength(2);
+
+    // A writer that never answers holds nothing up: the host has its ack.
+    hang = true;
+    batch(3, 9);
+    await until(() => answers, (all) => all.length === 1, "append asked");
+    await answer({ ok: true, ack: 9, summary: { ...summary, lastSeq: 9 } });
+    await until(acks, (all) => all.length === 3, "ack past a writer that hangs");
+    expect(acks()[2]).toEqual({ t: "journal-ack", sessionId: SESSION(1), epoch: 3, seq: 9 });
+    expect(said.slice(5).map(([what]) => what)).toEqual(["events", "committed"]);
+  });
+
+  it("a child announced in its parent's channel has no thread of its own: no writer hears of it", async () => {
+    const org = "tt-thread-feed-child";
+    const { stub, fakes } = await computer(org);
+    const { frames, socket } = await host(org);
+    const child = slackSpec(org, SESSION(2)) as any;
+    child.session.origin.slack = null;
+    child.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: { team: `T${org}`, channel: "C1", ts: "9.9" }, client: null }, since: new Date().toISOString() }];
+    await stub.start(child);
+    let asked = 0;
+    await inside(stub, (instance) => {
+      const log = instance.actors.log();
+      instance.actors.log = () => ({ ...log, append: async () => ({ ok: false, reason: "stale_epoch", logEpoch: 3, ack: 0 }) });
+      instance.actors.threadWriter = () => (asked++, {});
+    });
+    fakes.entries.push(entry("in_1"));
+    await stub.drain(SESSION(2));
+    await until(() => frames, (all) => all.some((frame) => frame.t === "api"), "the turn at the host");
+    socket.send(JSON.stringify({ t: "journal", sessionId: SESSION(2), epoch: 3, events: [{ id: "ev_1", seq: 1, createdAt: new Date().toISOString(), sessionId: SESSION(2), turnId: "turn_1", type: "message.completed", actor: null, data: { blockId: "b1", text: "hello" } }] }));
+    socket.send(JSON.stringify({ t: "delta", sessionId: SESSION(2), epoch: 3, deltas: [{ type: "message.delta", turnId: "turn_1", data: { blockId: "b2", text: "he" }, offset: 0 }] }));
+    await until(() => fakes.published, (all) => all.length > 0, "delta published");
+    await sleep(60);
+    expect(asked).toBe(0);
+  });
+
+  it("a session whose row has no writer claims it at dispatch and keeps it; an `open` the writer did not get is said again", async () => {
+    const org = "tt-thread-feed-older";
+    const { stub, fakes } = await computer(org);
+    const { frames } = await host(org);
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    const start = slackSpec(org, SESSION(1)) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    const writer = "cd".repeat(32);
+    const asked: unknown[][] = [];
+    const opens: any[] = [];
+    let refuse = 1;
+    await inside(stub, (instance) => {
+      const slack = instance.actors.slack();
+      instance.actors.slack = () => ({ ...slack, threadWriter: async (...args: unknown[]) => (asked.push(args), writer) });
+      instance.actors.threadWriter = (to: unknown) => ({
+        open: async (input: unknown) => {
+          expect(to).toBe(writer);
+          if (refuse-- > 0) throw new Error("the writer is not reached");
+          opens.push(input);
+        },
+        events: async () => undefined,
+        deltas: async () => undefined,
+        committed: async () => undefined,
+      });
+    });
+    fakes.entries.push(entry("in_1"));
+    await stub.drain(SESSION(1));
+    await until(() => frames, (all) => all.some((frame) => frame.t === "api"), "the turn at the host: it waited for neither");
+    const row = () => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT thread_writer FROM sessions WHERE session_id = ?", SESSION(1)).one().thread_writer);
+    await until(row, (id) => id === writer, "the id in the session's row");
+    expect(asked).toEqual([[`T${org}:C1:1.2`, SESSION(1), expect.stringMatching(/^[0-9a-f]{64}$/)]]);
+    // The first `open` failed: it is owed, and the alarm says it again.
+    await until(() => opens, (all) => all.length === 1, "the owed open");
+    expect(opens[0]).toMatchObject({ org, machine: org, session: SESSION(1), surface: { id: "sf_1", thread }, epoch: 3, seq: 7 });
+    expect(opens[0].dispatched).toBe(await inside(stub, (instance) => Number(instance.setting("threadDispatched"))));
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM _owed WHERE call = 'thread.open'").one().n)).toBe(0);
+  });
+
+  it("an owed send that is held holds no other group's later call: the alarm runs it beside the held one, once, and does not spin", async () => {
+    const org = "tt-owed-two-groups";
+    const { stub, fakes } = await computer(org);
+    const { frames } = await host(org);
+    const [A, B] = [SESSION(1), SESSION(2)];
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    await stub.start(spec(org, A));
+    const start = slackSpec(org, B) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    await until(() => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM alarms WHERE purpose = 'owed'").one().n), (n) => n === 0, "the starts' own owed calls done");
+    const opens: unknown[] = [];
+    const held = { reads: 0, passes: 0, release: () => {}, entries: [entry("in_a")] };
+    let refuse = 1;
+    await inside(stub, (instance) => {
+      const slack = instance.actors.slack();
+      instance.actors.slack = () => ({ ...slack, threadWriter: async () => "cd".repeat(32) });
+      instance.actors.threadWriter = () => ({
+        open: async (input: unknown) => {
+          if (refuse-- > 0) throw new Error("the writer is not reached");
+          opens.push(input);
+        },
+        events: async () => undefined,
+        deltas: async () => undefined,
+        committed: async () => undefined,
+      });
+      // A's SessionLog does not answer until released: its drain is a send that is held.
+      const log = instance.actors.log();
+      instance.actors.log = (id: string) =>
+        id !== A
+          ? log
+          : {
+              ...log,
+              inbox: async () => {
+                if (held.reads++ === 0) await new Promise<void>((resolve) => (held.release = resolve));
+                return { entries: held.entries.slice(), epoch: 3, lastSeq: 7 };
+              },
+              delivered: async (id: string, outcome: DeliveredOutcome) => {
+                fakes.delivered.push({ id, outcome });
+                held.entries = held.entries.filter((entry) => entry.id !== id);
+              },
+            };
+      const runOwed = instance.api.runOwed.bind(instance.api);
+      instance.api.runOwed = (group?: string) => (group === undefined && held.passes++, runOwed(group));
+      // Owed for a moment from now, so it is the alarm that sends it.
+      instance.api.owe(A, { at: Date.now() + 50 });
+    });
+    await until(() => held.reads, (n) => n === 1, "A's drain, from the alarm, held");
+    expect(held.passes).toBe(1);
+    // B's turn: the writer refuses its `open`, which is owed a second from now in a group of its own.
+    fakes.entries.push(entry("in_b"));
+    await stub.drain(B);
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM _owed WHERE call = 'thread.open'").one().n)).toBe(1);
+    await until(() => opens, (all) => all.length === 1, "B's owed open, while A is held");
+    expect([held.reads, frames.filter((frame) => frame.t === "api" && frame.sessionId === A).length]).toEqual([1, 0]);
+    // No spin: the alarm now waits for A's recovery deadline, and no pass is started meanwhile.
+    await sleep(200);
+    const passes = held.passes;
+    expect(passes).toBeLessThanOrEqual(3);
+    await sleep(300);
+    expect(held.passes).toBe(passes);
+    expect((await inside(stub, (_instance, state) => state.storage.getAlarm()))! - Date.now()).toBeGreaterThan(20_000);
+    // Released in the object, as its SessionLog's answer would arrive.
+    await inside(stub, () => held.release());
+    await until(() => fakes.delivered, (all) => all.some((one) => one.id === "in_a"), "A, once released");
+    await until(() => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM _owed").one().n), (n) => n === 0, "nothing owed");
+    expect(frames.filter((frame) => frame.t === "api" && frame.sessionId === A).length).toBe(1);
+    expect(fakes.delivered.filter((one) => one.id === "in_a").length).toBe(1);
+    await until(() => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM alarms WHERE purpose = 'owed'").one().n), (n) => n === 0, "the owed purpose done");
+  });
+
+  it("an alarm arms what is not due yet before it waits for what is: an instance lost in a purpose leaves the owed call its alarm", async () => {
+    const org = "tt-owed-armed-first";
+    const { stub } = await computer(org);
+    await host(org);
+    await stub.start(spec(org, SESSION(1)));
+    await until(() => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM alarms WHERE purpose = 'owed'").one().n), (n) => n === 0, "the start's own owed call done");
+    let release = () => {};
+    const at = Date.now() + 5_000;
+    const alarm = await inside(stub, async (instance, state) => {
+      instance.api.owe(SESSION(1), { at });
+      state.storage.sql.exec("INSERT INTO alarms (purpose, at) VALUES ('lifecycle', ?) ON CONFLICT(purpose) DO UPDATE SET at = excluded.at", Date.now() - 1);
+      // The platform's alarm is spent when it fires; the lifecycle purpose then never returns (the instance is lost in it).
+      await state.storage.deleteAlarm();
+      instance.lifecycle.tick = () => new Promise<void>((resolve) => (release = resolve));
+      void instance.alarm();
+      return state.storage.getAlarm();
+    });
+    expect(alarm).toBe(at);
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT purpose FROM alarms WHERE purpose IN ('owed', 'lifecycle')").toArray())).toEqual([{ purpose: "owed" }]);
+    await inside(stub, () => release());
+  });
+
+  it("orders turns with the same log head across a rebuilt session row and a clock step back", async () => {
+    const org = "tt-dispatch-clock";
+    const { stub, fakes } = await computer(org);
+    await host(org);
+    const sid = SESSION(1);
+    const start = slackSpec(org, sid) as any;
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    const opens: { dispatched: number; head: number; turnId?: string }[] = [];
+    const writer = "ab".repeat(32);
+    const clock = Date.now() - 5_000;
+    await inside(stub, (instance) => {
+      instance.api.now = () => clock;
+      instance.actors.threadWriter = () => ({ open: async (input: typeof opens[number]) => void opens.push(input) });
+    });
+    const startRow = async () => {
+      await stub.start(start);
+      await inside(stub, (_, state) => void state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", writer, sid));
+    };
+    const turn = async (n: number) => {
+      fakes.entries.push(entry(`tn_00000000000${n}`));
+      await stub.drain(sid);
+      await until(() => opens, (all) => all.length === n, "writer opened");
+    };
+    await startRow();
+    await turn(1);
+    await turn(2);
+    await inside(stub, (instance, state) => {
+      instance.api.now = () => clock - 1000;
+      state.storage.sql.exec("DELETE FROM sessions WHERE session_id = ?", sid);
+    });
+    await startRow();
+    await turn(3);
+    expect(opens.map((o) => o.head)).toEqual([7, 7, 7]);
+    expect(opens.map((o) => o.turnId)).toEqual(["tn_000000000001", "tn_000000000002", "tn_000000000003"]);
+    expect(opens[1]!.dispatched).toBeGreaterThan(opens[0]!.dispatched);
+    expect(opens[2]!.dispatched).toBeGreaterThan(opens[1]!.dispatched);
+  });
+
+  it("a runner row renamed for another session cannot pass its old writer to that session", async () => {
+    const org = "tt-writer-rename";
+    const { stub } = await computer(org);
+    await stub.start(slackSpec(org, SESSION(1)));
+    await inside(stub, (_, state) => void state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", "ab".repeat(32), SESSION(1)));
+    await stub.start(slackSpec(org, SESSION(2)));
+    expect(await inside(stub, (_, state) => state.storage.sql.exec("SELECT thread_writer FROM sessions WHERE session_id = ?", SESSION(2)).one().thread_writer)).toBeNull();
+  });
+
+  it("asks the host to record what a surface could not show, and answers with the host's own code", async () => {
+    const org = "tt-record-lost";
+    const { stub, fakes } = await computer(org);
+    const lost = { idempotencyKey: "card.1", params: { sessionId: SESSION(3), type: "delivery.failed" as const, data: { surfaceId: "sf_1", item: { kind: "card", id: "cd_1" }, code: "invalid_blocks" } } };
+    // No host: nothing is sent and nothing wakes; the caller tries again.
+    expect(await stub.record(lost)).toBe("computer_unavailable");
+    expect(fakes.wakes).toBe(0);
+    let answer: Record<string, unknown> = {};
+    const { frames } = await host(org, 6, () => answer);
+    const said = async (next: Record<string, unknown>) => {
+      answer = next;
+      const code = await stub.record(lost);
+      return { frame: frames.findLast((f) => f.t === "api"), code };
+    };
+    const first = await said({ result: { seq: 7 } });
+    expect(first.frame).toMatchObject({ sessionId: SESSION(3), method: "host.record", idempotencyKey: "card.1", params: lost.params, member: "platform" });
+    expect(first.code).toBeUndefined();
+    // An older host, and one that does not have the session: its code, unchanged.
+    expect((await said({ error: { code: "invalid_request", message: "host.record is not a session writer's method", status: 400 } })).code).toBe("invalid_request");
+    expect((await said({ error: { code: "session_not_found", message: "no such session", status: 404 } })).code).toBe("session_not_found");
   });
 
   it("takes the Slack actor's interactions as the presser, and forgets a person who left", async () => {
@@ -733,5 +1126,373 @@ describe("the Computer actor of tracks and threads", () => {
       state.storage.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('accessDefault', 'owner'), ('apiAccessDefault', 'org')");
     });
     expect(await stub.accessCarry()).toEqual({ accessDefault: "owner", apiAccessDefault: "org" });
+  });
+});
+
+describe("what a session does with repositories", () => {
+  const joined = async (org: string, recordUses: (sessionId: string, uses: unknown[]) => Promise<void>) => {
+    const { stub } = await computer(org);
+    await inside(stub, (instance) => {
+      const had = instance.actors.org();
+      instance.actors.org = () => ({ ...had, recordUses });
+      instance.account = () => ({
+        listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
+        mintGitHubInstallationToken: async () => ({ outcome: "minted", token: "ghs_x", expiresAt: "2027-01-01T00:00:00Z", repositories: [{ id: 101, fullName: "acme/api" }] }),
+      });
+    });
+    const h = await host(org, 9);
+    await inside(stub, (instance, state) => {
+      instance.put("repositories", JSON.stringify([{ id: 101, fullName: "acme/api", installationId: 1 }]));
+      state.storage.sql.exec("INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, status, created_at, updated_at) VALUES ('api:one', ?, '', '', '', 'One', 'idle', 1, 1)", SID);
+    });
+    return h;
+  };
+  const SID = "cs_uses000000000one";
+
+  it("is told to Org for its bot: a checkout and a token apart, each by the repository's id", async () => {
+    const told: unknown[] = [];
+    const { socket, frames } = await joined("org_uses", async (session, uses) => void told.push([session, ...uses]));
+    socket.send(JSON.stringify({ t: "token", id: "k1", sessionId: SID, repos: ["acme/api"] }));
+    await until(() => frames, (all) => all.some((f) => f.t === "token" && f.id === "k1"), "token");
+    socket.send(JSON.stringify({ t: "checked-out", sessionId: SID, repos: ["Acme/API"] }));
+    await until(() => told, (all) => all.length === 2, "uses");
+    const entry = { kind: "repository", id: "101", label: "acme/api" };
+    expect(told).toEqual([[SID, { ...entry, operation: "mint" }], [SID, { ...entry, operation: "checkout" }]]);
+  });
+
+  it("is not taken for a session that is not here", async () => {
+    const told: unknown[] = [];
+    const { socket } = await joined("org_uses_unknown", async (session) => void told.push(session));
+    socket.send(JSON.stringify({ t: "checked-out", sessionId: "cs_uses00000nobody", repos: ["acme/api"] }));
+    socket.send(JSON.stringify({ t: "checked-out", sessionId: SID, repos: ["acme/api"] }));
+    await until(() => told, (all) => all.length > 0, "uses");
+    expect(told).toEqual([SID]);
+  });
+
+  it("lists the repositories again for a name not listed, once in a while, and leaves out one still not found", async () => {
+    const told: unknown[] = [];
+    let listed = 0;
+    const { socket } = await joined("org_uses_relist", async (_session, uses) => void told.push(...uses));
+    const stub = computers().getByName("org_uses_relist");
+    await inside(stub, (instance) => {
+      instance.refreshRepositories = async () => {
+        listed += 1;
+        const all = [{ id: 101, fullName: "acme/api", installationId: 1 }, { id: 102, fullName: "acme/new", installationId: 1 }];
+        instance.put("repositories", JSON.stringify(all));
+        return all;
+      };
+    });
+    const checkedOut = (...repos: string[]) => socket.send(JSON.stringify({ t: "checked-out", sessionId: SID, repos }));
+    checkedOut("acme/new", "acme/gone");
+    await until(() => told, (all) => all.length === 1, "the new one");
+    checkedOut("acme/gone");
+    checkedOut("acme/gone", "acme/api");
+    await until(() => told, (all) => all.length === 2, "the known one");
+    expect(told).toMatchObject([{ id: "102", label: "acme/new" }, { id: "101", label: "acme/api" }]);
+    expect(listed).toBe(1);
+
+    await inside(stub, (instance) => instance.put("named_relisted_at", String(Date.now() - 6 * 60_000)));
+    checkedOut("acme/gone");
+    await until(() => listed, (n) => n === 2, "a later listing");
+  });
+
+  it("does not hold up or fail the token when it cannot be recorded", async () => {
+    const { socket, frames } = await joined("org_uses_down", () => Promise.reject(new Error("Org is away")));
+    socket.send(JSON.stringify({ t: "token", id: "k1", sessionId: SID, repos: ["acme/api"] }));
+    await until(() => frames, (all) => all.some((f) => f.t === "token" && f.id === "k1"), "token");
+    expect(frames.find((f) => f.t === "token")).toMatchObject({ result: { token: "ghs_x" } });
+  });
+});
+
+/** Design 031 3.2, at the host's socket: the only place these are refused, as the host takes what it is given. */
+describe("what a published bot's session is handed", () => {
+  const [BOTS, PERSONS] = ["cs_keys000000000b0t", "cs_keys00000000pers"] as const;
+  const joined = async (org: string, subjectOf: (id: string) => unknown = () => ({ kind: "bot", bot: "bot_a" }), features?: string[]) => {
+    const { stub } = await computer(org);
+    const mints: any[] = [];
+    const listed = [{ id: 101, fullName: "acme/api", installationId: 1 }, { id: 102, fullName: "acme/web", installationId: 1 }];
+    await inside(stub, (instance) => {
+      const had = instance.actors.org();
+      instance.actors.org = () => ({ ...had, recordUses: async () => undefined, subjectOf: async (id: string) => subjectOf(id) });
+      instance.account = () => ({
+        listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
+        mintGitHubInstallationToken: async (input: unknown) => (mints.push(input), { outcome: "minted", token: "ghs_x", expiresAt: "2027-01-01T00:00:00Z" }),
+      });
+      for (const method of ["repositoryPushCredential", "threadMirrorPushCredential", "threadHistoryCredential"]) instance[method] = async () => ({ token: method, expiresAt: "2027-01-01T00:00:00Z" });
+      instance.refreshRepositories = async () => {
+        instance.put("repositories", JSON.stringify(listed));
+        return listed;
+      };
+    });
+    const h = await host(org, 9);
+    await inside(stub, (instance, state) => {
+      instance.put("repositories", JSON.stringify(listed));
+      for (const [key, id, bot] of [["api:bot", BOTS, "bot_a"], ["api:person", PERSONS, null]]) {
+        state.storage.sql.exec("INSERT INTO sessions (runner_key, session_id, bot, team_id, channel_id, thread_ts, title, status, created_at, updated_at) VALUES (?, ?, ?, '', '', '', 'One', 'idle', 1, 1)", key, id, bot);
+      }
+    });
+    let asked = 0;
+    const token = async (sessionId: string | undefined, frame: Record<string, unknown> = {}) => {
+      const id = `t${(asked += 1)}`;
+      h.socket.send(JSON.stringify({ t: "token", id, ...(sessionId ? { sessionId } : {}), ...frame }));
+      const answers = await until(() => h.frames, (all) => all.some((f) => f.t === "token" && f.id === id), "token");
+      const { result, error } = answers.find((f) => f.t === "token" && f.id === id);
+      return error ?? result?.error ?? result?.token;
+    };
+    /** The answer to a request a session makes of the platform through its host. */
+    const ask = async (t: string, sessionId: string, req: unknown) => {
+      const id = `a${(asked += 1)}`;
+      h.socket.send(JSON.stringify({ t, id, sessionId, req }));
+      return (await until(() => h.frames, (all) => all.some((f) => f.id === id), t)).find((f) => f.id === id);
+    };
+    // Said after `host` greeted, as a host that restarts does.
+    if (features) {
+      h.socket.send(JSON.stringify({ t: "hello", protocol: 9, hostId: org, version: "test", sessions: [], features }));
+      await until(() => h.frames, (all) => all.filter((f) => f.t === "welcome").length > 1, "the second welcome");
+    }
+    return { stub, mints, token, ask, frames: h.frames };
+  };
+
+  it("is a read token on the bot's own repositories, and nothing for one it was not given", async () => {
+    const { stub, mints, token } = await joined("org_bot_token");
+    expect(await token(BOTS)).toMatch(/no repository/);
+    expect(await stub.putBotRepository("bot_a", 999)).toBeNull();
+    expect(await stub.putBotRepository("bot_a", 101)).toEqual({ id: 101, fullName: "acme/api" });
+    await stub.putBotRepository("bot_b", 102);
+    expect(await token(BOTS, { repos: ["acme/web"] })).toMatch(/not given acme\/web/);
+    expect(mints).toEqual([]);
+    for (const repos of [undefined, ["acme/api"], ["acme/api", "acme/web"]]) expect(await token(BOTS, { repos })).toBe("ghs_x");
+    expect(mints).toEqual(Array(3).fill({ installationId: 1, permissionsUpTo: { contents: "read", metadata: "read" }, repositoryIds: [101] }));
+    await stub.removeBotRepository("bot_a", 101);
+    expect(await token(BOTS, { repos: ["acme/api"] })).toMatch(/not given/);
+    // A person's thread, on the same computer: as before.
+    expect(await token(PERSONS, { repos: ["acme/web"] })).toBe("ghs_x");
+    expect(mints.at(-1)).toMatchObject({ repositories: ["web"], permissionsUpTo: { contents: "write" } });
+  });
+
+  it("is no push to memory, automations or threads, which a person's thread and the host itself still get", async () => {
+    const { token } = await joined("org_bot_push");
+    const kinds = { "memory-repo": "repositoryPushCredential", "automation-repo": "repositoryPushCredential", "thread-mirror": "threadMirrorPushCredential", "thread-history": "threadHistoryCredential" };
+    for (const [kind, issuer] of Object.entries(kinds)) {
+      expect(await token(BOTS, { kind }), kind).toMatch(/no access/);
+      expect(await token(PERSONS, { kind }), kind).toBe(issuer);
+      expect(await token(undefined, { kind }), kind).toBe(issuer);
+    }
+  });
+
+  it("is for a folder that names its bot what the bot's session gets, and never more than reading where none is named", async () => {
+    const subjects: Record<string, unknown> = { bot_a: { kind: "bot", bot: "bot_a" }, bot_b: { kind: "bot", bot: "bot_b" }, [BOTS]: { kind: "bot", bot: "bot_a" }, [PERSONS]: { kind: "owner" } };
+    const { stub, mints, token } = await joined("org_bot_folder", (id) => subjects[id] ?? { kind: "none" }, ["published-bots"]);
+    await stub.putBotRepository("bot_a", 101);
+    expect(await token(undefined, { bot: "bot_a", repos: ["acme/api"] })).toBe("ghs_x");
+    expect(await token(BOTS, { bot: "bot_a", repos: ["acme/api"] })).toBe("ghs_x");
+    expect(mints).toEqual(Array(2).fill({ installationId: 1, permissionsUpTo: { contents: "read", metadata: "read" }, repositoryIds: [101] }));
+    expect(await token(undefined, { bot: "bot_a", repos: ["acme/web"] })).toMatch(/not given acme\/web/);
+    expect(await token(undefined, { bot: "bot_b", repos: ["acme/api"] })).toMatch(/not given acme\/api/);
+    // No such bot, a session that is no bot, another bot's session, a person's.
+    for (const [session, bot] of [[undefined, "bot_gone"], [undefined, PERSONS], [undefined, BOTS], [BOTS, "bot_b"], [PERSONS, "bot_a"]] as const) {
+      expect(await token(session, { bot, repos: ["acme/api"] }), `${session} ${bot}`).toMatch(/has ended/);
+    }
+    for (const kind of ["opencomputer", "automation-repo", "memory-repo", "thread-mirror", "thread-history"]) expect(await token(undefined, { bot: "bot_a", kind }), kind).toMatch(/names no session/);
+    expect(mints).toHaveLength(2);
+
+    // The host's own, naming neither: it reads. A person's session writes as before.
+    expect(await token(undefined, { repos: ["acme/api"] })).toBe("ghs_x");
+    expect(new Set(Object.values(mints.at(-1).permissionsUpTo))).toEqual(new Set(["read"]));
+    for (const kind of ["opencomputer", "automation-repo"]) expect(await token(undefined, { kind }), kind).toMatch(/names no session/);
+    expect(await token(undefined, { kind: "memory-repo" })).toBe("repositoryPushCredential");
+    expect(await token(PERSONS, { repos: ["acme/web"] })).toBe("ghs_x");
+    expect(mints.at(-1)).toMatchObject({ permissionsUpTo: { contents: "write" } });
+  });
+
+  it("is, on a host that runs no published bot, what the host itself always got", async () => {
+    const { mints, token } = await joined("org_bot_old_host");
+    expect(await token(undefined, { repos: ["acme/api"] })).toBe("ghs_x");
+    expect(mints.at(-1)).toMatchObject({ permissionsUpTo: { contents: "write" } });
+  });
+
+  it("is a token again a minute after its repository's name changed, whatever a person's checkout asked", async () => {
+    const { stub, token } = await joined("org_bot_renamed");
+    await stub.putBotRepository("bot_a", 101);
+    let listings = 0;
+    const renamed = () => inside(stub, (instance) => {
+      instance.put("repositories", JSON.stringify([{ id: 102, fullName: "acme/web", installationId: 1 }]));
+      instance.refreshRepositories = async () => (listings++, [{ id: 101, fullName: "acme/api-two", installationId: 1 }]);
+    });
+    await renamed();
+    await inside(stub, (instance) => instance.put("named_relisted_at", String(Date.now())));
+    expect(await token(BOTS, { repos: ["acme/api-two"] })).toBe("ghs_x");
+    expect(await token(BOTS, { repos: ["acme/api-two"] })).not.toBe("ghs_x");
+    expect(listings).toBe(1);
+    await inside(stub, (instance) => instance.put("bot_relisted_at", String(Date.now() - 61_000)));
+    expect(await token(BOTS, { repos: ["acme/api-two"] })).toBe("ghs_x");
+  });
+
+  it("is no connection, no preview and no secret, by the request or by a push, which a person's thread gets", async () => {
+    const { stub, ask, frames } = await joined("org_bot_asks");
+    for (const [t, req] of [["connection-request", { service: "linear", reason: "to read" }], ["preview", { port: 3000 }]] as const) {
+      const text = async (id: string) => JSON.stringify(await ask(t, id, req));
+      expect(await text(BOTS), t).toMatch(/not available to a published bot/);
+      expect(await text(PERSONS), t).not.toMatch(/published bot|does not know/);
+    }
+    await inside(stub, async (instance, state) => {
+      // A session with no row is nobody's, and gets neither what a person's does nor what a bot's does.
+      expect(() => instance.personsOnly("api:gone", "A preview")).toThrow("does not know that session");
+      expect(await instance.wiredRoute({ key: "api:gone", kind: "api", owner: {} })).toMatchObject({ refused: true, error: { status: 403 } });
+      // Of the owner's own and the organization's; both threads are the owner's by their rows.
+      state.storage.sql.exec("UPDATE sessions SET owner_id = 'U0OWNER'");
+      await instance.secrets.put("workspace", "*", "SHARED", "shared-value", false, { id: "U0OWNER", surface: "slack" });
+      const given = (key: string) => instance.api.deps.secretsFor(instance.api.rowByKey(key));
+      expect(await given("api:person")).toMatchObject([{ name: "SHARED", value: "shared-value" }]);
+      expect(await given("api:bot")).toEqual([]);
+      await instance.pushSecrets({});
+    });
+    await until(() => frames, (all) => all.some((f) => f.t === "secrets"), "the push");
+    expect(frames.filter((f) => f.t === "secrets").map((f) => f.sessionId)).toEqual([PERSONS]);
+  });
+
+  it("is nothing once the bot takes no messages, or when Org cannot say", async () => {
+    let answer = (): unknown => ({ kind: "none" });
+    const { stub, mints, token } = await joined("org_bot_none", () => answer());
+    await stub.putBotRepository("bot_a", 101);
+    for (const kind of ["github", "opencomputer", "memory-repo"]) expect(await token(BOTS, { kind })).toMatch(/has ended/);
+    // A helper's ask, in the name of the folder's last session, and one that names a session never here: not the host's own.
+    expect(await token(BOTS, { bot: "bot_a", repos: ["acme/api"] })).toMatch(/has ended/);
+    for (const more of [{}, { bot: "bot_a" }]) expect(await token("cs_keys00000000n0ne", { repos: ["acme/api"], ...more })).toMatch(/does not know that session/);
+    // The frame's reader refuses that one first; a session with no row is nobody's, not the owner's, here too.
+    for (const kind of ["github", "opencomputer"]) await inside(stub, (instance) => expect(instance.tokenFor({ t: "token", id: "t", sessionKey: "api:gone", kind, repos: ["acme/api"] }, false)).rejects.toThrow("has ended"));
+    answer = () => { throw new Error("Org is away"); };
+    expect(await token(BOTS)).toMatch(/Org is away/);
+    expect(mints).toEqual([]);
+    // A person's thread asks Org nothing.
+    expect(await token(PERSONS)).toBe("ghs_x");
+  });
+
+  // `error` is what the host says of a runner that went without saying it stopped.
+  it.each(["stopped", "error"])("is nothing once the session's runner is gone (%s), until a message starts it again, whose clones are fetched before its runner reports", async (gone) => {
+    const { stub, mints, token } = await joined(`org_bot_${gone}`);
+    await stub.putBotRepository("bot_a", 101);
+    const reports = (key: string, status: string) => inside(stub, (instance) => instance.report({ key, status }));
+    const sent = (ago = 0) => inside(stub, (instance, state) => {
+      instance.api.startSent(instance.api.rowByKey("api:bot"));
+      if (ago) state.storage.sql.exec("UPDATE sessions SET start_sent_at = start_sent_at - ?", ago);
+    });
+    const refused = async () => {
+      for (const more of [{}, { kind: "opencomputer" }, { bot: "bot_a" }]) expect(await token(BOTS, more), JSON.stringify(more)).toMatch(/has ended/);
+    };
+    for (const key of ["api:bot", "api:person"]) await reports(key, gone);
+    await refused();
+    expect(mints).toEqual([]);
+    expect(await token(PERSONS)).toBe("ghs_x");
+
+    await sent();
+    expect(await token(BOTS)).toBe("ghs_x");
+    // The runner before it, whose end is told only now.
+    await reports("api:bot", gone);
+    expect(await token(BOTS)).toBe("ghs_x");
+    // Its runner is up: from here its end is an end.
+    await reports("api:bot", "idle");
+    expect(await token(BOTS)).toBe("ghs_x");
+    await reports("api:bot", gone);
+    await refused();
+    // A start of which nothing came.
+    await sent(11 * 60_000);
+    await refused();
+  });
+
+  it("is a key that says it is a person's only for a person's thread, whatever the host says of it", async () => {
+    const { stub, token } = await joined("org_bot_key");
+    const asked: unknown[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname !== "/internal/computer-keys") return new Response(null, { status: 404 });
+      asked.push(await request.json());
+      return Response.json({ key: "osb_s1_x", expiresAt: "2027-01-01T00:00:00Z" });
+    });
+    try {
+      await inside(stub, (instance) => (instance.env = { ...instance.env, OPENCOMPUTER_APP_URL: "https://app.test", OC_MANAGED_CRED_HMAC_SECRET: "s" }));
+      const kind = "opencomputer";
+      expect(await token(BOTS, { kind })).toBe("osb_s1_x");
+      expect(await token(BOTS, { kind, person: true, subject: { kind: "owner" } })).toBe("osb_s1_x");
+      expect(await token(PERSONS, { kind })).toBe("osb_s1_x");
+      expect(asked).toEqual([
+        { org_id: "org_bot_key", session_key: BOTS },
+        { org_id: "org_bot_key", session_key: BOTS },
+        { org_id: "org_bot_key", session_key: PERSONS, person: true },
+      ]);
+      // The host itself, and a session this computer does not know, have no key at all.
+      expect(await token(undefined, { kind, person: true })).not.toBe("osb_s1_x");
+      expect(await token("cs_keys00000000n0ne", { kind, person: true })).not.toBe("osb_s1_x");
+      expect(asked).toHaveLength(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("is the organization's own model route, whoever owns the bot, and no secrets", async () => {
+    const { stub } = await joined("org_bot_model");
+    await inside(stub, async (instance, state) => {
+      const session = { key: "api:bot", kind: "api", owner: { slackUserId: "U0OWNER" }, model: "claude-opus-5-6" };
+      const sent: any[] = [];
+      instance.send = (frame: unknown) => (sent.push(frame), true);
+      instance.access.models.forDelivery = async () => { throw new Error("the owner's seat was asked"); };
+      const kinds: Record<string, string> = {};
+      instance.fallbacks.serving = async (provider: string, kind?: string) => (kinds[provider] && (!kind || kinds[provider] === kind) ? { id: "f", value: `${provider}-value`, kind: kinds[provider], position: 0 } : undefined);
+      instance.knownPlan = async () => ({ plan: "pro", known: true });
+      const asked: unknown[] = [];
+      instance.managedModel = async (_key: unknown, orgKey: unknown) => (asked.push(orgKey), { credentials: {}, fallback: false, route: { mode: "profile", profile: orgKey ? "anthropic-key" : "openrouter", vars: { token: "x" }, key: "k" } });
+
+      // Nothing connected: the platform's models. A subscription the organization holds is not used, and says nothing.
+      // By the way every turn takes, which is where a bot's leaves a person's.
+      expect(await instance.wiredRoute(session)).toMatchObject({ model: { profile: "openrouter" } });
+      kinds.anthropic = "subscription";
+      expect(await instance.routeBot(session)).toMatchObject({ model: { profile: "openrouter" } });
+      kinds.anthropic = "api_key";
+      expect(await instance.routeBot(session)).toMatchObject({ model: { profile: "anthropic-key" } });
+      expect(asked).toEqual([null, null, "anthropic-value"]);
+      expect(sent.map((f) => [f.t, f.sessionKey])).toEqual(Array(3).fill(["model", "api:bot"]));
+
+      // On a host that runs an OpenAI key, so the subscription is what is refused.
+      const host = instance.liveHost();
+      instance.liveHost = () => ({ ...host, profiles: [...(host?.profiles ?? []), { name: "openai-key", harness: "codex" }] });
+      const gpt = { ...session, model: "gpt-6.3-astra" };
+      const { harness } = instance.access.models;
+      instance.access.models.harness = () => "codex";
+      kinds.openai = "subscription";
+      expect(await instance.routeBot(gpt)).toMatchObject({ refused: true, error: { status: 403, message: expect.stringMatching(/OpenAI API key/) } });
+      kinds.openai = "api_key";
+      expect(await instance.routeBot(gpt)).not.toHaveProperty("refused");
+      expect(sent.splice(3)).toHaveLength(1);
+      instance.access.models.harness = harness;
+
+      // Nor does one let a bot run where billing refuses the organization, as it does a person's thread.
+      instance.setting("accountId") ?? instance.set("accountId", "org_bot_model");
+      instance.admission = async () => ({ deliver: false });
+      const admitted = (bot: string | null) => instance.admitSpend({ sessionId: "cs_bot", originType: "api", bot });
+      kinds.openai = kinds.anthropic = "subscription";
+      expect([await admitted("cs_b"), await admitted(null)]).toEqual([{ refused: expect.any(String) }, true]);
+      kinds.openai = "api_key";
+      expect(await admitted("cs_b")).toBe(true);
+
+      // The organization keeps off the platform's models, and has no key of its own: no start.
+      delete kinds.anthropic;
+      state.storage.sql.exec("CREATE TABLE IF NOT EXISTS model_policy (id INTEGER PRIMARY KEY, fallback TEXT)");
+      state.storage.sql.exec("INSERT OR REPLACE INTO model_policy (id, fallback) VALUES (1, 'none')");
+      expect(await instance.routeBot(session)).toMatchObject({ refused: true, error: { code: "model_unavailable" } });
+      expect(sent).toHaveLength(3);
+
+      expect(instance.liveSessions().map((s: { key: string }) => s.key)).not.toContain("api:bot");
+    });
+  });
+
+  it("says why it has no model on the free plan in a bot's words, not a person's", async () => {
+    const { stub } = await joined("org_bot_free");
+    await inside(stub, async (instance) => {
+      instance.knownPlan = async () => ({ plan: "free", known: true });
+      const said = await instance.api.deps.planRefusal(true);
+      expect(said).toMatch(/^This bot has no model/);
+      expect(await instance.api.deps.planRefusal(false)).toMatch(/Connect your Claude or ChatGPT plan/);
+      expect(await instance.botModelRoute("claude")).toEqual({ mode: "refuse", reason: said });
+    });
   });
 });

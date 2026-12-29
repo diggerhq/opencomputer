@@ -1,10 +1,13 @@
 // What a bot's sessions start from (design 028 5.3) and what a message is preceded by when Org does not answer: a
 // bot that goes on without its Doc, or a person's message held or lost for it, shows nowhere else.
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CloudError } from './cloud.js';
 import { conversation } from './harness/title.js';
 import { CONVERSATION_NOTE, inBlock, NOTE, SELF_NOTE, TURNED } from './role-notes.js';
 import { StartBlock } from './start-block.js';
+import { type Batch, createTelemetry } from '../telemetry/emitter.js';
+import { TurnEvents } from './turn-events.js';
 
 const ME = 'cs_0000000000000001';
 const thread = { bot: false, summary: 'Where it stands.' };
@@ -36,6 +39,44 @@ function rig(now: object | null, slackThread?: string) {
 afterEach(() => void vi.useRealTimers());
 
 describe('the start block', () => {
+  // `start.read` is the only record of what the Org call costs a turn as the runner lived it; a wrong time in it reads as a fast or slow Org.
+  it('reports each asking as raw times, with when the turn began to wait on it, read or missed, and nothing when nothing was asked', async () => {
+    const batches: Batch[] = [];
+    const telemetry = createTelemetry({ service: 'runner', version: 'test', region: 'local', send: (b) => void batches.push(b) });
+    let now = 1_000;
+    const turns = new TurnEvents(telemetry, { model: () => undefined, tierOf: () => undefined, provider: () => undefined }, () => now);
+    const { org, start } = rig(thread);
+    turns.delivered({ id: 'tr_1', sentAt: 900 } as never);
+    const first = start.read(false);
+    const read = await first;
+    expect(read).toMatchObject({ result: 'read', role: 'thread' }); // who still waits on Org is told apart by it
+    now = read!.answered_at + 7; // the names took longer than Org: the turn never waited
+    await turns.awaited(first);
+    start.before('hi', true);
+    await turns.awaited(start.read(true)); // a steer into a turn already told: Org is not asked
+    org.now = null;
+    now = Date.now();
+    const second = start.read(false);
+    await turns.awaited(second);
+    expect(await second).toMatchObject({ result: 'missed', role: 'thread' });
+    await telemetry.flush();
+    const events = batches.flatMap((b) => b.events).filter((e) => e.event_name === 'start.read');
+    expect(events.map((e) => e.data)).toEqual([
+      { ...read, waited_at: read!.answered_at + 7 },
+      { ...(await second), waited_at: now },
+    ]);
+    expect(events[0]).toMatchObject({ trace_id: 'tr_1' });
+    expect(read!.answered_at).toBeGreaterThanOrEqual(read!.asked_at);
+    expect((await second)!.answered_at - (await second)!.asked_at).toBeGreaterThanOrEqual(40);
+  });
+
+  it("reads a conversation's start as Org answers it", async () => {
+    // Org's own test holds its answer to this file (services/managed-agents/test/org-conversations.test.ts).
+    const answer = JSON.parse(readFileSync(new URL('../../../services/managed-agents/test/fixtures/conversation-start.json', import.meta.url), 'utf8'));
+    const block = await rig(answer).say();
+    for (const part of [CONVERSATION_NOTE, 'The person here is Ada.', 'Minds the inbox']) expect(block).toContain(part);
+  });
+
   it('gives a thread its note and summary, and a bot its own note, summary, Doc and threads, once and again after a compaction', async () => {
     const t = rig(thread);
     expect(await t.say()).toContain(NOTE);
@@ -123,16 +164,9 @@ describe('the start block', () => {
 
     const bare = first.replace('[The summary you keep above the text box says now:\nWhere it stands.]\n\n', '');
     expect(await rig(new CloudError(404, 'http_404', 'no route')).say('hi', false, false)).toBe(bare);
-    const unknown = 'If this thread is a bot, your Doc and what is open beneath you could not be loaded just now. Read the Doc with doc_read, and list_work, before you rely on what you remember.';
+    const unknown =
+      "This thread may be a bot's, which answers from its Doc: that could not be loaded for this message. If what you are asked supposes something you were not told (whom you work for, their rules, what was agreed), read the Doc with doc_read before you answer. Where that fails too, say in your reply that you cannot read your Doc just now, and leave open what it may settle: never answer as if you had none.";
     expect(await rig(null).say('hi', false, false)).toBe(bare.replace(turned, aside(unknown)));
-  });
-
-  it('says so when Org sent only the beginning of the Doc, or some of the threads', async () => {
-    const all = bot(1, 'The beginning', [{ id: 'cs_a', title: 'Fix', state: 'idle' }]);
-    const block = await rig({ ...all, doc: { ...all.doc, length: 30_000 }, open: 40 }).say();
-    expect(block).toContain('first 13 characters of 30000');
-    expect(block).toContain('40 in all');
-    expect(block).toContain('and 39 more');
   });
 
   it('tells a bot once of a Doc changed outside its conversation, and not of its own edit in it', async () => {
@@ -169,6 +203,7 @@ describe('the start block', () => {
     const without = await b.say();
     expect(without).toContain(SELF_NOTE);
     expect(without).toContain('could not be loaded');
+    expect(without).toContain('never answer as if you had none');
     b.org.now = bot();
     expect(await b.say()).toContain('Ship on Fridays.');
     b.org.now = new CloudError(503, 'unavailable', 'no');
@@ -180,7 +215,7 @@ describe('the start block', () => {
     expect(await t.say()).toBe('');
 
     const old = rig(new CloudError(404, 'http_404', 'no route'));
-    expect(await old.say()).not.toContain('If this thread is a bot');
+    expect(await old.say()).not.toContain("This thread may be a bot's");
     expect(old.org.asked).toBe(1);
   });
 
@@ -196,19 +231,12 @@ describe('the start block', () => {
     const first = await timed();
     expect(first.waited).toBeGreaterThanOrEqual(120);
     expect(first.block).toContain(NOTE);
-    expect(first.block).toContain('If this thread is a bot');
-    expect((await timed()).waited).toBeLessThan(50);
+    expect(first.block).toContain("This thread may be a bot's");
+    const second = await timed();
+    expect(second.waited).toBeLessThan(50);
+    expect(second.block).toContain("This thread may be a bot's"); // it may be asked now what only the Doc says
     org.now = bot();
     expect((await timed()).block).toContain('Ship on Fridays.');
-  });
-
-  it('says what wakes it, and what does when it has set nothing', async () => {
-    const bare = await rig(bot()).say();
-    expect(bare).toContain('You have no schedule that will run');
-    expect(bare).toContain('If nothing does for a day, OpenComputer does');
-    const set = { id: 'sch_1', status: 'active', when: { type: 'cron', cron: '0 9 * * *', timezone: 'UTC' }, nextAt: '2027-01-05T09:00:00.000Z', input: 'Look' };
-    const own = await rig({ ...bot(), threads: [{ id: ME, title: 'Ops', state: 'idle', results: 0, schedules: [set] }] }).say();
-    expect(own).toContain('and your schedules, listed with you below');
   });
 
   it('takes an answer of another shape for none, and does not ask again for it', async () => {
@@ -216,7 +244,7 @@ describe('the start block', () => {
       const { org, say } = rig(odd);
       const told = await say();
       if (odd.bot === true) expect(told).toMatch(/You are a bot, and this is your own thread[\s\S]*could not be loaded/);
-      else expect(told).toContain('If this thread is a bot');
+      else expect(told).toContain("This thread may be a bot's");
       expect(org.asked).toBe(1);
     }
   });

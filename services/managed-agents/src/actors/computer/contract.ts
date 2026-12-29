@@ -1,6 +1,9 @@
 // Computer's contract (spec 36.3): the RPC methods the other actors call on a machine's Computer, and
 // their values. Implemented in durable-object.ts. Types only; nothing here runs.
 
+import type { BotConnection, GiveConnection, GiveRefusal } from "../../edge/bot-grants.js";
+import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
+import type { GrantableConnection } from "./held-for-org/connections.js";
 import type { SessionSettings, SessionSurface } from "../../api-objects/objects.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { RoleSpec, SessionRow } from "../org/contract.js";
@@ -19,8 +22,12 @@ export type StartSpec = {
   role: RoleSpec | null;
   /** For a scheduled run's thread: the thread its schedule is on, whose connections and secrets it also gets (design 027 5.6). */
   scheduledBy?: string;
+  /** The published bot the session runs as, itself or a thread beneath it, by the name it has now; null: a person's. Never left out: a start that does not say is refused. */
+  bot: { id: string; name: string | null } | null;
   harness?: string;
   trace?: string;
+  /** Write its row and start nothing: its runner comes up with the first entry that arrives (design 028 3.4, a bot's conversation). */
+  idle?: true;
 };
 /**
  * What the Slack actor carries over from Computer at cutover (spec 43.1): the install's settings (the bot token
@@ -37,6 +44,46 @@ export interface AccessCarry {
   apiAccessDefault: "owner" | "org" | null;
 }
 
+/** A repository a published bot may read (design 031 3.2), by GitHub's id; `fullName` as last seen. */
+export interface BotRepository {
+  id: number;
+  fullName: string;
+}
+
+/** One thing a published bot can use (design 031 3.1), as the store that holds it says it. */
+export interface BotGrant {
+  kind: "connection" | "repository";
+  /** The connection's id, or the repository's id at GitHub. */
+  id: string;
+  /** "Linear", "acme/api": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", "acme/api", for its owner. */
+  label: string;
+  rights: "use" | "read";
+  /** A connector's: the tools the bot may call, each as it was approved. */
+  tools?: { name: string; digest: string }[];
+  /** False while the connection is disconnected, or the repository is not one the organization's GitHub App reaches. */
+  available: boolean;
+  addedAt: string;
+}
+export interface PutBotGrant {
+  bot: string;
+  /** The member whose bot it is: a connection is given only from their own. */
+  owner: string;
+  kind: BotGrant["kind"];
+  id: string;
+  tools?: { name: string; digest: string }[];
+}
+export type BotGrantChange = { change: "added" | "removed" | "changed" } & Pick<BotGrant, "kind" | "id" | "label">;
+/** A bot's list after a write, and what the write did to it: nothing, for one that was made before. */
+export interface GrantsAfter {
+  grants: BotGrant[];
+  changes: BotGrantChange[];
+}
+
+/** One of the owner's own connections, for a published bot to ask for; `given`: the bot can use one of theirs already. */
+export type ConnectionToAsk = { id: string; label: string; displayName?: string } | "given" | "none" | "no_service";
+
 /** Every RPC method of Computer, grouped by its caller. */
 export interface ComputerRpc {
   // ---------------------------------------------------------------- Org
@@ -51,6 +98,21 @@ export interface ComputerRpc {
   /** Org: the knowledge repository; Slack: people or credentials. */
   changed(source: "org" | "slack"): Promise<void>;
 
+  // ---------------------------------------------------------------- a published bot's repositories
+  // Who may call is the caller's to decide; these only keep the rows, which the bot's next token is held to.
+  botRepositories(bot: string): Promise<BotRepository[]>;
+  /** Given for reading. Asks GitHub: null, and nothing kept, for a repository the organization's installations do not grant. */
+  putBotRepository(bot: string, id: number): Promise<BotRepository | null>;
+  /** Taken back; without `id`, all the bot has. */
+  removeBotRepository(bot: string, id?: number): Promise<void>;
+
+  // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
+  // The Org decides who may call, and sends one change to a bot at a time.
+  botGrants(bot: string): Promise<BotGrant[]>;
+  putBotGrant(put: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }>;
+  /** Removing what is not there is the same. */
+  removeBotGrant(q: Pick<PutBotGrant, "bot" | "kind" | "id">): Promise<GrantsAfter>;
+
   // ---------------------------------------------------------------- SessionLog
   /** Its owed `drain` only: the session's drain is owed here; resolves once delivered, or waiting for the host. */
   drain(sessionId: string): Promise<void>;
@@ -58,6 +120,12 @@ export interface ComputerRpc {
   // ---------------------------------------------------------------- the API's `/work/results/{id}/file`
   /** One file of the session's workspace read as `member` (workspace-file.ts); 503 while the computer is not reachable. */
   workspaceFile(q: { member: string; sessionId: string; path: string; ifNoneMatch?: string | null }): Promise<Response>;
+
+  // ---------------------------------------------------------------- the API's `/work/threads/{sid}/asks`
+  /** The connection to `service` that the published bot of `member` would ask them for (app-connections.ts). */
+  connectionToAsk(q: { member: string; service: string; bot: string; used: string[] }): Promise<ConnectionToAsk>;
+  /** The repository of this name that a published bot would ask its owner to read. */
+  repositoryToAsk(bot: string, fullName: string): Promise<{ id: string; label: string } | "given" | "none">;
 
   // ---------------------------------------------------------------- Live
   watch(sessionId: string, until: number): Promise<void>;
@@ -79,6 +147,15 @@ export interface ComputerRpc {
   slackCarry(): Promise<SlackCarry>;
   /** Whether this Computer ran the Slack thread `key` (`team:channel:ts`) before the Slack actor knew it: a thread from before tracks and threads. */
   slackThreadRan(key: string): Promise<boolean>;
+
+  // ---------------------------------------------------------------- a Slack thread's writer
+  /**
+   * What a surface could not show, for the session's log (design 029 S3): the machine is the log's one writer, so the
+   * host is asked to record it (`host.record`). Under the same `idempotencyKey` it is recorded once. Answers the
+   * host's own code when it refuses (`invalid_request` from a build that does not know the fact, `session_not_found`),
+   * `computer_unavailable` when no host answers, undefined once it is recorded. Never wakes a machine.
+   */
+  record(lost: { idempotencyKey: string; params: { sessionId: string; type: "delivery.failed"; data: Record<string, unknown> } }): Promise<string | undefined>;
   /**
    * An interaction whose state is Computer's (secret, variable, connection and
    * subscription modals and their buttons: a `view_submission`, `s:`, `cn:`, `v:`, `mc:connect`,
@@ -96,6 +173,10 @@ export interface ComputerRpc {
    * A name of no session here is only itself.
    */
   grantSubjects(subject: string): Promise<string[]>;
+  /** The names a person's own grants of a built-in service may be stored under, the one a new one is stored under first. */
+  grantorNames(accountId: string, userId: string): Promise<string[]>;
+  /** Told who a person of the session API is, before what they ask for: their sessions name them by the member id alone. */
+  notePerson(accountId: string, userId: string): Promise<void>;
 
   // ---------------------------------------------------------------- the CI queue (work 168)
   /**
@@ -188,3 +269,31 @@ export interface ApiReply {
 
 /** What the dashboard shows of a machine's state; Org's `MachineState`. */
 export type PublicComputerState = "provisioning" | "ready" | "parked" | "waking" | "failed" | "deleting";
+
+/** What the edge's AccountDurableObject offers the computer. The self-hosted gateway's stand-in (selfhost/account.ts) implements it. */
+export interface AccountStub {
+  listGitHubInstallations(): Promise<GitHubInstallation[]>;
+  mintGitHubInstallationToken(input: {
+    installationId: string;
+    permissions?: Record<string, "read" | "write">;
+    permissionsUpTo?: Record<string, "read" | "write">;
+    repositories?: string[];
+    repositoryIds?: number[];
+  }): Promise<GitHubTokenMint>;
+  resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
+  connectorName(id: string): Promise<string | null>;
+  grantableComputerConnections(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
+  grantOwnComputerServiceConnection(input: {
+    connectionId: string;
+    ownerUserId: string;
+    scope: "session" | "user";
+    subject: string;
+    grantedBy: string;
+  }): Promise<void>;
+  ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
+  revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
+  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
+  botConnections(bot: string): Promise<BotConnection[]>;
+  giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
+  takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
+}

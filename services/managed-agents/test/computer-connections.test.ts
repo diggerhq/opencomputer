@@ -7,6 +7,7 @@ import {
   connectionButtonId,
   decodeConnectionButtonId,
   driversOnlyText,
+  PUBLISHED_BOT_TEXT,
   type GrantScope,
   REVOKE_PREFIX,
 } from "../src/actors/computer/held-for-org/connections.js";
@@ -16,6 +17,7 @@ import { sqlStorage } from "./fixtures/computer-sql.js";
 import { LOOKUP_FAILED_TEXT } from "../src/slack-api/threads.js";
 
 const SESSION = { key: "T1:C1:100.1", ownerId: "U_OWNER", channelId: "C1", threadTs: "100.1" };
+const TRACKER = `cn_${"a".repeat(32)}`;
 const SESSION_ID = "cs_7f3a9k2m4q8r1t6a";
 const OWNED_AT_START: Record<string, Array<{ id: string; label: string; displayName?: string }>> = {
   dash_owner: [{ id: "conn_owner", label: "work", displayName: "Owner Co" }],
@@ -25,6 +27,7 @@ const OWNED_AT_START: Record<string, Array<{ id: string; label: string; displayN
   // Made from Slack with no OpenComputer account (slackOwner).
   "slack:U_OWNER": [{ id: "conn_owner_slack", label: "linear" }],
 };
+let trackers: Record<string, Array<{ id: string; label: string }>>;
 let OWNED: typeof OWNED_AT_START;
 // Who can drive SESSION: its owner and the people it was shared with (U_STRANGER is only in the thread).
 let drivers: Set<string> | "lookup-fails";
@@ -35,6 +38,7 @@ let woken: Array<{ userId: string; text: string }>;
 let moved: Array<{ from: string; to: string }>;
 let c: ComputerConnections;
 let now: number;
+let published: boolean;
 
 beforeEach(() => {
   calls = [];
@@ -43,6 +47,8 @@ beforeEach(() => {
   moved = [];
   OWNED = structuredClone(OWNED_AT_START);
   now = 1_000_000;
+  published = false;
+  trackers = { dash_owner: [{ id: "con_1", label: "Tracker" }], dash_driver: [{ id: "con_2", label: "Tracker" }] };
   drivers = new Set(["U_OWNER", "U_OTHER", "U_UNLINKED", "U_DRIVER"]);
   c = new ComputerConnections({
     slack: async (method, body): Promise<SlackResult> => {
@@ -55,9 +61,11 @@ beforeEach(() => {
       if (drivers === "lookup-fails") throw new Error("users.info failed");
       return key === SESSION.key && drivers.has(userId);
     },
+    publishedBot: async () => published,
     linkOfSlack: (slackUserId) =>
       ({ U_OWNER: "dash_owner", U_OTHER: "dash_other", U_DRIVER: "dash_driver", U_STRANGER: "dash_stranger" })[slackUserId],
-    grantable: async (user, service) => (service === "linear" ? (OWNED[user] ?? []) : []),
+    connectorName: async (id) => (id === TRACKER ? "<Tracker> \"x" : null),
+    grantable: async (user, service) => (service === TRACKER ? (trackers[user] ?? []) : service === "linear" ? (OWNED[user] ?? []) : []),
     grant: async (input) => void grants.push(input),
     wake: async (_session, userId, text) => void woken.push({ userId, text }),
     origin: () => "https://app.test",
@@ -104,6 +112,12 @@ function submission(connectionId: string, scope: string, m: Record<string, strin
 }
 
 describe("granting a connection from Slack (work 080)", () => {
+  it("shows nobody a button for a published bot's session (design 031 5)", async () => {
+    published = true;
+    await expect(c.request(SESSION.key, { service: "linear", reason: "To file the bug" })).rejects.toThrow(PUBLISHED_BOT_TEXT);
+    expect(calls).toEqual([]);
+  });
+
   it("request_connection posts a Grant button in the session's thread, for known services only", async () => {
     await c.request(SESSION.key, { service: "linear", reason: "To file the bug" });
     const post = last("chat.postMessage");
@@ -165,6 +179,31 @@ describe("granting a connection from Slack (work 080)", () => {
     await r.after?.();
     expect(grants[0]).toMatchObject({ scope: "user", subject: "U_OWNER" });
     expect(woken).toHaveLength(1);
+  });
+
+  it("asks for a connector, and grants it by the names its own routes use", async () => {
+    await c.request(SESSION.key, { service: TRACKER, reason: "To file the bug" });
+    const card = last("chat.postMessage");
+    expect(card.blocks[0].text.text).toContain('to use &lt;Tracker&gt; "x*');
+    await c.open(card.blocks[1].elements[0].action_id, "trig", { userId: "U_OWNER", channelId: "C1", messageTs: "300.1" });
+    const { private_metadata } = last("views.open").view;
+    for (const scope of ["session", "user"]) await (await c.submit(submission("con_1", scope, JSON.parse(private_metadata)), "U_OWNER")).after?.();
+    const by = { connectionId: "con_1", ownerUserId: "dash_owner", grantedBy: "dash_owner" };
+    expect(grants).toEqual([{ ...by, scope: "session", subject: SESSION_ID }, { ...by, scope: "user", subject: "dash_owner" }]);
+    expect(woken[0]!.text).toBe(`"<Tracker> 'x" is granted to this session (connection "Tracker"). Continue.`);
+  });
+
+  it("lets only the session's owner give it a connector, and sends an owner with none to the app", async () => {
+    const id = connectionButtonId({ k: SESSION.key, s: TRACKER });
+    await c.open(id, "trig", { userId: "U_DRIVER", channelId: "C1" });
+    expect(last("views.open")).toBeUndefined();
+    expect(last("chat.postEphemeral").text).toMatch(/^Only the owner of this session/);
+    expect((await c.submit(submission("con_2", "session", { ...meta, s: TRACKER }), "U_DRIVER")).errors).toHaveProperty("conn");
+    expect(grants).toEqual([]);
+
+    trackers = {};
+    await c.open(id, "trig", { userId: "U_OWNER", channelId: "C1" });
+    expect(last("views.open").view.blocks[1].elements.map((e: any) => e.url)).toEqual(["https://app.test/managed-agents/connections"]);
   });
 
   it("refuses a connection the clicker does not own, an unlinked clicker and an ended session", async () => {
@@ -418,6 +457,20 @@ describe("!connections (work 080, step 4)", () => {
     expect(revokeValues(last("chat.postEphemeral").blocks)).toHaveLength(2);
     expect((await c.revoke(old!, "U_OWNER")).text).toMatch(/^Revoked/);
     expect(grants.map((g) => g.subject)).toEqual(["T1:C1:9.9"]);
+  });
+
+  it("lists a published bot's grant without a button: it is changed on the bot", async () => {
+    grants.push({ connectionId: "conn_owner", ownerUserId: "dash_owner", scope: "bot", subject: "cs_bot", grantedBy: "dash_owner" } as never);
+    await c.list({ userId: "U_OWNER", channelId: "C1" });
+    const { blocks } = last("chat.postEphemeral");
+    expect(JSON.stringify(blocks)).toContain("A published bot");
+    expect(revokeValues(blocks)).toEqual([]);
+  });
+
+  it("refuses every grant to a published bot's thread, its owner's too", async () => {
+    published = true;
+    expect((await c.submit(submission("conn_owner", "session"), "U_OWNER")).errors).toEqual({ conn: PUBLISHED_BOT_TEXT });
+    expect(grants).toEqual([]);
   });
 
   it("revokes only for the connection's owner, so a forwarded button does nothing", async () => {

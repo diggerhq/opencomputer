@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CallContext, CallOutcome, SubscribeOptions } from '../api/writer.js';
-import type { ApiActor, HostToGateway, JournalEvent } from '../protocol.js';
+import type { HostToGateway } from '../gateway-protocol.js';
+import type { ApiActor, JournalEvent } from '../protocol.js';
 import { apiBridge, type WriterPort } from './api-bridge.js';
 
 const S = 'cs_0000000000000000';
@@ -71,6 +72,34 @@ describe('apiBridge', () => {
     b.stop();
   });
 
+  it.each(['attachment.shared', 'card.posted', 'ask.opened', 'turn.completed'])('sends %s at once, with what waited before it, and holds a tool event for the batch', async (type) => {
+    const w = fakeWriter();
+    const g = gateway();
+    const b = apiBridge({ send: g.send, writer: async () => w.port, disk: () => [], flushMs: 10_000 });
+    b.open(S, 1, 0);
+    await b.follow(S);
+    w.append('tool.started');
+    await tick();
+    expect(g.journal()).toEqual([]);
+    w.append(type);
+    await tick();
+    expect(g.journal()).toEqual([1, 2]);
+    b.stop();
+  });
+
+  it('the platform records what a surface could not show, and no event of the host\'s own', async () => {
+    const w = fakeWriter();
+    const g = gateway();
+    const b = apiBridge({ send: g.send, writer: async () => w.port, disk: () => [], flushMs: 10_000 });
+    b.open(S, 1, 0);
+    await b.api(frame('a1', 'host.record', { type: 'terminal.opened', data: {} }));
+    expect(w.calls).toEqual([]);
+    expect(g.sent.at(-1)).toMatchObject({ t: 'api-result', id: 'a1', error: { code: 'invalid_request' } });
+    await b.api(frame('a2', 'host.record', { type: 'delivery.failed', data: {} }));
+    expect(w.calls).toMatchObject([{ method: 'host.record', params: { type: 'delivery.failed', sessionId: S } }]);
+    b.stop();
+  });
+
   it('calls one session in arrival order even when finding its writer takes time', async () => {
     const w = fakeWriter();
     const g = gateway();
@@ -129,8 +158,29 @@ describe('apiBridge', () => {
     await tick(150);
     const deltas = g.sent.flatMap((m) => (m.t === 'delta' ? [m] : []));
     expect(deltas.map((m) => [m.epoch, m.deltas.map((d) => (d.data as { text: string }).text)])).toEqual([[2, ['so far']]]);
-    expect(deltas[0]?.deltas[0]).not.toHaveProperty('afterSeq'); // not on this wire
+    expect(deltas[0]?.deltas[0]).toHaveProperty('afterSeq', 1);
     expect(b.openBlocks(S)).toMatchObject({ epoch: 2, afterSeq: 1, blocks: [{ data: { text: 'so far' }, whole: true }] });
+    b.stop();
+  });
+  it('sends a session\'s journal batch before a delta that names an event still in it', async () => {
+    const w = fakeWriter();
+    const g = gateway();
+    const b = apiBridge({ send: g.send, writer: async () => w.port, disk: () => [], flushMs: 10_000 });
+    b.open(S, 1, 0);
+    b.watch(S, Date.now() + 10_000);
+    await b.follow(S);
+    w.append('turn.started'); // not urgent: it waits for the batch's timer
+    expect(g.journal()).toEqual([]);
+    for (const s of w.subs) s.onDelta?.({ sessionId: S, type: 'message.delta', turnId: 'tn_1', data: { blockId: 'b1', text: 'hello' } });
+    await tick(150);
+    expect(g.sent.map((m) => (m.t === 'journal' ? ['journal', m.events.map((e) => e.seq)] : m.t === 'delta' ? ['delta', m.deltas.map((d) => d.afterSeq)] : [m.t]))).toEqual([
+      ['journal', [1]],
+      ['delta', [1]],
+    ]);
+    // A delta that names nothing unsent sends no journal frame.
+    for (const s of w.subs) s.onDelta?.({ sessionId: S, type: 'message.delta', turnId: 'tn_1', data: { blockId: 'b1', text: ' again' } });
+    await tick(150);
+    expect(g.sent.filter((m) => m.t === 'journal')).toHaveLength(1);
     b.stop();
   });
 });

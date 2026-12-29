@@ -27,6 +27,7 @@ import type { SurfaceCall } from './surface-meter.js';
 import type { CompactionFact } from './compaction.js';
 import type { HarnessEvent, HarnessStartup } from './harness/types.js';
 import type { LoopLag } from './loop-lag.js';
+import type { StartRead } from './start-block.js';
 
 export interface TurnEventsContext {
   /** The model id in effect (it changes with `!model` and at init). */
@@ -40,7 +41,7 @@ export interface TurnEventsContext {
   steersUnreported?(): boolean;
 }
 
-export type Part = 'names' | 'intro' | 'attachments';
+export type Part = 'names' | 'intro' | 'attachments' | 'held';
 
 interface Turn {
   id: string;
@@ -56,7 +57,7 @@ interface Delivery {
 }
 
 const SEEN_TRACES = 500;
-const PART_EVENT = { names: 'names.resolved', intro: 'intro.posted', attachments: 'attachments.fetched' } as const;
+const PART_EVENT = { names: 'names.resolved', intro: 'intro.posted', attachments: 'attachments.fetched', held: 'attachments.held' } as const;
 
 export class TurnEvents {
   private seen = new Set<string>();
@@ -105,15 +106,24 @@ export class TurnEvents {
     return true;
   }
 
-  /** Time one part of handling the current delivery before its push. */
-  async timed<T>(part: Part, p: Promise<T>, data?: { count?: number }): Promise<T> {
+  /** Time one part of handling the current delivery before its push; `data` is asked when it is over, with what it gave (nothing when it failed). */
+  async timed<T>(part: Part, p: Promise<T>, data?: (done?: T) => Record<string, number>): Promise<T> {
     const trace = this.current;
     const started = performance.now();
+    let done: T | undefined;
     try {
-      return await p;
+      return (done = await p);
     } finally {
-      this.t.emit(PART_EVENT[part], { ...traceFields(trace), duration_ms: performance.now() - started, data: data ?? {} });
+      this.t.emit(PART_EVENT[part], { ...traceFields(trace), duration_ms: performance.now() - started, data: data?.(done) ?? {} });
     }
+  }
+
+  /** The current delivery waits on the start block from now: reports the asking it waited on, with the moment the wait began. Raw times; nothing asked, nothing said. */
+  async awaited(reading: Promise<StartRead | undefined> | undefined): Promise<void> {
+    const trace = this.current;
+    const waited_at = this.wall();
+    const read = await reading;
+    if (read) this.t.emit('start.read', { ...traceFields(trace), data: { ...read, waited_at } });
   }
 
   /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. `by`: who wrote it (026 5.7); `publicId`: the API's id of the message, which is the turn's it starts. */
@@ -310,14 +320,17 @@ export class TurnEvents {
         ...(c.retryAfterS ? { retry_after_s: c.retryAfterS } : {}),
         requested_at: c.requestedAt,
         ...(s && {
-          first_text_at: s.first.at,
+          offset_unit: 'shown',
+          ...(s.made !== undefined ? {
+            first_text_at: s.first.at,
+            last_text_at: s.last.at,
+            released_at: s.releasedAt,
+            ...(s.withheldUntil !== undefined ? { withheld_until: s.withheldUntil } : {}),
+          } : {}),
           first_offset: s.first.offset,
-          last_text_at: s.last.at,
           last_offset: s.last.offset,
-          released_at: s.releasedAt,
           ...(s.first.item ? { first_item: s.first.item } : {}),
           ...(s.last.item ? { last_item: s.last.item } : {}),
-          ...(s.withheldUntil !== undefined ? { withheld_until: s.withheldUntil } : {}),
         }),
       },
     });

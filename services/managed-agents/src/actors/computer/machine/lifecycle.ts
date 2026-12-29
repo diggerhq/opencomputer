@@ -19,8 +19,11 @@
 // is created from the image the first time, and attached to its kept OS disk
 // after a park. Transient cloud errors back off and retry; a refusal (4xx), a
 // failed VM or too many attempts leave the row `failed` with its error.
-// Parking deletes the VM and NIC and keeps both disks. Deleting never gives
-// up on a transient error: a row left `failed` mid-delete leaks what is left.
+// Parking deletes the VM and NIC and keeps both disks, for a day
+// (PARKED_DISKS_KEEP_MS): a computer still parked then parks again, this time
+// deleting its OS, data and CI disks too (`disks_dropped`), and wakes as a new
+// one. Deleting never gives up on a transient error: a row left `failed`
+// mid-delete leaks what is left.
 //
 // Capacity (work 106, placement.ts): a create or wake works out, once, every
 // placement it may try (`attempt`): the size the computer last ran on
@@ -164,6 +167,8 @@ export type ComputerRow = {
   ciDiskGiB: number | null;
   /** The CI disk is wanted but not attached yet: the alarm attaches it to the running VM. */
   ciDiskPending: number;
+  /** Parked long enough that its disks go (PARKED_DISKS_KEEP_MS): set when that parking starts, cleared by a wake. */
+  disksDropped: number;
   createdAt: number;
   updatedAt: number;
 };
@@ -218,6 +223,13 @@ function failureCode(error: unknown, fatal: boolean): FailureCode {
 }
 
 export const POLL_MS = 15_000;
+/**
+ * How long a parked computer keeps its disks. A parked Premium SSD v2 data
+ * disk still pays for its provisioned IOPS and throughput (resources.ts), about
+ * $110 a month, so a computer parked longer than this loses its disks and
+ * wakes as a new one.
+ */
+export const PARKED_DISKS_KEEP_MS = 24 * 60 * 60_000;
 const MAX_ATTEMPTS = 10;
 const BACKOFF_BASE_MS = 10_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
@@ -232,7 +244,7 @@ const SELECT = `SELECT organization_id AS organizationId, state, size, disk_gib 
   ssh_public_key AS sshPublicKey, attempts, last_error AS lastError, failure_code AS failureCode, wake_after_park AS wakeAfterPark,
   delete_disk AS deleteDisk, os_initialized AS osInitialized, data_used AS dataUsed, replace_failed_vm AS replaceFailedVm, wakes,
   resource_prefix AS resourcePrefix, pool_slot AS poolSlot, tags_pending AS tagsPending,
-  preferred_size AS preferredSize, attempt, ci_disk_gib AS ciDiskGiB, ci_disk_pending AS ciDiskPending, created_at AS createdAt,
+  preferred_size AS preferredSize, attempt, ci_disk_gib AS ciDiskGiB, ci_disk_pending AS ciDiskPending, disks_dropped AS disksDropped, created_at AS createdAt,
   updated_at AS updatedAt FROM computer WHERE id = 1`;
 
 const PUBLIC_STATE: Record<Exclude<ComputerState, "deleted" | "transferred">, PublicComputerState> = {
@@ -274,6 +286,7 @@ export class ComputerLifecycle {
         attempt TEXT,
         ci_disk_gib INTEGER,
         ci_disk_pending INTEGER NOT NULL DEFAULT 0,
+        disks_dropped INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -303,6 +316,7 @@ export class ComputerLifecycle {
       // Work 168: no computer had a CI disk before.
       ["ci_disk_gib INTEGER"],
       ["ci_disk_pending INTEGER NOT NULL DEFAULT 0"],
+      ["disks_dropped INTEGER NOT NULL DEFAULT 0"],
     ];
     for (const [column, backfill] of added) {
       try {
@@ -394,7 +408,7 @@ export class ComputerLifecycle {
       const first = this.begin(row, options.size);
       this.deps.sql.exec(
         `UPDATE computer SET state = 'provisioning', attempts = 0, last_error = NULL, failure_code = NULL, wake_after_park = 0,
-           delete_disk = 0, replace_failed_vm = 1, updated_at = ?,
+           delete_disk = 0, disks_dropped = 0, replace_failed_vm = 1, updated_at = ?,
            size = ?, zone = ?, attempt = ?,
            disk_gib = CASE WHEN state = 'deleted' THEN ? ELSE disk_gib END
          WHERE id = 1`,
@@ -507,7 +521,7 @@ export class ComputerLifecycle {
     if (row.state !== "parked") return false;
     const first = this.begin(row, asked);
     this.deps.sql.exec(
-      `UPDATE computer SET state = 'waking', attempts = 0, last_error = NULL, wakes = wakes + 1,
+      `UPDATE computer SET state = 'waking', attempts = 0, last_error = NULL, wakes = wakes + 1, disks_dropped = 0,
          size = ?, zone = ?, attempt = ?, updated_at = ?
        WHERE id = 1 AND state = 'parked'`,
       first.size,
@@ -700,7 +714,11 @@ export class ComputerLifecycle {
     try {
       if (row.state === "provisioning" || row.state === "waking") next = await this.ensureRunning(row);
       else if (row.state === "resizing") next = await this.awaitResize(row);
-      else if (row.state === "parking") next = await this.teardown(row, ["vm", "nic"], "parked");
+      else if (row.state === "parking") {
+        // A computer parked past PARKED_DISKS_KEEP_MS parks again with its disks (the CI disk only when CI is on).
+        const disks = row.disksDropped ? (["osDisk", ...(row.ciDiskGiB !== null ? (["ciDisk"] as const) : []), "dataDisk"] as const) : [];
+        next = await this.teardown(row, ["vm", "nic", ...disks], "parked");
+      } else if (row.state === "parked") next = this.parkedStep(row);
       else if (row.state === "deleting") {
         // The CI disk is a cache: it goes with the computer, kept data disk or not. Only a
         // computer with CI on asks (a platform from before work 168 refuses the kind).
@@ -887,11 +905,31 @@ export class ComputerLifecycle {
     this.transition(row.state, to, null);
     // With its data disk gone, a computer created again may be placed in any zone.
     if (to === "deleted" && row.deleteDisk) this.deps.sql.exec("UPDATE computer SET data_used = 0 WHERE id = 1 AND state = 'deleted'");
+    // No disk left: the next wake builds the computer as a new one, in any zone.
+    if (to === "parked" && row.disksDropped) this.deps.sql.exec("UPDATE computer SET os_initialized = 0, data_used = 0 WHERE id = 1");
     if (to === "parked" && row.wakeAfterPark) {
       this.deps.sql.exec("UPDATE computer SET wake_after_park = 0 WHERE id = 1");
       await this.wake();
+      return null;
     }
-    return null;
+    // Parked with its disks: looked at again when they are due to go.
+    return to === "parked" && !row.disksDropped ? PARKED_DISKS_KEEP_MS : null;
+  }
+
+  /**
+   * A parked computer's alarm: once parked for PARKED_DISKS_KEEP_MS with its
+   * disks, it parks again to delete them; before then, how long until it is.
+   */
+  private parkedStep(row: ComputerRow): number | null {
+    if (row.disksDropped) return null;
+    const due = row.updatedAt + PARKED_DISKS_KEEP_MS;
+    if (this.now() < due) return due - this.now();
+    this.deps.sql.exec(
+      "UPDATE computer SET state = 'parking', disks_dropped = 1, attempts = 0, last_error = NULL, updated_at = ? WHERE id = 1 AND state = 'parked'",
+      this.now(),
+    );
+    console.log(JSON.stringify({ level: "info", event: "computer.parked_disks_dropped", accountId: row.organizationId }));
+    return 0;
   }
 
   /**

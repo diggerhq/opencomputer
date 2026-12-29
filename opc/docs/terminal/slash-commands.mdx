@@ -39,7 +39,7 @@ A line that starts with `/` is a command to `opc`, not a message to the agent. `
 
 ```
 > /model sonnet 5.5
-  model: opus 5.5 → sonnet 5.5, from the next turn
+  model: opus 5.5 → sonnet 5.5
 ```
 
 Names match case-insensitively and by prefix, so `/model son` works when it is unambiguous. A value your organization does not allow is refused with the list of what is allowed. Every client sees the change, including Slack.

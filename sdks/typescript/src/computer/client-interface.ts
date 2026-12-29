@@ -1,6 +1,7 @@
 // What a caller gives the client and what the client gives back (spec section 42.1).
 
 import type { MutationArgs, MutationName } from "./mutation-table.js";
+import type { BotsClient } from "./bot-objects.js";
 import type { CreateScheduleBody, CreateSessionBody, FeedFrame, ScheduleChange, ScheduleRunMade, ScheduleRunsQuery, SchedulesQuery, SettingsPatch, UpdateScheduleBody, UploadReply } from "./http-bodies.js";
 import type { Answer, ApiEvent, ConnectionOptions, IfBusy, Schedule, ScheduleRun } from "./session-objects.js";
 import type { ClientFrame, Delta, ServerFrame } from "./socket-frames.js";
@@ -229,6 +230,8 @@ export interface Client {
    * never queued, so the bytes are never stored; throws `Refused` on an error reply.
    */
   upload(sessionId: string, name: string, tar: Blob): Promise<UploadReply>;
+  /** Bots, the conversations people have with them and their feed (`/bots`). Sent at once and never queued. */
+  bots: BotsClient;
   /** The schedules of sessions and their runs (`/sessions/{id}/schedules`). Sent at once and never queued. */
   schedules: SchedulesClient;
   pending(): Signal<Pending[]>;

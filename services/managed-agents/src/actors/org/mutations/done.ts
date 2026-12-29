@@ -1,6 +1,7 @@
 // Marking a thread done, and closing what was open on it (design 026 5.4).
 
-import { chainOf, type SessionRec } from "../records.js";
+import { endedForGood } from "../bot-state.js";
+import { chainOf, isConversation, type SessionRec } from "../records.js";
 import { liveSchedules } from "../schedule-rows.js";
 import type { Changes } from "./changes.js";
 
@@ -30,9 +31,16 @@ const OPEN = { done_at: null, outcome: null, done_by: null, earlier_at: null } a
 /**
  * Reopen a thread and every Done thread above it (design 026 5.4), in `ch`. `brought_back_at` says a person did, or their actor
  * at their word, and is theirs alone: a bot does not end such a thread (thread.ts `notForBot`). A rule that reopens one leaves it.
+ * Beneath a published bot that was ended, nothing opens again (design 031 1): whoever answers a caller says so first.
  */
 export function reopenChain(ch: Changes, s: SessionRec): void {
+  if (endedForGood(ch.tx.sql, s)) return;
   const open = ch.by.startsWith("rule:") ? OPEN : { ...OPEN, brought_back_at: ch.tx.now };
   ch.set("session", s.id, open);
-  for (const up of chainOf(ch.tx.sql, s).slice(1)) if (up.done_at !== null) ch.set("session", up.id, open);
+  for (const up of chainOf(ch.tx.sql, s).slice(1)) {
+    if (up.done_at === null) continue;
+    // A conversation on the way up is open because its bot is, which is next: Undo ends it with its bot again (undo.ts).
+    if (isConversation(ch.tx.sql, up)) ch.conversations.add(up.id);
+    ch.set("session", up.id, open);
+  }
 }

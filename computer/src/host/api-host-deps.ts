@@ -1,7 +1,8 @@
 // What the API side of the host (api-host.ts) is given by host/main.ts, and
 // the seams its tests use. Types only.
 
-import type { HostCredentials, HostToGateway, ModelRoute, SessionSecret, SessionSpec, SessionStatus } from '../protocol.js';
+import type { SessionSecret, SessionSpec, SessionStatus } from '../protocol.js';
+import type { HostToGateway, ModelRoute, PublishedBot } from '../gateway-protocol.js';
 import type { Telemetry } from '../telemetry/emitter.js';
 import type { ApiMeter } from './api-meter.js';
 import type { WireHooks, WireLinkLike } from './api-relay.js';
@@ -10,11 +11,11 @@ import type { SandboxPlace } from './sandbox/scripts.js';
 import type { HostSessionWriter, HostWriterOptions, scanJournals } from './session-writer.js';
 
 export interface StartOptions {
-  credentials?: HostCredentials;
   secrets?: SessionSecret[];
   model?: ModelRoute;
+  /** The published bot it runs as; absent: a person. */
+  bot?: PublishedBot;
 }
-
 
 export type HostWriter = Pick<HostSessionWriter, 'sessionId' | 'call' | 'subscribe' | 'handOff'>;
 
@@ -31,7 +32,7 @@ export interface ApiHostDeps {
   /** Stop runner `runnerId` now (its session's epoch moved on): interrupt it, tell it to exit within 8 s, kill it after 10 s. */
   retire?(runnerId: string): Promise<unknown>;
   /** Stop the runners the host has for the session that the API side does not hold as its writer, but `skip`: the ids retired, once they are gone. */
-  retireSession?(sessionId: string, key: string | undefined, skip: Set<string>): Promise<string[]>;
+  retireSession?(sessionId: string, skip: Set<string>): Promise<string[]>;
   /** Stop the session's sandbox if it runs (a podman host): the last resort when an unknown writer keeps its journal locked. */
   stopSandbox?(spec: SessionSpec): Promise<boolean>;
   /** Start the session's runner (or find it running), then deliver `msg`; resolves with its status. */
@@ -42,7 +43,7 @@ export interface ApiHostDeps {
    */
   routed?(runnerId: string): Promise<unknown>;
   /** The fork of the session's runner, if it reported one. */
-  forkPath?(key: string): string | undefined;
+  forkPath?(spec: SessionSpec): string | undefined;
   /** Present where sessions run in containers (work 103): the session's sandbox, undefined when it has none yet. Its terminal and files are reached only there. */
   sandbox?(spec: SessionSpec): Promise<SandboxPlace | undefined>;
   /** Serve the relay's local socket (api-wire.ts); absent: no relay on this host. */

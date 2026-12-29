@@ -212,7 +212,7 @@ export async function reachRunning(k: Kit, a: Thread, b: Thread, q: Thread) {
     // ---- preview, in thread A
     const pa = await toolCall(k, a, 'preview', { port: APP_PORT, name: 's9-a' });
     const va = k.asked.find((x) => x.req.name === 's9-a');
-    check(!!va && va.from === a.spec.key && va.req.port >= VIRTUAL_PORTS.first && va.req.port <= VIRTUAL_PORTS.last,
+    check(!!va && va.from === a.sessionId && va.req.port >= VIRTUAL_PORTS.first && va.req.port <= VIRTUAL_PORTS.last,
       `the runner's preview tool reached the gateway as port ${va?.req.port} (a virtual port) from ${va?.from}`);
     check(pa.json?.url === 'https://s9-a.opencomputer.app' && pa.json.listening === true && !/3\d{4}/.test(pa.text),
       `the model was answered in ${pa.ms} ms: ${pa.text}`);
@@ -237,7 +237,7 @@ export async function reachRunning(k: Kit, a: Thread, b: Thread, q: Thread) {
     check('refused' in earlyB, `B's socket gives no way to ${APP_PORT} because A previewed it: ${show(earlyB)}`);
     const pb = await toolCall(k, b, 'preview', { port: APP_PORT, name: 's9-b' });
     const vb = k.asked.find((x) => x.req.name === 's9-b');
-    check(!!vb && vb.from === b.spec.key && vb.req.port !== va.req.port && pb.json?.listening === true, `B previews its own ${APP_PORT} as ${vb?.req.port} (${pb.ms} ms): ${pb.text}`);
+    check(!!vb && vb.from === b.sessionId && vb.req.port !== va.req.port && pb.json?.listening === true, `B previews its own ${APP_PORT} as ${vb?.req.port} (${pb.ms} ms): ${pb.text}`);
     check(!!vb && said(await viaProxy(k, vb.req.port), 'inside B') && said(await viaProxy(k, va.req.port), 'inside A'), `${vb?.req.port} answers from inside B, ${va.req.port} still from inside A`);
     const fromB = await k.inside(b.id, `test -e ${a.run} && echo there || echo absent; test -S ${previewSocketFor(b.run, b.id)} && echo own; curl -s -m 2 127.0.0.1:${APP_PORT}`);
     check(fromB.split('\n').join(' ') === 'absent own inside B', `inside B: A's run directory (and so its preview socket) is ${fromB.split('\n')[0]}, and ${APP_PORT} is B's own (${fromB.split('\n').slice(1).join(', ')})`);
@@ -326,11 +326,11 @@ export async function reachRunning(k: Kit, a: Thread, b: Thread, q: Thread) {
   }
 }
 
-/** All three threads are stopped (their containers exited). */
+/** All three threads are stopped: their containers exited, or housekeeping removed them. */
 export async function reachStopped(k: Kit, a: Thread, b: Thread, q: Thread) {
   const { check } = k;
   const t = await k.wire.terminal(a.sessionId, k.member, 'id');
-  check(code(t)?.code === 'conflict' && code(t)?.reason === 'session_not_running' && (await k.status(a.id)) === 'exited',
+  check(code(t)?.code === 'conflict' && code(t)?.reason === 'session_not_running' && (await k.status(a.id)) !== 'running',
     `a terminal of a stopped thread is refused and starts nothing: ${JSON.stringify(code(t))}`);
 
   const t0 = Date.now();
@@ -373,7 +373,7 @@ export async function reachStopped(k: Kit, a: Thread, b: Thread, q: Thread) {
   }, 5000).catch(() => undefined);
   check(typeof sq === 'number' && logged?.seq === sq, `the upload to stopped Q is in its journal, written by the host's writer: seq ${sq}, on file ${JSON.stringify(logged)}`);
   await filesEnded(k, a, false);
-  check((await k.status(a.id)) === 'exited' && (await k.status(b.id)) === 'exited' && (await k.status(q.id)) === 'exited', 'none of it started a container');
+  check(!(await Promise.all([a, b, q].map((t) => k.status(t.id)))).includes('running'), 'none of it started a container');
 }
 
 /** `a` runs again; `b` is still stopped. */
@@ -388,5 +388,5 @@ export async function reachResumed(k: Kit, a: Thread, b: Thread) {
   check(!!up.result?.upload.replaced && (await k.inside(a.id, 'cat /workspace/s9-stopped/note.txt')) === 'again' && code(mine)?.code === 'path_exists',
     `a second upload of that name, now through the container, replaces it as an upload (${JSON.stringify(up.result ?? up.error)}); one over the worktree is ${code(mine)?.code}`);
   const outs = await reads(k, a, ['s9-to-b', 's9-to-q']);
-  check(outs.every(kept) && (await k.status(b.id)) === 'exited', `the links made on the host while it was stopped lead nowhere inside it either: ${codes(outs)}`);
+  check(outs.every(kept) && (await k.status(b.id)) !== 'running', `the links made on the host while it was stopped lead nowhere inside it either: ${codes(outs)}`);
 }

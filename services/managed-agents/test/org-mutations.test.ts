@@ -145,6 +145,7 @@ describe("thread mutations: the happy paths", () => {
         const calls = owedCalls(sql);
         expect(calls.some((c) => c.startsWith("Computer.stop"))).toBe(true);
         expect(calls.some((c) => c.startsWith("SessionLog.destroy"))).toBe(true);
+        expect(calls.some((c) => c.startsWith("Slack.sessionGone"))).toBe(true);
       },
     },
   ];
@@ -470,6 +471,28 @@ describe("doc.save (22.3; design 026 6.3)", () => {
       ok(run(sql, A, "proposal.accept", { proposalId: p!.id }));
       expect(doc(sql)).toMatchObject({ rev: 3, text: "# Dock\nGoal: ship by Friday\nPlan: two threads" });
       expect(proposals(sql)[0]).toMatchObject({ state: "accepted" });
+    });
+  });
+
+  it("an edit proposal is made once: its id again is the same answer for the same change and taken for another, and a change that waits already is not offered twice", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, sid(1));
+      seedThread(sql, sid(2));
+      const [one, two, three] = ["1", "2", "3"].map((n) => `prp_${n.padStart(16, "0")}`) as [string, string, string];
+      for (const s of [sid(1), sid(2)]) ok(run(sql, A, "doc.save", { sid: s, baseRev: 0, text: "Mine", spans: [{ from: 0, to: 1, by: "user:usr_a" }] }));
+      const offer = (text: string, proposalId?: string, s = sid(1)) => run(sql, agent(s), "doc.save", { sid: s, baseRev: 1, text, ...(proposalId ? { proposalId } : {}) });
+      const states = () => proposals(sql).map((p) => [p.id, p.state]);
+
+      for (const id of [one, one, two, undefined]) expect(offer("Ours", id)).toMatchObject({ code: "refused", reason: "proposed", proposalId: one });
+      expect(states()).toEqual([[one, "open"]]);
+      expect(offer("Theirs", one)).toMatchObject({ ok: false, code: "taken" });
+      expect(offer("Ours", one, sid(2))).toMatchObject({ ok: false, code: "taken" });
+      expect(states()).toEqual([[one, "open"]]);
+
+      // Another change takes its place, and the first one's request, come again late, does not bring it back.
+      expect(offer("Theirs", three)).toMatchObject({ reason: "proposed", proposalId: three });
+      expect(offer("Ours", one)).toMatchObject({ reason: "proposed", proposalId: one });
+      expect(states().sort()).toEqual([[one, "void"], [three, "open"]]);
     });
   });
 

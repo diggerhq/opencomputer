@@ -15,6 +15,7 @@ import {
   GAP_CLOSE_INTERVAL_MS,
   RECOVER_AFTER_MS,
   PREPARE_WAITS_MS,
+  PLAN_AWAITED_MS,
 } from "../src/actors/computer/session-drain.js";
 import { ApiTelemetry } from "../src/actors/computer/telemetry/api.js";
 import { createTelemetry } from "../src/telemetry/emitter.js";
@@ -161,7 +162,7 @@ const event = (seq: number, sessionId = SID): ApiEvent => ({
   data: {},
 });
 
-function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; ahead?: Ahead; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
+function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; ahead?: Ahead; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string | "throws" | (() => Promise<string | undefined>); secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
   const sql = sqlStorage();
   sql.exec(`
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -206,6 +207,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     host: () => (state.protocol === null ? undefined : {}),
     routeSession: options.routeSession,
     live: () => ({ publish: async () => ({ head: "" }) }) as never,
+    publishedBot: (bot) => ({ id: bot, revision: 1, repos: [] }),
     ...(options.secretsFor ? { secretsFor: options.secretsFor } : {}),
     send: (frame) => {
       if (state.protocol === null) return false;
@@ -221,7 +223,11 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
       state.wakes++;
     },
     computerStatus: () => options.status ?? "ready",
-    planRefusal: async () => options.planRefusal,
+    planRefusal: async () => {
+      if (options.planRefusal === "throws") throw new Error("billing down");
+      if (typeof options.planRefusal === "function") return options.planRefusal();
+      return options.planRefusal;
+    },
     admitted: async (row) => {
       state.admissions.push(row.sessionId);
       if (options.admitted === "throws") throw new Error("billing down");
@@ -285,6 +291,7 @@ async function created(f: ReturnType<typeof fixture>, id = SID, member = OWNER) 
     },
     settings,
     role: null,
+    bot: null,
   } as never);
 }
 
@@ -454,6 +461,7 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
         },
         settings,
         role: null,
+    bot: null,
       } as never);
     await start("cs_7f3a9k2m4q8r1t6a", OWNER, "1.1");
     await start("cs_7f3a9k2m4q8r1t6b", "slack:T1:U9", "1.2");
@@ -463,11 +471,10 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(owners[1]).toMatchObject({ slackUserId: "U9" }); // the Slack actor's person, as before
   });
 
-  it("a Slack thread that gains a member keeps the folder its workspace is in, and is theirs in all else (design 029 3.2)", async () => {
-    const f = fixture();
+  function startThread(f: ReturnType<typeof fixture>) {
     const at = new Date(f.now()).toISOString();
     const settings = { model: null, effort: null, mode: "auto", speed: null };
-    const start = (id: string, owner: string) =>
+    return (id: string, owner: string) =>
       f.api.start({
         session: {
           id, title: "A thread", status: "idle", archived: false,
@@ -477,14 +484,57 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
         },
         settings,
         role: null,
+    bot: null,
       } as never);
+  }
+
+  it("a Slack thread that gains a member keeps the folder its workspace is in, and is theirs in all else (design 029 3.2)", async () => {
+    const f = fixture();
+    const start = startThread(f);
     // Started before anyone knew whose it is, then adopted by a member's session.
     await start("cs_7f3a9k2m4q8r1t6a", "unknown");
+    // The first start is sent before the thread is adopted: its drain is dropped once the row names the second session.
+    await Promise.all(f.pending());
     await start("cs_7f3a9k2m4q8r1t6b", OWNER);
     await Promise.all(f.pending());
     const owners = f.frames("start").map((frame) => frame.session.owner);
     expect(owners.map((o) => o.dir)).toEqual(["slack-", "slack-"]);
     expect(owners[1]).toMatchObject({ userId: OWNER });
+  });
+
+  it.each(["inbox", "routing"])("drops a superseded Slack start held at %s without sending or retrying it", async (phase) => {
+    const first = "cs_7f3a9k2m4q8r1t6a";
+    const second = "cs_7f3a9k2m4q8r1t6b";
+    let reached!: () => void;
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { reached = resolve; });
+    const released = new Promise<void>((resolve) => { resume = resolve; });
+    const f = fixture({
+      routeSession: async (session) => {
+        if (phase === "routing" && session.sessionId === first) {
+          reached();
+          await released;
+        }
+        return { session };
+      },
+    });
+    if (phase === "inbox") {
+      const log = f.logOf(first);
+      const read = log.inbox.bind(log);
+      log.inbox = async () => {
+        reached();
+        await released;
+        return read();
+      };
+    }
+    const start = startThread(f);
+    await start(first, "unknown");
+    await held;
+    await start(second, OWNER);
+    resume();
+    await Promise.all(f.pending());
+    expect(f.frames("start").map((frame) => frame.session.sessionId)).toEqual([second]);
+    expect(f.api.owes()).toBe(false);
   });
 
   it("a host's error keeps its code, status and fields through the drain and the inbox", async () => {
@@ -621,6 +671,8 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     await created(f);
     f.answers.set("sessions.suspend", () => ({ result: {} }));
     f.answers.set("turns.cancel", () => ({ error: { code: "turn_not_cancellable", message: "no", status: 409, retryable: false } }));
+    // A Slack thread's row: its origin and the thread's address. Its runner key is not the session's id.
+    f.sql.exec("UPDATE sessions SET runner_key = 'T1:C1:1.1', origin_type = 'slack', channel_id = 'C1', thread_ts = '1.1' WHERE session_id = ?", SID);
     // The start's drain is still in flight (it read an empty inbox) when the host goes and this drain is owed:
     // its re-owe must not push this one out, so the entries are reported parked now, not at the next hello.
     f.state.protocol = null;
@@ -632,16 +684,78 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     const of = (name: string) => events.filter((e) => e.event_name === name);
     // The no-host rule's two sides, keyed by the inbox entry.
     expect(of("dispatch.parked").map((e) => e.dispatch_id)).toEqual(["ie_0000000000000001", "ie_0000000000000002"]);
-    expect(of("dispatch.parked")[0]).toMatchObject({ org_id: ORG, session_key: SID });
-    expect(of("dispatch.sent").map((e) => [e.dispatch_id, JSON.parse(e.data).method])).toEqual([
-      ["ie_0000000000000001", "sessions.suspend"],
-      ["ie_0000000000000002", "turns.cancel"],
+    // Every one names the session by its id, and says it is a Slack thread's.
+    for (const e of events) expect(e).toMatchObject({ org_id: ORG, session_key: SID, surface: "slack", service_name: "gateway" });
+    expect(of("dispatch.sent").map((e) => [e.dispatch_id, JSON.parse(e.data).method, JSON.parse(e.data).session_kind, JSON.parse(e.data).via])).toEqual([
+      ["ie_0000000000000001", "sessions.suspend", "thread", "opc"],
+      ["ie_0000000000000002", "turns.cancel", "thread", "opc"],
     ]);
     expect(of("dispatch.replied").map((e) => [e.dispatch_id, e.outcome])).toEqual([
       ["ie_0000000000000001", "completed"],
       ["ie_0000000000000002", "failed"],
     ]);
     expect(JSON.parse(of("dispatch.replied")[1]!.data)).toMatchObject({ code: "turn_not_cancellable" });
+  });
+
+  it("a trial with no plan connected: its settings wait unreported and wake nothing, then go once a plan brings a host", async () => {
+    const events: Record<string, any>[] = [];
+    const options: Parameters<typeof fixture>[0] = { events, planRefusal: "Connect your Claude or ChatGPT plan.", protocol: null, status: "asleep" };
+    const f = fixture(options);
+    await created(f);
+    f.answers.set("sessions.update", () => ({ result: {} }));
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "settings", { title: "Renamed" })];
+    const before = Date.now();
+    await f.api.drain(SID);
+    await f.api.drain(SID);
+    await Promise.all(f.pending());
+    expect(f.state.wakes).toBe(0);
+    expect(events.filter((e) => e.event_name === "dispatch.parked")).toEqual([]);
+    expect(f.logOf(SID).entries).toHaveLength(1);
+    const [row] = f.store.exec<{ at: number }>("SELECT at FROM _owed WHERE key = ?", `drain:${SID}`);
+    expect(row!.at).toBeGreaterThanOrEqual(before + PLAN_AWAITED_MS);
+    // A plan is connected: the computer it brings says hello, and the update goes.
+    options.planRefusal = undefined;
+    f.state.protocol = 6;
+    f.api.onHello([]);
+    await sent(f, events, 2);
+    expect(f.frames("api").map((frame) => [frame.idempotencyKey, frame.method])).toEqual([["ie_0000000000000001", "sessions.update"]]);
+    expect(events.filter((e) => e.event_name === "dispatch.parked")).toEqual([]);
+  });
+
+  it.each([
+    ["refused", "Connect your Claude or ChatGPT plan."],
+    ["not refused", undefined],
+  ])("a host that says hello while billing is asked (%s): the entry goes now, not at the backstop", async (_name, refusal) => {
+    const events: Record<string, any>[] = [];
+    let answer!: (refusal: string | undefined) => void;
+    const asked = new Promise<string | undefined>((resolve) => (answer = resolve));
+    let asking!: () => void;
+    const askedYet = new Promise<void>((resolve) => (asking = resolve));
+    const f = fixture({ events, protocol: null, status: "asleep", planRefusal: () => (asking(), asked) });
+    await created(f);
+    f.answers.set("sessions.update", () => ({ result: {} }));
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "settings", { title: "Renamed" })];
+    const draining = f.api.drain(SID);
+    await askedYet;
+    f.state.protocol = 6;
+    f.api.onHello([]);
+    answer(refusal);
+    await draining;
+    await sent(f, events, 2);
+    expect(f.frames("api").map((frame) => [frame.idempotencyKey, frame.method])).toEqual([["ie_0000000000000001", "sessions.update"]]);
+    expect(events.filter((e) => e.event_name === "dispatch.parked")).toEqual([]);
+    expect(owed.has(f.store, `drain:${SID}`)).toBe(false);
+  });
+
+  it("billing that cannot say whether the plan refuses: the entries are parked and wake the machine as ever", async () => {
+    const events: Record<string, any>[] = [];
+    const f = fixture({ events, planRefusal: "throws", protocol: null, status: "asleep" });
+    await created(f);
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "settings", { title: "Renamed" })];
+    await f.api.drain(SID);
+    await sent(f, events, 1);
+    expect(events.filter((e) => e.event_name === "dispatch.parked").map((e) => e.dispatch_id)).toEqual(["ie_0000000000000001"]);
+    expect(f.state.wakes).toBe(1);
   });
 });
 

@@ -323,7 +323,16 @@ import {
   COMPUTER_GRANT_HINT,
   computerGrantedConnections,
   computerReachableConnections,
+  grantAudience,
 } from "./computer-grants.js";
+import { openingPage } from "./connectors/connect-page.js";
+import { submitHeaderForm } from "./connectors/header-form.js";
+import { handleMcpRoute } from "./connectors/mcp-route.js";
+import { clientDocument } from "./connectors/oauth.js";
+import { personOf, routeConnectors } from "./connectors/routes.js";
+import { finishSignIn, submitSignIn } from "./connectors/sign-in.js";
+import type { RemoteConnectorStore } from "./connectors/store.js";
+import { connectionCallSucceeded } from "./connection-use.js";
 import { SessionLogDurableObject } from "../actors/session-log/durable-object.js";
 // Kept for the class that exists in production; removed with a deleted_classes migration (org/work-index.ts).
 import { WorkIndexDurableObject } from "../actors/org/work-index.js";
@@ -332,7 +341,8 @@ import type { OrgRpc } from "../actors/org/contract.js";
 import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
-import type { ComputerEdgeEnv } from "../actors/computer/config.js";
+import { ThreadWriterDurableObject } from "../actors/thread-writer/durable-object.js";
+import { publicOrigin, type ComputerEdgeEnv } from "../actors/computer/config.js";
 import { computerOf, reservedName } from "../http/computer-objects.js";
 import { isPoolId } from "../ids/computer-names.js";
 import {
@@ -343,11 +353,12 @@ import {
 } from "./latency.js";
 import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboard/routes.js";
 import { routeAttachmentObject } from "../http/api/attachment-objects.js";
-import { API_SURFACE_HEADER, offApiTable } from "../http/api/dispatch.js";
+import { API_SURFACE_HEADER, notePerson, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
-import { routeComputerServiceConnections } from "./computer-service-connections.js";
+import { grantorNames, routeComputerServiceConnections, threadNames } from "./computer-service-connections.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
 import { isComputerGrantRoute } from "./computer-principal.js";
+import { sessionKeyDoor } from "./session-key-door.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../http/slack/webhooks.js";
 
 export {
@@ -361,6 +372,7 @@ export {
   SessionDurableObject,
   SessionLogDurableObject,
   SlackDurableObject,
+  ThreadWriterDurableObject,
   WorkIndexDurableObject,
 };
 
@@ -878,9 +890,9 @@ async function operatorComputer(
 ): Promise<Response> {
   const admin = await operatorAdminAccount(request, env);
   if (admin instanceof Response) return admin;
-  const namespace = env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject> | undefined;
-  if (!namespace) return problem(503, "not_configured", "Computers are not configured");
-  const computer = namespace.getByName(admin.accountId);
+  if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
+  // Through `computerOf`: asking after an organization that has no computer yet is its object's first `get`.
+  const computer = computerOf(env, admin.accountId);
   if (action === "status") {
     const status = await computer.operatorStatus(admin.accountId);
     return status ? json(status) : problem(404, "no_computer", "This organization has no computer");
@@ -1495,6 +1507,38 @@ function projectArchived(project: Project): Response | null {
   return project.archivedAt
     ? problem(409, "project_archived", "Restore the project before starting new work")
     : null;
+}
+
+/**
+ * Where a person gives a connector's connection its credential, and where a service sends them back to. The public edge
+ * says who is signed in to the dashboard: only who started a connection may finish it. Null for a path that is no page.
+ */
+async function routeConnectPages(request: Request, env: Env, url: URL, caller: RequestIdentity | null): Promise<Response | null> {
+  const person = caller && !caller.apiKey ? personOf(caller) : null;
+  const deps = {
+    sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
+    visitor: caller && person && {
+      ...person, accountId: caller.accountId, name: caller.userName, email: caller.userEmail, organization: caller.organizationName,
+    },
+    origin: publicOrigin(env as Env & ComputerEdgeEnv),
+    storeOf: (accountId: string) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
+  };
+  const [, connectorId = "", page] = /^\/v1\/connect\/(?:(cn_[0-9a-f]{32})\/(?=callback$|client\.json$))?([a-z.-]+)$/.exec(url.pathname) ?? [];
+  switch (`${request.method} ${connectorId && "{connector}/"}${page}`) {
+    case "GET header":
+      return openingPage("Enter a key");
+    case "POST header":
+      return await submitHeaderForm(request, deps);
+    case "GET sign-in":
+      return openingPage("Sign in");
+    case "POST sign-in":
+      return await submitSignIn(request, deps);
+    case "GET {connector}/callback":
+      return await finishSignIn(request, connectorId, deps);
+    case "GET {connector}/client.json":
+      return Response.json(clientDocument({ origin: deps.origin, connectorId }));
+  }
+  return null;
 }
 
 async function listManagedConnections(
@@ -8469,6 +8513,7 @@ async function proxyManagedConnection(
   request: Request,
   env: Env,
   identity: RequestIdentity,
+  context: ExecutionContext,
 ): Promise<Response> {
   const body = await readJson(request);
   const input: ConnectionRequestInput | null =
@@ -8558,7 +8603,7 @@ async function proxyManagedConnection(
   }
   const stored = selection.connection;
   try {
-    return json(
+    const result =
       provider === "github"
         ? await proxyManagedGithubAccountRequest(
             configuration,
@@ -8575,8 +8620,12 @@ async function proxyManagedConnection(
               configuration,
               stored.externalAccountId,
               input,
-            ),
-    );
+            );
+    // Reached and not refused: what the provider itself turned down was not used.
+    if (computer && result.status < 400) {
+      context.waitUntil(connectionCallSucceeded(env, identity, { service: input.service, connection: stored }));
+    }
+    return json(result);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Connection request failed";
@@ -11088,7 +11137,6 @@ export default {
       if (url.pathname === "/v1/computer/connect" && request.method === "POST") {
         return await computerSlackConnect(request, env);
       }
-
       const connectionProxyMatch = url.pathname.match(
         /^\/v1\/sessions\/([^/]+)\/connections\/([^/]+)\/fetch$/,
       );
@@ -11442,9 +11490,13 @@ export default {
         );
       }
 
+      const connecting = url.pathname.startsWith("/v1/connect/");
       const identity = url.pathname.startsWith("/v1/")
         ? await authenticateRequest(request, env as Env & ManagedAgentAuthEnv, url)
         : null;
+      // Someone signed in nowhere is shown a page that says so.
+      const signedOut = connecting && !identity ? await routeConnectPages(request, env, url, null) : null;
+      if (signedOut) return signedOut;
       if (url.pathname.startsWith("/v1/") && !identity) {
         return withCors(
           problem(401, "unauthorized", "OpenComputer authentication required"),
@@ -11464,6 +11516,40 @@ export default {
             "The computer cannot connect, attach or grant credentials; a person does that from Slack or the dashboard.",
           ),
         );
+      }
+      const refused = await sessionKeyDoor(request, env as Env & ActorEnv, identity, url);
+      if (refused) return withCors(refused);
+
+      const page = connecting ? await routeConnectPages(request, env, url, identity) : null;
+      if (page) return page;
+
+      if (url.pathname === "/v1/mcp") {
+        const account = env.ACCOUNTS.getByName(identity.accountId);
+        return withCors(
+          await handleMcpRoute(request, identity, {
+            connectors: account.connectors() as unknown as RemoteConnectorStore,
+            audience: () => grantAudience(env, identity),
+            succeeded: (call) => connectionCallSucceeded(env, identity, call),
+            waitUntil: (promise) => context.waitUntil(promise),
+          }),
+        );
+      }
+
+      if (/^\/v1\/connect(?:ors|ions)(?:\/|$)/.test(url.pathname)) {
+        // These routes are not the session API's, and a grant made here is looked up by who the person is all the same.
+        await notePerson(env as Env & ComputerEdgeEnv, identity, identity.accountId);
+        const account = env.ACCOUNTS.getByName(identity.accountId);
+        const response = await routeConnectors(request, identity, {
+          store: account.connectors() as unknown as RemoteConnectorStore,
+          origin: publicOrigin(env as Env & ComputerEdgeEnv),
+          sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
+          disconnect: (connectionId) => account.disconnectConnection(connectionId),
+          threadAudience: (sessionId) => grantAudience(env, { ...identity, sessionKey: sessionId }),
+          threadNames: (sessionId) => threadNames(env, identity.accountId, sessionId),
+          grantorNames: (userId) => grantorNames(env, identity.accountId, userId),
+          services: account,
+        });
+        if (response) return withCors(response);
       }
 
       if (
@@ -12799,7 +12885,7 @@ export default {
           url.pathname === "/v1/connections/linear/fetch") &&
         request.method === "POST"
       ) {
-        return withCors(await proxyManagedConnection(request, env, identity));
+        return withCors(await proxyManagedConnection(request, env, identity, context));
       }
 
       if (url.pathname.startsWith("/v1/openrouter/")) {

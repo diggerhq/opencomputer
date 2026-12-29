@@ -13,6 +13,17 @@ describe("self-hosted gateway: GitHub on the dashboard", () => {
     expect(await account.getGitHubApp()).toBeNull();
   });
 
+  it("holds no connection a published bot could be given, and says so rather than failing", async () => {
+    const account = (env as unknown as { ACCOUNTS: DurableObjectNamespace }).ACCOUNTS.getByName("org_selfhost") as unknown as {
+      botConnections(bot: string): Promise<unknown>;
+      giveConnectionToBot(give: unknown): Promise<unknown>;
+      takeConnectionFromBot(bot: string, connectionId: string): Promise<unknown>;
+    };
+    expect(await account.botConnections("cs_bot")).toEqual([]);
+    expect(await account.giveConnectionToBot({ connectionId: "conn_1", owners: ["user_1"], bot: "cs_bot", grantedBy: "m_1" })).toBe("not_found");
+    expect(await account.takeConnectionFromBot("cs_bot", "conn_1")).toBeUndefined();
+  });
+
   it("answers GET /v1/github as not connected", async () => {
     const res = await call("GET", "/v1/github");
     expect(res.status).toBe(200);
@@ -29,6 +40,14 @@ describe("self-hosted gateway: GitHub on the dashboard", () => {
     for (const path of ["/v1/connections", "/v1/agents"]) {
       const res = await call("GET", path);
       expect(res.status, path).toBe(200);
+    }
+    expect((await call("GET", `/v1/connections?connector=cn_${"a".repeat(32)}`)).status).toBe(404);
+  });
+
+  it("hands what Slack sends a bot's own app to the route that hears it", async () => {
+    for (const path of ["events", "interactivity"]) {
+      const res = await call("POST", `/api/managed-agents/computer/slack/apps/made.up/${path}`);
+      expect([res.status, await res.json()], path).toEqual([404, { error: { code: "not_found", message: "No Slack app has this address" } }]);
     }
   });
 

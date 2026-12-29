@@ -163,7 +163,7 @@ On the sessions around it:
 | `rename` | `thread` (optional, default this thread), `title` (up to 200 characters) | Renames this thread, or one under it. A title a person set stays. |
 | `tell_thread` | `thread`, `message` (up to 100,000 characters) | Sends a message to a thread under this one, steering it if it is working, or to the thread this one is under, where it is queued. |
 | `stop_thread` | `thread` | Stops what a thread under this one is doing. It keeps its work. |
-| `set_bot` | `thread` (optional, default this thread), `bot` | Makes this thread, or a top-level thread it started, a [bot](/api/sessions#bots), or an ordinary thread again. Refused for a thread under another, and where a person last set it. |
+| `set_bot` | `thread` (optional, default this thread), `bot` | Makes this thread, or a top-level thread it started, a [bot](/api/bots), or an ordinary thread again. Refused for a thread under another, and where a person last set it. |
 | `mark_done` | `thread`, `outcome` (one line, up to 500 characters) | For a bot only: marks done a thread directly under it that it or its schedule started. Refused while it or a thread under it is working, waits on the person or has a schedule still to run, and where a person started, placed or reopened one of them. |
 
 The Doc:
@@ -171,7 +171,7 @@ The Doc:
 | Tool | Parameters | What it does |
 | --- | --- | --- |
 | `doc_read` | none | Reads the Doc and which lines a person wrote. |
-| `doc_edit` | `old`, `new` | Replaces `old`, which must occur once in the Doc as last read, with `new`. A change to a person's lines is proposed to them instead. Refused under a bot, whose Doc only the bot and people write. |
+| `doc_edit` | `old`, `new` | Replaces `old`, which must occur once in the Doc as last read, with `new`. A change to a person's lines is proposed to them instead. Refused under a bot, whose Doc only the bot and people write; a published bot's own change is always proposed to its owner. |
 
 `thread` is a session id (`cs_…`) or a link to it.
 

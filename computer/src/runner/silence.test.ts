@@ -272,16 +272,4 @@ describe('Session: what Slack is posted of a turn no person is in', () => {
     await t.settle();
     expect(atExit).toContain('The build broke.');
   });
-
-  it('its age counted from when it was released, so Slack’s lag is not the turn’s length', async () => {
-    const { T, t } = await woken();
-    const { textQueuedSince } = await import('./surface-meter.js');
-    const set = vi.spyOn(textQueuedSince, 'set');
-    await t.feed(T.first(), ...T.text('0', 'The build broke.'));
-    await t.settle(120_000);
-    const released = performance.now();
-    await t.feed(T.done());
-    expect(set).toHaveBeenCalled();
-    for (const [, since] of set.mock.calls) expect(since).toBeGreaterThanOrEqual(released);
-  });
 });

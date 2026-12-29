@@ -53,8 +53,8 @@ const proposalCreate: MutationFn = (tx, p, args) => {
   // A bot does not finish: its person says when it is done (design 028 5.7).
   if (kind === "done" && s.bot === 1 && isOwnSession(p, s.id)) return refuse("refused", "is_bot");
   if (tx.sql.exec("SELECT 1 FROM proposal WHERE id = ?", proposalId).length > 0) return refuse("taken");
-  if (kind === "move" && typeof a.parent === "string") {
-    const no = placeRefusal(tx.sql, s.id, a.parent);
+  if (kind === "move") {
+    const no = placeRefusal(tx.sql, s.id, a.parent as string | null);
     if (no) return refuse("refused", no);
   }
   openProposal(tx, { id: proposalId, kind: kind as string, target: s.id, by: byFor(p, args), what, args: a });

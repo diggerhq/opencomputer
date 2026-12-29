@@ -13,14 +13,14 @@ import { useHome, useList, useS, useScope, useSurface, useWorkingCount } from '.
 import { askLine, emptyList, failureLine, ixOf, nameOf } from '../store/views'
 import { choices } from './ask-choices'
 import { Composer } from './Composer'
-import { ASK, accepts, LIST, meta, since, suggests, usePath } from './home-row'
+import { ASK, accepts, LIST, meta, readFirst, since, usePath, useSuggests } from './home-row'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
 import { COMPOSER, IN, MEASURE } from './pane-classes'
 import { SettingsPickers } from './SettingsPickers'
 import { StartAs } from './StartAs'
-import { BOT_PLACEHOLDER } from './start-thread'
+import { BOT_PLACEHOLDER, tellPlaceholder } from './start-thread'
 
 // Home (design 026 4.2): what waits for the person as small rows, and at the foot the box, placed
 // and drawn as a thread's is. A row opens the conversation where it came from; its chevron opens
@@ -146,14 +146,14 @@ function Box() {
     <Composer
       draftKey="new"
       placeholder={
-        target ? `Tell ${target.title || 'it'}…` : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
+        target ? tellPlaceholder(target.title) : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
       }
       className={COMPOSER}
       // The start box is its composer: New lands in it.
       // eslint-disable-next-line jsx-a11y/no-autofocus
       autoFocus
       onSend={(text) => {
-        if (!target) return void surface.start(text, { open: true, draftKey: 'new', bot, settings })
+        if (!target) return void (bot ? surface.startBot(text, { settings }) : surface.start(text, { open: true, draftKey: 'new', settings }))
         // The files of the start box were uploaded for a new thread: the send takes them to this one.
         surface.send(target.id, text, { draftKey: 'new' })
         surface.toast({ text: `Sent to ${target.title || 'the thread'}` })
@@ -411,18 +411,25 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
 function Suggested({ r }: { r: derive.SuggestedRow }) {
   const surface = useSurface()
   const p = r.proposal
+  const text = useSuggests(p)
   const path = usePath(r.threadId, useS((s) => derive.topOf(ixOf(s.rows), r.threadId)))
   return (
     <Row
       mark={null}
-      text={suggests(p)}
+      text={text}
       meta={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       buttons={
         <>
-          <Button size="xs" variant="secondary" onClick={() => surface.accept(p.id)}>
-            {accepts(p)}
-          </Button>
+          {readFirst(p) ? (
+            <Button size="xs" variant="secondary" onClick={() => surface.openThread(p.target)}>
+              See the change
+            </Button>
+          ) : (
+            <Button size="xs" variant="secondary" onClick={() => surface.accept(p.id)}>
+              {accepts(p)}
+            </Button>
+          )}
           <Button size="xs" variant="ghost" onClick={() => surface.dismissProposal(p.id)}>
             Keep as is
           </Button>

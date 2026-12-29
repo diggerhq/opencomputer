@@ -1,0 +1,179 @@
+---
+title: "Connectors"
+description: "Give sessions the tools of any MCP server: add the server, connect to it, approve its tools, and say which sessions may use them"
+---
+
+A **connector** is an MCP server your organization has added. A **connection** is one person's access to it. A **grant** says which sessions may use a connection. A session then has the server's tools, and never the key or token.
+
+## Start
+
+Four calls: add the server, connect, approve its tools, grant them to your own sessions.
+
+```bash
+API=https://app.opencomputer.dev/api/managed-agents
+
+curl $API/connectors -H "x-api-key: $KEY" \
+  -d '{"name": "DeepWiki", "url": "https://mcp.deepwiki.com/mcp"}'
+# 201 {"id": "cn_...", "machineName": "deepwiki", "auth": "none", ...}
+
+curl $API/connections -H "x-api-key: $KEY" -d '{"connector": "cn_..."}'
+# 201 {"id": "con_...", "state": "review", "next": {"action": "review_tools", ...}, ...}
+
+curl $API/connections/con_.../tools -H "x-api-key: $KEY"
+# 200 {"revision": 1, "tools": [{"name": "read_wiki_structure", "digest": "sha256:...", "state": "held", "definition": {...}, ...}], ...}
+
+curl $API/connections/con_.../tools/approve -H "x-api-key: $KEY" \
+  -d '{"revision": 1, "digests": ["sha256:..."]}'
+
+curl -X PUT $API/connections/con_.../grants/user/me -H "x-api-key: $KEY"
+```
+
+## Connectors
+
+| Route | What it does |
+| --- | --- |
+| `POST /connectors` | Adds a server: `name`, `url`, and `auth` where needed. `201`, or `200` with the one already at that address |
+| `GET /connectors` | Lists them |
+| `GET /connectors/{connector}` | Reads one |
+| `PATCH /connectors/{connector}` | Changes its `name` |
+| `DELETE /connectors/{connector}` | Removes it. `204`. `409 connector_in_use`, with the number of `connections`, until they are disconnected |
+
+`url` is an `https://` address on the public internet, on the standard port. The server must speak MCP over Streamable HTTP. The address never changes: for another one, add another connector.
+
+An organization has one connector per address, with or without a final slash. Adding it again returns the one that is there, with the name and `auth` it has. For a second account, connect to it again with another `label`.
+
+The name of a well-known service, such as Linear or Gmail, is taken only by a server at that service's own address.
+
+`machineName` is made from the name when the connector is added and begins the names of its tools. Renaming does not change it.
+
+Adding a server asks it how people connect:
+
+| `auth` | Meaning |
+| --- | --- |
+| `none` | Anyone may use it |
+| `oauth` | You sign in at the service it names, its `issuer`, which never changes |
+| `header` | It takes a key in a request header |
+
+If a server that signs people in also takes a key, add it with `"auth": "header"` to use the key instead.
+
+## Connections
+
+| Route | What it does |
+| --- | --- |
+| `POST /connections` | Connects you: `connector`, and a `label` if you want one. `201` |
+| `GET /connections?connector={connector}` | Lists yours at a connector. An admin's list has everybody's. Without `connector`, it lists your accounts at the [built-in services](#built-in-services) instead |
+| `GET /connections/{connection}` | Reads one |
+| `DELETE /connections/{connection}` | Disconnects it: its key or token is deleted and its grants end. Returns it, `disconnected` |
+
+| `state` | Meaning |
+| --- | --- |
+| `pending` | It waits for you to sign in or enter the key |
+| `review` | None of its tools is approved yet |
+| `connected` | Its approved tools can be used |
+| `disconnected` | It has ended. Make a new one to connect again |
+
+`next` is what its owner does now, or `null`:
+
+| `next.action` | Do this |
+| --- | --- |
+| `sign_in` | Open `next.url` in a browser, before `next.expiresAt`, and sign in there. Read the connection again for a new address. The service may first want an OAuth app of your own: the page then asks for its client ID and secret, and shows the redirect address to give it, which is the connector's own. Everyone who connects then signs in with that app, so only the person who added the connector or an admin can set it |
+| `enter_header` | Open `next.url` in a browser and enter the key there, before `next.expiresAt`. Read the connection again for a new address. The key is kept once the server has accepted it, and no route returns it |
+| `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool you approved has changed, or when none is approved any more |
+| `connect_again` | The service ended your sign-in, and the connection is `disconnected`. Connect again, and approve and grant the new connection's tools |
+
+`tools` counts its tools as they were last read:
+
+```json
+{"total": 12, "approved": 9, "held": 3, "changed": 1}
+```
+
+`changed` is how many of the held ones you had approved with another definition.
+
+`problem` is `null`, or says why the server's tools could not be read again, and since when. The connection keeps its `state`, but calls to its tools may fail. Reading its tools asks the server again, and `problem` is `null` once it answers:
+
+```json
+{"message": "The server could not be reached.", "since": "2027-01-04T09:00:00.000Z"}
+```
+
+`next.url` is for the connection's owner, who has to be signed in to the dashboard in that browser. Nobody else can finish the connection with it, and an admin who reads the connection gets `null`. Sign-ins are renewed for you. When a call needs more access than you gave, the session is told so: connect again, and the service asks you for it.
+
+## Tools
+
+`GET /connections/{connection}/tools` returns the server's tools and the `revision` of the list. Each has its `definition` as the server gives it, the `digest` of that definition, the `alias` sessions call it by, and its `state`:
+
+| `state` | Meaning |
+| --- | --- |
+| `approved` | Sessions with a grant can use it |
+| `held` | They cannot. It is new, or its definition has changed since you approved it, and then `previous` has the `digest` and `definition` you approved |
+
+`POST /connections/{connection}/tools/approve` approves definitions, not names:
+
+```json
+{"revision": 3, "digests": ["sha256:..."]}
+```
+
+What you leave out stays as it was: a new tool stays held. When the list has changed since you read it, the answer is `409 revision_moved`: read it again.
+
+`POST /connections/{connection}/tools/unapprove` takes approval back. It needs no `revision`:
+
+```json
+{"digests": ["sha256:..."]}
+```
+
+The tool is held from the next call on. For a tool that has changed, send its `digest` or the one in `previous`: the change is refused. Sending the same again answers the same. The tool also leaves the grants that reach other people. Approving it again does not give it back to them: grant again.
+
+## Grants
+
+`PUT /connections/{connection}/grants/{scope}/{subject}` grants, `DELETE` removes, and `GET /connections/{connection}/grants` lists.
+
+| Scope and subject | Reaches | Who may |
+| --- | --- | --- |
+| `session/{session}` | One running session | The connection's owner, for a session they own |
+| `user/me` | All your sessions | The connection's owner |
+| `everyone/all` | Every session of the organization | The connection's owner, if an admin |
+
+What your own sessions can use follows your approvals. A grant that reaches other people keeps to the definitions that were approved when you made it, listed in its `tools`. When you approve a change, grant again to pass it on. For `everyone`, send `tools` to grant only some:
+
+```json
+{"tools": [{"name": "read_wiki_structure", "digest": "sha256:..."}]}
+```
+
+A session can be reached by several grants. `DELETE` answers with those that are left in `stillReachedBy`: for a session, the ones that still reach it. It holds 50 at most: `GET /connections/{connection}/grants` lists them all.
+
+### Built-in services
+
+The same routes grant an account at a built-in service, such as Gmail or Linear: use its connection's id, which is a UUID. They also list and remove the grants made in a session or in Slack. These differ:
+
+- `tools` and `scopes` are `null`: a grant gives the whole account.
+- Each scope and subject has one account per service and label. Granting another replaces it, so a grant to `everyone` can take the place of a teammate's.
+- A grant to a session that no longer exists may be listed under another name than a session id. `DELETE` takes that name too.
+- `409 connection_not_connected` means the account must be connected again first.
+
+## In a session
+
+`/mcp` is an MCP server over Streamable HTTP. With a session's key it lists and calls the tools granted to that session, under their aliases. A removed grant, a disconnected connection or a held tool takes effect on the next call.
+
+An agent that needs a connector its session does not have can ask for it by name, in the app or in Slack. The session's owner answers there with one of their own connections, for that session or all of theirs. The connection needs at least one approved tool. A published bot cannot ask for a connector.
+
+## Requests
+
+Send an `Idempotency-Key` when you add a connector or connect. A repeat within a day returns the same connector or connection, with a new `next`. The same key with another body is `409 idempotency_conflict`.
+
+Lists take `limit`, 1 to 200, default 50, and `cursor`. Pass `nextCursor` back until it is `null`.
+
+People and their API keys use these routes. An API key acts as the person who created it, and one that records no creator can only read connectors: make a new key to connect. A session's key can also only read them: it never connects, approves or grants. Whoever added a connector, or an admin, renames and removes it. A connection is seen by its owner and admins, who can also disconnect it and remove its grants.
+
+| Error | Cause |
+| --- | --- |
+| `400 invalid_request` | `field` names it |
+| `403 forbidden` | You may not do this |
+| `404 not_found` | No such thing, or one you cannot see |
+| `409 connection_disconnected` | It has ended, and its tools can no longer be approved or taken back |
+| `409 connection_not_connected` | None of its tools has been approved yet, or it is disconnected |
+| `409 no_approved_tools` | A grant that reaches other people has nothing to give: every approval was taken back |
+| `409 sign_in_refused` | The server no longer accepts the key or sign-in |
+| `409 tool_not_approved` | A grant names a definition that is not approved |
+| `422 server_not_supported` | The address does not answer as an MCP server, or its sign-in cannot be used: it must support PKCE. The message says which |
+| `502 server_unreachable` | The server did not answer. Try again |
+
+{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,connect-page,header-form,sign-in,oauth,known-names,probe,network,mcp-route,service-grants}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}

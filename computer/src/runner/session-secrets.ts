@@ -31,9 +31,10 @@ import path from 'node:path';
 import { tool } from './tool.js';
 import { z } from 'zod';
 import type { SecretRequest, SessionSecret, SessionSpec } from '../protocol.js';
+import { askOwner } from './ask-owner.js';
 import { secretNameProblem } from '../secret-names.js';
 import { errorText } from '../log.js';
-import { specView } from './spec-view.js';
+import type { Work } from './work.js';
 
 export const REQUEST_SECRET_TOOL = 'mcp__calvin__request_secret';
 
@@ -44,13 +45,12 @@ const MIN_LINE = 16;
 
 /**
  * The session's own variables, for `base`: commits authored by its initiator
- * (the app identity commits them), its key, and SP_SESSION_ID, its public id
- * (the key while it has none, as host/api-host.ts names it), which the knowledge
- * repository's hooks/knowledge/prepare-commit-msg puts in a `Session:` trailer.
+ * (the app identity commits them), and SP_SESSION_ID, its public id, which the
+ * knowledge repository's hooks/knowledge/prepare-commit-msg puts in a `Session:`
+ * trailer. SP_SESSION_KEY is the same id under its old name, for scripts that read it.
  */
 export function sessionVars(s: SessionSpec): Record<string, string> {
-  const { id, key } = specView(s);
-  return { GIT_AUTHOR_NAME: s.owner.gitName, GIT_AUTHOR_EMAIL: s.owner.gitEmail, SP_SESSION_KEY: key, SP_SESSION_ID: id };
+  return { GIT_AUTHOR_NAME: s.owner.gitName, GIT_AUTHOR_EMAIL: s.owner.gitEmail, SP_SESSION_KEY: s.sessionId, SP_SESSION_ID: s.sessionId };
 }
 
 const quote = (v: string) => `'${v.replaceAll("'", `'\\''`)}'`;
@@ -165,15 +165,6 @@ export class SessionSecrets {
     return n;
   }
 
-  private streaming?: ReturnType<SessionSecrets['stream']>;
-
-  /** Streamed text, redacted; a tail that could start a value waits for the next delta, or for `end`. */
-  filter(text: string, end: boolean): string {
-    this.streaming ??= this.stream();
-    const out = this.streaming.push(text);
-    return end ? out + this.streaming.flush() : out;
-  }
-
   /** A filter for streamed text: redacts, and holds back a tail that could be the start of a value. */
   stream() {
     let buf = '';
@@ -231,7 +222,7 @@ export function redactingClient<T extends object>(client: T, redact: (s: string)
 }
 
 /** request_secret: the agent asks its person for a secret it needs; the gateway posts a button in the thread. */
-export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, has: () => string[]) {
+export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, has: () => string[], w?: Work) {
   let asked = 0;
   const fail = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
   return tool(
@@ -246,14 +237,17 @@ export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, ha
       reason: z.string().min(3).max(200).describe('One line: what it is for, shown to the person'),
       file: z.boolean().optional().describe('Provide it as a file (a service-account JSON, a kubeconfig, a key); $NAME holds the path'),
     },
-    async ({ name, reason, file }) => {
+    async ({ name, reason: said, file }, call) => {
       const problem = secretNameProblem(name);
       if (problem) return fail(`bad name: ${problem}`);
+      const reason = said.replace(/\s+/g, ' ').trim();
+      const owner = w && (await askOwner(w, { kind: 'secret', id: name, reason }, call));
+      if (owner) return owner;
       if (has().includes(name))
         return fail(`$${name} is already set for this session. If it is wrong, ask the person to replace it with \`!secret ${name}\`.`);
       if (asked >= 10) return fail('this session already asked for 10 secrets; ask the person in chat before asking for more');
       try {
-        await ask({ name, reason: reason.replace(/\s+/g, ' ').trim(), ...(file ? { file } : {}) });
+        await ask({ name, reason, ...(file ? { file } : {}) });
         asked++;
         return { content: [{ type: 'text' as const, text: `Asked for $${name} in the thread. End your turn now; you get a message when it is set.` }] };
       } catch (e) {

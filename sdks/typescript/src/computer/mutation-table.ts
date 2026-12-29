@@ -130,6 +130,12 @@ export interface MutationArgs {
   /** Withdraw a need that no longer matters. By the thread's own agent. */
   "need.withdraw": { needId: string; why?: string };
   /**
+   * Ask a published bot's owner to let the bot use something, for a session beneath it, by that session's own agent.
+   * `id`: a connection's service (`linear`), a repository's `owner/name`, or a secret's name. Refused `not_published` for every other thread, which
+   * asks its person instead, and `no_secrets` for a secret, which a published bot cannot be given yet.
+   */
+  "grant.ask": { sid: string; kind: "connection" | "repository" | "secret"; id: string; reason: string };
+  /**
    * What a person said and sent elsewhere (026 5.8, work 182): their actor picks the thread, or a new one. `from`: the
    * thread they were in, and the last event they had read there. Answered at once; the `route` op (the reply's `opId`)
    * then says where it went.
@@ -186,6 +192,8 @@ export interface WorkEditResult {
 export interface MutationValues {
   "thread.attention": { needId: string };
   "thread.ready": { noteId: string };
+  /** `owner`: the name of the person who was asked. */
+  "grant.ask": { label: string; owner: string | null };
   /** The `route` op, whose `args` say where it went and why, once that is known. */
   say: { opId: string };
   "work.edit": { op: string | null; /** Whether the message it was for is answered by it. */ answered: boolean; items: WorkEditResult[] };
@@ -241,6 +249,7 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   undo: ["POST", "/work/ops/{opId}/undo"],
   "need.answer": ["POST", "/work/needs/{needId}/answer"],
   "need.withdraw": ["POST", "/work/needs/{needId}/withdraw"],
+  "grant.ask": ["POST", "/work/threads/{sid}/asks"],
   "highlight.set": ["PUT", "/work/highlights/{highlightId}"],
   "page.set": ["PUT", "/work/threads/{sid}/page"],
   "page.dismiss": ["POST", "/work/threads/{sid}/page/dismiss"],
@@ -270,10 +279,10 @@ export const MUTATION_TABLE: readonly { name: MutationName; method: string; path
 ].map(([name, [method, path]]) => ({ name, method, path }));
 
 /**
- * Mutations whose first part is GitHub's, done by the API before Org records it (`result.merge`,
- * `result.revert`): the reply can take seconds, and `refused` carries GitHub's reason.
+ * Mutations the API does a first part of before Org records them: GitHub's for `result.merge` and `result.revert`, whose
+ * reply can take seconds and whose `refused` carries GitHub's reason; and for `grant.ask`, finding what is asked for.
  */
-export const EDGE_MUTATIONS: ReadonlySet<MutationName> = new Set<MutationName>(["result.merge", "result.revert"]);
+export const EDGE_MUTATIONS: ReadonlySet<MutationName> = new Set<MutationName>(["result.merge", "result.revert", "grant.ask"]);
 
 /** A mutation as a request: its method, its path with the path's arguments, and the rest as the body. */
 export function mutationRequest(name: MutationName, args: Record<string, unknown>): { method: string; path: string; body: Record<string, unknown> } {

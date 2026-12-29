@@ -40,7 +40,7 @@ export async function pruneFork(forkPath: string): Promise<string | undefined> {
     if (n) reasons.push(n > 0 ? `${name} has ${n} unpushed commit${n > 1 ? 's' : ''}` : `${name}: cannot count unpushed commits`);
   }
   if (reasons.length) return reasons.join(', ');
-  const key = forkInfo(forkPath)?.key;
+  const info = forkInfo(forkPath);
   for (const wt of wts) {
     const [, , branch, common] = state.get(path.basename(wt))!;
     if (!common) throw new Error(`${path.basename(wt)}: no git directory`);
@@ -49,11 +49,16 @@ export async function pruneFork(forkPath: string): Promise<string | undefined> {
       // --force only for ignored files (build output): tracked and untracked changes were checked above.
       await git(clone, ['worktree', 'remove', '--force', wt]);
       const c = scriptsFor(clone);
-      if (branch.startsWith('sp/')) await c.s.run('ws-forget.sh', [c.s.clones, branch, c.repo], { timeoutMs: 0 }).catch(() => {});
+      if (!branch.startsWith('sp/')) return;
+      try {
+        row(await c.s.run('ws-forget.sh', [c.s.clones, branch, c.repo], { timeoutMs: 0 }), c.repo);
+      } catch (e) {
+        log.warn(`workspaces: branch ${branch} of ${c.repo} not forgotten: ${errText(e)}`);
+      }
     });
   }
   await rm(forkPath);
-  if (key) await removeCodexHome(storageNames({ key }).codexName); // its rollouts outlive nothing else of the session
+  if (info?.key) await removeCodexHome(storageNames(info).codexName); // its rollouts outlive nothing else of the session
   return undefined;
 }
 

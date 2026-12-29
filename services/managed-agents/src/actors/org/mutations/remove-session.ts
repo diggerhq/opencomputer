@@ -37,6 +37,8 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   leaveRoutes(tx, s.id);
   forgetLinks(tx, s.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM op WHERE session_id = ?", s.id)) tx.remove("op", r.id);
+  // What it asked a bot's owner for stays asked: the row says whose connection a yes gives (asks.ts `toGive`).
+  tx.sql.exec("DELETE FROM bot_ask WHERE need_id IN (SELECT id FROM need WHERE session_id = ?)", s.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ?", s.id)) tx.remove("need", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM note WHERE session_id = ?", s.id)) tx.remove("note", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM arrangement WHERE session_id = ?", s.id)) tx.remove("arrangement", r.id);
@@ -49,6 +51,7 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   }
   // Its part of a bot's feed, and a bot's whole feed with the bot (design 028 3.2). The numbers are not given again.
   tx.sql.exec("DELETE FROM bot_event WHERE session_id = ? OR bot = ?", s.id, s.id);
+  tx.sql.exec("DELETE FROM bot_use WHERE bot = ?", s.id);
   tx.remove("session", s.id);
   tx.sql.exec("DELETE FROM surface WHERE session_id = ?", s.id);
   owed.drop(tx.sql, { key: `surfaces:host:${s.id}` });
@@ -58,6 +61,8 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   owed.drop(tx.sql, { key: `start:${s.id}` });
   tx.stop(s.id, s.machine);
   tx.destroy(s.id);
+  // Its Slack thread's writer goes with it. Also for one with no Slack thread that Org knows of: an announcement may be out.
+  tx.owe({ group: `gone:${s.id}`, call: "Slack.sessionGone", body: { sessionId: s.id }, schedule: { every: 60_000 } });
   // Its attachments go with it: the objects as one owed call (work 126).
   removeForSession(tx.sql, tx.now, s.id);
 }

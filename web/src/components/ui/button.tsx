@@ -20,16 +20,17 @@ import { cn } from '@/lib/utils'
 //   shape  pill, for a round one; flush, for one that fills a card edge to edge
 //   phone  act: on a phone it is the app's small button there, which hugs its label, wraps a long
 //          one and is pressed at a thumb's size though drawn smaller (work 195)
+// aria-disabled looks disabled but keeps the pointer, so a tooltip can say why (disabled drops it).
 // How they look (the dashboard's crisp look, the work app's soft one) is tokens in index.css.
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-button border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,scale] duration-150 ease-snappy outline-none select-none focus-visible:focus-ring active:not-aria-[haspopup]:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 items-center justify-center rounded-button border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,scale] duration-150 ease-snappy outline-none select-none focus-visible:focus-ring active:not-aria-[haspopup]:not-aria-disabled:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
         default:
           'bg-primary text-primary-foreground shadow-(--button-shadow-solid) hover:bg-primary/90 disabled:shadow-none disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100',
         outline:
-          'border-button-edge bg-button-outline text-button-quiet font-(number:--button-quiet-weight) shadow-(--button-shadow) hover:border-button-edge-hover hover:bg-button-outline-hover hover:text-foreground active:bg-button-outline-pressed aria-expanded:bg-button-outline-hover aria-expanded:text-foreground',
+          'border-button-edge bg-button-outline text-button-quiet font-(number:--button-quiet-weight) shadow-(--button-shadow) hover:border-button-edge-hover hover:bg-button-outline-hover hover:text-foreground active:bg-button-outline-pressed aria-expanded:bg-button-outline-hover aria-expanded:text-foreground aria-disabled:hover:border-button-edge aria-disabled:hover:bg-button-outline aria-disabled:hover:text-button-quiet aria-disabled:active:bg-button-outline',
         secondary:
           'bg-button-tint text-secondary-foreground hover:bg-button-tint-hover active:bg-button-tint-pressed aria-expanded:bg-button-tint aria-expanded:text-secondary-foreground',
         // Lit while the menu it opened is open; a fold's toggle has no menu, and stays as it is.

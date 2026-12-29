@@ -67,6 +67,8 @@
         "pages": [
           "api/overview",
           "api/sessions",
+          "api/bots",
+          "api/connectors",
           "api/turns",
           "api/events",
           "api/live",

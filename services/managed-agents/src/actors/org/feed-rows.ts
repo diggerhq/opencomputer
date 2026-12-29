@@ -4,7 +4,8 @@ import type { Origin, Person } from "../../api-objects/objects.js";
 import type { Row, SessionRow } from "./contract.js";
 import type { Sql } from "../../durable/sql.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
-import type { Raw, SessionRec } from "./records.js";
+import { isPublished } from "./bot-state.js";
+import { isConversation, type Raw, type SessionRec } from "./records.js";
 import { nextCheckIn } from "./check-in.js";
 import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";
@@ -21,7 +22,7 @@ const JSONS: Partial<Record<FeedTable, string[]>> = {
   doc: ["spans"],
   pref: ["value"],
   op: ["args", "inverse", "fields"],
-  need: ["options", "answer"],
+  need: ["options", "answer", "proposal"],
 };
 const camel = (column: string): string => column.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 
@@ -102,6 +103,10 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     outcome: s.outcome,
     keep: s.keep === 1,
     bot: s.bot === 1,
+    published: isPublished(s),
+    // Only while it is one: a thread that kept its key beneath a thread that is no bot now says nothing of it.
+    conversation: isConversation(sql, s) ? s.conversation_key : null,
+    botFromSeq: s.bot_from_seq,
     checkAt: isoOrNull(nextCheckIn(sql, s)),
     broughtBackAt: isoOrNull(s.brought_back_at),
     earlierAt: isoOrNull(s.earlier_at),

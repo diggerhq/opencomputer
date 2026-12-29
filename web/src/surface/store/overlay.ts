@@ -219,6 +219,7 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
   // The actor's, never the person's.
   'route.answer': nothing,
   'work.edit': nothing,
+  'grant.ask': nothing,
 }
 
 const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): SessionRow => {
@@ -257,7 +258,7 @@ const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): Sessi
     machine: '',
     role: null,
     parentSession: p.body.parent ?? null,
-    bot: p.body.bot ?? false,
+    bot: false,
     position: p.at,
     placedBy: me,
     doneAt: null,

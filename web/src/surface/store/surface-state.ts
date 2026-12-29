@@ -26,6 +26,13 @@ export interface Toast {
   action?: { label: string; run: () => void }
 }
 
+// What a bot's page shows above its line (store/above.ts): the bot's own log before it was a bot.
+export interface Above {
+  events: ApiEvent[]
+  // Events exist before the first one held.
+  hasEarlier: boolean
+}
+
 export interface Convo {
   // The end of the session's log: a window with no gaps (work 139).
   events: ApiEvent[]
@@ -92,6 +99,10 @@ export interface State extends Kept {
   canAttach: boolean
   counts: Counts
   convos: Record<string, Convo>
+  // By bot: what its page shows above the line, read so far (design 028 8.3).
+  above: Record<string, Above>
+  // The bot whose page shows what it did on its own, in place of the reader's conversation with it.
+  own: string | null
   toasts: Toast[]
   // Why a result's pull request was not merged, and at which head: read with `refusalOf`, which drops it once the pull request moves (work 118).
   unmerged: Record<string, Refusal>

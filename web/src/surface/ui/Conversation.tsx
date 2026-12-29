@@ -27,6 +27,7 @@ import { useConversation, useS, useSurface } from '../hooks'
 import { SessionContext } from './attachment-rules'
 import {
   anchorKey,
+  buildTranscript,
   formatDuration,
   type Entry,
   type Fix,
@@ -36,6 +37,7 @@ import {
   takesBack,
 } from '../store/transcript'
 import { lookOf, seqOf, threadRef } from '../store/passage'
+import { personTurns } from '../store/above'
 import { routeView, sentFrom } from '../store/routes'
 import { whenInWords } from '../store/schedule-words'
 import { useIsPhone } from '../phone/context'
@@ -973,13 +975,19 @@ const BESIDE = 'max-w-180 [@media(hover:hover)]:max-w-[min(45rem,100cqw-5.25rem,
 // What can be done with a whole message, right beside it while the pointer is on it: level with its first
 // line, and with the top of the view once that has scrolled away, so they are straight across from any
 // line. Nothing shows at rest. A phone has no hover: there a passage is selected.
-function MsgActs({ sid, mine }: { sid: string; mine: boolean }) {
+function MsgActs({ sid, mine, above }: {
+  sid: string
+  mine: boolean
+  // The message is above a bot's line: `sid` is the bot, and its place is one in the bot's own log.
+  above?: boolean
+}) {
   const surface = useSurface()
   const ref = useRef<HTMLDivElement>(null)
   const target = (): Target | null => {
     const msg = ref.current?.closest<HTMLElement>('[data-msg]')
     const text = msg?.querySelector<HTMLElement>('[data-msg-text]')
-    const at = seqOf(surface.store.getState().convos[sid]?.events, msg?.dataset.msg ?? '')
+    const st = surface.store.getState()
+    const at = seqOf(above ? st.above[sid]?.events : st.convos[sid]?.events, msg?.dataset.msg ?? '')
     if (!text || at === null) return null
     const all = document.createRange()
     all.selectNodeContents(text)
@@ -1008,7 +1016,11 @@ function MsgActs({ sid, mine }: { sid: string; mine: boolean }) {
 // ---- the scroll area ----
 
 // A day's first item, or the item itself: what the virtual list draws.
-type Row = { key: string; gap: number; day?: string; item?: Item }
+type Row = { key: string; gap: number; day?: string; item?: Item; above?: boolean }
+
+// Where a thread became a bot, on the bot's page (design 028 8.3).
+const BOT_LINE = 'bot-line'
+const NO_ITEMS: Item[] = []
 
 function DayLine({ at, fresh }: { at: string; fresh?: boolean }) {
   return (
@@ -1036,6 +1048,9 @@ export function Conversation(props: {
   id?: string
   // Short feeds sit on the composer. Long ones scroll upward from there.
   anchor?: 'end'
+  // The bot whose page this is, when `sid` is the reader's conversation with it: what was said in the
+  // bot's own thread before it was one is read above the conversation (design 028 8.3).
+  above?: string
 }) {
   // One list per conversation: its measured sizes are its own.
   return (
@@ -1051,10 +1066,23 @@ function Transcript(props: {
   sid: string
   id?: string
   anchor?: 'end'
+  above?: string
 }) {
-  const { sid, id, anchor } = props
+  const { sid, id, anchor, above: bot } = props
   const surface = useSurface()
   const convo = useConversation(sid)
+  // Two logs in sequence, never merged: the bot's own up to where it became one, then the conversation's.
+  // Each is paged by its own places, and a place in one is never compared with a place in the other.
+  const botFrom = useS((s) => (bot ? (s.rows.session.get(bot)?.botFromSeq ?? null) : null))
+  const aboveLog = useS((s) => (bot ? s.above[bot] : undefined))
+  // The line shows once the conversation is read to its start: what is above it is then next.
+  const crossed = !!bot && botFrom !== null && convo.loaded && !convo.hasEarlier
+  const aboveEvents = useMemo(() => (crossed && aboveLog ? personTurns(aboveLog.events) : []), [crossed, aboveLog])
+  const aboveItems = useMemo(
+    () => (aboveEvents.length ? buildTranscript(aboveEvents, surface.me, null) : NO_ITEMS),
+    [aboveEvents, surface],
+  )
+  const aboveEarlier = crossed && (aboveLog?.hasEarlier ?? true)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
   const { items, waiting } = useMemo(
@@ -1087,16 +1115,24 @@ function Transcript(props: {
   const rows: Row[] = []
   let day = ''
   let prev: RowKind | undefined
-  items.forEach((item, i) => {
+  const draw = (item: Item, above?: boolean) => {
     const d = dayOf(item.at)
-    if (i > 0 && d !== day) {
-      rows.push({ key: `day-${item.key}`, gap: gapAbove(prev, 'day'), day: item.at })
+    if (rows.length > 0 && d !== day) {
+      rows.push({ key: `day-${above ? 'above:' : ''}${item.key}`, gap: gapAbove(prev, 'day'), day: item.at })
       prev = 'day'
     }
     day = d
-    rows.push({ key: item.key, gap: gapAbove(prev, item.kind), item })
+    // The two logs name their events apart, so a row above the line is keyed apart too.
+    rows.push({ key: above ? `above:${item.key}` : item.key, gap: gapAbove(prev, item.kind), item, above })
     prev = item.kind
-  })
+  }
+  for (const item of aboveItems) draw(item, true)
+  if (crossed) {
+    // It has no day of its own: it stands with what is under it, or at the end of what is above it.
+    const at = items[0]?.at ?? aboveItems[aboveItems.length - 1]?.at
+    if (at) draw({ kind: 'line', key: BOT_LINE, text: 'This thread became a bot here. What is above is part of what the bot knows.', tone: 'muted', at })
+  }
+  for (const item of items) draw(item)
 
   const v = useVirtualizer({
     count: rows.length,
@@ -1234,12 +1270,14 @@ function Transcript(props: {
   const earlier = (el: HTMLDivElement) => {
     if (
       !convo.loaded ||
-      !convo.hasEarlier ||
+      !(convo.hasEarlier || aboveEarlier) ||
       el.scrollTop >= 2 * el.clientHeight
     )
       return
     if (pinned.current && el.scrollHeight > el.clientHeight) return
-    void surface.earlier(sid)
+    // The conversation to its start first, then the bot's own thread above the line.
+    if (convo.hasEarlier) void surface.earlier(sid)
+    else if (bot) surface.earlierAbove(bot)
   }
 
   // After every change: follow the end only if the reader is at it. Safari
@@ -1339,6 +1377,38 @@ function Transcript(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [arrive, events, items, convo.loaded, convo.hasEarlier])
 
+  // A link made before the thread was a bot names the bot and a place in its own log (design 028 8.3): it
+  // opens above the line, where the message is. A place that is not there (what the bot did by itself, or
+  // anything since) is in the bot's own turns, shown in place of the conversation.
+  const arriveBot = useS((s) => (bot && s.arrive?.sid === bot && (s.arrive.at !== null || s.arrive.call) ? s.arrive : null))
+  useEffect(() => {
+    if (!bot || !arriveBot || handled.current === arriveBot.n || !convo.loaded) return
+    const own = () => {
+      handled.current = arriveBot.n
+      surface.openOwn()
+    }
+    if (botFrom === null) return own()
+    // The conversation is read to its start before anything above it is.
+    if (convo.hasEarlier) return void surface.earlier(sid)
+    if (!aboveLog) return surface.earlierAbove(bot)
+    const k = anchorKey(aboveItems, aboveEvents, arriveBot.at, arriveBot.call)
+    const row = k ? rows.findIndex((r) => r.key === `above:${k}`) : -1
+    if (row < 0) {
+      const from = aboveLog.events[0]?.seq
+      const before = arriveBot.at !== null ? from === undefined || arriveBot.at < from : true
+      if (before && aboveLog.hasEarlier) return surface.earlierAbove(bot)
+      return own()
+    }
+    handled.current = arriveBot.n
+    pin(false)
+    v.scrollToIndex(row, { align: 'center' })
+    const key = rows[row].key
+    setFlash(arriveBot.q ? null : key)
+    const t = setTimeout(() => setFlash(null), 1600)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arriveBot, aboveLog, aboveItems, botFrom, convo.loaded, convo.hasEarlier])
+
   const find = useFind({ sid, convo, rows, v, ref, unpin: () => pin(false) })
 
   const onScroll = () => {
@@ -1373,7 +1443,7 @@ function Transcript(props: {
           {convo.loaded && <PaintMark of="thread" session={sid} key={sid} />}
           {fromEnd && <div className="min-h-0 flex-1" aria-hidden />}
           {/* Seen only by a reader who reaches the top before a page lands. */}
-          {convo.loaded && convo.hasEarlier && (
+          {convo.loaded && (convo.hasEarlier || aboveEarlier) && (
             <div
               className="text-faint text-meta flex-none self-center"
               data-earlier
@@ -1409,6 +1479,7 @@ function Transcript(props: {
                     data-index={it.index}
                     data-row-key={row.key}
                     data-msg={row.item && pointable(row.item) ? row.item.key : undefined}
+                    data-above={row.above || undefined}
                     className="absolute left-0 flex w-full flex-col"
                     data-arrived={flash === row.key || undefined}
                     // By top, not a transform: what sticks to the view inside a row (MsgActs) does not see a transform.
@@ -1425,8 +1496,18 @@ function Transcript(props: {
                             'animate-arrive -mx-2 rounded-md px-2',
                         )}
                       >
-                        <ItemView item={row.item} />
-                        {pointable(row.item) && <MsgActs sid={sid} mine={row.item.kind === 'user'} />}
+                        {row.above && bot ? (
+                          // What it holds (files, links to it) is the bot's own thread's.
+                          <SessionScope sid={bot}>
+                            <ItemView item={row.item} />
+                            {pointable(row.item) && <MsgActs sid={bot} mine={row.item.kind === 'user'} above />}
+                          </SessionScope>
+                        ) : (
+                          <>
+                            <ItemView item={row.item} />
+                            {pointable(row.item) && <MsgActs sid={sid} mine={row.item.kind === 'user'} />}
+                          </>
+                        )}
                       </div>
                     ) : (
                       <DayLine at={row.day!} fresh={leftDock.has(row.key.slice(4))} />

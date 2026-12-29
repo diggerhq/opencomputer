@@ -115,8 +115,9 @@ func (o *outbound) modifyResponse(res *http.Response) error {
 	st.stream = isEventStream(res.Header.Get("Content-Type"))
 	o.observe(st, res)
 	res.Body = &upstreamBody{ReadCloser: res.Body, st: st}
-	if st.rs.responses && res.StatusCode == http.StatusOK && res.Header.Get("Content-Encoding") == "" {
-		res.Body = watchResponses(st, res.Body)
+	if (st.rs.responses || st.stream) && res.StatusCode == http.StatusOK && res.Header.Get("Content-Encoding") == "" {
+		res.Body = watchStream(st, res.Body, st.rs.responses)
+		st.watched = true
 	}
 	return nil
 }

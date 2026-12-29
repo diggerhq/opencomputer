@@ -46,8 +46,8 @@ export async function memberPrincipal(input: {
 }
 
 /**
- * An API key. A key whose record names a session (`session_key`, migration
- * 0010, always a `cs_…` id) is that session's agent: `work:read` and
+ * An API key. A key that names a session (a signed session key, session_key.ts,
+ * always a `cs_…` id) is that session's agent: `work:read` and
  * `work:write` are added and `terminals` taken away; its reach is checked by
  * SessionLog and Org, not here. A computer's key without one has no
  * principal (null): it is refused, never read as an organization-wide key.

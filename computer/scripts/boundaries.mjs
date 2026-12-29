@@ -21,6 +21,10 @@
 // signed-header.ts, session-ids.ts, ipc.ts, log.ts and api/*) and itself.
 // Tests included.
 //
+// A Slack file downloaded with the bot token (src/slack-download.ts) is
+// one-machine mode's alone (src/main.ts): no process of a computer imports it,
+// where a file comes only by its pass (design 029 S5).
+//
 //   node scripts/boundaries.mjs
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -45,6 +49,9 @@ const CODEX_ENTRY = { from: 'runner/main.ts', target: 'runner/harness/codex/inde
 // and the protocol's namespaces (thread/, turn/, item/, account/, model/, ...).
 const APP_SERVER_METHOD =
   /['"`](?:initialize|(?:thread|turn|item|account|model|serverRequest|mcpServer|config|review|fuzzyFileSearch|command|feedback)\/[A-Za-z/]+)['"`]/;
+const TOKEN_DOWNLOAD = 'slack-download.js';
+/** `initialize` is MCP's too, which this file serves (design 032). */
+const SPEAKS_MCP = new Set(['runner/connectors.ts']);
 const DYNAMIC_IMPORT = /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
 
 function* walk(dir) {
@@ -65,7 +72,7 @@ for (const file of walk(SRC)) {
   const text = readFileSync(file, 'utf8');
   const test = from.endsWith('.test.ts');
   if (!test && !from.startsWith(CODEX_HOME)) {
-    const line = text.split('\n').findIndex((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l) && APP_SERVER_METHOD.test(l));
+    const line = text.split('\n').findIndex((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l) && APP_SERVER_METHOD.test(SPEAKS_MCP.has(from) ? l.replaceAll("'initialize'", '') : l));
     if (line >= 0) {
       console.error(`FAIL src/${from}:${line + 1} names a Codex app-server method: only the Codex harness (src/${CODEX_HOME}) speaks its protocol`);
       failed = true;
@@ -89,6 +96,10 @@ for (const file of walk(SRC)) {
     }
     if (!owner || !spec.startsWith('.')) continue;
     const target = path.relative(SRC, path.resolve(path.dirname(file), spec));
+    if (target === TOKEN_DOWNLOAD) {
+      console.error(`FAIL src/${from} imports src/${target}: a computer's ${owner} never downloads a Slack file with the bot token; it comes by its pass (runner/slack-files.ts byPass)`);
+      failed = true;
+    }
     if (owner === 'wire' && !wireMay(target)) {
       console.error(`FAIL src/${from} imports src/${target}: the relay imports only the wire contracts (protocol*.ts, signed-header.ts, session-ids.ts, ipc.ts, log.ts, api/*)`);
       failed = true;

@@ -2,9 +2,10 @@
 // their actor says it goes, `route.confirm` and `route.correct` are the person's word on that. A
 // message about the threads themselves is answered by `work.edit` (edit.ts). How it runs: org/actor.ts.
 
+import { conversationId, isSelf, personKey } from "../conversations.js";
 import { byOf, type Principal } from "../../../auth/principal.js";
-import { actorOwner, ask, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
-import { placeRefusal } from "../placement.js";
+import { actorOwner, ask, conversationTaken, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
+import { placeRefusal, startRefusal } from "../placement.js";
 import { readSession } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isMember, seesSession, writesSession } from "../who-may.js";
@@ -43,12 +44,13 @@ type Where = Parameters<typeof deliver>[2];
 function whereOf(tx: Tx, owner: string, args: Record<string, unknown>): Where | MutationRefusal {
   if (args.to !== undefined && args.to !== null) {
     const to = targetOf(tx.sql, owner, args.to);
-    return to ? { to } : refuse("not_found", "to");
+    if (!to) return refuse("not_found", "to");
+    return conversationTaken(tx.sql, owner, to) ? refuse("refused", "conversation_taken") : { to };
   }
   if (args.under === undefined || args.under === null) return { under: null };
   const under = targetOf(tx.sql, owner, args.under);
   if (!under) return refuse("not_found", "under");
-  const no = placeRefusal(tx.sql, null, under.id);
+  const no = startRefusal(tx.sql, null, under.id);
   return no ? refuse("refused", no) : { under };
 }
 
@@ -79,8 +81,10 @@ const routeConfirm: MutationFn = (tx, p, args) => {
   const to = targetOf(tx.sql, r.owner, r.args.to);
   if (r.args.state !== "confirm") return refuse("refused", "not_open");
   if (!to) return refuse("not_found", "to");
+  if (conversationTaken(tx.sql, r.owner, to)) return refuse("refused", "conversation_taken");
   deliver(tx, r, { to }, r.args.why);
-  return applied({ sid: to.id, turnId: r.args.turnId });
+  // Where it went, which for a bot is the person's conversation with it (`deliver`).
+  return applied({ sid: r.args.to, turnId: r.args.turnId });
 };
 
 /** What the actor did instead of delivering is undone, but for what was changed since, which is as the person wants it; what it offered is dismissed. */
@@ -97,10 +101,13 @@ const routeCorrect: MutationFn = (tx, p, args) => {
   const source = args.to && args.to === r.args.from?.sid ? readSession(tx.sql, r.args.from.sid) : null;
   const where = source && source.role === null && writesSession(tx.sql, p, source) ? { to: source } : whereOf(tx, r.owner, args);
   if ("ok" in where) return where;
+  if ("to" in where && conversationTaken(tx.sql, r.owner, where.to)) return refuse("refused", "conversation_taken");
   const { to: was, started, state, edit } = r.args;
   const old = was ? readSession(tx.sql, was) : null;
   const by = byOf(p);
-  if ("to" in where && where.to.id === was && state === "sent") return applied({ sid: was, turnId: r.args.turnId });
+  // Where it would go now: on a bot, the person's conversation with it.
+  const again = "to" in where ? (isSelf(where.to) ? conversationId(where.to.id, personKey(r.owner)) : where.to.id) : null;
+  if (again !== null && again === was && state === "sent") return applied({ sid: was, turnId: r.args.turnId });
 
   if (state === "sent" && started && old && !("to" in where)) {
     // The thread it started is right, its place is not: moved, with all it has done.

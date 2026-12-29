@@ -89,7 +89,7 @@ export function createInput(body: unknown): { value: CreateSession; attachments?
   const input = asObject(body);
   const bad = (field: string, message: string) => ({ error: [400, "invalid_request", message, { field }] as [number, string, string, Record<string, unknown>] });
   if (!input) return bad("", "The body must be a JSON object.");
-  const fields = new Set(["id", "input", "turnId", "title", "model", "effort", "mode", "speed", "metadata", "trackId", "parent", "role", "access", "attachments", "bot"]);
+  const fields = new Set(["id", "input", "turnId", "title", "model", "effort", "mode", "speed", "metadata", "trackId", "parent", "role", "access", "attachments"]);
   for (const field of Object.keys(input)) if (!fields.has(field)) return bad(field, `Unknown field ${field}.`);
   // The first turn's attachments (work 126): ids the route reserves before the create; with them `input` may be empty.
   const attachments = checkAttachments(input.attachments);
@@ -136,10 +136,6 @@ export function createInput(body: unknown): { value: CreateSession; attachments?
     if (input.role !== "start") return bad("role", "role is start.");
     value.role = "start";
   }
-  if (input.bot !== undefined) {
-    if (typeof input.bot !== "boolean") return bad("bot", "bot must be a boolean.");
-    value.bot = input.bot;
-  }
   // Org checks it (org/sessions.ts `parseAccess`).
   if (input.access !== undefined) value.access = input.access as CreateSession["access"];
   const settings = checkSettings({
@@ -149,6 +145,15 @@ export function createInput(body: unknown): { value: CreateSession; attachments?
   });
   if (!settings.ok) return { error: [400, settings.code, settings.message, { field: settings.field }] };
   return { value, ...(attachments ? { attachments: attachments.ids } : {}) };
+}
+
+export const ARCHIVED = "archived is true, false or all.";
+
+/** A list's `archived`: undefined when not sent, null when it is none of the three. */
+export function archivedOf(query: URLSearchParams): boolean | "all" | null | undefined {
+  const v = query.get("archived");
+  if (v === null) return undefined;
+  return v === "all" ? "all" : v === "true" ? true : v === "false" ? false : null;
 }
 
 /** `GET /sessions`'s query; Org checks the rest. */
@@ -163,16 +168,9 @@ export function listQuery(query: URLSearchParams): ListQuery | { error: string; 
   if (status?.length) q.status = status;
   const origin = csv("origin");
   if (origin?.length) q.origin = origin;
-  const archived = query.get("archived");
-  if (archived !== null) {
-    if (archived !== "true" && archived !== "false" && archived !== "all") return { error: "archived is true, false or all.", field: "archived" };
-    q.archived = archived === "all" ? "all" : archived === "true";
-  }
-  const bot = query.get("bot");
-  if (bot !== null) {
-    if (bot !== "true" && bot !== "false") return { error: "bot is true or false.", field: "bot" };
-    q.bot = bot === "true";
-  }
+  const archived = archivedOf(query);
+  if (archived === null) return { error: ARCHIVED, field: "archived" };
+  if (archived !== undefined) q.archived = archived;
   const order = query.get("order");
   if (order !== null) {
     if (order !== "active" && order !== "created") return { error: "order is active or created.", field: "order" };

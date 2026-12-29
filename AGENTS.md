@@ -46,7 +46,7 @@ This repository holds no deploy workflow and no deploy secret.
 | `selfhost/` | Computer | One-VM self-hosting: the gateway under Miniflare (`gateway/`), host install, and `CONTRACT.md` between them |
 | `cli/` | Computer | The `opencomputer` CLI (`@opencomputer/cli`): sign-in, billing, connections, Computer memory and model access |
 | `sdks/typescript/` | Computer | `@opencomputer/sdk`: `/computer` (Computer client) |
-| `docs/` | both | The public docs site (Mintlify, `docs.json` is the nav): `slack/`, `self-hosting/`, `api/` |
+| `docs/` | both | The public docs site (Fumadocs, static export; `docs.json` is the nav; see `docs/README.md`): `slack/`, `self-hosting/`, `api/` |
 | `sdks/python/` | none | Deprecated client of the deleted sandbox platform; no further releases |
 | `.agents/` | | Older in-repo design and work notes; new ones go to the knowledge repository |
 
@@ -63,7 +63,7 @@ Change both sides together, or keep the old shape readable:
 - **Computer protocols**: `computer/src/protocol*.ts` (gateway, host, runner)
   and the backend's hand-written port of the gateway side in
   `services/managed-agents/src/host-protocol/`. A test holds its version
-  numbers to those in `computer/src/protocol.ts` and `protocol-ci.ts`; the
+  numbers to the one in `computer/src/protocol.ts`; the
   frames' shapes it does not check. From protocol 9 there is one source,
   `computer/contracts/host/`, which managed-agents imports; no host speaks it
   yet. Editing any `computer/src/protocol*.ts`

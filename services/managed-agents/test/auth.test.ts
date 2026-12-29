@@ -111,6 +111,15 @@ describe("OpenComputer managed-agent assertions", () => {
     expect(await authenticate({ principal: "admin" })).toBeNull();
     expect(await authenticate({ session_key: "T1:C1:100.1" })).toBeNull();
     expect(await authenticate({ principal: "computer", session_key: 7 })).toBeNull();
+    // That the session is a person's: said as `true` beside a session, or not at all.
+    expect(await authenticate({ principal: "computer", session_key: "cs_1", session_person: true })).toMatchObject({ sessionKey: "cs_1", sessionPerson: true });
+    for (const said of ["true", 1, false, null]) expect(await authenticate({ principal: "computer", session_key: "cs_1", session_person: said })).toBeNull();
+    expect(await authenticate({ principal: "computer", session_person: true })).toBeNull();
+    expect(await authenticate({ session_person: true })).toBeNull();
+    // On the session API the session is the agent the principal names; a person's key names none.
+    const caller = (kind: string) => ({ org: "org_test", subject: "cs_1", kind, via: "agent", scopes: [], audiences: [], ...(kind === "agent" ? { session: "cs_1" } : {}), admin: false, credential: { id: "k", expiresAt: null } });
+    expect(await authenticate({ oc_principal: caller("agent"), session_person: true })).toMatchObject({ sessionPerson: true, ocPrincipal: { session: "cs_1" } });
+    expect(await authenticate({ oc_principal: caller("key"), session_person: true })).toBeNull();
   });
 
   it("rejects assertions for a different audience", async () => {
@@ -251,6 +260,10 @@ describe("computer grant routes", () => {
     for (const [method, path] of <[string, string][]>[
       ["POST", "/v1/connections"],
       ["DELETE", "/v1/connections/conn_1"],
+      ["POST", "/v1/connections/con_1/tools/approve"],
+      ["PUT", "/v1/connections/con_1/grants/user/me"],
+      ["POST", "/v1/connectors"],
+      ["DELETE", "/v1/connectors/cn_1"],
       ["POST", "/v1/projects/p1/service-connections"],
       ["POST", "/v1/computer/service-connections"],
       ["DELETE", "/v1/computer/service-connections"],
@@ -266,6 +279,8 @@ describe("computer grant routes", () => {
     }
     for (const [method, path] of <[string, string][]>[
       ["GET", "/v1/connections"],
+      ["POST", "/v1/mcp"],
+      ["GET", "/v1/connectors"],
       ["post", "/v1/connections/linear/fetch"],
       ["POST", "/v1/projects"],
       ["POST", "/v1/projects/p1/deployments"],

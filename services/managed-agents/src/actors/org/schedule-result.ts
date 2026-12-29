@@ -81,11 +81,11 @@ export function runNotTaken(tx: Tx, runId: string, error: RunError): void {
 
 // ------------------------------------------------------------------ the turn ended
 
-/** What the run raised (5.3): in doubt, it did. */
+/** What the run raised (5.3): in doubt, it did. A conversation beneath it is nothing it raised: becoming a bot made it (design 028 4.5). */
 function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">, said: boolean): boolean {
   const at = run.run_session!;
   if (s.action === "session") {
-    return asks(readSession(tx.sql, at)) || descendantsOf(tx.sql, at).length > 0 || ["need", "note", "result"].some((table) => any(tx, `SELECT 1 FROM ${table} WHERE session_id = ?`, at));
+    return asks(readSession(tx.sql, at)) || descendantsOf(tx.sql, at).some((d) => d.conversation_key === null) || ["need", "note", "result"].some((table) => any(tx, `SELECT 1 FROM ${table} WHERE session_id = ?`, at));
   }
   // By time, as what the platform records of a pull request names no turn. The change an event run was started by has the run's own time.
   const since = run.created_at;
@@ -96,7 +96,7 @@ function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">, said: boo
     any(tx, "SELECT 1 FROM note WHERE session_id = ? AND created_at >= ?", at, since) ||
     any(tx, "SELECT 1 FROM result WHERE session_id = ? AND created_at >= ?", at, since) ||
     any(tx, "SELECT 1 FROM occurrence WHERE session_id = ? AND kind = 'result.changed' AND at > ?", at, since) ||
-    any(tx, "SELECT 1 FROM session WHERE parent_session = ? AND created_at >= ? AND run_of IS NULL", at, since)
+    any(tx, "SELECT 1 FROM session WHERE parent_session = ? AND created_at >= ? AND run_of IS NULL AND conversation_key IS NULL", at, since)
   );
 }
 

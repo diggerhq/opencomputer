@@ -14,7 +14,7 @@ const C = 'cccccccccccccccc';
 // An hour ahead of the clock: a directory this test makes has a change time the kernel set, and it must count as old.
 const NOW = Date.now() + 3_600_000;
 const OLD = NOW - 11 * 60_000;
-const record = (id: string, usedAt = OLD): SandboxRecord => ({ id, person: 'p', key: `C1:${id}`, createdAt: '', usedAt: new Date(usedAt).toISOString() });
+const record = (id: string, usedAt = OLD): SandboxRecord => ({ id, person: 'p', key: `C1:${id}`, sessionId: `cs_${id}`, createdAt: '', usedAt: new Date(usedAt).toISOString() });
 const box = (id: string, state = 'running', createdAt = OLD): ContainerInfo => ({ id, state, abi: '1', image: 'img', createdAt });
 
 function rig(o: { inventory?: Partial<Inventory> | Error; records?: SandboxRecord[]; running?: string[]; sockets?: string[]; adopt?: (r: SandboxRecord) => Promise<unknown>; unread?: string[];
@@ -65,7 +65,7 @@ describe('host restart', () => {
   it('takes back a running container as its record: token socket, checked dial, adopt; in that order', async () => {
     const t = rig({ inventory: { containers: [box(A)] }, records: [record(A)], sockets: [A] });
     expect([...(await t.s.reconcile())]).toEqual([A]);
-    expect(t.log).toEqual(['inventory', `tokens ${A} C1:${A}`, `dial ${A}/runners/${A}.sock`, `adopt ${A} C1:${A}`]);
+    expect(t.log).toEqual(['inventory', `tokens ${A} cs_${A}`, `dial ${A}/runners/${A}.sock`, `adopt ${A} C1:${A}`]);
   });
 
   it('stops a running container whose record says its spare was never claimed: it is not taken back, whatever its runner would report', async () => {

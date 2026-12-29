@@ -5,12 +5,12 @@
 
 import { DurableObject } from "cloudflare:workers";
 
-import { type AcceptResult } from "../session-log/contract.js";
+import { type AcceptResult, type MessageProgress } from "../session-log/contract.js";
 import { type SlackEcho } from "../org/contract.js";
 import { type BillingNotice, type BillingNoticeResult, type SlackGrant, type SlackRpc } from "./contract.js";
 import { POSTED_BY, POSTED_FOR } from "../../slack-api/posted-for.js";
 import { type Reply } from "../../durable/rpc-reply.js";
-import { type ActorEnv, logOf, orgOf, slackOf, computerOf } from "../addresses.js";
+import { type ActorEnv, logOf, orgOf, slackOf, computerOf, threadWriterOf } from "../addresses.js";
 import { alarms } from "../../durable/alarms.js";
 import { type Emitter, emitter } from "../../telemetry/log-emitter.js";
 import { slackTsMs, type TelemetryEnv } from "../../telemetry/gateway.js";
@@ -57,6 +57,9 @@ import {
   computerHeld,
   sessionGoneText,
 } from "./access.js";
+import { botApp, type BotAppsAt, dropBotApp, leaveWorkspace, startBotApp } from "./bot-apps.js";
+import { checkBotApp, hearBotApp, tellNotYet } from "./bot-events.js";
+import { installBotApp } from "./bot-install.js";
 import { ACCESS_VIEW, ownerView, readOnlyView, submittedKey, submittedPeople } from "./access-view.js";
 import {
   joinRequestMessages,
@@ -77,11 +80,16 @@ import {
 } from "../../slack-api/web-api.js";
 import type { CalvinSlackFile } from "../../host-protocol/slack-file.js";
 import { findThreadLinks, forwardedLinked, LINK_TIMEOUT_MS, type Linked, MAX_POST_CHARS, neutralizeBroadcasts, ThreadAccess } from "../../slack-api/threads.js";
+import { describeChannel, peopleIn } from "../../slack-api/model-text.js";
+import type { SlackPressInput, SlackTurnInput } from "../../slack-api/turn-input.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../../ids/slack-ids.js";
 import { isMemberId, memberId } from "../../ids/session-ids.js";
 import { surfaceIdFor } from "../../ids/surface-ids.js";
+import { marks } from "./marks.js";
+import { Names } from "./names.js";
 import { links, settings, threads } from "./tables.js";
-import { owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
+import { eraseGroup, writers } from "./writers.js";
+import { type OwedPost, owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
 import { STEPS } from "./schema.js";
 import { tellBilling } from "./billing-notices.js";
 import { announce } from "./announcements.js";
@@ -118,6 +126,31 @@ type Job = MessageJob | OtherJob;
 const isOther = (job: Job): job is OtherJob => "item" in job;
 
 /**
+ * What became of a message (`message.handled`): a `turn` SessionLog took (started or queued), a `command`, `ignored`
+ * (not addressed to the app, another team, nothing in it, the second event of a mention), `refused` (not a member, the
+ * session or turn refused) or `failed` (the queue gave up on it).
+ */
+type HandledResult = "turn" | "command" | "ignored" | "refused" | "failed";
+type Addressed = "dm" | "mention" | "thread" | "none";
+interface Handled {
+  result: HandledResult;
+  reason?: string;
+  addressed?: Addressed;
+  /** The session a turn went to (`cs_…`): the key every gateway event of the session carries (design 029 0b). */
+  sessionId?: string;
+}
+
+/** How a message was addressed to the app: a direct message, a mention, a reply in a thread the app runs, or none. */
+function addressedOf(job: MessageJob, ours: boolean): Addressed {
+  if (job.channelType === "im" || job.channelId.startsWith("D")) return "dm";
+  if (job.mentioned) return "mention";
+  return ours ? "thread" : "none";
+}
+
+/** A refusal's code as telemetry keeps it: a short snake_case word, else `other` (codes are open strings). */
+const codeOf = (code: string): string => (/^[a-z][a-z0-9_]{0,39}$/.test(code) ? code : "other");
+
+/**
  * A held message's files, as `session_context.files` keeps them: the file objects the gateway gave (design 022, 5.3),
  * or, in a row held before that, only their names. Names for the model's text; objects for the runner's entries.
  */
@@ -151,16 +184,23 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     if (event !== "owed.dead" || fields?.call !== "process") return;
     // Given up: nothing will run, so a message's working status comes off.
     const job = owed.lastDead(this.sql, String(fields.group ?? "")) as Job | undefined;
-    if (job && !isOther(job)) this.withdraw(job);
+    if (job && !isOther(job)) {
+      this.withdraw(job);
+      const team = settings.get(this.sql, "slackTeamId");
+      const ours = team !== undefined && threads.sessionOf(this.sql, sessionKey(team, job.channelId, job.threadTs)) !== undefined;
+      this.handled(job, { result: "failed", reason: "gave_up", addressed: addressedOf(job, ours) });
+    }
     const where = /^thread:([^:]+):(.*)$/.exec(String(fields.group ?? ""));
     const team = settings.get(this.sql, "slackTeamId");
+    const sessionId = where && team ? threads.sessionOf(this.sql, sessionKey(team, where[1]!, where[2]!)) : undefined;
     this.emit("queue.failed", {
-      ...(where && team ? { session_key: sessionKey(team, where[1]!, where[2]!) } : {}),
+      ...(sessionId ? { session_key: sessionId } : {}),
       outcome: "failed",
       error_type: "unknown",
       attempt: fields.tries,
     }, "error");
   };
+  private readonly names: Names;
   private access?: { teamId: string; threads: ThreadAccess };
   /** Acknowledgements in flight, by `<channel>:<message ts>`: ordering only, so a withdrawal comes after its acknowledgement. */
   private readonly acking = new Map<string, Promise<void>>();
@@ -171,6 +211,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     super(ctx, env);
     this.sql = sqlOf(ctx.storage);
     migrate(this.sql, STEPS);
+    this.names = new Names(this.sql, (id) => this.calledInSlack(id), (work) => this.ctx.waitUntil(work));
   }
 
   override fetch(): Response {
@@ -239,6 +280,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     let job: Job | null = null;
     let threadKey: string | null = null;
     let left: string | null = null;
+    /** A message that will not reach the queue, for `message.handled`. */
+    let unqueued: { job: MessageJob; reason: string } | null = null;
     if (e.kind === "interaction") {
       job = { item: "interaction", id: e.id, body: e.body };
       threadKey = `interaction:${e.id}`;
@@ -250,7 +293,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
         if (normalized) {
           job = normalized;
           threadKey = `${normalized.channelId}:${normalized.threadTs}`;
-        }
+        } else unqueued = { job: parsed.job, reason: "empty" };
       } else if (parsed.kind === "member-left") {
         if (parsed.teamId === teamId) left = parsed.userId;
       } else if (parsed.kind === "stop") {
@@ -273,9 +316,18 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       // Slack sends both `message` and `app_mention` for one mention, with different event ids: the first is the one.
       this.sql.exec("DELETE FROM slack_messages WHERE received_at < ?", now - DEDUP_TTL_MS);
       const fresh = this.sql.exec("INSERT OR IGNORE INTO slack_messages (message_key, received_at) VALUES (?, ?) RETURNING message_key", `${job.channelId}:${job.messageTs}`, now);
-      return fresh.length ? this.oweMessage(job) : null;
+      if (fresh.length) return this.oweMessage(job);
+      unqueued = { job, reason: "duplicate" };
+      return null;
     });
-    if (left) this.access?.threads.forget(left);
+    if (unqueued) {
+      const { job: dropped, reason } = unqueued as { job: MessageJob; reason: string };
+      this.handled(dropped, { result: "ignored", reason });
+    }
+    if (left) {
+      this.access?.threads.forget(left);
+      this.names.forget(left);
+    }
     // The working status before the queue gets to the message, beside it, never holding it up.
     if (acked) this.startAcknowledgement(acked);
     this.ctx.waitUntil(this.sendOwedNow());
@@ -285,7 +337,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   /**
    * A message owed a `process` call, in the caller's transaction. One that will run as a turn (not a
    * `!` command; addressed to the app, or in a thread that has a session or is about to) is marked
-   * `acked` and recorded in `acks`; the caller starts its working status after the transaction
+   * `acked` and recorded (marks.ts); the caller starts its working status after the transaction
    * (`startAcknowledgement`). The marked job when it is to be acknowledged, else null.
    */
   private oweMessage(job: MessageJob): MessageJob | null {
@@ -300,7 +352,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       return null;
     }
     const marked: MessageJob = { ...plain, acked: true };
-    this.sql.exec("INSERT INTO acks (thread_key, user_id, ts) VALUES (?, ?, ?) ON CONFLICT(thread_key) DO UPDATE SET user_id = excluded.user_id, ts = excluded.ts", key, job.userId, job.messageTs);
+    marks.add(this.sql, key, job.messageTs);
     oweProcess(this.sql, threadKey, marked);
     return marked;
   }
@@ -363,32 +415,56 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   protected async process(job: Job): Promise<void> {
     if (isOther(job)) return this.processOther(job);
+    const handled = await this.message(job);
     // A message that did not become a turn (refused, not a member, ...): its working status comes off.
-    if (!(await this.message(job))) this.withdraw(job);
+    if (handled.result !== "turn") this.withdraw(job);
+    this.handled(job, handled);
   }
 
-  /** A message: a command, or a turn in its thread's session. Whether SessionLog took a turn. */
-  private async message(job: MessageJob): Promise<boolean> {
+  /**
+   * `message.handled`, once per message that reached the queue (work 216): what became of it, and how it was
+   * addressed. Never its text, channel or person; `session_key` only on a turn, to join it to the turn's events.
+   */
+  private handled(job: MessageJob, h: Handled): void {
+    this.emit("message.handled", {
+      result: h.result,
+      ...(h.reason ? { reason: h.reason } : {}),
+      addressed: h.addressed ?? addressedOf(job, false),
+      ...(job.eventId ? { surface_event_id: job.eventId } : {}),
+      ...(h.sessionId ? { session_key: h.sessionId } : {}),
+    }, h.result === "failed" ? "error" : "info");
+  }
+
+  /** A message: a command, or a turn in its thread's session. What became of it. */
+  private async message(job: MessageJob): Promise<Handled> {
     const teamId = settings.get(this.sql, "slackTeamId");
-    if (!teamId || teamId !== job.teamId) return false;
+    if (!teamId || teamId !== job.teamId) return { result: "ignored", reason: "other_team" };
     const key = sessionKey(teamId, job.channelId, job.threadTs);
     const known = threads.sessionOf(this.sql, key);
     // A reply in a thread Computer ran before this actor knew threads (the carry has none) goes on as one this actor knows.
-    if (!known && !job.mentioned && job.channelType !== "im" && !(job.threadTs !== job.messageTs && (await computerOf(this.env, this.org()).slackThreadRan(key)))) return false;
+    const ours = known !== undefined || (!job.mentioned && job.channelType !== "im" && job.threadTs !== job.messageTs && (await computerOf(this.env, this.org()).slackThreadRan(key)));
+    const addressed = addressedOf(job, ours);
+    if (!ours && !job.mentioned && job.channelType !== "im") return { result: "ignored", reason: "not_addressed", addressed };
+
+    const text = commandText(job.text);
+    const command = slackCommand(commandWord(text));
+    // The names the turn needs, asked beside all that comes before it. A linked thread is read with its people named.
+    const names = this.names;
+    const dm = job.channelType === "im" || job.channelId.startsWith("D");
+    const said = [...this.heldContext(key).context, ...forwardedLinked(job.forwarded)];
+    const named = command ? undefined : names.ask([...peopleIn(job.text, job.userId, said), ...(dm ? [] : [job.channelId])]);
 
     const p = await this.principal(job.userId);
     if (!p) {
       if (job.mentioned || job.channelType === "im") await this.ephemeral(job, ONLY_MEMBERS_TEXT);
-      return false;
+      return { result: "refused", reason: "not_member", addressed };
     }
     this.ctx.waitUntil(this.registerPerson(job.userId).catch(() => {}));
 
     // A command is a call, not a turn (40.11 step 3).
-    const text = commandText(job.text);
-    const command = slackCommand(commandWord(text));
     if (command) {
       await this.command(command, text, job, key, known, p);
-      return false;
+      return { result: "command", reason: command, addressed };
     }
 
     // A message that starts a thread: the session (idempotent on its id, so a retry creates it again), then the thread recorded.
@@ -405,32 +481,37 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       });
       if (!created.ok) {
         console.warn(JSON.stringify({ level: "warn", event: "slack.session_refused", code: created.code }));
-        return false;
+        return { result: "refused", reason: `session_${codeOf(created.code)}`, addressed };
       }
-      threads.put(this.sql, key, sid);
+      // A thread announced here meanwhile (`announce`) has it: the next try finds that session, and asks whether this person may write to it.
+      if (threads.put(this.sql, key, sid) !== sid) throw new Error("another session has the thread");
     }
 
     // The turn.
     const above = !known && job.channelType !== "im" && job.threadTs !== job.messageTs;
-    const linked = await this.linkedThreads(job, above);
+    const [linked] = await Promise.all([this.linkedThreads(job, above), named]);
     // A held message allowed to run is delivered as itself, not as context.
     this.sql.exec("DELETE FROM session_context WHERE key = ? AND ts = ?", key, job.messageTs);
     const { context, upTo } = this.heldContext(key);
     const id = await turnIdFor(key, job.messageTs);
-    const body = {
+    const body: { input: string; slack: SlackTurnInput } = {
       input: job.text,
       slack: {
         userId: job.userId,
         ts: job.messageTs,
         files: job.files ?? [],
         mentioned: job.mentioned || job.channelType === "im",
+        // A DM is always addressed to the agent, even when Slack omits channel_type.
+        ...(job.mentionedInline && !dm ? { mentionedInline: true } : {}),
         context,
         linked,
+        named: names.of(peopleIn(job.text, job.userId, [...context, ...linked]), job.channelId, dm),
       },
     };
     const result = await logOf(this.env, sid).accept(p, { id, kind: "turn", body, surfaceId: await surfaceIdFor(sid, "slack", key) });
     await this.afterTurn(job, key, result, upTo);
-    return result.ok;
+    if (result.ok) return { result: "turn", addressed, sessionId: sid };
+    return { result: "refused", reason: codeOf(result.code === "refused" ? result.reason : result.code), addressed };
   }
 
   /** What SessionLog answered a turn: delivered, held (`forbidden`), or the person told. */
@@ -616,10 +697,11 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     if (!sid || !where) return;
     const p = await this.principal(userId);
     if (!p) return this.ephemeral(where, ONLY_MEMBERS_TEXT);
+    const name = this.names.of([userId], "", true).people[userId];
     const entry =
       prompt.value === "dismiss"
         ? { id: await entryIdFor("ds", id), kind: "dismiss" as const, body: { askId: prompt.promptId } }
-        : { id: await entryIdFor("an", id), kind: "answer" as const, body: { askId: prompt.promptId, slack: { userId, value: prompt.value } } };
+        : { id: await entryIdFor("an", id), kind: "answer" as const, body: { askId: prompt.promptId, slack: { userId, value: prompt.value, ...(name ? { name } : {}) } satisfies SlackPressInput } };
     const r = await logOf(this.env, sid).accept(p, { ...entry, surfaceId: await surfaceIdFor(sid, "slack", prompt.sessionKey) });
     if (r.ok) return;
     if (r.code === "forbidden") return this.ephemeral(where, notAskedText());
@@ -718,16 +800,34 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       const { from, to } = body as { from: string; to: string };
       return orgOf(this.env, this.org()).linkPerson(from, to);
     }
+    if (call === "eraseWriter") return threadWriterOf(this.env, (body as { id: string }).id).erase();
     if (call === "changed") return computerOf(this.env, this.org()).changed("slack");
     if (call === "memberLeft") return computerOf(this.env, this.org()).memberLeft(body as string);
     if (call === "post") {
-      const { method, body: args } = body as { method: string; body: Record<string, unknown> };
+      const post = body as OwedPost;
+      if (post.writer && (await this.byWriter(post, post.writer))) return;
+      const { method, body: args } = post;
       const result = await this.slack(method, args);
       // Rate limited: tried again on the post schedule, not before Slack's Retry-After; other refusals are final.
       if (slackRateLimited(result)) throw new RetryAfter(`${method}: ${result.error}`, result.retryAfterMs ?? 0);
       return;
     }
+    if (call === "botNotice") return tellNotYet(this.botApps(), body as Parameters<typeof tellNotYet>[1]);
+    if (call === "botAppGone") return checkBotApp(this.botApps(), (body as { attempt: string }).attempt);
     console.warn(JSON.stringify({ level: "warn", event: "slack.owed_unknown", call }));
+  }
+
+  /** Whether the thread's writer answers for the post: it took it, or its session is deleted and nobody sends it. */
+  private async byWriter({ method, body }: OwedPost, writer: NonNullable<OwedPost["writer"]>): Promise<boolean> {
+    const { teamId, channelId, threadTs } = parseSessionKey(writer.thread)!;
+    const answer = await threadWriterOf(this.env, writer.id).post({
+      org: this.org(),
+      thread: { team: teamId, channel: channelId, ts: threadTs },
+      method,
+      args: body,
+      ...(writer.key ? { key: writer.key } : {}),
+    });
+    return answer !== "not_holder";
   }
 
   private sendOwedNow(): Promise<void> {
@@ -905,7 +1005,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     );
   }
 
-  /** In the caller's transaction: the thread's status cleared and, with `ts`, 👀 off that message (its `acks` row gone), owed in the thread's post order. */
+  /** In the caller's transaction: the thread's status cleared and, with `ts`, 👀 off that message (its mark gone), owed in the thread's post order. */
   private oweAckOff(key: string, ts: string | undefined): void {
     const where = parseSessionKey(key);
     if (!where) return;
@@ -913,7 +1013,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     owePost(this.sql, key, "agents.sessions.setStatus", { channel_id: where.channelId, thread_ts: where.threadTs, status: threads.sessionOf(this.sql, key) ? "active" : "closed" });
     if (!ts) return;
     owePost(this.sql, key, "reactions.remove", { channel: where.channelId, timestamp: ts, name: "eyes" });
-    this.sql.exec("DELETE FROM acks WHERE thread_key = ? AND ts = ?", key, ts);
+    marks.drop(this.sql, key, ts);
   }
 
   /** The working status on the thread, or 👀 where that is unavailable. */
@@ -923,13 +1023,16 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     let result = await this.slack("agents.sessions.setStatus", { channel_id: job.channelId, thread_ts: job.threadTs, status: "processing", initiator_user_id: job.userId });
     if (!result.ok) {
       indicator = "reaction";
+      marks.eyes(this.sql, key, job.messageTs);
       result = await this.slack("reactions.add", { channel: job.channelId, timestamp: job.messageTs, name: "eyes" });
     }
     // K1: Slack's time for the message → the indicator confirmed.
     const confirmed = Date.now();
     const sentAt = job.trace?.sentAt ?? slackTsMs(job.messageTs);
+    // A thread's first message may be acknowledged before its session exists: then without the id, never one worked out from the key.
+    const sessionId = threads.sessionOf(this.sql, key);
     this.emit("ack.done", {
-      session_key: key,
+      ...(sessionId ? { session_key: sessionId } : {}),
       // The message's turn id, which its runner's events carry too: a message's times join on it (tinybird `slack_chain`).
       dispatch_id: await turnIdFor(key, job.messageTs),
       ...(job.trace?.id ? { trace_id: job.trace.id } : {}),
@@ -972,11 +1075,21 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     return [...forwarded, ...linked];
   }
 
+  private async calledInSlack(id: string): Promise<string | undefined> {
+    if (/^[UW]/.test(id)) {
+      const name = await this.threadAccess().name(id);
+      // The id is what it says when it could not find out.
+      return name === id ? undefined : name;
+    }
+    const r = await this.slack("conversations.info", { channel: id });
+    return r.ok && r.channel ? describeChannel(id, r.channel as Parameters<typeof describeChannel>[1]) : undefined;
+  }
+
   // ------------------------------------------------------------------ the rest of SlackRpc (slices 2 and 3)
 
 
   /** A child of a Slack thread's session: its brief posted at the top level of the parent's channel, once, and that thread recorded as the child's. */
-  async announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string }> {
+  async announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string | null }> {
     await this.ready();
     this.org();
     return announce(this.sql, (method, body) => this.slack(method, body), child);
@@ -1029,12 +1142,44 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     } else if (e.code !== "insufficient_credits" && /^[UW][A-Z0-9]+$/.test(person)) {
       owePost(this.sql, e.threadKey, "chat.postEphemeral", { channel: where.channelId, user: person, thread_ts: where.threadTs, text: e.code === "model_refused" ? REFUSED_TEXT : `${REFUSED_TEXT} (${e.code})` });
     }
-    this.oweAckOff(e.threadKey, this.ackedIn(e.threadKey));
+    // Org names a thread, not the refused message. SessionLog sends its exact id via progress.
+    this.oweAckOff(e.threadKey, undefined);
   }
 
-  /** The message of a thread that has 👀 on it. */
+  /** The thread's latest message whose turn has not begun. */
   private ackedIn(key: string): string | undefined {
-    return this.sql.exec<{ ts: string }>("SELECT ts FROM acks WHERE thread_key = ?", key)[0]?.ts;
+    return marks.in(this.sql, key).at(-1);
+  }
+
+  async progress(sessionId: string, said: MessageProgress[]): Promise<void> {
+    await this.ready();
+    this.org();
+    const key = threads.keyOf(this.sql, sessionId);
+    const where = key ? parseSessionKey(key) : null;
+    if (!key || !where) return;
+    const ids = await marks.ids(this.sql, key);
+    if (!ids.size) return;
+    // 👀 still on its way to Slack lands first, so that it can come off.
+    await Promise.all([...ids.values()].map((ts) => this.acking.get(`${where.channelId}:${ts}`)));
+    this.sql.transaction(() => {
+      for (const one of said) {
+        const { on, off } = marks.apply(this.sql, key, ids, one);
+        for (const ts of on) owePost(this.sql, key, "reactions.add", { channel: where.channelId, timestamp: ts, name: "eyes" });
+        for (const ts of off) owePost(this.sql, key, "reactions.remove", { channel: where.channelId, timestamp: ts, name: "eyes" });
+      }
+    });
+    // Off SessionLog's call: Slack's answers are this actor's to wait for.
+    this.ctx.waitUntil(this.sendPosts([key]));
+  }
+
+  /** Reads its own rows and nothing else: a claim is made beside a turn's start (thread-writer/claim.ts). */
+  async threadWriter(key: string, session: string, candidate: string): Promise<string | null> {
+    return this.sql.transaction(() => writers.claim(this.sql, key, session, candidate));
+  }
+
+  async sessionGone(sessionId: string): Promise<void> {
+    this.sql.transaction(() => writers.gone(this.sql, sessionId));
+    this.ctx.waitUntil(owed.run(this.sql, (call, body) => this.sendOwed(call, body), Date.now(), this.owedEmit, eraseGroup(sessionId)));
   }
 
   async held(sessionId: string): Promise<void> {
@@ -1148,8 +1293,13 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const org = this.org();
     this.mayInstall(p);
     const sealed = await seal(grant.botToken, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "slack-bot-token", `${org}\0${grant.teamId}`);
+    let takeOut: ReturnType<typeof leaveWorkspace> | undefined;
     this.sql.transaction(() => {
-      if (settings.get(this.sql, "slackTeamId") !== grant.teamId) this.sql.exec("DELETE FROM join_requests");
+      if (settings.get(this.sql, "slackTeamId") !== grant.teamId) {
+        this.sql.exec("DELETE FROM join_requests");
+        this.names.clear();
+        takeOut = leaveWorkspace(this.sql);
+      }
       settings.put(this.sql, "slackTeamId", grant.teamId);
       settings.put(this.sql, "slackTeamName", grant.teamName);
       settings.put(this.sql, "slackBotUserId", grant.botUserId);
@@ -1165,6 +1315,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     });
     this.token = undefined;
     this.access = undefined;
+    if (takeOut) this.ctx.waitUntil(takeOut(this.botApps()));
     await this.sendOwedNow();
   }
 
@@ -1182,13 +1333,16 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   }
 
   private forget(): void {
-    this.sql.transaction(() => {
+    const takeOut = this.sql.transaction(() => {
       for (const key of ["slackTeamId", "slackTeamName", "slackBotUserId", "slackBotToken", "slackInstallerUserId"]) settings.drop(this.sql, key);
       this.sql.exec("DELETE FROM join_requests");
+      this.names.clear();
       owed.add(this.sql, { group: "changed", key: "changed:slack", call: "changed", body: "slack" });
+      return leaveWorkspace(this.sql);
     });
     this.token = undefined;
     this.access = undefined;
+    this.ctx.waitUntil(takeOut(this.botApps()));
   }
 
   async startInstall(p: Principal, nonce: string): Promise<void> {
@@ -1254,6 +1408,41 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const channel = opened.ok ? opened.channel?.id : undefined;
     const posted = channel ? await this.slack("chat.postMessage", { channel, text }) : opened;
     return posted.ok;
+  }
+
+  // ------------------------------------------------------------------ the published bots' own apps (bot-apps.ts)
+
+  private async botAppsFor(p: Principal): Promise<BotAppsAt> {
+    await this.ready();
+    if (p.org !== this.org()) throw new Error("forbidden: another organization's bot");
+    return this.botApps();
+  }
+
+  private botApps(): BotAppsAt {
+    return { sql: this.sql, org: this.org(), origin: this.publicOrigin(), sealKey: this.env.BLUE_CHANNEL_ENCRYPTION_KEY };
+  }
+
+  async botApp(p: Principal, bot: string, link: boolean): ReturnType<SlackRpc["botApp"]> {
+    return botApp(await this.botAppsFor(p), bot, link ? p.subject : null);
+  }
+
+  async startBotApp(p: Principal, ask: Parameters<SlackRpc["startBotApp"]>[1]): ReturnType<SlackRpc["startBotApp"]> {
+    return startBotApp(await this.botAppsFor(p), { ...ask, by: p.subject });
+  }
+
+  async dropBotApp(p: Principal, bot: string): ReturnType<SlackRpc["dropBotApp"]> {
+    return dropBotApp(await this.botAppsFor(p), bot);
+  }
+
+  async installBotApp(p: Principal, attempt: string, returns: number, back: Parameters<SlackRpc["installBotApp"]>[3]): ReturnType<SlackRpc["installBotApp"]> {
+    return installBotApp(await this.botAppsFor(p), attempt, returns, back);
+  }
+
+  async hearBotApp(attempt: string, d: Parameters<SlackRpc["hearBotApp"]>[1]): ReturnType<SlackRpc["hearBotApp"]> {
+    await this.ready();
+    const heard = await hearBotApp(this.botApps(), attempt, d, async (bot) => (await orgOf(this.env, this.org()).subjectOf(bot)).kind === "bot");
+    if (heard.result === "accepted") this.ctx.waitUntil(this.sendOwedNow());
+    return heard;
   }
 
   // ------------------------------------------------------------------ the team router (`slack-team:<teamId>`)

@@ -17,10 +17,12 @@ import {
   Building2,
   Ellipsis,
   KeyRound,
+  Lock,
   Plus,
   TriangleAlert,
   UserRound,
 } from 'lucide-react'
+import { getOrgMembers } from '@/api/client'
 import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyCommand } from '@/components/copy-row'
@@ -41,6 +43,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { AuthContext } from '@/hooks/useAuth'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import { cn } from '@/lib/utils'
@@ -80,6 +88,21 @@ const COPY = {
     then: "Codex threads need a member's ChatGPT subscription",
   },
 } as const
+
+// What a member sees in place of the controls: only an admin changes the lists.
+const ADMIN_ONLY =
+  'Only an organization admin can add, reorder or remove fallbacks.'
+
+/**
+ * Who a member asks, from the org's member list (every member may read it):
+ * up to two admins by name, then "another admin". Generic when it's unknown.
+ */
+function askAdmins(names: string[]) {
+  if (!names.length) return 'Ask one if you need a fallback added.'
+  if (names.length === 1) return `Ask ${names[0]} to add one.`
+  if (names.length === 2) return `Ask ${names[0]} or ${names[1]} to add one.`
+  return `Ask ${names[0]}, ${names[1]} or another admin to add one.`
+}
 
 const count = (n: number) => `${n} fallback${n === 1 ? '' : 's'}`
 
@@ -273,7 +296,24 @@ function FallbackList({
           <Button variant="outline" size="sm" onClick={onAdd}>
             <Plus /> Add fallback
           </Button>
-        ) : null}
+        ) : (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                {/* aria-disabled, not disabled: it stays focusable, so the tooltip shows on hover and focus. */}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-disabled
+                  aria-label={`Add fallback. ${ADMIN_ONLY}`}
+                >
+                  <Lock /> Add fallback
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{ADMIN_ONLY}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
       </div>
       <ol className="sm:ml-12">
         {items.map((fallback, index) => (
@@ -303,6 +343,15 @@ export function OrgFallbacks() {
     queryKey: orgFallbacksQueryKey,
     queryFn: getOrgFallbacks,
   })
+  // Only a member needs the admins' names, to know whom to ask.
+  const members = useQuery({
+    queryKey: ['org-members'],
+    queryFn: getOrgMembers,
+    enabled: lists.data?.canManage === false,
+  })
+  const admins = (members.data ?? [])
+    .filter((m) => m.role === 'owner' || m.role === 'admin')
+    .map((m) => m.name || m.email)
   const [adding, setAdding] = useState<OrgKeyProvider | null>(null)
   if (!lists.data) return null
   const { fallbacks, canManage, connect = false } = lists.data
@@ -314,8 +363,16 @@ export function OrgFallbacks() {
           Members without their own subscription run on the first healthy
           fallback, top to bottom. A rate-limited or rejected one is skipped
           until it recovers.
-          {canManage ? '' : ' Admins manage them.'}
         </p>
+        {canManage ? null : (
+          <p className="bg-muted text-foreground mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-xs">
+            <Lock
+              className="text-muted-foreground size-3.5 shrink-0"
+              aria-hidden
+            />
+            {ADMIN_ONLY} {askAdmins(admins)}
+          </p>
+        )}
       </div>
       {(['anthropic', 'openai'] as const).map((provider) => (
         <FallbackList

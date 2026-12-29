@@ -5,11 +5,12 @@ import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
-import { useHighlights, useS, useSurface, useUnder } from '../hooks'
+import { useChat, useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { paneMoves, paneRole, scrimMoves, usePaneFocus } from '../phone/pane'
+import { editsFor } from '../store/doc-change'
 import { SIDE_WIDTH } from '../store/surface-state'
-import { askLine, failureLine, nameOf, type ThreadView } from '../store/views'
+import { askLine, failureLine, nameIn, pageOf, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
@@ -18,10 +19,12 @@ import { TitleMk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
 import { pullRef, resultDetail, resultTitle } from './result-text'
-import { CheckIn, NoSchedule, ScheduleLine, SchedulePanel } from './Schedules'
+import { usedLine, useBotUses } from './bot-uses'
+import { AddSchedule, CheckIn, NoSchedule, ScheduleLine, SchedulePanel } from './Schedules'
 import { ResultIcon } from './ResultIcon'
 import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
+import { Summary } from './Tray'
 
 // A thread page's side column (design 026 4.3): what waits on the person here and under it, the
 // threads under it with their state, its schedules, and what it made, with its thing's Doc. A device,
@@ -169,6 +172,10 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const surface = useSurface()
   const phone = useIsPhone()
   const under = useUnder(thread.id)
+  const chat = useChat(thread.id)
+  const me = useS((s) => s.me)
+  // The tray under the chat is the conversation's; what the bot says of itself stands here (design 028 8.3).
+  const about = chat !== thread.id ? thread.session.page?.summary : null
   const [doneOpen, setDoneOpen] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
   const [allOpen, setAllOpen] = useState(false)
@@ -177,12 +184,20 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const doc = side.doc && (
     <Pressable type="button" className={ROW} onClick={() => surface.openDoc()}>
       <span className="text-muted-foreground flex-none">{I.doc}</span>
-      <span className="min-w-0 flex-1 truncate">Doc</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">Doc</span>
+        {editsFor(thread, me).length > 0 && <span className="text-muted-foreground block truncate text-xs">A change waits for your yes</span>}
+      </span>
     </Pressable>
   )
   return (
     <div className="flex-1 overflow-y-auto pr-3 pb-4 pl-1.5">
       {/* A bot is what its Doc says: first (design 028 4.3). */}
+      {about && (
+        <div className="text-muted-foreground px-2.5 pt-1 pb-3" data-bot-summary>
+          <Summary text={about} />
+        </div>
+      )}
       {thread.bot && doc}
       {side.needs.length > 0 && (
         <Section title="Needs you" count={side.needs.length}>
@@ -267,14 +282,54 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
           {allOpen && hidden.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
         </Section>
       )}
-      <Highlights sid={thread.id} />
+      {thread.bot && <Used bot={thread.id} />}
+      <Highlights sid={chat ?? thread.id} />
+      {/* What the bot did when no one was talking to it is not in the conversation: here, quietly (design 028 8.3). */}
+      {chat !== null && chat !== thread.id && (
+        <Pressable
+          type="button"
+          data-own
+          className={cn(ROW, 'text-muted-foreground mt-3 text-xs')}
+          onClick={() => {
+            surface.openOwn()
+            if (phone) surface.closePane()
+          }}
+        >
+          What it did on its own
+        </Pressable>
+      )}
       {!side.schedules.length && !thread.done && !thread.standIn && !thread.session.runOf && (
-        <Section title="Schedules">
-          <NoSchedule sid={thread.id} className={ROW} />
+        <Section title="Schedules" add={<AddSchedule sid={thread.id} />}>
+          <NoSchedule sid={thread.id} />
           <CheckIn at={thread.session.checkAt} />
         </Section>
       )}
     </div>
+  )
+}
+
+// The connections and repositories the bot was seen to use, for its owner (design 031 3.4). None are listed while there are none.
+function Used({ bot }: { bot: string }) {
+  const own = useS((s) => s.rows.session.get(bot)?.owner.id === s.me)
+  const { used, more, loading, showMore } = useBotUses(bot, own)
+  if (!used.length) return null
+  return (
+    <Section title="Has used">
+      {used.map((u) => (
+        <div key={`${u.kind}:${u.id}`} data-side-use className="flex min-h-8 min-w-0 items-center gap-2 px-2 py-1 text-sm phone:min-h-11">
+          <span className="text-muted-foreground flex-none">{u.kind === 'repository' ? I.repo : I.connection}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate" title={u.label}>{u.label}</span>
+            <span className="text-muted-foreground block truncate text-xs">{usedLine(u)}</span>
+          </span>
+        </div>
+      ))}
+      {more && (
+        <Pressable type="button" className={cn(ROW, 'text-muted-foreground text-xs')} disabled={loading} onClick={showMore}>
+          Show more
+        </Pressable>
+      )}
+    </Section>
   )
 }
 
@@ -311,12 +366,13 @@ function Highlights({ sid }: { sid: string }) {
   )
 }
 
-function Section(props: { title: string; count?: number; children: ReactNode }) {
+function Section(props: { title: string; count?: number; add?: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col">
-      <h3 className={HEAD}>
+      <h3 className={cn(HEAD, props.add && 'relative')}>
         {props.title}
         {props.count ? <span className="text-muted-foreground/60 ml-1.5 tabular-nums">{props.count}</span> : null}
+        {props.add}
       </h3>
       {props.children}
     </section>
@@ -344,6 +400,9 @@ function Child({ t, end }: { t: ThreadView; end?: ReactNode }) {
 function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
   const surface = useSurface()
   const s = useS((st) => st.rows.session.get(r.threadId))
+  // One asked in the reader's conversation with a bot is asked on the bot's page, and goes by the bot's name anywhere.
+  const where = useS((st) => pageOf(st.rows, st.me, r.threadId))
+  const name = useS((st) => nameIn(st.rows, r.threadId))
   const ask = r.kind === 'ask' ? s?.asks.find((a) => a.id === r.id) : undefined
   const text =
     r.what ?? (ask ? askLine(ask) : r.kind === 'failure' ? (s && failureLine(s)) || 'It stopped with an error' : 'Needs you')
@@ -356,12 +415,12 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
       <TitleMk
         mark={r.kind === 'failure' ? 'failed' : 'needs'}
         small
-        className={cn(MARK, r.threadId === here && 'self-center')}
+        className={cn(MARK, where === here && 'self-center')}
       />
       <span className="min-w-0 flex-1">
         <span className="block truncate">{text}</span>
-        {r.threadId !== here && (
-          <span className="text-muted-foreground block truncate text-xs">{nameOf(s)}</span>
+        {where !== here && (
+          <span className="text-muted-foreground block truncate text-xs">{name}</span>
         )}
       </span>
     </Pressable>
