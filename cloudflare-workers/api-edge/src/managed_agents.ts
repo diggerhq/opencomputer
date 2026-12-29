@@ -63,7 +63,7 @@ export interface ManagedAgentsCaller {
   ocPrincipal?: Principal;
 }
 
-const DEFAULT_MANAGED_AGENTS_API_URL = "https://managedagents.opencomputer.dev";
+export const DEFAULT_MANAGED_AGENTS_API_URL = "https://managedagents.opencomputer.dev";
 const DASHBOARD_MANAGED_AGENTS_PREFIX = "/api/dashboard/managed-agents";
 const MAX_AGENT_SOURCE_BYTES = 10 * 1024 * 1024;
 

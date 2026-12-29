@@ -106,6 +106,7 @@ import {
 } from "./principal";
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
 import { type SessionKey, isSignedSessionKey, mintSessionKey, sessionKeyIdExpiry, verifySessionKey } from "./session_key";
+import { sessionKeyRefusal } from "./session_door";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
 import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
@@ -1606,6 +1607,11 @@ async function managedAgentsMount(
     facts.via = "key";
     facts.orgId = caller.orgID;
   }
+  const refused = await sessionKeyRefusal(env, caller, req.method, path);
+  if (refused) {
+    if (facts) facts.auth = "scope";
+    return refused;
+  }
   if (isSelfhost(env)) {
     // No billing on the self-hosted gateway.
   } else if (path === "/api/managed-agents/sessions" && req.method === "POST") {
@@ -2604,12 +2610,16 @@ const edge = {
     if (path === "/api/billing/credits" && req.method === "GET") {
       const caller = await authenticate(req, env, ctx);
       if (!caller) return json({ error: "missing or invalid API key" }, 401);
+      const refused = await sessionKeyRefusal(env, caller, req.method, path);
+      if (refused) return refused;
       return handleCreditsStatus(req, env, caller, (p) => ctx.waitUntil(p));
     }
 
     if (path === "/api/whoami" && req.method === "GET") {
       const caller = await authenticate(req, env, ctx);
       if (!caller) return json({ error: "missing or invalid API key" }, 401);
+      const refused = await sessionKeyRefusal(env, caller, req.method, path);
+      if (refused) return refused;
       const identity = await env.OPENCOMPUTER_DB.prepare(
         `SELECT o.name AS org_name, u.email AS email
            FROM orgs o
