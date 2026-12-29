@@ -40,6 +40,8 @@
 //   the two are set together when a spare is bound, before `claim` is sent.
 //   Until then nothing it asks for is handled (spare-frames.ts); after, it is
 //   asked for the record's thread, whether or not the claim was answered yet.
+// - A published bot's thread takes no spare: one was started with the organization's list of repositories and its
+//   credentials, which nothing a bot runs in is given (design 031).
 // - A spare in a container that leaves is never only asked to: one the pool
 //   evicts has its socket destroyed and is stopped and Removed by container.
 // - A spare taken and not claimed, for whatever reason, is told to exit and
@@ -63,6 +65,7 @@ import type {
   SpareReport,
 } from '../protocol.js';
 import type { RunnerApi } from '../protocol-api.js';
+import { isBotDir } from '../../contracts/host/subject.js';
 import { type HostToGateway, gatewayReport } from '../gateway-protocol.js';
 import { forkDir, forkInfo, mkdirAsRunner, workspacePrepared, workspacesEnabled } from '../workspaces/index.js';
 import { type RunRoot, lines, send, socketFor } from '../ipc.js';
@@ -260,7 +263,7 @@ export function runnerStarts(d: StartDeps) {
    */
   async function claimSandboxed(spares: SandboxSpares, spec: SessionSpec, f: Dimensions, first?: HostCredentials): Promise<Runner | undefined> {
     const codex = spec.harness === 'codex';
-    if (!d.pool.enabled || spares.known(spec) || !workspacesEnabled() || !workspacePrepared(spec.owner)) return;
+    if (isBotDir(spec.owner.dir) || !d.pool.enabled || spares.known(spec) || !workspacesEnabled() || !workspacePrepared(spec.owner)) return;
     if (!d.models.canSpare()) return;
     const t0 = Date.now();
     const data: Record<string, string | number | boolean> = { launch_mode: 'podman', ...(d.image && { image: imageTag(d.image) }) };
