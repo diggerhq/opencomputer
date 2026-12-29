@@ -17,6 +17,7 @@ import { Effect, Scope, Stream } from 'effect';
 import { log } from '../../../log.js';
 import { userContent } from '../../attachments.js';
 import { ACTOR_PROMPT, actorWork } from '../../actor.js';
+import { CONNECTORS, type ConnectorsLink } from '../../connectors.js';
 import { ensureSkills } from '../../skills.js';
 import { calvinServer } from './mcp.js';
 import {
@@ -66,6 +67,7 @@ export const CLAUDE_CAPS: Capabilities = {
 };
 
 const asError = (e: unknown) => e as Error;
+const RELIST_MS = 5000;
 
 class ClaudeHarness implements Harness {
   readonly id = 'claude' as const;
@@ -76,11 +78,14 @@ class ClaudeHarness implements Harness {
   readonly models: Effect.Effect<ModelInfo[], Error>;
   /** Each steer's uuid in Claude Code's queue, by its message id: what `withdraw` names. */
   private steerUuids = new Map<string, string>();
+  /** The model may still be told of a tool that was replaced or is gone (`refreshTools`). */
+  private outdated = false;
 
   constructor(
     private q: Query,
     private inbox: Inbox,
     private t: Translator,
+    private link?: ConnectorsLink,
   ) {
     this.events = Stream.fromAsyncIterable(q, (e) => new HarnessFailed({ reason: 'exit', message: (e as Error)?.message ?? String(e) })).pipe(
       Stream.map((m) => t.translate(m)),
@@ -98,6 +103,25 @@ class ClaudeHarness implements Harness {
 
   get background() {
     return this.t.background;
+  }
+
+  /**
+   * New tools reach the model once Claude Code lists again, in the same process. One that was replaced or is gone does
+   * not leave what the model was told (tried on 2.1.356), so that takes a fresh process; not while work it started in
+   * the background would end with it, which goes on with the new list meanwhile.
+   */
+  async refreshTools() {
+    if (!this.link) return true;
+    const drift = await this.link.drift();
+    if (drift === 'changed') this.outdated = true;
+    if (this.outdated && !this.background) return false;
+    if (drift === 'none') return true;
+    this.link.relist();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise((_, no) => (timer = setTimeout(() => no(new Error('no answer in time')), RELIST_MS)));
+    await Promise.race([this.q.reconnectMcpServer(CONNECTORS), late]).catch((e) => log.warn('connectors: not listed again:', e?.message ?? e));
+    clearTimeout(timer);
+    return true;
   }
 
   send(input: Input, how: Admission, id?: string): Effect.Effect<void> {
@@ -154,17 +178,20 @@ class ClaudeHarness implements Harness {
 }
 
 /** `q` as a running harness: closing its scope closes the query. */
-function running(q: Query, inbox: Inbox, t: Translator): Running {
+function running(q: Query, inbox: Inbox, t: Translator, link?: ConnectorsLink): Running {
   const scope = Effect.runSync(Scope.make());
   Effect.runSync(Scope.addFinalizer(scope, Effect.sync(() => q.close())));
-  return { harness: new ClaudeHarness(q, inbox, t), scope };
+  return { harness: new ClaudeHarness(q, inbox, t, link), scope };
 }
 
 /** What a turn that is about to end is asked (page.ts); read then, as a spare has no session yet. */
 const reminder = (tools: CalvinTools) => (last?: string) => tools.remind(last);
 
+/** The connectors' address for a harness of `spec`: none for a person's actor, which has Calvin's tools only (../../actor.ts). */
+const linkFor = (spec: StartSpec) => (actorWork(spec.tools.hooks) ? undefined : spec.connectors?.());
+
 /** The process options for `spec`, with the hooks reporting through `t`. */
-function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
+function processSpec(spec: StartSpec, t: Translator, link?: ConnectorsLink): HarnessSpec {
   const actor = actorWork(spec.tools.hooks) !== undefined;
   if (!actor) ensureSkills(spec.cwd); // project skills must be on disk before the harness scans them
   return {
@@ -177,6 +204,7 @@ function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
     fast: spec.speed !== 'standard',
     canUseTool: claudeGate(spec.gate),
     calvin: calvinServer(spec.tools),
+    connectors: link?.url,
     hooks: harnessHooks((chars) => t.summarized(chars), reminder(spec.tools)),
   };
 }
@@ -191,7 +219,7 @@ function limited(tools: CalvinTools, only: DocTurn): Pick<HarnessSpec, 'calvin' 
 
 /** The fork compaction's view of a session: forks start with the session's options and are adopted as running harnesses. */
 function shadowHost(host: CompactorHost): ShadowHost {
-  const forks = new WeakMap<Query, Translator>();
+  const forks = new WeakMap<Query, { t: Translator; link?: ConnectorsLink }>();
   /** The harness a renewal's new conversation started in. */
   let anewIn: { run: Running; t: Translator } | undefined;
   return {
@@ -215,15 +243,17 @@ function shadowHost(host: CompactorHost): ShadowHost {
     },
     harness(inbox, extra, only) {
       const t = new Translator();
-      const spec = processSpec(host.spec(), t);
-      const q = startHarness(inbox, { ...spec, ...(only ? limited(host.spec().tools, only) : {}), ...extra });
-      forks.set(q, t);
+      const from = host.spec();
+      const link = linkFor(from);
+      const spec = processSpec(from, t, link);
+      const q = startHarness(inbox, { ...spec, ...(only ? limited(from.tools, only) : {}), ...extra });
+      forks.set(q, { t, link });
       return q;
     },
     adopt: (q, inbox, id, ctx, anew) => {
-      const t = forks.get(q) ?? new Translator();
+      const { t, link } = forks.get(q) ?? { t: new Translator() };
       t.dropHeld();
-      const run = running(q, inbox, t);
+      const run = running(q, inbox, t, link);
       anewIn = anew ? { run, t } : undefined;
       host.adopt(run, id, ctx, anew);
     },
@@ -237,7 +267,8 @@ export const claude: HarnessKind = {
   start(spec) {
     const t = new Translator();
     const inbox = new Inbox();
-    return running(startHarness(inbox, processSpec(spec, t)), inbox, t);
+    const link = linkFor(spec);
+    return running(startHarness(inbox, processSpec(spec, t, link)), inbox, t, link);
   },
   compactor: (host) => new ShadowCompaction(shadowHost(host)),
 };
@@ -247,20 +278,24 @@ export const claude: HarnessKind = {
  * start with, every per-session part reaching the session late-bound through
  * `late`, then claimed as that session's harness.
  */
-export function claudeSpare(late: { gate: Gate; tools: CalvinTools }) {
+export function claudeSpare(late: { gate: Gate; tools: CalvinTools; connectors(): ConnectorsLink }) {
   const t = new Translator();
+  let link: ConnectorsLink | undefined;
   return {
-    prewarm: () =>
-      prewarmHarness({
+    prewarm: () => {
+      link = late.connectors();
+      return prewarmHarness({
         canUseTool: claudeGate(late.gate),
         calvin: calvinServer(late.tools),
+        connectors: link.url,
         hooks: harnessHooks((chars) => t.summarized(chars), reminder(late.tools)),
-      }),
+      });
+    },
     /** The parked process as the session's harness; `p.claimed` says whether it took. */
     claim(p: SpareProcess, c: Omit<ClaimSpec, 'effort' | 'fast'> & { effort: Effort; speed: Speed }): Running {
       const inbox = new Inbox();
       const { speed, ...rest } = c;
-      return running(claimHarness(p, inbox, { ...rest, effort: claudeEffort(c.effort), fast: speed !== 'standard' }), inbox, t);
+      return running(claimHarness(p, inbox, { ...rest, effort: claudeEffort(c.effort), fast: speed !== 'standard' }), inbox, t, link);
     },
   };
 }

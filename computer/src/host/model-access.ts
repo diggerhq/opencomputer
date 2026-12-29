@@ -58,6 +58,7 @@ import { log } from '../log.js';
 import { spareKind } from '../model-key.js';
 import { type ModelProxy, modelProxy, type ProxyBind, type ProxyHello, type ProxyEvent, type ProxyOptions } from './model-proxy.js';
 import { isSessionId } from '../session-ids.js';
+import { type Receiver, sendCredentials } from './runner-credentials.js';
 import { type SessionNames, sessionIndex } from './session-index.js';
 import { traceFields } from './trace.js';
 
@@ -98,7 +99,7 @@ export interface HostModelAccessDeps {
   single?: boolean;
   toGateway(m: HostToGateway): void;
   /** The session's runner, if it has one. */
-  runner(s: SessionNames): { id: string; sock: net.Socket; harness?: HarnessName } | undefined;
+  runner(s: SessionNames): (Receiver & { id: string; harness?: HarnessName }) | undefined;
   /** The organization's credentials, as the gateway last sent them. */
   creds(): HostCredentials | undefined;
   /** Tell the session's runner to exit after its turn: its route needs a new start. */
@@ -251,7 +252,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
   function tell(x: ModelSession) {
     const l = live(x);
     const c = l && forRunner(x, o.creds(), l.h.harness);
-    if (c) send(l.r.sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
+    if (l) sendCredentials(l.r, c);
   }
 
   /** `x`'s route was `before`: rebind its live runner, and push it the new C4 or tell it to exit. */
