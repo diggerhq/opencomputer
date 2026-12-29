@@ -279,10 +279,13 @@ export function listUses(sql: Sql, p: Principal, id: string, q: PageQuery): Repl
 
 /** The bot of this id, for one who asks about its own Slack app, or changes it. */
 export function forSlack(sql: Sql, p: Principal, id: string, act: BotSlackAct): Reply<{ name: string; adds: boolean }> {
-  const bot = botFor(sql, p, id);
+  // Someone has to be able to take an app out of Slack when the bot's owner is gone: an admin, of any published bot, also one they may not talk to.
+  const admin = isMember(p) && p.admin && act !== "add";
+  const found = readSession(sql, id);
+  const bot = admin && found && isSelf(found) && isPublished(found) ? found : botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
   const owner = ownsSession(p, bot);
-  if (act !== "read" && !owner) return ownerOnly("Only the bot's owner changes its Slack app.");
+  if (act !== "read" && !owner && !admin) return ownerOnly(act === "add" ? "Only the bot's owner puts it in Slack." : "Only the bot's owner or an organization admin takes it out of Slack.");
   if (!isPublished(bot)) return refusal("refused", 409, "Only a published bot has a Slack app of its own.", { reason: "not_published" });
   // Taking the app away is asked of one that ended or is suspended too.
   const open = admits(sql, bot);
