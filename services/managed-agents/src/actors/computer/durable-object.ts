@@ -1862,11 +1862,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /**
    * A person grants a connection by their user id, and their sessions name them by the member id made from it. Who only
-   * ever used an API key is in no dashboard call, so the grant itself says who they are.
+   * ever used an API key is in no dashboard call, so the grant itself says who they are. Their linked Slack user comes
+   * first, as a grant made in a thread names them (app-connections.ts).
    */
-  async noteGrantor(accountId: string, userId: string): Promise<void> {
+  async grantorNames(accountId: string, userId: string): Promise<string[]> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
+    const slack = this.access.agents.view(userId).linkedSlackUser?.id;
+    return slack ? [slack, userId] : [userId];
   }
 
   async grantSubjects(subject: string): Promise<string[]> {

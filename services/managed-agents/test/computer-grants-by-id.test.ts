@@ -4,10 +4,11 @@ import { describe, expect, it } from "vitest";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { narrowestGrantedConnections } from "../src/edge/computer-grants.js";
-import { noteGrantor, routeComputerServiceConnections } from "../src/edge/computer-service-connections.js";
+import { grantorNames, routeComputerServiceConnections, threadNames } from "../src/edge/computer-service-connections.js";
 import type { ConnectorGrant } from "../src/edge/connectors/contract.js";
 import { grantsInReach } from "../src/edge/connectors/reach.js";
 import { routeConnectors } from "../src/edge/connectors/routes.js";
+import type { ServiceConnections } from "../src/edge/connectors/service-grants.js";
 import type { ComputerServiceAttachment } from "../src/protocol.js";
 import { memberId } from "../src/ids/session-ids.js";
 import { linkSlack } from "./fixtures/computer-link.js";
@@ -171,7 +172,8 @@ describe("a person who only ever used an API key", () => {
         store: store as never, origin: "https://app.example", sealingKey: undefined, disconnect: async () => null,
         threadAudience: (thread) => stub.grantAudience(thread) as never,
         threadNames: async (thread) => [thread],
-        noteGrantor: (user) => noteGrantor(env, org, user),
+        grantorNames: (user) => grantorNames(env, org, user),
+        services: env.ACCOUNTS.getByName(org) as unknown as ServiceConnections,
       });
     expect((await put(`session/${ID}`))!.status).toBe(200);
     expect((await put(`session/${RUN}`))!.status).toBe(404);
@@ -181,5 +183,78 @@ describe("a person who only ever used an API key", () => {
       expect(await reach(ID, grant), grant.scope).toEqual([id]);
       expect(await reach(RUN, grant), grant.scope).toEqual([]);
     }
+  });
+});
+
+describe("a built-in service's account, granted over the API", () => {
+  const DANA = "user_01J9Z8Y7X6W5V4T3S2R1Q0P9N8";
+
+  /** Dana's Linear account, and a session of theirs; linked to the Slack user U1 or to none. */
+  async function granting(org: string, slack: string | null) {
+    const stub = await computer(org);
+    await runInDurableObject(stub, (instance) => {
+      const { access } = instance as unknown as { access: { agents: { view: unknown; linkOfSlack: unknown } } };
+      access.agents.view = (user: string) => (user === DANA && slack ? { linkedSlackUser: { id: slack } } : {});
+      access.agents.linkOfSlack = (user: string) => (user === slack ? DANA : undefined);
+    });
+    const account = env.ACCOUNTS.getByName(org);
+    const id = `con_${"b".repeat(32)}`;
+    await account.upsertManagedToolConnection({ id, provider: "linear", label: "default", ownerUserId: DANA, externalAccountId: `ca_${org}`, scopes: ["read"] });
+    const api = async (method: string, at = "", who: Partial<RequestIdentity> = {}) => {
+      const request = new Request(`https://managedagents.test/v1/connections/${id}/grants${at}`, { method });
+      const response = (await routeConnectors(request, { kind: "user", accountId: org, userId: DANA, role: "member", ...who } as RequestIdentity, {
+        store: account.connectors() as never, origin: "https://app.example", sealingKey: undefined, disconnect: async () => null,
+        threadAudience: (thread) => stub.grantAudience(thread) as never,
+        threadNames: (thread) => threadNames(env, org, thread),
+        grantorNames: (user) => grantorNames(env, org, user),
+        services: account as unknown as ServiceConnections,
+      }))!;
+      const body = await response.json() as { grants?: Array<{ scope: string; subject: string }>; stillReachedBy?: unknown[]; error?: { code: string } };
+      return { status: response.status, body };
+    };
+    const stored = async () => (await account.listComputerServiceAttachments("linear")).map((g: ComputerServiceAttachment) => `${g.scope}:${g.subject}`).sort();
+    const listed = async () => (await api("GET")).body.grants!.map((g) => `${g.scope}:${g.subject}`).sort();
+    return { stub, account, id, api, stored, listed };
+  }
+
+  it("is stored under the names a thread's own grant has, once, and shown by user id and session id", async () => {
+    const org = "grants-built-in";
+    const { stub, account, id, api, stored, listed } = await granting(org, "U1");
+    // Made before Dana linked Slack.
+    await account.grantComputerServiceConnection({ connectionId: id, scope: "user", subject: DANA, grantedBy: DANA });
+    expect((await api("PUT", "/user/me")).body).toMatchObject({ scope: "user", subject: DANA, tools: null });
+    expect((await api("PUT", `/session/${ID}`)).body).toMatchObject({ scope: "session", subject: ID });
+    expect(await stored()).toEqual([`session:${keyOf(org, "1.2")}`, "user:U1"]);
+    expect(await listed()).toEqual([`session:${ID}`, `user:${DANA}`]);
+    const all = await account.listComputerServiceAttachments("linear");
+    expect(narrowestGrantedConnections(all, (await stub.grantAudience(ID))!)).toHaveLength(1);
+
+    expect((await api("DELETE", `/session/${ID}`)).body.stillReachedBy).toMatchObject([{ scope: "user", subject: DANA }]);
+    expect((await api("DELETE", "/user/me")).body.stillReachedBy).toEqual([]);
+    expect(await stored()).toEqual([]);
+    expect((await api("DELETE", "/user/me")).status).toBe(404);
+  });
+
+  it("is stored under the user id for who has no linked Slack user", async () => {
+    const { api, stored } = await granting("grants-built-in-unlinked", null);
+    expect((await api("PUT", "/user/me")).status).toBe(200);
+    expect(await stored()).toEqual([`user:${DANA}`]);
+    expect((await api("PUT", `/session/${ID}`)).status).toBe(404); // Slack's U1 is not known to be Dana.
+  });
+
+  it("is its owner's to grant, an admin's to see and end, and nobody else's", async () => {
+    const { account, id, api, listed } = await granting("grants-built-in-who", "U1");
+    expect((await api("PUT", "/everyone/all")).status).toBe(403);
+    expect((await api("PUT", "/everyone/all", { role: "admin" })).body).toMatchObject({ scope: "everyone", subject: "all" });
+    for (const [method, at] of [["GET", ""], ["PUT", "/user/me"], ["DELETE", "/everyone/all"]] as const) {
+      expect((await api(method, at, { userId: "user_other" })).status, method).toBe(404);
+    }
+    const admin = { userId: "user_admin", role: "admin" } as const;
+    expect((await api("PUT", "/user/me", admin)).status).toBe(403);
+    expect((await api("GET", "", admin)).body.grants).toHaveLength(1);
+    expect((await api("DELETE", "/everyone/all", admin)).status).toBe(200);
+    expect(await listed()).toEqual([]);
+    await account.disconnectConnection(id);
+    expect((await api("PUT", "/user/me")).body.error?.code).toBe("connection_not_connected");
   });
 });

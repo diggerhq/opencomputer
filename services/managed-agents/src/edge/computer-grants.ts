@@ -59,22 +59,30 @@ function agreed(grants: ComputerServiceAttachment[], sessionId?: string): Comput
   return [...byLabel.values()].filter((grant): grant is ComputerServiceAttachment => grant !== null);
 }
 
+/** Whether a grant is for an audience, from the narrowest way it can be to the widest. */
+function tiersOf(audience: ComputerGrantAudience | null): Array<(a: ComputerServiceAttachment) => boolean> {
+  const thread = (key?: string, id?: string) => (a: ComputerServiceAttachment) =>
+    a.scope === "session" && a.subject !== "" && (a.subject === key || a.subject === id);
+  return [
+    thread(audience?.sessionKey, audience?.sessionId),
+    thread(audience?.scheduleKey, audience?.scheduleId),
+    (a) => !!audience && a.scope === "user" && (a.subject === audience.ownerId || !!audience.ownerIds?.includes(a.subject)),
+    (a) => a.scope === "everyone",
+  ];
+}
+
+/** Every grant that is for an audience, whichever of them counts. */
+export const attachmentsInReach = (attachments: ComputerServiceAttachment[], audience: ComputerGrantAudience): ComputerServiceAttachment[] =>
+  attachments.filter((attachment) => tiersOf(audience).some((inTier) => inTier(attachment)));
+
 /** The granted connections for a service, from the narrowest audience that has any (optionally only one label). */
 export function narrowestGrantedConnections(
   attachments: ComputerServiceAttachment[],
   audience: ComputerGrantAudience | null,
   label?: string,
 ): Connection[] {
-  const thread = (key?: string, id?: string) => (a: ComputerServiceAttachment) =>
-    a.scope === "session" && a.subject !== "" && (a.subject === key || a.subject === id);
-  const tiers: Array<(a: ComputerServiceAttachment) => boolean> = [
-    thread(audience?.sessionKey, audience?.sessionId),
-    thread(audience?.scheduleKey, audience?.scheduleId),
-    (a) => !!audience && a.scope === "user" && (a.subject === audience.ownerId || !!audience.ownerIds?.includes(a.subject)),
-    (a) => a.scope === "everyone",
-  ];
   const candidates = label ? attachments.filter((a) => a.label === label) : attachments;
-  for (const inTier of tiers) {
+  for (const inTier of tiersOf(audience)) {
     const matched = candidates.filter(inTier);
     if (matched.length > 0) return (matched[0]!.scope === "session" ? agreed(matched, audience?.sessionId) : matched).map((a) => a.connection);
   }

@@ -24,6 +24,7 @@ import { AddressRefused, publicHttpsUrl } from "./network.js";
 import { authOf } from "./probe.js";
 import { allInReach } from "./reach.js";
 import { RemoteFailure } from "./remote.js";
+import { ServiceGrants, type GrantedService, type ServiceConnections } from "./service-grants.js";
 import type { ConnectionView, RemoteConnectorStore } from "./store.js";
 
 /** Tells the public edge that the answer is already in the public shape (api-edge/src/managed_agents.ts). */
@@ -35,7 +36,7 @@ const DIGESTS_MAX = 1_000;
 /** Reading the tools again within this does not ask the server again. */
 const LISTING_FRESH_MS = 60_000;
 
-const CONNECTION = /^\/v1\/connections\/(con_[0-9a-f]{32})(?:\/(tools|tools\/approve|grants)|\/grants\/([a-z]+)\/([^/]+))?$/;
+const CONNECTION = /^\/v1\/connections\/(con_[0-9a-f]{32})(?:\/(tools|tools\/(?:un)?approve|grants)|\/grants\/([a-z]+)\/([^/]+))?$/;
 
 export interface ConnectorRoutesDeps {
   store: RemoteConnectorStore;
@@ -49,8 +50,10 @@ export interface ConnectorRoutesDeps {
   threadAudience: (sessionId: string) => Promise<ComputerGrantAudience | null>;
   /** The names a thread's grants may be stored under. */
   threadNames: (sessionId: string) => Promise<string[]>;
-  /** Has the computer know this person as the owner of their sessions, whether or not they ever opened the dashboard. */
-  noteGrantor: (userId: string) => Promise<void>;
+  /** The names a person's own grants may be stored under; the computer then knows them as the owner of their sessions. */
+  grantorNames: (userId: string) => Promise<string[]>;
+  /** The built-in services' connections. */
+  services: ServiceConnections;
 }
 
 interface Caller {
@@ -68,6 +71,7 @@ export async function routeConnectors(request: Request, identity: RequestIdentit
 class ConnectorRoutes {
   readonly #reply: Reply;
   readonly #store: RemoteConnectorStore;
+  readonly #services: ServiceGrants;
   readonly #method: string;
   /**
    * Who asks, when it is a person of the organization. An API key nobody is known to have made is
@@ -83,6 +87,7 @@ class ConnectorRoutes {
   ) {
     this.#reply = replyTo(request);
     this.#store = deps.store;
+    this.#services = new ServiceGrants(deps.services, deps);
     this.#method = request.method;
     const { principal, ocPrincipal, kind, projectId, userId, role } = identity;
     const person = !principal && kind === "user" && !projectId && userId !== NO_USER && (!ocPrincipal || isPerson(ocPrincipal));
@@ -116,7 +121,11 @@ class ConnectorRoutes {
     // Another kind's, or none's: the built-in services' routes answer where they have one.
     if (!view && this.#method !== "GET" && !part && !scope) return null;
     if (!this.#person) return this.#peopleOnly();
-    if (!view) return this.#notFound("Connection");
+    if (!view) {
+      const service = part === "grants" || scope ? await this.#services.connection(id) : null;
+      if (!service || (service.ownerUserId !== this.#person.userId && !this.#person.admin)) return this.#notFound("Connection");
+      return scope ? this.#oneGrant(this.#person, { service }, scope, subject) : this.#method === "GET" ? this.#listServiceGrants(service) : this.#noMethod("GET");
+    }
     if (view.connection.ownerUserId !== this.#person.userId && !this.#person.admin) return this.#notFound("Connection");
     if (scope) return this.#oneGrant(this.#person, view, scope, subject);
     switch (part) {
@@ -129,6 +138,8 @@ class ConnectorRoutes {
         return this.#method === "GET" ? this.#tools(view) : this.#noMethod("GET");
       case "tools/approve":
         return this.#method === "POST" ? this.#approve(this.#person, view) : this.#noMethod("POST");
+      case "tools/unapprove":
+        return this.#method === "POST" ? this.#unapprove(this.#person, view) : this.#noMethod("POST");
       default:
         return this.#method === "GET" ? this.#listGrants(id) : this.#noMethod("GET");
     }
@@ -260,6 +271,7 @@ class ConnectorRoutes {
       owner: connection.ownerUserId,
       scopes: connection.scopes,
       state: connection.state,
+      tools: view.tools,
       next: await this.#next(view),
       createdAt: connection.createdAt,
       updatedAt: connection.updatedAt,
@@ -267,14 +279,14 @@ class ConnectorRoutes {
   }
 
   /** What its owner does now, or null when there is nothing to do. */
-  async #next({ connection, connector, changed }: ConnectionView): Promise<Record<string, unknown> | null> {
+  async #next({ connection, connector, tools }: ConnectionView): Promise<Record<string, unknown> | null> {
     if (connection.state === "disconnected") return null;
     if (connector.auth === "header" && !connection.hasCredential) {
       // Only its owner's key belongs in it.
       if (connection.ownerUserId !== this.#person?.userId) return { action: "enter_header", url: null, expiresAt: null };
       return { action: "enter_header", ...(await headerFormLink(this.deps.sealingKey, this.deps.origin, this.identity.accountId, connection.id)) };
     }
-    return connection.state !== "connected" || changed ? { action: "review_tools", url: null, expiresAt: null } : null;
+    return connection.state !== "connected" || tools.changed > 0 ? { action: "review_tools", url: null, expiresAt: null } : null;
   }
 
   // ── Tools ──────────────────────────────────────────────────────────────────
@@ -299,10 +311,8 @@ class ConnectorRoutes {
     if ("error" in read) return this.#refuse(read);
     const { revision, digests } = read.body;
     if (!Number.isSafeInteger(revision)) return this.#refuse(invalid("revision", "revision is the number the tools were read with."));
-    if (!Array.isArray(digests) || digests.length === 0 || digests.length > DIGESTS_MAX || !digests.every((digest) => typeof digest === "string")) {
-      return this.#refuse(invalid("digests", `digests is a list of 1 to ${DIGESTS_MAX} tools' digests.`));
-    }
-    const outcome = await this.#store.approve(connection.id, revision as number, digests as string[]);
+    if (!areDigests(digests)) return this.#refuse(NOT_DIGESTS);
+    const outcome = await this.#store.approve(connection.id, revision as number, digests);
     if ("inventory" in outcome) return this.#reply.send(200, toolsOf(outcome.inventory));
     switch (outcome.refused) {
       case "revision_moved":
@@ -314,6 +324,19 @@ class ConnectorRoutes {
     }
   }
 
+  /** Whatever changed since the tools were read, taking back what one names is safe: no revision is asked for. */
+  async #unapprove(person: Caller, { connection }: ConnectionView): Promise<Response> {
+    if (connection.ownerUserId !== person.userId) return this.#ownersOnly("takes back the approval of its tools");
+    const read = await fieldsOf(this.request, ["digests"]);
+    if ("error" in read) return this.#refuse(read);
+    const { digests } = read.body;
+    if (!areDigests(digests)) return this.#refuse(NOT_DIGESTS);
+    const inventory = await this.#store.unapprove(connection.id, digests);
+    return inventory
+      ? this.#reply.send(200, toolsOf(inventory))
+      : this.#refuse(invalid("digests", "digests names a definition that is not among the tools."));
+  }
+
   // ── Grants ─────────────────────────────────────────────────────────────────
 
   async #listGrants(connectionId: string): Promise<Response> {
@@ -323,31 +346,52 @@ class ConnectorRoutes {
     return this.#reply.send(200, { grants: items.map(grantOf), nextCursor: after === null ? null : encodeCursor("g", after, connectionId) });
   }
 
-  async #oneGrant(person: Caller, { connection }: ConnectionView, scope: string, named: string): Promise<Response> {
+  async #listServiceGrants(service: GrantedService): Promise<Response> {
+    const page = this.#page("g", service.id);
+    if ("error" in page) return this.#refuse(page);
+    const grants = await this.#services.list(service);
+    const end = page.after + page.limit;
+    return this.#reply.send(200, {
+      grants: grants.slice(page.after, end).map(grantOf), nextCursor: end < grants.length ? encodeCursor("g", end, service.id) : null,
+    });
+  }
+
+  async #oneGrant(person: Caller, of: ConnectionView | { service: GrantedService }, scope: string, named: string): Promise<Response> {
     if (this.#method !== "PUT" && this.#method !== "DELETE") return this.#noMethod("PUT, DELETE");
     // A published bot's grants (scope `bot`, design 031) are listed here and changed on the bot.
     if (scope !== "session" && scope !== "user" && scope !== "everyone") return this.#notFound("Grant scope");
     if (scope === "everyone" && named !== "all") return this.#refuse(invalid("subject", "everyone's one subject is all."));
     if (scope === "session" && !isSessionId(named)) return this.#refuse(invalid("subject", "A session is named by its cs_ id."));
     const subject = scope === "user" && named === "me" ? person.userId : named;
-    return this.#method === "PUT" ? this.#grant(person, connection, scope, subject) : this.#revoke(connection.id, scope, subject);
+    if (this.#method === "PUT") return this.#grant(person, of, scope, subject);
+    if ("connection" in of) return this.#revoke(of.connection.id, scope, subject);
+    const left = await this.#services.revoke(of.service, scope, subject);
+    return left ? this.#reply.send(200, { stillReachedBy: left.map(grantOf) }) : this.#notFound("Grant");
   }
 
-  async #grant(person: Caller, connection: ConnectionView["connection"], scope: ComputerGrantScope, subject: string): Promise<Response> {
-    if (connection.ownerUserId !== person.userId) return this.#ownersOnly("grants it");
+  async #grant(person: Caller, of: ConnectionView | { service: GrantedService }, scope: ComputerGrantScope, subject: string): Promise<Response> {
+    if (("service" in of ? of.service : of.connection).ownerUserId !== person.userId) return this.#ownersOnly("grants it");
     if (scope === "everyone" && !person.admin) return this.#reply.error(403, "forbidden", "Only an admin grants a connection to everyone.");
     if (scope === "user" && subject !== person.userId) return this.#reply.error(403, "forbidden", "People grant a connection to themselves only.");
-    await this.deps.noteGrantor(person.userId);
+    const names = await this.deps.grantorNames(person.userId);
+    let thread: ComputerGrantAudience | null = null;
     if (scope === "session") {
-      const thread = await this.deps.threadAudience(subject);
+      thread = await this.deps.threadAudience(subject);
       if (!thread || ![thread.ownerId, ...(thread.ownerIds ?? [])].includes(person.userId)) return this.#notFound("Running session");
     }
-    const read = await fieldsOf(this.request, scope === "everyone" ? ["tools"] : []);
+    const read = await fieldsOf(this.request, scope === "everyone" && "connection" in of ? ["tools"] : []);
     if ("error" in read) return this.#refuse(read);
+    if ("service" in of) {
+      // As a grant made in the thread names it: once, whichever way it was made.
+      const grant = await this.#services.grant(of.service, scope, thread?.sessionKey ?? subject, names);
+      return grant
+        ? this.#reply.send(200, grantOf(grant))
+        : this.#reply.error(409, "connection_not_connected", "The account is not connected, or its service cannot be granted.");
+    }
     const { tools } = read.body;
     if (tools !== undefined && !arePins(tools)) return this.#refuse(invalid("tools", "tools is a list of {name, digest}."));
     const outcome = await this.#store.grant({
-      connectionId: connection.id, scope, subject, grantedBy: person.userId, ...(tools ? { tools } : {}),
+      connectionId: of.connection.id, scope, subject, grantedBy: person.userId, ...(tools ? { tools } : {}),
     });
     if ("grant" in outcome) return this.#reply.send(200, grantOf(outcome.grant));
     switch (outcome.refused) {
@@ -425,6 +469,10 @@ class ConnectorRoutes {
 
 const isName = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && value.length <= NAME_MAX;
 
+const NOT_DIGESTS = invalid("digests", `digests is a list of 1 to ${DIGESTS_MAX} tools' digests.`);
+const areDigests = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length > 0 && value.length <= DIGESTS_MAX && value.every((digest) => typeof digest === "string");
+
 const arePins = (value: unknown): value is ToolPin[] =>
   Array.isArray(value) && value.length > 0 && value.length <= DIGESTS_MAX &&
   value.every((pin) => typeof pin?.name === "string" && typeof pin.digest === "string" && Object.keys(pin).length === 2);
@@ -437,7 +485,7 @@ const toolsOf = ({ revision, listedAt, tools }: ToolInventory) => ({
   tools: tools.map((tool) => ({ ...tool, previous: tool.previous ?? null })),
 });
 
-const grantOf = ({ scope, subject, tools, scopes, grantedBy, createdAt, updatedAt }: ConnectorGrant) => ({
+const grantOf = ({ scope, subject, tools, scopes, grantedBy, createdAt, updatedAt }: Omit<ConnectorGrant, "connectionId" | "ownerUserId">) => ({
   scope,
   subject: scope === "everyone" ? "all" : subject,
   tools: tools ?? null,

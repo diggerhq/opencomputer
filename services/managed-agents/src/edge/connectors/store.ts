@@ -150,7 +150,14 @@ export type DeleteOutcome = { deleted: true } | { refused: "not_found" } | { ref
 export interface ConnectionView {
   connection: ConnectorConnection;
   connector: Connector;
-  changed: boolean;
+  tools: ToolCounts;
+}
+/** From what is stored, so that a list of connections asks no server. `changed`: held, and another definition of it is approved. */
+export interface ToolCounts {
+  total: number;
+  approved: number;
+  held: number;
+  changed: number;
 }
 export interface Page<T> {
   items: T[];
@@ -295,11 +302,18 @@ export class ConnectorStore extends RpcTarget {
   view(id: string): ConnectionView | null {
     const connection = this.connection(id);
     if (!connection) return null;
-    const changed = this.#rows(
-      "SELECT 1 FROM connector_tools WHERE connection_id = ? AND approved_digest IS NOT NULL AND approved_digest != digest LIMIT 1",
+    const counted = this.#rows(
+      `SELECT count(*) AS total, count(CASE WHEN approved_digest = digest THEN 1 END) AS approved,
+              count(CASE WHEN approved_digest != digest THEN 1 END) AS changed
+       FROM connector_tools WHERE connection_id = ?`,
       id,
-    ).length > 0;
-    return { connection, connector: this.connector(connection.connectorId)!, changed };
+    )[0]!;
+    const [total, approved, changed] = [Number(counted.total), Number(counted.approved), Number(counted.changed)];
+    return {
+      connection,
+      connector: this.connector(connection.connectorId)!,
+      tools: { total, approved, held: total - approved, changed },
+    };
   }
 
   /** The connections at a connector, one person's or, without an owner, everybody's. */
@@ -429,6 +443,29 @@ export class ConnectorStore extends RpcTarget {
     });
   }
 
+  /**
+   * Takes approval back, by the digest a tool has now or the one that was approved: naming either, a changed tool is
+   * refused its change too. Null when a digest is neither. It leaves the grants to others as well, so approving the
+   * tool again gives it to nobody else until it is granted again.
+   */
+  unapprove(connectionId: string, digests: string[]): ToolInventory | null {
+    return this.#deps.storage().transactionSync(() => {
+      const named = digests.map((digest) =>
+        this.#rows("SELECT name FROM connector_tools WHERE connection_id = ? AND (digest = ? OR approved_digest = ?)", connectionId, digest, digest));
+      if (named.some((tools) => tools.length === 0)) return null;
+      const ended = new Set(named.flat().map((tool) => String(tool.name)));
+      for (const name of ended) {
+        this.#sql.exec("UPDATE connector_tools SET approved_digest = NULL, approved_definition_json = NULL WHERE connection_id = ? AND name = ?", connectionId, name);
+      }
+      for (const row of this.#rows("SELECT rowid AS at, tools_json FROM connector_grants WHERE connection_id = ? AND tools_json IS NOT NULL", connectionId)) {
+        const pins = JSON.parse(String(row.tools_json)) as ToolPin[];
+        const left = pins.filter((pin) => !ended.has(pin.name));
+        if (left.length < pins.length) this.#sql.exec("UPDATE connector_grants SET tools_json = ? WHERE rowid = ?", JSON.stringify(left), row.at!);
+      }
+      return this.inventory(connectionId);
+    });
+  }
+
   // ── Grants ─────────────────────────────────────────────────────────────────
 
   grants(connectionId?: string): ConnectorGrant[] {
@@ -469,6 +506,7 @@ export class ConnectorStore extends RpcTarget {
     const subject = input.scope === "everyone" ? "" : input.subject;
     if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     const approved = this.inventory(input.connectionId)!.tools.filter((tool) => tool.state === "approved");
+    if (toOthers && approved.length === 0) return { refused: "not_connected" };
     const pins = (input.tools ?? approved).map(({ name, digest }) => ({ name, digest }));
     if (toOthers && !pins.every((pin) => approved.some((tool) => tool.name === pin.name && tool.digest === pin.digest))) {
       return { refused: "tool_not_approved" };

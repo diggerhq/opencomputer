@@ -42,9 +42,9 @@ export async function threadNames(env: Env, accountId: string, subject: string):
   }
 }
 
-/** Before a person's grant is made. It fails with its Computer: the grant would be stored and reach nothing. */
-export async function noteGrantor(env: Env, accountId: string, userId: string): Promise<void> {
-  if (env.COMPUTERS) await computerOf(env as unknown as ActorEnv, accountId).noteGrantor(accountId, userId);
+/** A person's names, asked for before their grant is made. It fails with its Computer: the grant would be stored and reach nothing. */
+export async function grantorNames(env: Env, accountId: string, userId: string): Promise<string[]> {
+  return env.COMPUTERS ? await computerOf(env as unknown as ActorEnv, accountId).grantorNames(accountId, userId) : [userId];
 }
 
 type PublicConnection = Omit<Connection, "ownerUserId" | "externalAccountId" | "agentId" | "alias" | "kind">;

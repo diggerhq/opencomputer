@@ -76,7 +76,15 @@ Servers that sign people in with OAuth are not supported yet: `422 sign_in_not_s
 | `next.action` | Do this |
 | --- | --- |
 | `enter_header` | Open `next.url` in a browser and enter the key there, before `next.expiresAt`. Read the connection again for a new address. The key is kept once the server has accepted it, and no route returns it |
-| `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool has changed or is new |
+| `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool you approved has changed |
+
+`tools` counts its tools as they were last read:
+
+```json
+{"total": 12, "approved": 9, "held": 3, "changed": 1}
+```
+
+`changed` is how many of the held ones you had approved with another definition.
 
 ## Tools
 
@@ -95,6 +103,14 @@ Servers that sign people in with OAuth are not supported yet: `422 sign_in_not_s
 
 What you leave out stays as it was: a new tool stays held. When the list has changed since you read it, the answer is `409 revision_moved`: read it again.
 
+`POST /connections/{connection}/tools/unapprove` takes approval back. It needs no `revision`:
+
+```json
+{"digests": ["sha256:..."]}
+```
+
+The tool is held from the next call on. For a tool that has changed, send its `digest` or the one in `previous`: the change is refused and `next` no longer asks about it. The tool also leaves the grants that reach other people. Approving it again does not give it back to them: grant again.
+
 ## Grants
 
 `PUT /connections/{connection}/grants/{scope}/{subject}` grants, `DELETE` removes, and `GET /connections/{connection}/grants` lists.
@@ -112,6 +128,14 @@ What your own sessions can use follows your approvals. A grant that reaches othe
 ```
 
 A session can be reached by several grants. `DELETE` answers with those that are left in `stillReachedBy`: for a session, the ones that still reach it.
+
+### Built-in services
+
+The same routes grant an account at a built-in service, such as Gmail or Linear: use its connection's `con_` id. They also list and remove the grants made in a session or in Slack. These differ:
+
+- `tools` and `scopes` are `null`: a grant gives the whole account.
+- Each scope and subject has one account per service and label. Granting another replaces it, so a grant to `everyone` can take the place of a teammate's.
+- `409 connection_not_connected` means the account must be connected again first.
 
 ## In a session
 
@@ -136,4 +160,4 @@ People and their API keys use these routes. An API key acts as the person who cr
 | `422 server_not_supported` | The address does not answer as an MCP server |
 | `502 server_unreachable` | The server did not answer. Try again |
 
-{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,header-form,known-names,probe,network,mcp-route}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}
+{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,header-form,known-names,probe,network,mcp-route,service-grants}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}
