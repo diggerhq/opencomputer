@@ -6,7 +6,7 @@
 // - A published bot runs in a container or not at all: elsewhere its runner would share the runners' user, its files and
 //   the organization's Slack token with everyone's (design 031, section 3.2).
 // - A runner is found by its session's id alone, so its folder is compared here: a bot's session is never served by a
-//   runner in another's folder, nor another's session by one in a bot's.
+//   runner in another's folder or in no container, nor another's session by one in a bot's.
 // - Credentials, then secrets, then ports go ahead of the call on the same socket, so the turn starts with them.
 
 import type net from 'node:net';
@@ -22,8 +22,8 @@ export interface StartSessionDeps {
   /** The host's containers (sandbox/host.ts); absent when it launches runners otherwise. */
   sandbox?: {
     bots: { follow(dir: string, bot: NonNullable<StartOptions['bot']>): Promise<void> };
-    /** The preview ports a thread's container had. */
-    ports(id: string): { port: number; name: string }[];
+    /** The preview ports of every container; one with no name is published nowhere. */
+    previews: { ports: { all(): { id: string; port: number; name?: string }[] } };
     touch(id: string): void;
   };
   credentials(spec: SessionSpec, model: ModelRoute | undefined): Promise<HostCredentials | undefined>;
@@ -42,7 +42,8 @@ export interface StartSessionDeps {
 /** Why `r` may not serve a session of the folder `dir`. */
 function otherFolder(r: Runner, dir: string): string | undefined {
   const its = r.sandbox?.record.person;
-  return its !== undefined && its !== dir && (isBotDir(its) || isBotDir(dir)) ? "a published bot's session, and a runner in another folder" : undefined;
+  if (its === undefined) return isBotDir(dir) ? "a published bot's session, and a runner outside a container" : undefined;
+  return its !== dir && (isBotDir(its) || isBotDir(dir)) ? "a published bot's session, and a runner in another folder" : undefined;
 }
 
 export function sessionStart(d: StartSessionDeps) {
@@ -80,7 +81,7 @@ export function sessionStart(d: StartSessionDeps) {
       sendCredentials(r, credentials);
       if (o.secrets) send(r.sock, { t: 'secrets', secrets: o.secrets } satisfies HostToRunner);
       // A container that started for this call serves no preview yet: its runner is told the ports its thread had (work 103, "Previews").
-      const ports = cold && r.sandbox ? d.sandbox!.ports(r.id) : [];
+      const ports = cold && r.sandbox ? d.sandbox!.previews.ports.all().flatMap((e) => (e.id === r.id && e.name ? [{ port: e.port, name: e.name }] : [])) : [];
       if (ports.length) send(r.sock, { t: 'preview-ports', ports } satisfies HostToRunner);
       r.lastDelivery = Date.now();
       r.owner = spec.owner;
