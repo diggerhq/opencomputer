@@ -110,6 +110,17 @@ export function changeAudience(tx: Tx, bot: SessionRec, raw: unknown, connected:
   return null;
 }
 
+/** The entries by name, two accounts at one service as one: it can be used while either can. */
+function namesOf(grants: BotGrant[]): BotCard["canUse"] {
+  const lines = new Map<string, BotCard["canUse"][number]>();
+  for (const { kind, name, rights, available } of grants) {
+    const same = lines.get(`${kind}:${name}`);
+    if (same) same.available ||= available;
+    else lines.set(`${kind}:${name}`, { kind, label: name, rights, available });
+  }
+  return [...lines.values()];
+}
+
 /** What anyone a published bot talks to may know of it: who made it, what it can use by name, and who reads what they say. */
 export function cardOf(sql: Sql, bot: SessionRec, name: string | null, summary: string | null, grants: BotGrant[]): BotCard {
   const maker = bot.owner_name ?? nameOfMember(sql, bot.owner);
@@ -119,7 +130,7 @@ export function cardOf(sql: Sql, bot: SessionRec, name: string | null, summary: 
     summary,
     state: stateOf(sql, bot),
     maker: { id: bot.owner, name: maker },
-    canUse: grants.map(({ kind, label, rights, available }) => ({ kind, label, rights, available })),
+    canUse: namesOf(grants),
     notice: `${maker ?? "Its maker"} can read this chat. ${name ?? "The bot"} may use what you say with anyone it talks to.`,
     createdAt: iso(bot.created_at),
     endedAt: bot.done_at === null ? null : iso(bot.done_at),

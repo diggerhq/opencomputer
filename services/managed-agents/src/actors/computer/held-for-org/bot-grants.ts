@@ -91,7 +91,8 @@ export class BotGrants {
     if (rows.some((r) => !find(r.id))) listed = (await this.deps.relist().catch(() => undefined)) ?? listed;
     return rows.map(({ id, fullName, at }) => {
       const now = find(id);
-      return { kind: "repository", id: String(id), label: now?.fullName ?? fullName, rights: "read", available: now !== undefined, addedAt: new Date(at).toISOString() };
+      const name = now?.fullName ?? fullName;
+      return { kind: "repository", id: String(id), name, label: name, rights: "read", available: now !== undefined, addedAt: new Date(at).toISOString() };
     });
   }
 }

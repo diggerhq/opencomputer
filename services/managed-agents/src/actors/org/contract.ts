@@ -49,6 +49,8 @@ export interface SessionRow extends Session {
   keep: boolean;
   /** A bot (design 028): a top-level thread that does not end. */
   bot: boolean;
+  /** A published bot (design 031), a suspended or ended one too: it is one for life. False on its conversations, and on any other thread. */
+  published: boolean;
   /** The key a conversation is addressed by beneath its bot (design 028 7.5); null for any other thread. */
   conversation: string | null;
   /** On a bot: the end of its own log when it became one; null for a bot from its start, and for any other thread. */

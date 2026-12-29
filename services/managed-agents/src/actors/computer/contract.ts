@@ -53,7 +53,9 @@ export interface BotGrant {
   kind: "connection" | "repository";
   /** The connection's id, or the repository's id at GitHub. */
   id: string;
-  /** "Linear as Dana", "acme/api". */
+  /** "Linear", "acme/api": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", "acme/api", for its owner. */
   label: string;
   rights: "use" | "read";
   /** A connector's: the tools the bot may call, each as it was approved. */

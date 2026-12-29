@@ -60,7 +60,9 @@ export interface BotGrant {
   kind: GrantKind;
   /** The connection's id, or the repository's id at GitHub. */
   id: string;
-  /** "Linear as Dana", "acme/api". */
+  /** "Linear", "acme/api": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", "acme/api", for its owner. */
   label: string;
   rights: "use" | "read";
   /** A connector's: the tools the bot may call, each as it was approved. One that changes is not called until approved again. */
@@ -86,6 +88,7 @@ export interface BotCard {
   summary: string | null;
   state: BotState;
   maker: { id: string; name: string | null };
+  /** One line for each service and repository. `label` is its name alone: "Linear", never whose account it is. */
   canUse: Pick<BotGrant, "kind" | "label" | "rights" | "available">[];
   /** Who reads what they say, and where it may be used: shown where they write. */
   notice: string;
