@@ -7,7 +7,7 @@
 
 import { actorOwner, correction, nameOf } from "../actor.js";
 import { isPerson } from "../audience.js";
-import { endedForGood, madePrivate } from "../bot-state.js";
+import { endedForGood, privateRows } from "../bot-state.js";
 import { conversationFree, follow, isSelf, personKey } from "../conversations.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
@@ -99,6 +99,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
 
   // A run cannot be taken back.
   if (op.name === "schedule.fire") return refuse("refused", "no_inverse");
+  // Bots made private when they got a state (bot-state.ts `privateBots`): a bot is not shared again.
+  if (op.name === "thread.writers" && op.inverse === null) return refuse("refused", "no_inverse");
   // Where a message went is corrected by `route.correct`: what was delivered has no inverse over the rows.
   if (op.name === "route") return refuse("refused", "no_inverse");
 
@@ -192,7 +194,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   }
   for (const id of bots) {
     // An op from when it was a thread that could be shared does not share the bot it now is (bot-state.ts).
-    for (const { s, rows } of madePrivate(tx.sql, readSession(tx.sql, id)!)) ch.set("session", s.id, rows);
+    const alone = privateRows(readSession(tx.sql, id)!);
+    if (alone) ch.set("session", id, alone);
     follow(tx, readSession(tx.sql, id)!);
   }
 

@@ -11,6 +11,7 @@ import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
 import { scheduleTables } from "./schedule-rows.js";
 import { surfaceTable } from "./surfaces.js";
+import { PRIVATE_DUE } from "./bot-state.js";
 import { HELD_DUE } from "./unattended.js";
 import { refusedInput, type ThreadIn } from "./derive.js";
 
@@ -259,13 +260,13 @@ export function addBotFromSeq(sql: Sql): void {
   if (!columnsOf(sql, "session").has("bot_from_seq")) sql.exec("ALTER TABLE session ADD COLUMN bot_from_seq INTEGER");
 }
 
-/** A bot's state and a thread's subject (design 031 1). Bots shared until now are made private by the hourly pass, which is due at once (`convertBots`). */
+/** A bot's state and a thread's subject (design 031 1). Bots shared until now are made private by an alarm, once (`privateBots`). */
 export function addBotState(sql: Sql): void {
   const has = columnsOf(sql, "session");
   if (has.has("subject")) return;
   for (const column of ["subject TEXT", "bot_audience TEXT", "published_from TEXT", "opened_at INTEGER"]) sql.exec(`ALTER TABLE session ADD COLUMN ${column}`);
   sql.exec("CREATE INDEX IF NOT EXISTS session_published_from ON session (published_from) WHERE published_from IS NOT NULL");
-  if (sql.exec("SELECT 1 FROM session WHERE bot = 1 LIMIT 1").length > 0) alarms.set(sql, "age", 0);
+  if (sql.exec("SELECT 1 FROM session WHERE bot = 1 LIMIT 1").length > 0) alarms.set(sql, PRIVATE_DUE, 0);
 }
 
 /** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */

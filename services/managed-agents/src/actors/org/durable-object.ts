@@ -39,6 +39,7 @@ import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { checkIn } from "./check-in.js";
+import { PRIVATE_DUE, privateBots } from "./bot-state.js";
 import { convertBots } from "./conversations.js";
 import { runMutation } from "./mutations/run.js";
 import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, dismissOf, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
@@ -350,6 +351,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       },
       // Armed once by a migration step: the threads the removed limit on unattended turns held go on (unattended.ts).
       [HELD_DUE]: () => this.settle(releaseHeld),
+      // Armed once by a migration step: bots that were shared before a bot was private or published (bot-state.ts).
+      [PRIVATE_DUE]: () => this.settle(privateBots),
       age: () => {
         work.age(sql, Date.now());
         // One an Undo of its Done brought back as held is let go here.

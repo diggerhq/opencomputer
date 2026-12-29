@@ -2,7 +2,7 @@
 //
 // Invariants:
 // - a private bot is its owner's alone, and so is each of its conversations: nothing shares one, and a thread that was
-//   shared and becomes a bot stops being shared (`madePrivate`);
+//   shared and becomes a bot stops being shared, with what is beneath it (`madePrivate`);
 // - a published bot is made published (`NewSession.published`) and stays it: no write changes `bot_audience`;
 // - `subject` is whom a thread acts as: null for its owner, `bot:<id>` for a published bot and everything beneath it.
 //   It is written once, when the thread is made (tx.ts `addSession`), from the thread it is made beneath;
@@ -16,6 +16,7 @@ import { isSelf } from "./conversations.js";
 import { parse } from "./parse-json.js";
 import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
 import { ownerLeft } from "./schedule-rows.js";
+import { setRows } from "./sessions.js";
 import { summaryOf, working } from "./summary.js";
 import type { Tx } from "./tx.js";
 
@@ -60,14 +61,44 @@ export function ownerMoved(tx: Tx, member: string): void {
 type Rows = { audience: string; writers: string };
 const ownersAlone = (owner: string): Rows => ({ audience: `member:${owner}`, writers: JSON.stringify([`user:${owner}`]) });
 
+/** What is written for a private bot that is shared to be its owner's alone; null where it is, and for a published one. */
+export function privateRows(bot: SessionRec): Rows | null {
+  const rows = ownersAlone(bot.owner);
+  return isPublished(bot) || (bot.audience === rows.audience && bot.writers === rows.writers) ? null : rows;
+}
+
 /**
- * A bot that is shared, and what is to be written for it to be its owner's alone: itself, its conversations, and the
- * threads beneath it that are shared because it was. One shared otherwise was shared by itself, and stays so.
+ * The threads a private bot is, to be made its owner's alone: itself, its conversations, and everything beneath it that
+ * its owner owns, however each came to be shared. For the moment it becomes a bot: a thread beneath it that its owner
+ * shares after that stays shared.
  */
 export function madePrivate(sql: Sql, bot: SessionRec): { s: SessionRec; rows: Rows }[] {
-  const rows = ownersAlone(bot.owner);
-  const has = (s: SessionRec, r: Rows) => s.audience === r.audience && s.writers === r.writers;
-  if (!isSelf(bot) || isPublished(bot) || has(bot, rows)) return [];
-  const beneath = descendantsOf(sql, bot.id).filter((s) => s.owner === bot.owner && (has(s, bot) || (s.parent_session === bot.id && s.conversation_key !== null)));
-  return [bot, ...beneath].filter((s) => !has(s, rows)).map((s) => ({ s, rows }));
+  if (!isSelf(bot) || isPublished(bot)) return [];
+  return [bot, ...descendantsOf(sql, bot.id)].filter((s) => s.owner === bot.owner).flatMap((s) => {
+    const rows = privateRows(s);
+    return rows ? [{ s, rows }] : [];
+  });
+}
+
+/** Armed once by the step that gave bots a state (schema.ts), where there are any. */
+export const PRIVATE_DUE = "bots:private";
+
+/**
+ * Bots from before design 031, ended ones too, are their owners' alone from here on. Who had each is kept in an op of
+ * the bot's, `args.was`, for as long as ops are (limits.ts `RETAIN_MS`): its owner may want to publish to the same people.
+ * Undo does not give it back.
+ */
+export function privateBots(tx: Tx): void {
+  // One of a thread in Slack is a thread again at the hourly pass (conversations.ts `convertBots`), shared as it is.
+  for (const bot of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE bot = 1 AND parent_session IS NULL AND role IS NULL AND slack_thread_key IS NULL")) {
+    const shared = madePrivate(tx.sql, bot);
+    if (shared.length === 0) continue;
+    for (const { s, rows } of shared) {
+      setRows(tx, s, rows);
+      tx.sendAccess(s.id);
+    }
+    const { audience, writers } = ownersAlone(bot.owner);
+    const was = shared.map(({ s }) => ({ sid: s.id, audience: s.audience, writers: parse<unknown>(s.writers, null) }));
+    tx.op({ by: "platform", name: "thread.writers", args: { sid: bot.id, writers: parse<string[]>(writers, []), was }, inverse: null, fields: {}, sessionId: bot.id, audience });
+  }
 }
