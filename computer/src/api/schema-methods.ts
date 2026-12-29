@@ -13,7 +13,7 @@
 import { Schema } from 'effect';
 import { Delta, Event } from './schema-events.js';
 import {
-  ApiError, ApprovalAnswer, Ask, AskId, Bot, BotDoc, BotEvent, BotNeed, BotNeedState, Capabilities, Conversation, Count, IfBusy, QuestionAnswer, Schedule, ScheduleAt, ScheduleCron, ScheduleId, ScheduleRun, ScheduleRunId, Seq, Session, SessionId, Speed, Subagent, SubagentId, TerminalId, Time, Turn, TurnId,
+  ApiError, ApprovalAnswer, Ask, AskId, Bot, BotDoc, BotEvent, BotNeed, BotNeedState, BotUse, Capabilities, Conversation, Count, IfBusy, QuestionAnswer, Schedule, ScheduleAt, ScheduleCron, ScheduleId, ScheduleRun, ScheduleRunId, Seq, Session, SessionId, Speed, Subagent, SubagentId, TerminalId, Time, Turn, TurnId,
 } from './schema-objects.js';
 
 const Key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255));
@@ -231,6 +231,7 @@ export const HTTP_METHODS = {
   },
   'bots.doc.get': { params: Schema.Struct(botId), result: BotDoc },
   'bots.doc.put': { params: Schema.Struct({ ...botId, ...idem, text: DocText, baseRev: Count }), result: Schema.Struct({ rev: Count }) },
+  'bots.uses.list': { params: Schema.Struct({ ...botId, ...page }), result: Schema.Struct({ uses: Schema.Array(BotUse), nextCursor: Schema.NullOr(Schema.String), observedSince: Time }) },
   'bots.tell': { params: Schema.Struct({ ...botId, ...idem, text: Words }), result: Schema.Struct({ turnId: TurnId }) },
   'schedules.runs.get': { params: Schema.Struct({ ...scid, runId: ScheduleRunId }), result: Schema.Struct({ run: ScheduleRun }) },
 } as const;

@@ -71,3 +71,19 @@ export interface BotDoc {
   by: string | null;
   at: string | null;
 }
+
+/** Something a bot was seen to do with a connection or a repository. */
+export interface BotUse {
+  kind: "connection" | "repository";
+  /** The connection's id, or the repository's id at GitHub: the same when its name changes. */
+  id: string;
+  /** Its name when it was last used: `Linear as Dana`, `acme/api`. */
+  label: string;
+  /** `call`: a request through the connection. `checkout`: a session checked the repository out. `mint`: it was given a GitHub token for it. */
+  operation: "call" | "checkout" | "mint";
+  first: string;
+  /** May be a few minutes behind. */
+  last: string;
+  /** Whether this alone is reason to propose the bot be given it: only a checkout is. Advice, not a right. */
+  suggested: boolean;
+}
