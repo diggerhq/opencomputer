@@ -61,7 +61,7 @@ If a server that signs people in also takes a key, add it with `"auth": "header"
 | Route | What it does |
 | --- | --- |
 | `POST /connections` | Connects you: `connector`, and a `label` if you want one. `201` |
-| `GET /connections?connector={connector}` | Lists yours at a connector. An admin's list has everybody's |
+| `GET /connections?connector={connector}` | Lists yours at a connector. An admin's list has everybody's. Without `connector`, it lists your accounts at the [built-in services](#built-in-services) instead |
 | `GET /connections/{connection}` | Reads one |
 | `DELETE /connections/{connection}` | Disconnects it: its key or token is deleted and its grants end. Returns it, `disconnected` |
 
@@ -88,6 +88,12 @@ If a server that signs people in also takes a key, add it with `"auth": "header"
 ```
 
 `changed` is how many of the held ones you had approved with another definition.
+
+`problem` is `null`, or says why the server's tools could not be read again, and since when. The connection keeps its `state`, but calls to its tools may fail. Reading its tools asks the server again, and `problem` is `null` once it answers:
+
+```json
+{"message": "The server could not be reached.", "since": "2027-01-04T09:00:00.000Z"}
+```
 
 `next.url` is for the connection's owner, who has to be signed in to the dashboard in that browser. Nobody else can finish the connection with it, and an admin who reads the connection gets `null`. Sign-ins are renewed for you. When a call needs more access than you gave, the session is told so: connect again, and the service asks you for it.
 
@@ -132,7 +138,7 @@ What your own sessions can use follows your approvals. A grant that reaches othe
 {"tools": [{"name": "read_wiki_structure", "digest": "sha256:..."}]}
 ```
 
-A session can be reached by several grants. `DELETE` answers with those that are left in `stillReachedBy`: for a session, the ones that still reach it.
+A session can be reached by several grants. `DELETE` answers with those that are left in `stillReachedBy`: for a session, the ones that still reach it. It holds 50 at most: `GET /connections/{connection}/grants` lists them all.
 
 ### Built-in services
 

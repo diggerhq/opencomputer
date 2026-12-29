@@ -16,7 +16,7 @@ export interface ServiceConnections {
   listComputerServiceAttachments(service?: string, connectionId?: string): Promise<ComputerServiceAttachment[]>;
   /** Whether the connection is connected and of a service that can be granted. */
   computerMayBeGranted(connectionId: string): Promise<boolean>;
-  grantComputerServiceConnection(input: { connectionId: string; scope: ComputerGrantScope; subject: string; grantedBy: string }): Promise<unknown>;
+  grantComputerServiceConnection(input: { connectionId: string; scope: ComputerGrantScope; subject: string; grantedBy: string }): Promise<ComputerServiceAttachment>;
   revokeComputerServiceConnection(input: { connectionId: string; scope: ComputerGrantScope; subject: string }): Promise<number>;
 }
 
@@ -51,15 +51,14 @@ export class ServiceGrants {
   async grant(service: GrantedService, scope: ComputerGrantScope, subject: string, ownerNames: string[]): Promise<ServiceGrant | null> {
     const [name = subject, ...others] = scope === "user" ? ownerNames : [subject];
     if (!(await this.account.computerMayBeGranted(service.id))) return null;
-    await this.account.grantComputerServiceConnection({ connectionId: service.id, scope, subject: name, grantedBy: service.ownerUserId });
+    const made = await this.account.grantComputerServiceConnection({ connectionId: service.id, scope, subject: name, grantedBy: service.ownerUserId });
     // Under two names one account would be offered twice.
     for (const other of others) await this.account.revokeComputerServiceConnection({ connectionId: service.id, scope, subject: other });
-    const stored = (await this.#stored(service.id)).filter((grant) => grant.scope === scope && (scope === "everyone" || grant.subject === name));
-    return (await this.#shown(service, stored))[0] ?? null;
+    return (await this.#shown(service, [made]))[0]!;
   }
 
-  /** What is left, for a thread what still reaches it; null when there was no such grant. */
-  async revoke(service: GrantedService, scope: ComputerGrantScope, subject: string): Promise<ServiceGrant[] | null> {
+  /** The first `most` of what is left, for a thread of what still reaches it; null when there was no such grant. */
+  async revoke(service: GrantedService, scope: ComputerGrantScope, subject: string, most: number): Promise<ServiceGrant[] | null> {
     const names = scope === "session" ? await this.names.threadNames(subject)
       : scope === "user" && subject === service.ownerUserId ? await this.names.grantorNames(subject)
       : [scope === "everyone" ? "" : subject];
@@ -67,9 +66,9 @@ export class ServiceGrants {
     for (const name of names) revoked += await this.account.revokeComputerServiceConnection({ connectionId: service.id, scope, subject: name });
     if (revoked === 0) return null;
     const left = await this.#stored(service.id);
-    if (scope !== "session") return this.#shown(service, left);
+    if (scope !== "session") return this.#shown(service, left.slice(0, most));
     const thread = await this.names.threadAudience(subject);
-    return thread ? this.#shown(service, attachmentsInReach(left, thread)) : [];
+    return thread ? this.#shown(service, attachmentsInReach(left, thread).slice(0, most)) : [];
   }
 
   async #stored(connectionId: string): Promise<ComputerServiceAttachment[]> {

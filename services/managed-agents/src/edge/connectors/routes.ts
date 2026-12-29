@@ -287,6 +287,7 @@ class ConnectorRoutes {
       scopes: connection.scopes,
       state: connection.state,
       tools: view.tools,
+      problem: view.problem,
       next: await this.#next(view),
       createdAt: connection.createdAt,
       updatedAt: connection.updatedAt,
@@ -380,7 +381,7 @@ class ConnectorRoutes {
     const subject = scope === "user" && named === "me" ? person.userId : named;
     if (this.#method === "PUT") return this.#grant(person, of, scope, subject);
     if ("connection" in of) return this.#revoke(of.connection.id, scope, subject);
-    const left = await this.#services.revoke(of.service, scope, subject);
+    const left = await this.#services.revoke(of.service, scope, subject, PAGE);
     return left ? this.#reply.send(200, { stillReachedBy: left.map(grantOf) }) : this.#notFound("Grant");
   }
 
@@ -431,7 +432,7 @@ class ConnectorRoutes {
     const left = await this.#store.grants(connectionId);
     const thread = scope === "session" ? await this.deps.threadAudience(subject) : null;
     const reaching = scope !== "session" ? left : thread ? allInReach(left, thread) : [];
-    return this.#reply.send(200, { stillReachedBy: reaching.map(grantOf) });
+    return this.#reply.send(200, { stillReachedBy: reaching.slice(0, PAGE).map(grantOf) });
   }
 
   // ── Requests and refusals ──────────────────────────────────────────────────
