@@ -1111,7 +1111,7 @@ describe("what a session does with repositories", () => {
 
 /** Design 031 3.2, at the host's socket: the only place these are refused, as the host takes what it is given. */
 describe("what a published bot's session is handed", () => {
-  const [BOTS, PERSONS] = ["cs_handout00000bot", "cs_handout0000pers"] as const;
+  const [BOTS, PERSONS] = ["cs_keys000000000b0t", "cs_keys00000000pers"] as const;
   const joined = async (org: string, subjectOf: (id: string) => unknown = () => ({ kind: "bot", bot: "bot_a" })) => {
     const { stub } = await computer(org);
     const mints: any[] = [];
@@ -1208,7 +1208,7 @@ describe("what a published bot's session is handed", () => {
       ]);
       // The host itself, and a session this computer does not know, have no key at all.
       expect(await token(undefined, { kind, person: true })).not.toBe("osb_s1_x");
-      expect(await token("cs_handout0000none", { kind, person: true })).not.toBe("osb_s1_x");
+      expect(await token("cs_keys00000000n0ne", { kind, person: true })).not.toBe("osb_s1_x");
       expect(asked).toHaveLength(3);
     } finally {
       vi.unstubAllGlobals();
