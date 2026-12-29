@@ -694,7 +694,7 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
       ["ie_0000000000000001", "completed"],
       ["ie_0000000000000002", "failed"],
     ]);
-    expect(JSON.parse(of("dispatch.replied")[1]!.data)).toMatchObject({ code: "turn_not_cancellable" });
+    expect(JSON.parse(of("dispatch.replied")[1]!.data)).toMatchObject({ code: "turn_not_cancellable", error: "no" });
   });
 
   it("a trial with no plan connected: its settings wait unreported and wake nothing, then go once a plan brings a host", async () => {

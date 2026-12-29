@@ -67,7 +67,7 @@ export const CATALOG = {
   'dispatch.resent': gateway('attempt'),
   // Inbox path: the host's answer to a drained entry; duration_ms = frame sent → answer; outcome completed |
   // failed (refused, `code`) | timed_out (no answer in HOST_CALL_HELD_TIMEOUT_MS: the held-writes alert).
-  'dispatch.replied': gateway('method', 'code'),
+  'dispatch.replied': gateway('method', 'code', 'error'),
   // A call of an actor's owed outbox (durable/outbox.ts) that ran out of tries and went to the dead list.
   'owed.dead': gateway('actor', 'group', 'call', 'tries', 'error'),
   // A thread writer went while it might have made a message it had not recorded, and the next one looked: found (one
