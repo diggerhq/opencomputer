@@ -1,0 +1,57 @@
+---
+title: "CI quickstart"
+description: "Run your GitHub Actions jobs on your OpenComputer computer by changing one line: `runs-on: opencomputer`"
+---
+
+CI runs your organization's GitHub Actions jobs on its OpenComputer computer, next to your agents. Each job gets a fresh virtual machine built from GitHub's own `ubuntu-24.04` runner image, and is thrown away when the job ends. When the computer is busy, jobs overflow to on-demand machines.
+
+## Before you start
+
+- The **Max** plan. CI comes with it; it does not need a coding agent subscription.
+- A **GitHub organization**. Runners register with an organization, so CI does not run for repositories on a personal account.
+- **Private** repositories. Jobs from public repositories are refused, see [Security](/ci/security).
+
+## Set up
+
+<Steps>
+  <Step title="Sign up from the CI page">
+    Open [app.opencomputer.dev/?ci=1](https://app.opencomputer.dev/?ci=1) and sign in. It opens the CI page, which asks for two things.
+  </Step>
+  <Step title="Connect GitHub">
+    Click **Connect GitHub** and install the OpenComputer GitHub App on your organization.
+  </Step>
+  <Step title="Subscribe to Max">
+    Click **Subscribe to Max** and pay. Back on the CI page, CI turns on with overflow on and a $50 monthly overflow cap.
+  </Step>
+  <Step title="Change runs-on">
+    In each workflow, replace `ubuntu-latest` with `opencomputer`:
+
+    ```yaml
+    jobs:
+      test:
+        runs-on: opencomputer
+    ```
+
+    Push it. The job runs on your computer.
+  </Step>
+</Steps>
+
+Already on Max? Open [CI](https://app.opencomputer.dev/ci) in the app and turn on **Use my computer for CI**. Only an organization admin can change CI settings.
+
+If your GitHub App was installed before CI launched, the CI page shows **Approve on GitHub** next to the installation: an organization owner approves the new self-hosted runners permission once, on GitHub.
+
+## Switch many workflows at once
+
+The CI page has a prompt under **Switch your workflows**. Copy it into a coding agent in each repository: the agent opens one pull request, "Run CI on OpenComputer", that changes `ubuntu-latest` and `ubuntu-24.04`, `22.04` or `20.04` labels to `opencomputer`, picks a larger size for heavy jobs, and leaves macOS, Windows, ARM, self-hosted and expression-based labels alone.
+
+## The first jobs
+
+The computer builds its CI image when CI first turns on, which takes about ten minutes. Until the first job runs on the computer (at most two hours), jobs run on overflow for free, even with overflow off.
+
+## Next
+
+- [Runners](/ci/runners): labels, sizes, how many jobs run at once and what is installed.
+- [Overflow and billing](/ci/overflow): what happens when the computer is busy, and what it costs.
+- [Failed jobs](/ci/failed-jobs): when OpenComputer refuses a job, and the fix for each reason.
+
+{/* Sources: opencomputer web/src/pages/CI.tsx (signup steps, turn on after checkout, Approve on GitHub, switch prompt); web/src/App.tsx (`/?ci=1` lands on /ci); web/src/lib/ci.ts (CI_LABELS, switch prompt); services/managed-agents/src/actors/org/ci-settings.ts (defaults: overflow on, $50 cap); services/managed-agents/src/actors/ci-queue/route.ts and router.ts (free overflow until the first job, at most 2 hours; personal account and public repository refused) */}

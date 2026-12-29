@@ -1,0 +1,39 @@
+---
+title: "Runners"
+description: "Labels and sizes, how many jobs run at once, and what each job's machine has installed"
+---
+
+## Labels
+
+| `runs-on` | vCPU | Memory | Slots on the computer |
+|---|---|---|---|
+| `opencomputer` | 2 | 8 GB | 1 |
+| `opencomputer-4cpu` | 4 | 16 GB | 2 |
+| `opencomputer-8cpu` | 8 | 32 GB | 4 |
+
+`opencomputer` matches the size of GitHub's `ubuntu-latest` runner for private repositories. Labels are matched without regard to case; a job that lists more than one gets the largest. A job with any other `opencomputer-…` label is ignored, and waits on GitHub as it would for any unknown label.
+
+All runners are Linux x64. macOS, Windows and ARM jobs stay on GitHub.
+
+## Jobs at once
+
+The computer gives CI half its cores and half its memory, and has **4 slots guaranteed, up to 8** when they fit:
+
+- One slot is 2 vCPU and 8 GB. Larger labels take more slots (see the table).
+- A job beyond the guaranteed 4 starts only while CI has at least 10 GB of memory free. CPU is shared beyond the guarantee.
+- A job that finds no slot overflows, see [Overflow and billing](/ci/overflow).
+
+The CI page shows the slots live: busy, guaranteed, burst and queued.
+
+Agents keep the other half of the computer while CI is on.
+
+## The machine
+
+- **A fresh VM per job.** Each job gets a new virtual machine, restored from a snapshot in seconds, and destroyed when the job ends. Nothing carries over between jobs.
+- **GitHub's image.** Built from [actions/runner-images](https://github.com/actions/runner-images) `ubuntu-24.04`, with the same tools as `ubuntu-latest`, plus the Actions runner.
+- **Docker and sudo.** Jobs run as the `runner` user, in the `docker` group with passwordless `sudo`, as on GitHub's runners.
+- **Disk.** 100 GB, of which the image takes about 60 GB.
+- **Caching.** `actions/cache` works as on GitHub's runners, through GitHub's cache service.
+- **Timeout.** A job runs for at most 360 minutes, GitHub's default.
+
+{/* Sources: opencomputer services/managed-agents/src/edge/ci-webhook.ts (labels, case, largest wins, other opencomputer-… ignored); computer/src/ci-protocol.ts (sizes); services/managed-agents/src/actors/ci-queue/route.ts and computer/src/ci/slots.ts, config.ts, service.ts (4 guaranteed, 8 burst, 10,240 MiB free); computer/deploy/vm/limits.sh (CI gets half the cores and memory); computer/deploy/vm/ci-golden/base/runner-images.sh, base.env, build.sh, layer.sh (image, runner user, docker, sudo, disk); computer/src/ci/config.ts (360-minute timeout) */}

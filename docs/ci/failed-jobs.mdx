@@ -1,0 +1,19 @@
+---
+title: "Failed jobs"
+description: "When OpenComputer refuses a job, what it says and how to fix it"
+---
+
+When OpenComputer can't run a job, the job fails at **Set up job**, before any of your steps run, with the reason in its log. A failing check run named **OpenComputer CI** on the commit carries the same reason and a link to the fix. The CI page shows a banner for any job refused in the last 24 hours.
+
+| Message | Fix |
+|---|---|
+| OpenComputer CI needs the Max plan | Subscribe to Max on the [Billing](https://app.opencomputer.dev/billing) page. |
+| OpenComputer CI is off | An admin turns on **Use my computer for CI** on the [CI](https://app.opencomputer.dev/ci) page. |
+| OpenComputer CI needs a GitHub organization | Install the GitHub App on an organization; personal accounts can't host runners. |
+| OpenComputer CI runs private repositories only | Keep `ubuntu-latest` in public repositories, see [Security](/ci/security). |
+| No OpenComputer CI slot was free for 10 minutes | Turn on overflow, add credits, or raise the overflow cap, as the message says. See [Overflow and billing](/ci/overflow). |
+| OpenComputer could not confirm your plan | Billing did not answer. Re-run the job. |
+
+If the CI page shows **Needs the self-hosted runners permission** next to an installation, jobs can't get a runner until an organization owner clicks **Approve on GitHub**.
+
+{/* Sources: opencomputer services/managed-agents/src/actors/ci-queue/route.ts (titles and links); computer/deploy/vm/ci-golden/oc-ci-guest.py (reject runner fails at Set up job); services/managed-agents/src/edge/github-runners.ts and actors/ci-queue/router.ts (OpenComputer CI check run); web/src/lib/ci.ts and web/src/pages/CI.tsx (banner, permission state) */}
