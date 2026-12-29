@@ -17,6 +17,9 @@ import { slackRateLimited, slackTokenDead } from "../../slack-api/web-api.js";
 /** Longer than Slack's answer can take: an attempt still `creating` after it lost its answer, as when this object was reset. */
 const CREATING_MS = 120_000;
 
+/** Slack is making the attempt's app now, as far as we know. */
+export const beingMade = (row: { state: string; since: number }): boolean => row.state === "creating" && row.since + CREATING_MS > Date.now();
+
 /** An app whose owner may still click Allow for it. */
 export const OPEN = "(state IN ('awaiting_consent', 'awaiting_approval') OR failure = 'removed_from_slack')";
 
@@ -61,7 +64,7 @@ const refused = (reason: string, message: string, more: Record<string, unknown> 
 function rowOf(sql: Sql, bot: string): Row | null {
   const row = sql.exec<Row & Record<string, string | number | null>>("SELECT bot, attempt, name, state, since, failure, retry_key, app_id, client_id, team_id, team_name, returns FROM bot_apps WHERE bot = ?", bot)[0];
   if (!row) return null;
-  return row.state === "creating" && row.since + CREATING_MS < Date.now() ? { ...row, state: "unknown", since: row.since + CREATING_MS } : row;
+  return row.state === "creating" && !beingMade(row) ? { ...row, state: "unknown", since: row.since + CREATING_MS } : row;
 }
 
 export const redirectOf = (at: BotAppsAt) => `${at.origin}/api/managed-agents/computer/slack/apps/callback`;
@@ -160,6 +163,7 @@ export async function dropBotApp(at: BotAppsAt, bot: string): Promise<Reply<{ le
     const out = await takeOut(at, row);
     if (out === "later") return refused("slack_unavailable", "Slack did not take the app out. Try again in a minute.", { retryAfterMs: 60_000 });
     at.sql.exec("DELETE FROM bot_apps WHERE attempt = ? AND bot_token = ?", row.attempt, row.bot_token);
+    forgetNotices(at.sql);
     // Installed again meanwhile, with another token.
     if (rowOf(at.sql, bot)) return refused("slack_unavailable", "The app was added to Slack again just now. Try again.", { retryAfterMs: 1_000 });
     return { ok: true, ...(out === "never" ? { left: { id: row.app_id, name: row.name } } : {}) };
@@ -210,8 +214,12 @@ async function takeOut(at: BotAppsAt, row: Kept): Promise<"out" | "later" | "nev
 export function leaveWorkspace(sql: Sql): (at: BotAppsAt) => Promise<unknown> {
   const rows = sql.exec<Kept & Record<string, string>>(`SELECT ${KEPT} FROM bot_apps WHERE bot_token IS NOT NULL`);
   sql.exec(`UPDATE bot_apps SET state = 'failed', failure = 'workspace_changed', since = ?, bot_token = NULL, bot_user = NULL, team_id = NULL, team_name = NULL WHERE state = 'active' OR ${OPEN}`, Date.now());
+  forgetNotices(sql);
   return (at) => Promise.all(rows.map((row) => takeOut(at, row)));
 }
+
+/** What a thread was told is kept while the app is in Slack: added again, it says it again. */
+export const forgetNotices = (sql: Sql): void => void sql.exec("DELETE FROM bot_notices WHERE attempt NOT IN (SELECT attempt FROM bot_apps WHERE bot_token IS NOT NULL)");
 
 export const appSecrets = async (at: BotAppsAt, a: { bot: string; attempt: string; secrets: string }): Promise<{ client: string; signing: string }> =>
   JSON.parse(await unseal(a.secrets, at.sealKey, "bot-slack-app", secretContext(at.org, a.bot, a.attempt))) as { client: string; signing: string };
