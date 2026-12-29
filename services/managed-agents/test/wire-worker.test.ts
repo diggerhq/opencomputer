@@ -319,7 +319,7 @@ describe("the wire Worker's workspace files", () => {
     expect(await error(new Request(url("files")))).toMatchObject({ status: 401, error: { code: "unauthenticated" } });
     expect(await error(new Request(url("files"), { headers: { "x-api-key": KEYS.expired.key } }))).toMatchObject({ status: 401, error: { code: "unauthenticated" } });
     // A session's own key is signed and has no record here (session-drain.ts `ticket`): a published bot's opens no workspace.
-    expect(await error(new Request(url("files"), { headers: { "x-api-key": "osb_s1_eyJhbGciOiJIUzI1NiJ9.e30.c2ln" } }))).toMatchObject({ status: 401, error: { code: "unauthenticated" } });
+    expect(await error(new Request(url("files"), { headers: { "x-api-key": "osb_s1_not.a.key" } }))).toMatchObject({ status: 401, error: { code: "unauthenticated" } });
     expect(await error(new Request(url("files"), { headers: { authorization: `Bearer ${KEYS.full.key}`, "x-api-key": KEYS.readOnly.key } }))).toMatchObject({
       status: 401,
       error: { code: "unauthenticated" },
