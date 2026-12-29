@@ -10,7 +10,7 @@ import { cityHere, madeIn } from "../../deployment-region.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
 import { type ActorEnv, newThreadWriter } from "../addresses.js";
 import { sessionKey } from "../../host-protocol/session-key.js";
-import { slackKey } from "../org/conversations.js";
+import { slackKey } from "../org/contract.js";
 import type { SlackThread, ThreadWriterBinder } from "./contract.js";
 
 /**

@@ -4,7 +4,7 @@
 
 import { owed } from "../../durable/outbox.js";
 import { type Sql } from "../../durable/sql.js";
-import { conversationId } from "../org/conversations.js";
+import { conversationId } from "../org/contract.js";
 import { threads } from "./tables.js";
 
 /** The owed group of the one call that erases a deleted session's writer. */
