@@ -682,6 +682,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return bots.listUses(this.sql, p, bot, q);
   }
 
+  async botForSlack(p: Principal, bot: string, act: Parameters<OrgRpc["botForSlack"]>[2]): ReturnType<OrgRpc["botForSlack"]> {
+    this.seen(p);
+    return bots.forSlack(this.sql, p, bot, act);
+  }
+
   async writeBot(p: Principal, w: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
     this.seen(p);
     const hash = await hashOf(w);

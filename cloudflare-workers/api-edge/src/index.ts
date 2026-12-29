@@ -65,6 +65,7 @@ import {
   handleManagedGitHubWebhook,
   handleManagedSlackCallback,
   handleManagedLinearCallback,
+  handleBotSlackCallback,
   handleComputerSlackCallback,
   handleComputerSlackConnect,
   connectorPage,
@@ -2548,6 +2549,12 @@ const edge = {
       req.method === "GET"
     ) {
       return reportedEdgeCall(env, ctx, req, "/computer/slack/callback", "slack", (f) => handleComputerSlackCallback(req, env, f));
+    }
+    if (
+      path === "/api/managed-agents/computer/slack/apps/callback" &&
+      req.method === "GET"
+    ) {
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/apps/callback", "slack", async (f) => handleBotSlackCallback(req, env, await authDashboard(req, env), f));
     }
     if (
       path === "/api/managed-agents/computer/slack/events" &&

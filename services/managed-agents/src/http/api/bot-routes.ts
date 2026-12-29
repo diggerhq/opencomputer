@@ -5,6 +5,7 @@ import { logOf, type ActorEnv } from "../../actors/addresses.js";
 import { areFeedTypes, isClientKey, isMember, personKey, type BotWrite, type CreateSession, type OrgRpc } from "../../actors/org/contract.js";
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { Principal } from "../../auth/principal.js";
+import { botSlackRoute } from "./bot-slack-routes.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
 import { fieldsOf, intParam, invalid, oneString, type Invalid } from "./request-body.js";
 import { PATH_ID, type Route } from "./route-table.js";
@@ -134,6 +135,7 @@ export async function botRoute(
   // An id of the wrong shape names nothing.
   if (args.bot !== undefined && !PATH_ID.sid!(bot)) return out.error(404, "not_found", "No such bot.");
   if (args.need !== undefined && !PATH_ID.needId!(args.need)) return out.error(404, "not_found", "No such need.");
+  if (route.op.startsWith("bots.slack.")) return botSlackRoute(request, env, p, route.op, bot, idem, org, out);
   if (request.method === "GET") return read(p, route.op, bot, args, query, org, out);
 
   const asked = await writeOf(request, p, route.op, bot, args);

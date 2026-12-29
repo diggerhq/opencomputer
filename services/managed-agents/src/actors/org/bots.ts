@@ -24,7 +24,7 @@ import { INBOX_MAX_WAITING } from "../session-log/contract.js";
 import { audienceOfBot, closedOf, isPublished, mayTalk, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage } from "./bot-feed.js";
 import { observedSince, usesOf } from "./bot-uses.js";
-import type { BotEventsQuery, BotWrite, BotWritten, CreateSession } from "./contract.js";
+import type { BotEventsQuery, BotSlackAct, BotWrite, BotWritten, CreateSession } from "./contract.js";
 import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf, keyFor, personOf, storedKey } from "./conversations.js";
 import { idemKey } from "./feed.js";
 import { iso, isoOrNull } from "./iso.js";
@@ -275,6 +275,22 @@ export function listUses(sql: Sql, p: Principal, id: string, q: PageQuery): Repl
   if (!ownsSession(p, bot)) return ownerOnly("Only the bot's owner sees what it has used.");
   const page = usesOf(sql, bot.id, q);
   return page ? { ok: true, ...page, observedSince: observedSince(sql, bot) } : INVALID_CURSOR;
+}
+
+/** The bot of this id, for one who asks about its own Slack app, or changes it. */
+export function forSlack(sql: Sql, p: Principal, id: string, act: BotSlackAct): Reply<{ name: string; adds: boolean }> {
+  // Someone has to be able to take an app out of Slack when the bot's owner is gone: an admin, of any published bot, also one they may not talk to.
+  const admin = isMember(p) && p.admin && act !== "add";
+  const found = readSession(sql, id);
+  const bot = admin && found && isSelf(found) && isPublished(found) ? found : botFor(sql, p, id);
+  if (isRefusal(bot)) return bot;
+  const owner = ownsSession(p, bot);
+  if (act !== "read" && !owner && !admin) return ownerOnly(act === "add" ? "Only the bot's owner puts it in Slack." : "Only the bot's owner or an organization admin takes it out of Slack.");
+  if (!isPublished(bot)) return refusal("refused", 409, "Only a published bot has a Slack app of its own.", { reason: "not_published" });
+  // Taking the app away is asked of one that ended or is suspended too.
+  const open = admits(sql, bot);
+  if (act === "add" && isRefusal(open)) return open;
+  return { ok: true, name: botView(sql, p, bot).name ?? "Bot", adds: owner && !isRefusal(open) };
 }
 
 // ------------------------------------------------------------------ writes

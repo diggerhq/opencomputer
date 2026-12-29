@@ -163,6 +163,17 @@ export function authConfiguration(
   };
 }
 
+/**
+ * The person signed in to the dashboard whose browser sent this, for a page Slack sends them back to: it is served above
+ * the door for sessions' keys (design 031, 3.2), so a session, an API key and the edge naming nobody are null here.
+ */
+export async function signedInMember(request: Request, env: ManagedAgentAuthEnv, url: URL): Promise<{ org: string; member: string } | null> {
+  const it = await authenticateRequest(request, env, url);
+  if (it?.kind !== "user" || it.principal || it.projectId || it.apiKey || it.userId === NO_USER) return null;
+  if (it.ocPrincipal && it.ocPrincipal.kind !== "member") return null;
+  return { org: it.accountId, member: await memberId(it.userId) };
+}
+
 export async function authenticateRequest(
   request: Request,
   env: ManagedAgentAuthEnv,

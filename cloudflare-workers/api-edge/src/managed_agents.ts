@@ -3159,7 +3159,7 @@ async function forwardProviderCallback(
   maxFormBytes = 2048,
   /** The one kind of cookie the page has, by how its name begins. No other is passed on, either way. */
   cookiePrefix?: string,
-  /** Who is signed in to the dashboard, for a page only one person may use. */
+  /** Who is signed in to the dashboard, for a page only one person may use, or a return only one may make. */
   caller?: ManagedAgentsCaller | null,
 ): Promise<Response> {
   const post = allowFormPost && request.method === "POST";
@@ -3284,6 +3284,30 @@ export async function handleComputerSlackCallback(
     "Slack",
     false,
     facts,
+  );
+}
+
+/**
+ * Slack's OAuth redirect for a published bot's own Slack app (design 031). Its sealed `state` names the
+ * organization and the owner who started the install, and the backend takes it only in that person's
+ * dashboard session; it redirects to the bot's page.
+ */
+export async function handleBotSlackCallback(
+  request: Request,
+  env: ManagedAgentsEnv,
+  session: { orgID: string; userID: string } | null,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    "/v1/computer/slack/apps/callback",
+    "Slack",
+    false,
+    facts,
+    undefined,
+    undefined,
+    session && { orgID: session.orgID, userID: session.userID },
   );
 }
 
