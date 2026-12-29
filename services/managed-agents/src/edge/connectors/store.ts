@@ -547,7 +547,7 @@ export class ConnectorStore extends RpcTarget {
     const lease = crypto.randomUUID();
     this.#leases.set(lease, { connectionId, thread: audience.sessionKey, until: now + LEASE_MS });
     return {
-      admitted: { lease, connectionId, connectorName: connector.name, url: connector.url, tool: tool.definition, digest: tool.digest },
+      admitted: { lease, connectionId, connectorName: connector.name, accountLabel: connection.label, url: connector.url, tool: tool.definition, digest: tool.digest },
     };
   }
 
