@@ -7,8 +7,10 @@ import { accessOf } from "../src/actors/org/access.js";
 import { conversationId } from "../src/actors/org/conversations.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { addNeed, readNeed } from "../src/actors/org/needs.js";
+import { mayMerge } from "../src/actors/org/pulls.js";
 import { readSession } from "../src/actors/org/records.js";
 import { transact } from "../src/actors/org/tx.js";
+import type { SessionLogDurableObject } from "../src/actors/session-log/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
@@ -20,7 +22,7 @@ import { open, publish, setAudience } from "./published-bot.js";
  * or lets the owner speak as them. From the request to the stored rows: the real route, Org and SessionLog.
  */
 
-const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject> };
+const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; SESSION_LOG: DurableObjectNamespace<SessionLogDurableObject> };
 vi.setConfig({ testTimeout: 30_000 });
 
 const [ANA, BEN, CAT] = ["usr_a", "usr_b", "usr_c"];
@@ -32,7 +34,7 @@ async function world(audience: BotAudience = "org") {
   const org = `org_speakers${n}`;
   // A session's log is named by its id alone, so no two organizations here may have the same.
   const [BOT, WORK] = [1, 2].map((i) => `cs_${String(n).padStart(12, "0")}0e0${i}`) as [string, string];
-  const person = (subject: string): Principal => ({ org, subject, kind: "key", via: "api", scopes: ["sessions:read", "sessions:write", "work:read", "work:write"], audiences: ["org", `member:${subject}`], admin: false, credential: { id: "key_1", expiresAt: null } });
+  const person = (subject: string): Principal => ({ org, subject, kind: "key", via: "api", scopes: ["sessions:read", "sessions:write", "asks:answer", "work:read", "work:write"], audiences: ["org", `member:${subject}`], admin: false, credential: { id: "key_1", expiresAt: null } });
   const agent = (id: string): Principal => ({ ...person(ANA!), subject: id, kind: "agent", via: "agent", audiences: [], session: id });
   const call = async (as: string, method: string, path: string, body?: unknown, idem?: string): Promise<{ status: number; body: any }> => {
     const url = new URL(`https://blue.test/v1/computer${path}`);
@@ -166,6 +168,24 @@ describe("a conversation of a published bot", () => {
     expect([await stop(BEN!), (await stop(ANA!)) < 300]).toEqual([404, true]);
   });
 
+  it("tells its person what its agent has ready, not the owner; what they set aside on its page is theirs to put back", async () => {
+    const { person, agent, say, store, mutate } = await world();
+    const mine = (await say(BEN!)).body.sessionId as string;
+    const res = "res_0123456789abcdef";
+    expect(await mutate(agent(mine), "result.add", { resultId: res, sid: mine, kind: "pr", ref: "https://github.com/acme/billing/pull/7", title: "Fix" })).not.toHaveProperty("code");
+    expect(await mutate(agent(mine), "thread.ready", { sid: mine, what: "The fix" })).not.toHaveProperty("code");
+    const { op } = (await mutate(person(BEN!), "page.set", { sid: mine, items: [{ id: res, visible: false }] })).value;
+    const ben = { audience: "member:usr_b" };
+    expect(await store((sql) => [
+      sql.exec("SELECT audience FROM note WHERE session_id = ?", mine),
+      sql.exec("SELECT DISTINCT audience FROM occurrence WHERE kind = 'thread.ready' AND session_id = ?", mine),
+      sql.exec("SELECT audience FROM arrangement WHERE session_id = ?", mine),
+      sql.exec("SELECT audience FROM op WHERE id = ?", op),
+    ])).toEqual([[ben, ben], [ben], [ben], [ben]]);
+    expect(await mutate(person(ANA!), "undo", { opId: op })).toHaveProperty("code");
+    expect(await mutate(person(BEN!), "undo", { opId: op })).not.toHaveProperty("code");
+  });
+
   it("is offered no change: one to the bot's Doc is offered on the bot, to its owner, who alone takes it", async () => {
     const { BOT, stub, person, agent, say, store, mutate } = await world();
     const mine = (await say(BEN!)).body.sessionId as string;
@@ -180,6 +200,16 @@ describe("a conversation of a published bot", () => {
     expect(await mutate(person(BEN!), "proposal.accept", { proposalId: id(3) })).toMatchObject({ code: "not_found" });
     expect(await mutate(person(ANA!), "proposal.accept", { proposalId: id(3) })).not.toHaveProperty("code");
     expect(await stub.doc(person(ANA!), BOT)).toMatchObject({ text: "Short." });
+  });
+
+  it("nor is a private bot's: its Doc's change is offered on the bot too", async () => {
+    const { person, agent, call, store, mutate } = await world();
+    const bot = (await call(ANA!, "POST", "/bots", { name: "Notes" })).body.id as string;
+    const mine = (await call(ANA!, "POST", `/bots/${bot}/conversations/me/messages`, { text: "Hello" })).body.sessionId as string;
+    const id = "prp_0000000000000001";
+    expect(await mutate(agent(mine), "proposal.create", { proposalId: id, kind: "edit", target: mine, what: "Say it shorter", args: { baseRev: 0, text: "Short.", spans: [] } })).not.toHaveProperty("code");
+    expect(await store((sql) => sql.exec("SELECT target, audience FROM proposal"))).toEqual([{ target: bot, audience: "member:usr_a" }]);
+    expect(await mutate(person(ANA!), "proposal.accept", { proposalId: id })).not.toHaveProperty("code");
   });
 
   it("under a client's key is its member's: the same key of two members is two conversations, each called as it was", async () => {
@@ -232,6 +262,47 @@ describe("who may talk to it", () => {
 
     await store((sql) => setAudience(sql, BOT, "org"));
     expect((await say(BEN!)).status).toBe(202);
+  });
+
+  it("one taken out does nothing there by any other way either: every write is refused, and is theirs again when they are back", async () => {
+    const { BOT, stub, person, agent, call, say, store, mutate } = await world();
+    const mine = (await say(BEN!)).body.sessionId as string;
+    const res = "res_0123456789abcdef";
+    expect(await mutate(agent(mine), "result.add", { resultId: res, sid: mine, kind: "pr", ref: "https://github.com/acme/billing/pull/7", title: "Fix" })).not.toHaveProperty("code");
+    let n = 0;
+    const log = bindings.SESSION_LOG.getByName(mine);
+    const byRoute = async () => {
+      const out: number[] = [];
+      for (const path of ["resume", "interrupt", "suspend"]) out.push((await call(BEN!, "POST", `/sessions/${mine}/${path}`, {})).status);
+      // As the route sends one on: it finds no such ask here either way.
+      const put = await log.accept(person(BEN!), { id: `ds_${++n}`, kind: "dismiss", body: { askId: "ask_1" } });
+      out.push(put.ok ? 202 : 404);
+      return out;
+    };
+    const attach = async () => {
+      const r = (await stub.attachmentCreate(person(BEN!), mine, `at_${String(++n).padStart(16, "0")}`, { name: "a.txt", mimetype: "text/plain", bytes: 5 })) as { ok: boolean; code?: string };
+      return r.ok ? "applied" : r.code;
+    };
+    const byMutation = async () => {
+      const m = ++n;
+      return [
+        await mutate(person(BEN!), "highlight.set", { highlightId: `hl_${String(m).padStart(6, "0")}`, sid: mine, seq: 1, passage: `Hello ${m}`, on: true }),
+        await mutate(person(BEN!), "page.set", { sid: mine, items: [{ id: res, visible: m % 2 === 0 }] }),
+      ].map((r) => r.code ?? "applied");
+    };
+    const merges = () => store((sql) => mayMerge(sql, person(BEN!), readSession(sql, mine)!));
+
+    expect([await byRoute(), await byMutation(), await attach(), await merges()]).toEqual([[202, 202, 202, 202], ["applied", "applied"], "applied", true]);
+    await store((sql) => setAudience(sql, BOT, { people: [CAT!] }));
+    // Its log is told a moment after.
+    await vi.waitFor(() => runInDurableObject(log, (_i, state) => expect(state.storage.sql.exec("SELECT closed FROM access").one()).toEqual({ closed: "not_in_audience" })));
+    expect([await byRoute(), await byMutation(), await attach(), await merges()]).toEqual([[404, 404, 404, 404], ["not_found", "not_found"], "forbidden", false]);
+    // Compacting is told why, as a message is.
+    expect(error(await call(BEN!, "POST", `/sessions/${mine}/compact`, {}))).toEqual([409, "refused", "not_in_audience"]);
+
+    // Back in the audience with their conversation's log not told yet: it asks before it refuses.
+    await store((sql) => sql.exec("UPDATE session SET bot_audience = ? WHERE id = ?", JSON.stringify("org"), BOT));
+    expect([(await call(BEN!, "POST", `/sessions/${mine}/resume`, {})).status, await byMutation(), await attach(), await merges()]).toEqual([202, ["applied", "applied"], "applied", true]);
   });
 
   it("one who left the organization is asked nothing more, and the bot goes on for the others; back, they speak again", async () => {
