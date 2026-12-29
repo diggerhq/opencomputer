@@ -345,7 +345,7 @@ const WORDS: Record<string, string> = {
   conversation_taken: "Another session has the id its owner's conversation with it would have.",
   slack_thread: "A thread in Slack cannot be a bot yet.",
   is_conversation: "A bot's conversation ends with its bot, stays where it is, and is not a bot itself.",
-  bot_access: "A bot is its owner's alone, and so are its conversations.",
+  bot_access: "Who reads a bot, its conversations and what a published one works on is not set on them.",
   bot_ended: CLOSED_WORDS.bot_ended,
   bot_boundary: "Only a published bot starts threads beneath it, and nothing moves in or out of there.",
 };
@@ -395,7 +395,7 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
       if (!refused && patch.access !== undefined) {
         const slack = parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack";
         if (slack) refused = refusal("forbidden", 403, "A Slack session's access is set in its thread (`!access`).", { reason: "access_in_slack" });
-        else if (isMember(p) && ownsSession(p, s) && (isSelf(s) || isConversation(sql, s))) refused = refusal("refused", 409, WORDS.bot_access, { reason: "bot_access" });
+        else if (isMember(p) && ownsSession(p, s) && (isSelf(s) || isConversation(sql, s) || s.subject !== null)) refused = refusal("refused", 409, WORDS.bot_access, { reason: "bot_access" });
         else if (!managesAccess(sql, p, s)) refused = ownerOnly("Only the session's owner can change who has access. Ask them to share it.");
         else {
           const wanted = parseAccess(sql, patch.access);

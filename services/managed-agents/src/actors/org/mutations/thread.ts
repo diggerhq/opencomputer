@@ -296,9 +296,9 @@ const threadWriters: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!(p.kind === "platform" || ownsSession(p, t.s) || (isMember(p) && p.admin))) return refuse("not_found");
-  // A bot is its owner's alone, and so is each of its conversations (design 031 1).
+  // A bot is its owner's alone, and so is each of its conversations (design 031 1); of a published one, everything beneath it.
   const { s } = t;
-  if (isSelf(s) || isConversation(tx.sql, s)) return refuse("refused", "bot_access");
+  if (isSelf(s) || isConversation(tx.sql, s) || s.subject !== null) return refuse("refused", "bot_access");
   const ch = new Changes(tx, byFor(p, args));
   const writers = JSON.stringify(w === "members" ? "members" : [...new Set(w as string[])]);
   ch.set("session", s.id, { writers });

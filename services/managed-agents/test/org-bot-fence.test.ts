@@ -106,13 +106,31 @@ describe("moving a thread", () => {
     }));
 });
 
+it("Undo of a move puts a thread back beneath the bot, not beneath another's thread that has the old place's id by now", () =>
+  world("fence-undo-reused", async ({ org, a, send, at }) => {
+    const { opId } = (await send(a, "thread.place", { sid: DEEP, parent: PUB })) as { opId: string };
+    expect(await send(a, "thread.delete", { sid: WORK, threads: "delete" })).not.toHaveProperty("code");
+    expect(await org.createSession(a, { id: WORK })).toMatchObject({ ok: true });
+    expect(await send(a, "undo", { opId })).not.toHaveProperty("code");
+    expect(at(DEEP)).toBe(PUB);
+  }));
+
+it("what the bot works on is shared with nobody", () =>
+  world("fence-share", async ({ org, sql, a, send }) => {
+    for (const sid of [WORK, DEEP, MINE, PUB]) {
+      expect(await send(a, "thread.writers", { sid, writers: "members" })).toMatchObject({ code: "refused", reason: "bot_access" });
+      expect(await org.patchSession(a, sid, { access: { mode: "org", people: [] } })).toMatchObject({ reason: "bot_access" });
+      expect([readSession(sql, sid)!.audience, readSession(sql, sid)!.writers]).toEqual(["member:usr_a", '["user:usr_a"]']);
+    }
+  }));
+
 it("`set_bot` makes nothing beneath the bot a bot, for its agent or its owner", () =>
   world("fence-set-bot", async ({ sql, a, send }) => {
     for (const p of [agentOf(a, WORK), agentOf(a, PUB), a]) expect(await send(p, "thread.bot", { sid: WORK, bot: true })).toMatchObject({ code: "refused", reason: "not_top" });
     expect(readSession(sql, WORK)!.bot).not.toBe(1);
   }));
 
-it("a link its owner writes in the bot's conversation lets the bot read nothing, not even a thread the organization reads", () =>
+it("a link its owner writes lets the bot read nothing, not even a thread the organization reads, and lets no other agent read the bot's", () =>
   world("fence-link", async ({ org, sql, a }) => {
     expect(await org.patchSession(a, OWN, { access: { mode: "org", people: [] } })).not.toHaveProperty("code");
     const link = (id: string) => `https://app.test/computer/work/t/${id}`;
@@ -127,6 +145,12 @@ it("a link its owner writes in the bot's conversation lets the bot read nothing,
     expect(seesSession(sql, agentOf(a, MINE), readSession(sql, OWN)!)).toBe(false);
     // The same words in a thread of the owner's do.
     expect(await says(UNDER, link(OWN))).toEqual([{ to_session: OWN, grants: 1 }]);
+    // Of the bot's there, they give nothing: its owner reads those in the app.
+    expect(await says(OWN, [PUB, MINE, WORK].map(link).join(" "))).toEqual([PUB, MINE, WORK].map((to_session) => ({ to_session, grants: 0 })));
+    for (const s of [PUB, MINE, WORK]) {
+      expect(seesSession(sql, agentOf(a, OWN), readSession(sql, s)!)).toBe(false);
+      expect(seesSession(sql, a, readSession(sql, s)!)).toBe(true);
+    }
   }));
 
 describe("the owner's actor", () => {

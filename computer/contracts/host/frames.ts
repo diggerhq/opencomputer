@@ -23,6 +23,11 @@ export const FEATURES_9 = [
   'previews',
   /** A runner: lets its delivery go when asked. A host: answers `delivery-drain`. */
   'delivery-handover',
+  /**
+   * A host: a session that comes with `bot` gets the bot's folder and listed repositories and nothing of a person's or
+   * the organization's, its Slack token included. Without it the gateway sends no such session.
+   */
+  'published-bots',
 ] as const;
 
 // ---------------------------------------------------------------- people, secrets, tokens
@@ -220,6 +225,16 @@ export interface WorkspaceDefinition9 {
   rootFiles?: Record<string, string>;
 }
 
+/**
+ * The published bot a session runs as, in place of a person. `session.owner` is then the bot's: its folder (`botDir`,
+ * subject.ts) and how its commits are signed.
+ */
+export interface PublishedBot9 {
+  id: string;
+  /** Every repository it may have, whole each time: one no longer here is taken from its folder. */
+  repos: WorkspaceRepo9[];
+}
+
 /** Preview URLs: the host runs the tunnel with `tunnelToken`, and forwards only `ports`, only requests signed with `key` (base64url, 32 bytes). */
 export interface PreviewConfig9 {
   tunnelToken: string;
@@ -326,7 +341,17 @@ export type GatewayToHost9 =
   | { t: 'connection-granted'; sessionId: string; service: string }
   | { t: 'model'; sessionId: string; model: ModelRoute9 }
   /** Have a runner up with no input. The role is the spec's. Answered by `started`. */
-  | { t: 'start'; id: string; session: SessionSpec9; epoch: number; lastSeq: number; secrets?: SessionSecret9[]; model?: ModelRoute9 }
+  | {
+      t: 'start';
+      id: string;
+      session: SessionSpec9;
+      /** Absent: it runs as a person. */
+      bot?: PublishedBot9;
+      epoch: number;
+      lastSeq: number;
+      secrets?: SessionSecret9[];
+      model?: ModelRoute9;
+    }
   /** One operation of the session API, named by its method. Answered by `api-result`. */
   | {
       t: 'api';
@@ -345,6 +370,8 @@ export type GatewayToHost9 =
       requestId?: string;
       /** For a host that may not know the session. `session.sessionId` is `sessionId`. */
       session?: SessionSpec9;
+      /** With `session` only. Absent beside it: it runs as a person. */
+      bot?: PublishedBot9;
       epoch?: number;
       lastSeq?: number;
       secrets?: SessionSecret9[];
