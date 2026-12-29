@@ -85,7 +85,7 @@ export const EVENT_DATA = {
   'turn.started': Schema.Struct({ cwd: Schema.optionalKey(Schema.String), model: NullString, effort: NullString, mode: NullString, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId), runId: Schema.optionalKey(ScheduleRunId) }),
   'turn.status_changed': Schema.Struct({ from: Schema.String, to: Schema.String }),
   /** `silent`: the agent chose not to reply: nobody is notified, and Slack shows nothing of the turn. `text` may hold what it said on the way. */
-  'turn.completed': Schema.Struct({ text: NullString, durationMs: Count, silent: Schema.Boolean }),
+  'turn.completed': Schema.Struct({ text: NullString, durationMs: Count, silent: Schema.Boolean, hiddenByLimit: Schema.optionalKey(Schema.Literal(true)) }),
   /** `text`, here and on a cancelled turn: what the agent had said when it ended, which people were shown as it came; absent from a runner before it. */
   'turn.failed': Schema.Struct({ error: TurnError, text: Schema.optionalKey(NullString) }),
   'turn.cancelled': Schema.Struct({ reason: open(['interrupted', 'withdrawn']), forced: Schema.Boolean, input: NullString, text: Schema.optionalKey(NullString) }),

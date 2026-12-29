@@ -92,7 +92,7 @@ export interface SessionTap {
   /** `session.updated` for the settings that changed since the log last said. */
   syncSettings(by?: By): void;
   /** `silent`: as silence.ts judged it. `detail`: the harness's word for the failure, filtered (display.ts). */
-  ended(failure?: string, silent?: boolean, detail?: string): void;
+  ended(failure?: string, silent?: boolean, detail?: string, hiddenByLimit?: boolean): void;
   readonly asks: Asks;
   /** send_file's record (files.ts). */
   readonly files: FileLog;
@@ -342,7 +342,7 @@ export class Tap implements SessionTap {
     this.setStatus(this.asks.openIds().length ? 'waiting' : 'running');
   }
 
-  ended(failure?: string, silent = false, detail?: string) {
+  ended(failure?: string, silent = false, detail?: string, hiddenByLimit = false) {
     const t = this.cur;
     if (!t) return;
     const reason = this.cancelling;
@@ -351,7 +351,7 @@ export class Tap implements SessionTap {
     for (const id of [...this.unmarking.keys()]) this.rest(id, t.id); // a stopped turn never sees its text block end
     this.settle(t.id, ending);
     if (ending === 'turn.completed')
-      this.append('turn.completed', { text: said(t), durationMs: count(this.now() - t.started), silent }, t.id);
+      this.append('turn.completed', { text: said(t), durationMs: count(this.now() - t.started), silent, ...(hiddenByLimit ? { hiddenByLimit: true } : {}) }, t.id);
     else if (ending === 'turn.cancelled') this.append('turn.cancelled', { reason: reason ?? 'interrupted', forced: false, input: null, text: said(t) }, t.id);
     else this.append('turn.failed', { error: { ...this.failure(failure!, t), ...(detail ? { detail } : {}) }, text: said(t) }, t.id);
     this.closeTurn();

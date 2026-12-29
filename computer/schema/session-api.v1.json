@@ -6692,6 +6692,12 @@
             },
             "silent": {
               "type": "boolean"
+            },
+            "hiddenByLimit": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
             }
           },
           "required": [

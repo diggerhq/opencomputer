@@ -20,8 +20,7 @@
 // context bar, a turn no person is in (withheld until one is, or it ends
 // having said something), the note for a message held behind a running step,
 // the notice of a harness that died under a turn. Not yet: the agents panel
-// and what is shown below in a withheld turn, a turn refused for credits
-// before it did anything, a command's answer (not the machine's, design 029).
+// and what is shown below in a withheld turn, a command's answer (not the machine's, design 029).
 //
 // Invariants:
 // - every id it mints is numbered in the order of its inputs, and a message is
@@ -74,7 +73,7 @@ export type Heard =
   | { t: 'thinking'; delta: string }
   | { t: 'tool'; id: string; name: string; input: unknown; parent?: string }
   | { t: 'tool_result'; id: string; ok: boolean; output: string }
-  | { t: 'turn_ended'; reason: 'done' | 'interrupted' | 'error'; detail?: string; costTotalUsd?: number; /** The harness died: its last word. */ last?: string }
+  | { t: 'turn_ended'; hiddenByLimit?: true; reason: 'done' | 'interrupted' | 'error'; detail?: string; costTotalUsd?: number; /** The harness died: its last word. */ last?: string }
   /** The model took the messages sent into its turn. */
   | { t: 'steered' }
   /** A subagent started, moved on or ended. They outlive the turn that started them. */
@@ -734,7 +733,7 @@ function heard(c: Ctx, e: Heard) {
       return askClosed(c, e);
     case 'turn_ended':
       f.costUsd = e.costTotalUsd ?? f.costUsd;
-      endTurn(c, e.reason === 'interrupted' ? 'interrupted' : e.detail);
+      endTurn(c, e.reason === 'interrupted' ? 'interrupted' : e.detail, e.hiddenByLimit);
       if (e.last !== undefined) queue(c, { kind: 'say', text: `:warning: agent process ended: ${e.last}` });
       return;
   }
@@ -788,14 +787,16 @@ function onToolResult(c: Ctx, e: Extract<Heard, { t: 'tool_result' }>) {
   patchTask(c, e.id, { status: e.ok ? 'complete' : 'error', details, output: e.ok ? summarizeOutput(tool.name, e.output) : tail(e.output, 240) });
 }
 
-function endTurn(c: Ctx, failure?: string) {
+function endTurn(c: Ctx, failure?: string, hiddenByLimit = false) {
   const f = c.f;
   if (!f.busy) return;
   emit(c, '', true); // a stopped turn never sees its text block end: what it holds back is shown
   const t = f.turn;
   // As silence.ts: a turn no person is in is silent when its last text is SILENT and it said nothing since its last step.
   const silent = !failure && ((!t.said && !t.worked && t.passed) || (!f.attended && t.ended && !t.since));
-  reveal(c, !silent);
+  // A refused turn can have an opening card but no reply. The gateway owns the notice.
+  const hidden = silent || hiddenByLimit;
+  reveal(c, !hidden);
   steerRead(f);
   const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure);
   disarm(f, 'tick');
@@ -808,7 +809,7 @@ function endTurn(c: Ctx, failure?: string) {
   f.seg = undefined;
   leavePast(f);
   f.busy = false;
-  if (silent) return queue(c, { kind: 'discard', ...(m ? { msg: m.name } : {}) });
+  if (hidden) return queue(c, { kind: 'discard', ...(m ? { msg: m.name } : {}) });
   const footer = (reason ? `⏹ ${reason} · ` : '') + fmtStatus({ ...f.session, durMs: c.at - t.start, ctxTokens: f.ctxTokens });
   const last = m ?? open(c);
   f.seg = undefined;
