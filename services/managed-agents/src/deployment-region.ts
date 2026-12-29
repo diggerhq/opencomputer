@@ -113,7 +113,7 @@ interface ByName<S> {
 
 /**
  * A stub by name, its object made beside the hosts if this is the first time anything reaches it.
- * The only way a stub of a Computer or a Live is made, in every Worker that binds one:
+ * The only way a stub of a Computer, a Live, a SessionLog or an Org is made, in every Worker that binds one:
  * the hint counts once, at the first `get`, and an object made without it stays where it fell
  * (test/deployment-region.test.ts holds the rule).
  */

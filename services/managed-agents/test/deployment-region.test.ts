@@ -70,18 +70,18 @@ describe("session objects beside the hosts (design 029, S4)", () => {
     expect(hostPlacement({ AZURE_COMPUTER_REGION: "toString" })).toBeUndefined();
   });
 
-  it("every Worker that can be first to reach a Computer or a Live is told the region the platform creates computers in", () => {
+  it("every Worker that can be first to reach a Computer, a Live, a SessionLog or an Org is told the region the platform creates computers in", () => {
     const platform = region("wrangler.platform.jsonc");
     expect(platform).toBeTruthy();
     expect(hostPlacement({ AZURE_COMPUTER_REGION: platform })).toBeDefined();
     // Self-hosted: the operator's hosts are wherever they are, so no region and no hint.
     const configs = readdirSync(service).filter((file) => /^wrangler\..*jsonc$/.test(file) && !/-test\.jsonc$|selfhost/.test(file));
-    const binders = configs.filter((file) => /"name":\s*"(COMPUTERS|LIVE)"/.test(readFileSync(join(service, file), "utf8")));
+    const binders = configs.filter((file) => /"name":\s*"(COMPUTERS|LIVE|SESSION_LOG|ORGS)"/.test(readFileSync(join(service, file), "utf8")));
     expect(binders).toEqual(expect.arrayContaining(["wrangler.production.jsonc", "wrangler.live.jsonc", "wrangler.wire.jsonc", "wrangler.previews.jsonc"]));
     for (const file of binders.filter((file) => file !== "wrangler.jsonc")) expect([file, region(file)]).toEqual([file, platform]);
   });
 
-  it("makes no stub of a Computer or a Live except through besideHosts, nor of a thread writer except through besideHostsById", () => {
+  it("makes no stub of a Computer, a Live, a SessionLog or an Org except through besideHosts, nor of a thread writer except through besideHostsById", () => {
     // A stub made by a bare `getByName` places a new object wherever its first caller is, for good.
     const bare: string[] = [];
     const walk = (dir: string) => {
@@ -91,11 +91,11 @@ describe("session objects beside the hosts (design 029, S4)", () => {
         else if (entry.name.endsWith(".ts") && !path.endsWith("src/deployment-region.ts")) {
           readFileSync(path, "utf8").split("\n").forEach((line, index) => {
             // A call, not the declaration of a binding's shape (`getByName(name: string)`).
-            if (/\bgetByName\((?!\w+: )/.test(line) && /COMPUTERS|LIVE\b|THREAD_WRITERS|computers|namespace\.getByName/.test(line) && !/timedStub\(/.test(line)) bare.push(`${path.slice(service.length)}:${index + 1}`);
+            if (/\bgetByName\((?!\w+: )/.test(line) && /COMPUTERS|LIVE\b|SESSION_LOG\b|ORGS\b|THREAD_WRITERS|computers|\borgs\.getByName|namespace\.getByName/.test(line) && !/timedStub\(/.test(line)) bare.push(`${path.slice(service.length)}:${index + 1}`);
             // The binding under another name (`const objects = env.COMPUTERS;`) would hide such a call from the line above:
             // a binding is read only to hand it to besideHosts, or to ask whether the deployment has it.
-            const read = line.replace(/besideHostsById\(env\.THREAD_WRITERS\b|env\.THREAD_WRITERS\.newUniqueId\(\)/g, "").replace(/besideHosts\((this\.)?env\.(COMPUTERS|LIVE)\b/g, "").replace(/!env\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/g, "").replace(/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)(?=\s*(\?[^.]|&&|\)|$))/g, "");
-            if (/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/.test(read)) bare.push(`${path.slice(service.length)}:${index + 1} (the binding, read)`);
+            const read = line.replace(/besideHostsById\(env\.THREAD_WRITERS\b|env\.THREAD_WRITERS\.newUniqueId\(\)/g, "").replace(/besideHosts\((this\.)?env\.(COMPUTERS|LIVE|SESSION_LOG|ORGS)\b/g, "").replace(/!env\.(COMPUTERS|LIVE|SESSION_LOG|ORGS|THREAD_WRITERS)\b/g, "").replace(/\benv\.(COMPUTERS|LIVE|SESSION_LOG|ORGS|THREAD_WRITERS)(?=\s*(\?[^.]|&&|\)|$))/g, "");
+            if (/\benv\.(COMPUTERS|LIVE|SESSION_LOG|ORGS|THREAD_WRITERS)\b/.test(read)) bare.push(`${path.slice(service.length)}:${index + 1} (the binding, read)`);
           });
         }
       }

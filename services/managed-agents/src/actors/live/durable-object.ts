@@ -328,7 +328,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     const before = this.heads.get(`events:${sessionId}`);
     let lease: { head: string; machine?: string } | null;
     try {
-      lease = await this.env.SESSION_LOG.getByName(sessionId).watch(principalOf(a), until);
+      lease = await besideHosts(this.env.SESSION_LOG, sessionId, this.env).watch(principalOf(a), until);
     } catch {
       return this.send(socket, { t: "detached", stream, reason: "unavailable" });
     }
@@ -439,7 +439,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
         let lease: { head: string; machine: string } | null | void;
         try {
           lease = call.principal
-            ? await this.env.SESSION_LOG.getByName(call.sessionId).watch(call.principal, until)
+            ? await besideHosts(this.env.SESSION_LOG, call.sessionId, this.env).watch(call.principal, until)
             : await this.computer(call.org, call.sessionId).watch(call.sessionId, until);
         } catch {
           return this.detach(call, "unavailable");

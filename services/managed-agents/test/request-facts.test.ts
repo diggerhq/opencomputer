@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { computerOf, orgOf, logOf, liveOf } from "../src/actors/addresses.js";
+import { computerOf, orgOf, logOf, liveOf, slackOf } from "../src/actors/addresses.js";
 import type { ComputerEdgeEnv } from "../src/actors/computer/config.js";
 import type { ComputerApiStub } from "../src/http/api/dispatch.js";
 import { timedActors, type RequestFacts } from "../src/http/api/request-facts.js";
@@ -56,12 +56,13 @@ describe("timedActors", () => {
     expect(f.doMs).toBe(40);
   });
 
-  it("hands a location hint on to the namespace: a Computer first reached inside a request is made beside the hosts", () => {
+  it("hands a location hint on to the namespace: a Computer or an Org first reached inside a request is made beside the hosts, a Slack object where it falls", () => {
     const asked: unknown[][] = [];
-    const { env } = timed({ AZURE_COMPUTER_REGION: "eastus", COMPUTERS: { getByName: (...args: unknown[]) => (asked.push(args), {}) }, ORGS: { getByName: (...args: unknown[]) => (asked.push(args), {}) } }, facts());
+    const { env } = timed({ AZURE_COMPUTER_REGION: "eastus", COMPUTERS: { getByName: (...args: unknown[]) => (asked.push(args), {}) }, ORGS: { getByName: (...args: unknown[]) => (asked.push(args), {}) }, SLACK: { getByName: (...args: unknown[]) => (asked.push(args), {}) } }, facts());
     computerOf(env, "machine-2");
     orgOf(env, "o");
-    expect(asked).toEqual([["machine-2", { locationHint: "enam" }], ["o"]]);
+    slackOf(env, "o");
+    expect(asked).toEqual([["machine-2", { locationHint: "enam" }], ["o", { locationHint: "enam" }], ["o"]]);
   });
 
   it("leaves LIVE, and a binding the deployment lacks, as they are", () => {

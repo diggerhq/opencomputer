@@ -48,10 +48,12 @@ import {
 import { cronProblem } from "../cron.js";
 import { OUTCOME_EVENT_TYPES } from "../protocol.js";
 import {
+  besideHosts,
   parseDeploymentRegion,
   SUPPORTED_REGIONS,
   regionHeaders,
   regionPlacement,
+  type HostRegionEnv,
 } from "../deployment-region.js";
 import { EGRESS_MAX_ENTRIES, parseDeploymentEgress } from "../deployment-egress.js";
 import {
@@ -927,7 +929,7 @@ async function operatorOrgExport(
   }
   const orgs = (env as unknown as Partial<ActorEnv>).ORGS;
   if (!orgs) return problem(503, "not_configured", "Organizations are not configured");
-  const dump = await (orgs.getByName(accountId) as unknown as OrgRpc).exportStore();
+  const dump = await (besideHosts(orgs, accountId, env as unknown as HostRegionEnv) as unknown as OrgRpc).exportStore();
   if ("error" in dump) {
     return problem(413, "too_large", `This organization's store is more than one export carries (${dump.limit} characters); nothing was returned`);
   }
