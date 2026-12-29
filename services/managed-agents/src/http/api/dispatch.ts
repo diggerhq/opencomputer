@@ -26,6 +26,7 @@ import { requestFact, timedActors } from "./request-facts.js";
 import { ACTOR_OPS, matchApiRoute, scopeOf } from "./route-table.js";
 import { appFact, emitAppFact } from "./app-telemetry.js";
 import { actorRoute } from "./session-routes.js";
+import { slackFile } from "./slack-file.js";
 import { routeComputerServiceConnections } from "../../edge/computer-service-connections.js";
 
 /** What api-http needs of the Computer DO stub. */
@@ -127,6 +128,7 @@ async function routeApi(
     response.headers.set("x-request-id", out.requestId);
     return response;
   }
+  if (route.op === "attachments.slack") return slackFile(request, env.BLUE_CHANNEL_ENCRYPTION_KEY, p, route.sessionId!, out);
   const idem = request.headers.get("idempotency-key") ?? undefined;
   if (idem !== undefined && !/^[\x21-\x7e]{1,255}$/.test(idem)) return out.error(400, "invalid_request", "Idempotency-Key is 1 to 255 printable characters.", { field: "Idempotency-Key" });
   if (ACTOR_OPS.has(route.op)) {
@@ -159,6 +161,10 @@ async function routeApi(
   if (route.op.startsWith("connections.session.")) {
     const sessionId = route.sessionId!;
     if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
+    // What a published bot may use is changed on the bot, never in one of its threads (design 031 3.2).
+    if ((await orgOf(env, p.org).subjectOf(sessionId)).kind !== "owner") {
+      return out.error(403, "forbidden", "What a published bot can use is changed on the bot.", { reason: "published_bot" });
+    }
     if (route.op === "connections.session.get") return call({ op: "connections.session.get", sessionId, service: route.sub! });
     const parsed = await bodyOf(request);
     if ("error" in parsed) return out.error(...parsed.error);

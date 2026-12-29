@@ -38,7 +38,7 @@ export interface MountsDeps {
 export type Mounts = ReturnType<typeof mounts>;
 
 const named = (kind: string, name: string) => {
-  if (!NAME.test(name) || name === '.git') throw new Error(`bad ${kind} name: ${name}`);
+  if (!NAME.test(name)) throw new Error(`bad ${kind} name: ${name}`);
   return name;
 };
 

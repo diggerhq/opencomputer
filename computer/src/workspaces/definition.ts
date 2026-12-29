@@ -30,6 +30,8 @@ export interface Definition {
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** Whether a repository may have this name: also one component of a path, and never hidden. */
+export const isRepoName = (name: unknown): name is string => typeof name === 'string' && NAME.test(name);
 const RELEASE_DEFINITIONS = path.resolve(import.meta.dirname, '..', '..', 'definitions');
 
 /** Where the gateway's definition is kept. */
@@ -60,11 +62,11 @@ export function repoSlug(remote: string) {
   return m ? `${m[1]}/${m[2]}` : remote;
 }
 
-/** `owner/name` of each repository a checkout put in a fork whose remote is GitHub's. */
-export function checkedOutFromGitHub(results: CheckoutResult[]): string[] {
+/** `owner/name` of each repository a checkout put in a fork whose remote is GitHub's, by the definition the fork follows. */
+export function checkedOutFromGitHub(results: CheckoutResult[], definition: () => Definition): string[] {
   const names = new Set(results.filter((r) => !r.error).map((r) => r.name));
   if (!names.size) return []; // before the definition is read, which throws when there is none
-  return loadDefinition().repos.filter((r) => names.has(r.name) && /^https:\/\/github\.com\//i.test(r.remote)).map((r) => repoSlug(r.remote));
+  return definition().repos.filter((r) => names.has(r.name) && /^https:\/\/github\.com\//i.test(r.remote)).map((r) => repoSlug(r.remote));
 }
 
 /** The organization's knowledge repository (work tracking): eager whatever its `clone` says. */
@@ -100,7 +102,7 @@ export function validateDefinition(raw: unknown, gateway = false): WorkspaceDefi
   const repos = (d.repos as unknown[]).map((x): WorkspaceRepo => {
     const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
     const what = `repo ${JSON.stringify(x)}`;
-    if (typeof r.name !== 'string' || !NAME.test(r.name)) fail(`${what}: bad name`);
+    if (!isRepoName(r.name)) fail(`${what}: bad name`);
     const name = r.name as string;
     if (seen.has(name)) fail(`${what}: duplicate name`);
     seen.add(name);
