@@ -11497,6 +11497,7 @@ export default {
           await handleMcpRoute(request, identity, {
             connectors: account.connectors() as unknown as RemoteConnectorStore,
             audience: () => grantAudience(env, identity),
+            succeeded: (call) => connectionCallSucceeded(env, identity, call),
             waitUntil: (promise) => context.waitUntil(promise),
           }),
         );

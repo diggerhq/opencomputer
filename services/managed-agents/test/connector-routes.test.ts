@@ -1,6 +1,6 @@
 // Design 032 §8: who may do what to a connector, a connection and its grants over the API.
 import { env, runInDurableObject } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import { NO_USER, type RequestIdentity } from "../src/edge/auth.js";
@@ -98,6 +98,8 @@ describe("a connection", () => {
       ] as Array<[string, string, unknown?]>;
       for (const [method, at, body] of asked) expect(await refusal(who, method, at, body), `${who.userId} ${method} ${at}`).toEqual([403, "forbidden"]);
     }
+    // Nor do they learn which connections there are.
+    for (const who of [SESSION, PROJECT, NOBODY]) expect(await refusal(who, "GET", `/connections/con_${"0".repeat(32)}`)).toEqual([403, "forbidden"]);
     for (const who of [SESSION, NOBODY]) expect((await api(who, "GET", "/connectors")).body.connectors).toMatchObject([{ id: connector, addedBy: "alice", url: `https://${host}/mcp` }]);
   });
 
@@ -153,6 +155,16 @@ describe("a tool", () => {
 });
 
 describe("a connector", () => {
+  it("is renamed and deleted by who added it or an admin, and by no other member", async () => {
+    const path = `/connectors/${await add()}`;
+    expect(await refusal(BOB, "PATCH", path, { name: "Bob's" })).toEqual([403, "forbidden"]);
+    expect(await refusal(BOB, "DELETE", path)).toEqual([403, "forbidden"]);
+    expect((await api(BOB, "GET", path)).body.name).toBe("Test Tracker");
+    expect((await api(ALICE, "PATCH", path, { name: "Tracker" })).body.name).toBe("Tracker");
+    expect((await api(ADMIN, "PATCH", path, { name: "Our tracker" })).body.name).toBe("Our tracker");
+    expect((await api(ALICE, "DELETE", path)).status).toBe(204);
+  });
+
   it("does not take the name of a known service it is not", async () => {
     for (const name of ["Linear", " git hub ", "ＧＭＡＩＬ"]) {
       expect((await api(ALICE, "POST", "/connectors", { name, url: `https://${host}/mcp` })).body.error, name).toMatchObject({ code: "invalid_request", field: "name" });
@@ -193,5 +205,21 @@ describe("the page for a key", () => {
     expect(await submit({ ...link, name: "Authorization", value: "right" })).toBe(200);
     expect(await submit(link)).toBe(404);
     expect((await api(ALICE, "GET", `/connections/${id}`)).body.next).toMatchObject({ action: "review_tools" });
+  });
+
+  it("opens no more once its link has expired", async () => {
+    await set({ key: "Bearer right" });
+    const { next } = (await api(ALICE, "POST", "/connections", { connector: await add() })).body;
+    const link = Object.fromEntries(new URLSearchParams(new URL(next.url).hash.slice(1)));
+    const at = (time: number) => vi.spyOn(Date, "now").mockReturnValue(time);
+    try {
+      at(Date.parse(next.expiresAt) - 1);
+      expect(await submit(link)).toBe(200);
+      at(Date.parse(next.expiresAt));
+      expect(await submit(link)).toBe(404);
+      expect(await submit({ ...link, name: "Authorization", value: "right" })).toBe(404);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
