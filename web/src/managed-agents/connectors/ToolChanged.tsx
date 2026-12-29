@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight } from 'lucide-react'
 import { ApiError } from '@/api/client'
@@ -29,9 +29,13 @@ import {
   type Tools,
 } from './api'
 import { changes, marked, type Input, type Piece } from './describe'
+import { refusal, toolsMoved } from './refusal'
 
 const BOX =
   'rounded-lg border px-3 py-2.5 text-xs text-pretty whitespace-pre-wrap break-words'
+
+/** Longer than a double click: one that began before the words were there does not say yes to them. */
+const UNSEEN_MS = 700
 
 /** Tools whose server describes them differently from what was chosen, one at a time. */
 export function ToolChanged({
@@ -68,6 +72,8 @@ export function ToolChanged({
     },
     onError: () => reread(),
   })
+  // Opened on a read from before the change, there was nothing to show, and so nothing to take the place of.
+  if (!tool && changed[0] && !answer.isPending) setTool(changed[0])
   if (!tool?.previous) return <Nothing name={name} onClose={onClose} />
 
   const latest = changed.find((t) => t.name === tool.name)
@@ -210,11 +216,19 @@ export function ToolChanged({
           answer.isPending
             ? undefined
             : moved
-              ? latest
-                ? `${name} changed this tool again while you were reading.`
-                : `${name}’s tools changed while you were reading.`
+              ? [
+                  latest
+                    ? `${name} changed this tool again while you were reading.`
+                    : `${name}’s tools changed while you were reading.`,
+                  answer.error ? 'Nothing was saved.' : '',
+                  answer.error && !toolsMoved(answer.error)
+                    ? refusal(answer.error)
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
               : answer.error
-                ? refusal(name, answer.error)
+                ? refused(name, answer.error)
                 : undefined
         }
       >
@@ -234,29 +248,48 @@ export function ToolChanged({
             See what changed
           </Button>
         ) : (
-          <Button
-            size="choice"
-            disabled={answer.isPending}
-            onClick={() => answer.mutate({ tool, use: true })}
-          >
-            {answer.isPending && answer.variables.use ? <Spinner /> : null}
-            Use the new one
-          </Button>
+          <UseNew
+            key={[tool.name, tool.digest, tool.previous.digest].join(' ')}
+            pending={answer.isPending}
+            sending={answer.isPending && answer.variables.use}
+            onUse={() => answer.mutate({ tool, use: true })}
+          />
         )}
       </TaskFoot>
     </>
   )
 }
 
-/** Why an answer was not taken, for who has only read one tool: the platform speaks of digests and revisions. */
-function refusal(name: string, error: Error) {
-  const { status, type } =
-    error instanceof ApiError ? error : { status: 0, type: '' }
-  if (type === 'revision_moved' || status === 400)
+/** Yes to the words on the screen. It stands where another button was, so it waits out a click meant for that. */
+function UseNew({
+  pending,
+  sending,
+  onUse,
+}: {
+  pending: boolean
+  sending: boolean
+  onUse: () => void
+}) {
+  const [seen, setSeen] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSeen(true), UNSEEN_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <Button size="choice" disabled={!seen || pending} onClick={onUse}>
+      {sending ? <Spinner /> : null}
+      Use the new one
+    </Button>
+  )
+}
+
+/** Why an answer was not taken, for who has only read one tool. */
+function refused(name: string, error: Error) {
+  if (toolsMoved(error))
     return `${name}’s tools changed while you were reading. Nothing was saved, so choose again.`
-  if (status === 404 || status === 409)
+  if (error instanceof ApiError && [404, 409].includes(error.status))
     return `This account at ${name} isn’t connected any more. Nothing was saved.`
-  return 'That wasn’t saved. Try again in a moment.'
+  return `Nothing was saved. ${refusal(error)}`
 }
 
 /** A description with the words only it has marked: taken out on the earlier side, new on the later one. */

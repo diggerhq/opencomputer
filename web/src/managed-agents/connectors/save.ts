@@ -1,5 +1,6 @@
 import type { Grant } from './api'
 import type { Places } from './accounts'
+import { refusal } from './refusal'
 
 /** One request of a save, and what it is to the person: "all your threads, on". */
 export type Step = { what: string; act: () => Promise<unknown> }
@@ -20,17 +21,10 @@ function list(steps: Step[]) {
 export class SaveError extends Error {
   readonly reason: unknown
   constructor(done: Step[], left: Step[], reason: unknown) {
-    const why = reason instanceof Error ? reason.message : ''
-    super(
-      [
-        done.length
-          ? `Saved: ${list(done)}. Not saved: ${list(left)}.`
-          : 'Nothing was saved.',
-        why,
-      ]
-        .filter(Boolean)
-        .join(' '),
-    )
+    const what = done.length
+      ? `Saved: ${list(done)}. Not saved: ${list(left)}.`
+      : 'Nothing was saved.'
+    super(`${what} ${refusal(reason)}`)
     this.name = 'SaveError'
     this.reason = reason
   }

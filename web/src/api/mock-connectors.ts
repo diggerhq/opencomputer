@@ -279,6 +279,8 @@ export function connectorsMock(
       return added
     }
     if (method === 'DELETE') {
+      if (d.accounts.some((a) => a.connector === id))
+        throw new ApiError('Accounts use it.', 409, 'connector_in_use')
       d.connectors = d.connectors.filter((c) => c.id !== id)
       return null
     }
@@ -323,10 +325,13 @@ export function connectorsMock(
       return { grants: places, nextCursor: null }
     }
     if (method === 'PUT' && scenario() === 'trouble') failToTurnOn()
+    if (method === 'PUT' && scope === 'everyone' && scenario() === 'member')
+      throw new ApiError('Only an admin.', 403, 'forbidden')
     const left = places.filter(
       (p) =>
         p.scope !== scope || (scope === 'session' && p.subject !== subject),
     )
+    if (method === 'DELETE' && left.length === places.length) throw missing()
     const place: Place = {
       scope,
       subject: scope === 'user' ? ME : ORG,
@@ -355,12 +360,16 @@ export function connectorsMock(
           throw new ApiError('The tools have changed.', 409, 'revision_moved')
         }
       }
+      if (!back && sent.revision !== a.revision)
+        throw new ApiError('The tools have changed.', 409, 'revision_moved')
       // A changed tool is taken back by what was chosen, or by what it says now.
       const named = a.tools.filter(
         (t) =>
           digests.includes(t.digest) ||
           (back && !!t.previous && digests.includes(t.previous.digest)),
       )
+      if (named.length < digests.length)
+        throw new ApiError('Not among the tools.', 400, 'invalid_request')
       a.tools = a.tools.map((t) =>
         named.includes(t)
           ? { ...t, state: back ? 'held' : 'approved', previous: null }

@@ -526,7 +526,7 @@ describe('taking a tool back', () => {
       `${TAKE_BACK} {"digests":["write"]}`,
     ])
     expect(said()).toBe(
-      'Saved: all your threads, off. Not saved: the tool you unticked; the tool you ticked. Try again shortly.',
+      'Saved: all your threads, off. Not saved: the tool you unticked; the tool you ticked. Try again in a moment.',
     )
     // What was done is so on the screen, and only the rest is sent again.
     refuse = {}
@@ -629,7 +629,7 @@ describe('where a built-in account works', () => {
     tick('Everyone at Acme')
     await press('Save')
     const line =
-      'Saved: all your threads, off. Not saved: everyone at Acme, on. Try again shortly.'
+      'Saved: all your threads, off. Not saved: everyone at Acme, on. Try again in a moment.'
     await draw(service(null))
     expect(said()).toBe(`${line} Where it works can’t be read right now.`)
     expect(button('Save')).toBeUndefined()
@@ -644,11 +644,20 @@ describe('where a built-in account works', () => {
   })
 
   it('says when nothing was saved', async () => {
-    refuse[`PUT ${PATH}`] = [403, { error: { message: 'Only an admin.' } }]
+    refuse[`PUT ${PATH}`] = [403, { error: { message: 'Raw words.' } }]
     await draw(service([]))
     tick('Everyone at Acme')
     await press('Save')
-    expect(said()).toBe('Nothing was saved. Only an admin.')
+    expect(said()).toBe('Nothing was saved. You’re not allowed to change this.')
+  })
+
+  it('follows what is read, and holds the last of it while nothing can be', async () => {
+    await draw(service([]))
+    expect(isTicked('All my threads')).toBe(false)
+    await draw(service([grant('user', 'usr_dana')]))
+    expect(isTicked('All my threads')).toBe(true)
+    await draw(service(null))
+    expect(isTicked('All my threads')).toBe(true)
   })
 })
 
@@ -682,6 +691,59 @@ describe('a tool its server changed', () => {
     inventory = { revision: inventory.revision + 1, tools }
   }
   const text = () => document.body.textContent
+  /** Pressed by who has had the words before them for a moment. */
+  const useIt = async () => {
+    const until = Date.now() + 4000
+    while (button('Use the new one')?.disabled && Date.now() < until)
+      await act(() => new Promise((done) => setTimeout(done, 50)))
+    await press('Use the new one')
+  }
+
+  it('shows a change that is read only after it was opened', async () => {
+    const [changed] = inventory.tools
+    inventory.tools = [tool('rm', 'approved')]
+    await look()
+    expect(text()).toContain('Its tools are as you chose them.')
+    changes(changed)
+    await look()
+    expect(document.querySelector('del')?.textContent).toBe('Never')
+    await useIt()
+    expect(sent).toEqual([`${APPROVE} {"revision":2,"digests":["rm-2"]}`])
+    expect(close).toHaveBeenCalled()
+  })
+
+  it('takes no second click for a yes to words that just came', async () => {
+    await look()
+    changes(rm('rm-3', 'delete everything.'))
+    await look()
+    const first = button('See what changed')!
+    act(() => first.click())
+    act(() => {
+      first.click()
+      button('Use the new one')!.click()
+    })
+    await settle()
+    expect(text()).toContain('delete everything.')
+    expect(sent).toEqual([])
+    await useIt()
+    expect(sent).toEqual([`${APPROVE} {"revision":2,"digests":["rm-3"]}`])
+  })
+
+  it('asks to look again when what was chosen is not what it was', async () => {
+    await look()
+    const [now] = inventory.tools
+    changes({ ...now, previous: { ...now.previous!, digest: 'rm-1' } })
+    await look()
+    expect(said()).toContain('changed this tool again')
+    expect(button('Use the new one')).toBeUndefined()
+    await press('Keep it off')
+    expect(said()).toBe(
+      'Sentry changed this tool again while you were reading. Nothing was saved.',
+    )
+    await press('See what changed')
+    await press('Keep it off')
+    expect(sent[1]).toBe(`${TAKE_BACK} {"digests":["rm-1"]}`)
+  })
 
   it('shows the words that were taken out', async () => {
     await look()
@@ -701,18 +763,18 @@ describe('a tool its server changed', () => {
   it('never uses, or shows unasked, words that came while the person read', async () => {
     await look()
     changes(rm('rm-3', 'delete everything.'))
-    await press('Use the new one')
+    await useIt()
     expect(sent).toEqual([`${APPROVE} {"revision":1,"digests":["rm-2"]}`])
     await look()
     expect(said()).toBe(
-      'Sentry changed this tool again while you were reading.',
+      'Sentry changed this tool again while you were reading. Nothing was saved.',
     )
     expect(text()).not.toContain('delete everything.')
     expect(button('Use the new one')).toBeUndefined()
     await press('See what changed')
     expect(text()).toContain('delete everything.')
     expect(said()).toBe('')
-    await press('Use the new one')
+    await useIt()
     expect(sent[1]).toBe(`${APPROVE} {"revision":2,"digests":["rm-3"]}`)
     expect(close).toHaveBeenCalled()
   })
@@ -720,10 +782,10 @@ describe('a tool its server changed', () => {
   it('asks to choose again when only another tool changed', async () => {
     await look()
     changes(...inventory.tools, tool('list', 'held'))
-    await press('Use the new one')
+    await useIt()
     await look()
     expect(said()).toContain('Nothing was saved, so choose again.')
-    await press('Use the new one')
+    await useIt()
     expect(sent[1]).toBe(`${APPROVE} {"revision":2,"digests":["rm-2"]}`)
   })
 
@@ -733,7 +795,9 @@ describe('a tool its server changed', () => {
     await press('Keep it off')
     expect(said()).toContain('Nothing was saved, so choose again.')
     await look()
-    expect(said()).toBe('Sentry’s tools changed while you were reading.')
+    expect(said()).toBe(
+      'Sentry’s tools changed while you were reading. Nothing was saved.',
+    )
     expect(button('Keep it off')).toBeUndefined()
     await press('See what changed')
     expect(text()).toContain('Its tools are as you chose them.')
@@ -742,7 +806,8 @@ describe('a tool its server changed', () => {
   it.each([
     [409, 'connection_not_connected', 'isn’t connected any more'],
     [404, 'not_found', 'isn’t connected any more'],
-    [503, 'unavailable', 'That wasn’t saved'],
+    [403, 'forbidden', 'You’re not allowed to change this.'],
+    [503, 'unavailable', 'Nothing was saved. Try again in a moment.'],
   ])('puts a %s in our words', async (status, code, words) => {
     refuse[TAKE_BACK] = [status, { error: { code, message: 'Raw words.' } }]
     await look()

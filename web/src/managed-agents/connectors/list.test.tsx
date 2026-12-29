@@ -21,6 +21,18 @@ const connector = {
   auth: 'oauth',
   addedBy: 'usr_dana',
 }
+/** An account at one of OpenComputer's own services. */
+const linear = {
+  id: 'con_lin',
+  provider: 'linear',
+  kind: 'tool',
+  label: 'linear',
+  displayName: 'Dana',
+  status: 'connected',
+  scopes: [],
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+}
 const user = {
   id: 'usr_dana',
   email: 'dana@acme.example',
@@ -61,9 +73,48 @@ const find = (role: string, text: string) => {
   if (!found) throw new Error(`no ${role} ${text}`)
   return found
 }
+/** In the open dialog: the list behind it has buttons with the same words. */
+const pressHere = async (text: string) => {
+  const button = [
+    ...document.querySelectorAll<HTMLElement>('[role=dialog] button'),
+  ].find((el) => el.textContent === text)
+  if (!button) throw new Error(`no ${text} in the dialog`)
+  act(() => button.click())
+  await settle()
+}
 const press = async (role: string, text: string) => {
   await vi.waitFor(() => find(role, text))
   act(() => find(role, text).click())
+  await settle()
+}
+
+/** Opens a row's menu. */
+const more = async (name: string) => {
+  act(() => {
+    find('button', `More for ${name}`).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    )
+  })
+  await settle()
+}
+const place = (text: string) => {
+  const label = [...document.querySelectorAll('label')].find((l) =>
+    l.textContent?.includes(text),
+  )
+  if (!label) throw new Error(`no place ${text}`)
+  return document.getElementById(label.htmlFor)!
+}
+
+const draw = async (hasThreads: boolean) => {
+  act(() =>
+    root.render(
+      <AuthContext.Provider value={{ user } as unknown as AuthContextValue}>
+        <QueryClientProvider client={client}>
+          <ToolsAndAccounts hasThreads={hasThreads} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    ),
+  )
   await settle()
 }
 
@@ -88,6 +139,8 @@ beforeEach(async () => {
         tools: { total: 0, approved: 0, changed: 0 },
         next: { action: 'authorize', url: page },
       }
+      if (grants !== undefined && url.endsWith('/managed-agents/connections'))
+        return answer(200, { connections: [linear] })
       if (grants !== undefined && url.includes('/connections')) {
         const connected = { ...connection, state: 'connected', next: null }
         if (url.includes('/grants/')) {
@@ -135,16 +188,7 @@ beforeEach(async () => {
   const el = document.createElement('div')
   document.body.append(el)
   root = createRoot(el)
-  act(() =>
-    root.render(
-      <AuthContext.Provider value={{ user } as unknown as AuthContextValue}>
-        <QueryClientProvider client={client}>
-          <ToolsAndAccounts hasThreads={false} />
-        </QueryClientProvider>
-      </AuthContext.Provider>,
-    ),
-  )
-  await settle()
+  await draw(false)
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -174,12 +218,7 @@ it('says to allow pop-ups when the browser let none open', async () => {
 })
 
 it('says why a connector somebody else uses cannot be removed', async () => {
-  act(() => {
-    find('button', 'More for Sentry').dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-    )
-  })
-  await settle()
+  await more('Sentry')
   await press('menuitem', 'Remove from Acme')
   await press('button', 'Remove Sentry')
   await vi.waitFor(() => expect(notifyError).toHaveBeenCalled())
@@ -194,19 +233,8 @@ it('keeps what a save did on the screen when where it works cannot be read again
   grants = [{ scope: 'user', subject: 'usr_dana', tools: null }]
   await act(() => client.invalidateQueries())
   await settle()
-  act(() => {
-    find('button', 'More for Sentry').dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-    )
-  })
-  await settle()
+  await more('Sentry')
   await press('menuitem', 'Tools and where')
-  const place = (text: string) => {
-    const label = [...document.querySelectorAll('label')].find((l) =>
-      l.textContent?.includes(text),
-    )
-    return document.getElementById(label!.htmlFor)!
-  }
   act(() => place('All my threads').click())
   act(() => place('Everyone at Acme').click())
   await press('button', 'Save')
@@ -218,9 +246,29 @@ it('keeps what a save did on the screen when where it works cannot be read again
   // Saving on top of places that could not be read would say, and do, the wrong thing.
   expect(() => find('button', 'Save')).toThrow()
   grants = []
-  await press('button', 'Try again')
+  await pressHere('Try again')
   const line = find('alert', 'Saved: all your threads, off.').textContent
   expect(line).not.toContain('can’t be read')
+  expect(place('All my threads').getAttribute('aria-checked')).toBe('false')
+  find('button', 'Save')
+})
+
+it('says so in a built-in account when where it works cannot be read, and reads it again when asked', async () => {
+  grants = [{ scope: 'user', subject: 'usr_dana', tools: null }]
+  await draw(true)
+  await act(() => client.invalidateQueries())
+  await settle()
+  await more('Linear')
+  await press('menuitem', 'Where it works')
+  grants = null
+  await act(() => client.invalidateQueries())
+  await settle()
+  find('alert', 'Where it works can’t be read right now.')
+  expect(place('All my threads').getAttribute('aria-checked')).toBe('true')
+  expect(() => find('button', 'Save')).toThrow()
+  grants = []
+  await pressHere('Try again')
+  expect(() => find('alert', 'can’t be read')).toThrow()
   expect(place('All my threads').getAttribute('aria-checked')).toBe('false')
   find('button', 'Save')
 })
