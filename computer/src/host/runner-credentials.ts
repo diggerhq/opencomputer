@@ -19,7 +19,10 @@ export interface Receiver {
   sandbox?: { record: { person: string } };
 }
 
-const mayHoldSlack = (r: Receiver) => !!r.sessionId && ![r.sandbox?.record.person, r.owner?.dir].some((dir) => dir !== undefined && isBotDir(dir));
+/** Whether a runner, or the session of a spec, acts as a published bot. */
+export const actsAsBot = (r: Partial<Pick<Receiver, 'owner' | 'sandbox'>>) => [r.sandbox?.record.person, r.owner?.dir].some((dir) => dir !== undefined && isBotDir(dir));
+
+const mayHoldSlack = (r: Receiver) => !!r.sessionId && !actsAsBot(r);
 
 export function sendCredentials(r: Receiver, c: HostCredentials | undefined): void {
   if (c) send(r.sock, { t: 'credentials', credentials: mayHoldSlack(r) ? c : { ...c, slack: null } } satisfies HostToRunner);
