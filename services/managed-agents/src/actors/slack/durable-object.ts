@@ -57,6 +57,7 @@ import {
   computerHeld,
   sessionGoneText,
 } from "./access.js";
+import { botApp, type BotAppsAt, dropBotApp, startBotApp } from "./bot-apps.js";
 import { ACCESS_VIEW, ownerView, readOnlyView, submittedKey, submittedPeople } from "./access-view.js";
 import {
   joinRequestMessages,
@@ -1398,6 +1399,27 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const channel = opened.ok ? opened.channel?.id : undefined;
     const posted = channel ? await this.slack("chat.postMessage", { channel, text }) : opened;
     return posted.ok;
+  }
+
+  // ------------------------------------------------------------------ the published bots' own apps (bot-apps.ts)
+
+  private async botAppsFor(p: Principal): Promise<BotAppsAt> {
+    await this.ready();
+    const org = this.org();
+    if (p.org !== org) throw new Error("forbidden: another organization's bot");
+    return { sql: this.sql, org, origin: this.publicOrigin(), sealKey: this.env.BLUE_CHANNEL_ENCRYPTION_KEY };
+  }
+
+  async botApp(p: Principal, bot: string, owner: boolean): ReturnType<SlackRpc["botApp"]> {
+    return botApp(await this.botAppsFor(p), bot, owner);
+  }
+
+  async startBotApp(p: Principal, ask: Parameters<SlackRpc["startBotApp"]>[1]): ReturnType<SlackRpc["startBotApp"]> {
+    return startBotApp(await this.botAppsFor(p), { ...ask, by: p.subject });
+  }
+
+  async dropBotApp(p: Principal, bot: string): ReturnType<SlackRpc["dropBotApp"]> {
+    return dropBotApp(await this.botAppsFor(p), bot);
   }
 
   // ------------------------------------------------------------------ the team router (`slack-team:<teamId>`)
