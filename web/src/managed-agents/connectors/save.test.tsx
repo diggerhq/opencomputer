@@ -114,7 +114,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const settle = () => act(() => new Promise((done) => setTimeout(done, 20)))
+/** Until nothing is being read or sent, however slow the machine. */
+const settle = () =>
+  act(async () => {
+    const pause = () => new Promise((done) => setTimeout(done, 10))
+    do await pause()
+    while (client.isFetching() || client.isMutating())
+    await pause()
+  })
 async function draw(dialog: ReactNode) {
   act(() =>
     root.render(
@@ -247,6 +254,18 @@ describe('adding a connector', () => {
     expect(sent[0]).toBe(`${APPROVE} {"revision":6,"digests":["list"]}`)
   })
 
+  it('does not keep the tick of a tool that changed and changed back', async () => {
+    const write = tool('write', 'held')
+    await draw(tools([]))
+    tick('write')
+    tick('write')
+    await moves(5, [tool('read', 'held'), tool('write', 'held', 'write-2')])
+    await press('See what changed')
+    await moves(6, [tool('read', 'held'), write])
+    await press('See what changed')
+    expect(isTicked('write')).toBe(false)
+  })
+
   it('does not carry a tick over to words that were not read', async () => {
     inventory.tools = [tool('read', 'held'), tool('write', 'held')]
     await draw(tools([]))
@@ -301,6 +320,32 @@ describe('changing where a connector works', () => {
       expect(sent).toEqual(requests)
     },
   )
+
+  // The grants are read again while the dialog is open, and somebody else may have changed them.
+  it.each([
+    ['on', [], [grant('everyone', 'org', [pin('read')])]],
+    ['off', [grant('everyone', 'org', [pin('read')])], []],
+  ])(
+    'sends nothing about everyone when that was turned %s elsewhere',
+    async (_, had, has) => {
+      await draw(tools(had))
+      tick('All my threads')
+      await draw(tools(has))
+      expect(isTicked('Everyone at Acme')).toBe(has.length > 0)
+      await press('Save')
+      expect(sent).toEqual([`${ON}/user/me {}`])
+    },
+  )
+
+  it('takes a place ticked and unticked again for no change', async () => {
+    await draw(tools([]))
+    tick('Everyone at Acme')
+    tick('Everyone at Acme')
+    await draw(tools([grant('everyone', 'org', [pin('read')])]))
+    tick('All my threads')
+    await press('Save')
+    expect(sent).toEqual([`${ON}/user/me {}`])
+  })
 
   describe('when everyone has fewer tools than were chosen', () => {
     beforeEach(() => {
@@ -378,6 +423,34 @@ describe('where a built-in account works', () => {
       'POST',
     ])
   })
+
+  it('leaves everyone alone when it was off and something else is changed', async () => {
+    await draw(service([grant('user', 'usr_dana')]))
+    tick('All my threads')
+    await press('Save')
+    expect(sent).toEqual([
+      `DELETE ${PATH} ${JSON.stringify({ connectionId: 'con_lin', scope: 'user', subject: 'usr_dana' })}`,
+    ])
+  })
+
+  it.each([
+    ['on', false, true],
+    ['off', true, false],
+  ])(
+    'sends nothing about everyone when that was turned %s elsewhere',
+    async (_, before, after) => {
+      const grants = (everyone: boolean) => [
+        grant('user', 'usr_dana'),
+        ...(everyone ? [grant('everyone', '')] : []),
+      ]
+      await draw(service(grants(before)))
+      tick('All my threads')
+      await draw(service(grants(after)))
+      await press('Save')
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toMatch(/^DELETE .*"scope":"user"/)
+    },
+  )
 
   it('leaves everyone alone when it was on and something else is changed', async () => {
     await draw(service([grant('user', 'usr_dana'), grant('everyone', '')]))

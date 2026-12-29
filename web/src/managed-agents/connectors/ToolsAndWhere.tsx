@@ -22,7 +22,7 @@ import {
   type Viewer,
   outcome,
   placesIn,
-  type Places,
+  usePlaces,
 } from './accounts'
 import {
   chooseTools,
@@ -120,7 +120,6 @@ function Choose({
   const [picked, setPicked] = useState<Record<string, boolean>>({})
   // What came while they were choosing. It stays so however often the list moves: only the person ticks it.
   const [fresh, setFresh] = useState<string[]>([])
-  const [asked, setAsked] = useState<Partial<Places>>({})
   const [widen, setWiden] = useState(false)
 
   const isFresh = (tool: Tool) => fresh.includes(tool.digest) && !isChosen(tool)
@@ -136,12 +135,11 @@ function Choose({
   const free = tools.filter((tool) => !isChosen(tool) && !isChanged(tool))
 
   const before = placesIn(grants)
-  const places: Places = {
+  const [places, changePlace] = usePlaces({
     ...before,
     // Its own threads are the usual answer, and the only one ticked for anybody.
-    mine: first ? true : before.mine,
-    ...asked,
-  }
+    mine: first || before.mine,
+  })
   // What everyone has of it is what was chosen when it was given to them.
   const theirs = grants.find((g) => g.scope === 'everyone')?.tools ?? null
   const theyHave = theirs
@@ -207,12 +205,16 @@ function Choose({
   })
   const lookAgain = () => {
     const had = shown.tools.map((tool) => tool.digest)
-    setFresh([
-      ...fresh,
-      ...inventory.tools
-        .map((tool) => tool.digest)
-        .filter((digest) => !had.includes(digest)),
-    ])
+    const came = inventory.tools
+      .map((tool) => tool.digest)
+      .filter((digest) => !had.includes(digest))
+    setFresh([...fresh, ...came])
+    // One that went and came back is new again: what was ticked before is not said of it.
+    setPicked(
+      Object.fromEntries(
+        Object.entries(picked).filter(([digest]) => !came.includes(digest)),
+      ),
+    )
     setShown(inventory)
     save.reset()
   }
@@ -328,7 +330,7 @@ function Choose({
           viewer={viewer}
           grants={grants}
           places={places}
-          onChange={setAsked}
+          onChange={changePlace}
           everyoneSays={
             behind && has(grants, 'everyone')
               ? `They have ${theyHave} of these ${chosen.length} tools.${

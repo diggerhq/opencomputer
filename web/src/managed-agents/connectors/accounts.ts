@@ -1,4 +1,4 @@
-import { useContext } from 'react'
+import { useContext, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getOrgMembers } from '@/api/client'
 import { AuthContext } from '@/hooks/useAuth'
@@ -171,6 +171,23 @@ export const placesIn = (grants: Grant[]): Places => ({
   everyone: has(grants, 'everyone'),
   threads: has(grants, 'session'),
 })
+
+/**
+ * The places as a dialog shows them: what is so now (`base`, read again while it is open), under what the
+ * person changed. Only the places they changed are kept, and one put back is no change: what somebody else
+ * turned on or off meanwhile must never be sent as this person's choice.
+ */
+export function usePlaces(base: Places) {
+  const [asked, setAsked] = useState<Partial<Places>>({})
+  const change = (place: keyof Places, on: boolean) =>
+    setAsked({ ...asked, [place]: on === base[place] ? undefined : on })
+  const places: Places = {
+    mine: asked.mine ?? base.mine,
+    everyone: asked.everyone ?? base.everyone,
+    threads: asked.threads ?? base.threads,
+  }
+  return [places, change] as const
+}
 
 /** What ticking comes to, said before it is done. */
 export function outcome(places: Places, grants: Grant[], org: string) {

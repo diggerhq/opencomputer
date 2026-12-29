@@ -121,11 +121,11 @@ describe("where a built-in account works", () => {
     expect(calls).toEqual([]);
   });
 
-  // Reads stay open to a key (see isGrantRoute); the platform is told it is the computer that asks.
-  it("is read by a key as the computer, never as a person", async () => {
-    const calls = platform(() => Response.json({ attachments: [attachment] }));
+  // A key's read is passed on (see isGrantRoute) as the computer's own, which the platform refuses.
+  it("asks for a key as the computer, never as a person, and passes the refusal on", async () => {
+    const calls = platform(() => Response.json({ error: { code: "forbidden", message: "managed by people" } }, { status: 403 }));
     const res = await send("GET", COMPUTER);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
     expect(calls[0]!.claims).toMatchObject({ principal: "computer", session_key: "s", user_id: "computer" });
     expect(calls[0]!.claims).not.toHaveProperty("role");
   });

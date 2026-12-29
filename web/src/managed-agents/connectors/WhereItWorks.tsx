@@ -19,7 +19,8 @@ export function WhereItWorks({
   viewer: Viewer
   grants: Grant[]
   places: Places
-  onChange: (places: Places) => void
+  /** The one place that was ticked or unticked. */
+  onChange: (place: keyof Places, on: boolean) => void
   /** Why "All my threads" cannot be ticked here. */
   mineLocked?: string
   everyoneSays?: string
@@ -35,7 +36,7 @@ export function WhereItWorks({
       <TickRow
         checked={places.mine}
         disabled={!!mineLocked && !places.mine}
-        onChange={(mine) => onChange({ ...places, mine })}
+        onChange={(on) => onChange('mine', on)}
         icon={<User aria-hidden />}
         title="All my threads"
       >
@@ -47,7 +48,7 @@ export function WhereItWorks({
         <TickRow
           checked={places.everyone}
           disabled={!mayEveryone}
-          onChange={(everyone) => onChange({ ...places, everyone })}
+          onChange={(on) => onChange('everyone', on)}
           icon={<Building2 aria-hidden />}
           title={`Everyone at ${viewer.org}`}
         >
@@ -62,7 +63,7 @@ export function WhereItWorks({
       {threads ? (
         <TickRow
           checked={places.threads}
-          onChange={(on) => onChange({ ...places, threads: on })}
+          onChange={(on) => onChange('threads', on)}
           icon={<MessageSquare aria-hidden />}
           title={plural(threads, 'single thread')}
         >

@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { TaskBody, TaskFoot, TaskHead } from '@/components/task-dialog'
 import { Button } from '@/components/ui/button'
@@ -6,8 +5,8 @@ import { Spinner } from '@/components/ui/spinner'
 import {
   outcome,
   placesIn,
+  usePlaces,
   useReread,
-  type Places,
   type Viewer,
 } from './accounts'
 import { startServiceEveryone, stopService, type Grant } from './api'
@@ -31,9 +30,8 @@ export function ServiceWhere({
   onClose: () => void
 }) {
   const reread = useReread()
-  const [asked, setAsked] = useState<Partial<Places>>({})
   const before = placesIn(grants)
-  const places: Places = { ...before, ...asked }
+  const [places, changePlace] = usePlaces(before)
   const same = (['mine', 'everyone', 'threads'] as const).every(
     (p) => places[p] === before[p],
   )
@@ -68,7 +66,7 @@ export function ServiceWhere({
           viewer={viewer}
           grants={grants}
           places={places}
-          onChange={setAsked}
+          onChange={changePlace}
           mineLocked={`Turned on in a thread: when one asks for ${name}, answer “In all my threads”.`}
         />
       </TaskBody>
