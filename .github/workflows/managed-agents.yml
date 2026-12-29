@@ -186,7 +186,7 @@ jobs:
               --project wire
               --project computer-api
           - name: Connectors
-            projects: --project connectors
+            projects: --project connectors --project selfhost
           # Its own process: it shares fakeComputerOutbound's recorded Tinybird
           # posts with the computer project, whose routes test expects none.
           - name: Computer telemetry
