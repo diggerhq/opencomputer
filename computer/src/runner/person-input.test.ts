@@ -39,7 +39,8 @@ async function world(o: { refusal?: string } = {}) {
   const tmp = tempSession();
   const log = await openLog(tmp.file, tmp.sessionId);
   const fetched: unknown[] = [];
-  const people = new PersonInput({ take: () => t.sess, refusal: () => o.refusal, fetch: async (files) => (fetched.push(files), []) });
+  const staged: unknown[] = [];
+  const people = new PersonInput({ take: () => t.sess, refusal: () => o.refusal, fetch: async (files) => (fetched.push(files), []), stage: (files) => void staged.push(files) });
   const ordered = new Ordered(20_000);
   const api = new SessionApi(log, t.sess, { owner: OWNER, ownerSlackId: 'U1', suspend: () => {}, said: (text, input, from) => ordered.run(() => people.handle(text, input, from)) });
   cleanups.push(async () => (t.sess.end(), await log.release(), tmp.cleanup()));
@@ -51,14 +52,14 @@ async function world(o: { refusal?: string } = {}) {
     return p;
   };
   return {
-    T, t, people, fetched, api,
+    T, t, people, fetched, staged, api,
     call, sessionId: tmp.sessionId,
     typed: (input: Exclude<TypedInput9, { kind: 'answer' }>) => call('turns.send', { input: input.original, turnId: `tn_00000000000${++n}` }, input.sender.id, { as: 'typed', input }),
     message: (original: string, over: Partial<Extract<TypedInput9, { kind: 'message' }>> = {}) => {
       const sender = { ...ANN, addressed: true, ...over.sender };
       return call('turns.send', { input: original, turnId: `tn_00000000000${++n}` }, sender.id, { as: 'typed', input: { kind: 'message', original, words: original, text: `[header]\n${original}`, ...over, sender } });
     },
-    old: (text: string, turn: object = {}) => call('turns.send', { input: text, turnId: `tn_00000000000${++n}` }, 'U1', { as: 'slack-turn', turn: { userId: 'U1', ts: '9.9', mentioned: true, ...turn } }),
+    old: (text: string, turn: object = {}, passes?: Record<string, string>) => call('turns.send', { input: text, turnId: `tn_00000000000${++n}` }, 'U1', { as: 'slack-turn', turn: { userId: 'U1', ts: '9.9', mentioned: true, ...turn }, passes }),
     answer: (askId: string, value: string, sender: Sender9) => call('asks.answer', { askId }, sender.id, { as: 'typed', input: { kind: 'answer', askId, value, sender } }),
     slack: () => all.filter((r) => r.slack),
     methods: () => all.flatMap((r) => (r.slack ? [r.slack] : [])),
@@ -247,11 +248,21 @@ describe('the message as Slack has it, until host protocol 10', () => {
     expect(eyes().slice(1)).toEqual([['reactions.add', '9.10'], ['reactions.remove', '9.11']]);
   });
 
+  it('hands each file on with its pass, and downloads those of held messages as the message arrives, not once the turn is taken', async () => {
+    const w = await world();
+    const file = (id: string) => ({ id, name: `${id}.png`, mimetype: 'image/png' });
+    const context = [{ ok: true, context: true, where: 'here', messages: [{ name: 'Bo', ts: '9.8', text: 'see', slackFiles: [file('F2')] }] }];
+    await w.old('go', { files: [file('F1')], context }, { F1: 'p1', F2: 'p2' });
+    expect(w.fetched).toEqual([[{ ...file('F1'), pass: 'p1' }]]);
+    expect(w.staged).toEqual([[{ ...file('F2'), pass: 'p2' }]]);
+  });
+
   it('asks Slack for the names, and downloads its files and those of the threads it links', async () => {
     const w = await world();
     const file = (id: string) => ({ id, name: `${id}.png`, mimetype: 'image/png' });
     await w.old('go', { files: [file('F1')] });
     expect(w.fetched).toEqual([[file('F1')]]);
+    expect(w.staged).toEqual([]);
     expect(w.model().map((m) => m.text)).toEqual(['[Slack: from name-U1 (<@U1>) in #eng, mentions you]\ngo']);
   });
 });
