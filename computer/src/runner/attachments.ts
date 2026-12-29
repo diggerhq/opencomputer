@@ -1,5 +1,5 @@
 // Files attached to a message, from two sources: a Slack message's files
-// (`Credentials.slack` says how: slack-files.ts `byPass`) and attachments uploaded
+// (each by its pass, with no Slack token: slack-files.ts `byPass`) and attachments uploaded
 // over the API (work 126: the session's attachment route gives a short-lived
 // signed URL, and the bytes come from there). Both land in the session's
 // attachment directory on the home volume (attachment-dir.ts: outside the
