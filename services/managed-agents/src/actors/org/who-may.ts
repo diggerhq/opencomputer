@@ -4,7 +4,7 @@ import { byOf, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { readSession, type SessionRec } from "./records.js";
 import type { Sees } from "./bot-feed.js";
-import { selfOf } from "./conversations.js";
+import { ofSpeaker, selfOf } from "./conversations.js";
 import { sharedWith } from "./audience.js";
 import { parse } from "./parse-json.js";
 
@@ -123,12 +123,13 @@ const linkedTo = (sql: Sql, id: string | undefined, target: string): boolean =>
 
 /**
  * Whether a person may write to a thread (spec 36.2, as its SessionLog decides it): its owner, or one
- * who sees it and is among its writers. The platform may; an agent is not asked here.
+ * who sees it and is among its writers. A published bot's conversation is its person's to write in, not the bot's
+ * owner's (design 031 2). The platform may; an agent is not asked here.
  */
 export function writesSession(sql: Sql, p: Principal, s: SessionRec): boolean {
   if (p.kind === "platform") return true;
   if (!isMember(p) || !seesSession(sql, p, s)) return false;
-  if (s.owner === p.subject) return true;
+  if (s.owner === p.subject && !ofSpeaker(s)) return true;
   const writers = parse<"members" | string[]>(s.writers, "members");
   return writers === "members" || writers.includes(`user:${p.subject}`);
 }

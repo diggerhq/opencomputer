@@ -296,9 +296,9 @@ const threadWriters: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!(p.kind === "platform" || ownsSession(p, t.s) || (isMember(p) && p.admin))) return refuse("not_found");
-  // A bot is its owner's alone, and so is each of its conversations (design 031 1).
+  // A bot is its owner's alone, and so is each of its conversations (design 031 1); of a published one, everything beneath it.
   const { s } = t;
-  if (isSelf(s) || isConversation(tx.sql, s)) return refuse("refused", "bot_access");
+  if (isSelf(s) || isConversation(tx.sql, s) || s.subject !== null) return refuse("refused", "bot_access");
   const ch = new Changes(tx, byFor(p, args));
   const writers = JSON.stringify(w === "members" ? "members" : [...new Set(w as string[])]);
   ch.set("session", s.id, { writers });
@@ -330,6 +330,8 @@ const threadDelete: MutationFn = (tx, p, args) => {
   if (!ownerOnly(p, t.s)) return refuse("not_found");
   // It goes with its bot, and no other way (design 028 7.7).
   if (isConversation(tx.sql, t.s)) return refuse("refused", "is_conversation");
+  // Those who talked to it keep what was said (design 031 1): it is marked Done.
+  if (isPublished(t.s)) return refuse("refused", "published");
   // `keep` keeps work, never a thread with a conversation's key: that never leaves the thread it is beneath, so it goes with it.
   const keyed = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key !== null);
   const under = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key === null);

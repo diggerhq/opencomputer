@@ -99,7 +99,7 @@ describe("moving a thread", () => {
 
   it("by deleting what it is beneath and keeping it is refused", () =>
     world("fence-keep", async ({ sql, a, send, at }) => {
-      for (const sid of [WORK, PUB]) expect(await send(a, "thread.delete", { sid, threads: "keep" })).toMatchObject(boundary);
+      expect(await send(a, "thread.delete", { sid: WORK, threads: "keep" })).toMatchObject(boundary);
       expect([at(WORK), at(DEEP)]).toEqual([PUB, WORK]);
       expect(await send(a, "thread.delete", { sid: WORK, threads: "delete" })).not.toHaveProperty("code");
       expect([WORK, DEEP].map((id) => readSession(sql, id))).toEqual([null, null]);
