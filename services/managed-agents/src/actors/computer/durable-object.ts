@@ -3922,10 +3922,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
   }
 
-  /** Whom a `token` is for. A bot it names is one that runs now, and the one its session runs as if it names that too. */
+  /**
+   * Whom a `token` is for. A bot it names is one that runs now, and the one its session runs as if it names that too.
+   * No one for a bot's session that has ended; a person's stays theirs.
+   */
   private async tokenSubject({ sessionKey, bot }: Extract<CalvinHostToGateway, { t: "token" }>): Promise<Subject> {
-    if (bot === undefined) return sessionKey === undefined ? { kind: "owner" } : this.runnerSubject(sessionKey);
-    const subject = await (sessionKey === undefined ? this.actors.org().subjectOf(bot) : this.runnerSubject(sessionKey));
+    if (bot === undefined && sessionKey === undefined) return { kind: "owner" };
+    const subject = await (sessionKey === undefined ? this.actors.org().subjectOf(bot!) : this.runnerSubject(sessionKey));
+    if (sessionKey !== undefined && subject.kind === "bot" && this.api.ended(sessionKey)) return { kind: "none" };
+    if (bot === undefined) return subject;
     return subject.kind === "bot" && subject.bot === bot ? subject : { kind: "none" };
   }
 

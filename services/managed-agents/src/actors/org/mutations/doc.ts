@@ -151,6 +151,14 @@ export function openProposal(tx: Tx, o: { id: string; kind: string; target: stri
 
 // ------------------------------------------------------------------ doc.save
 
+type OfferRec = { id: string; kind: string; target: string; by: string; args: string | null };
+
+/** Whether an `edit` proposal is of this text, on this revision. */
+const offers = (r: OfferRec, baseRev: number, text: string): boolean => {
+  const a = parse<{ baseRev?: unknown; text?: unknown }>(r.args ?? "", {});
+  return a.baseRev === baseRev && a.text === text;
+};
+
 type DocRec = { track_id: string; session_id: string; rev: number; text: string; spans: string };
 
 /** The Doc of a top-level thread: its row, or what it is before its first save. `key` is what its revisions are stored under. */
@@ -186,7 +194,14 @@ const docSave: MutationFn = (tx, p, args) => {
     const moved = relocate(doc.text, parse<Span[]>(doc.spans, []), text);
     const published = isPublished(top);
     if (!moved.kept || published) {
-      const proposalId = isId("prp", args.proposalId) ? args.proposalId : crockfordId("prp");
+      const same = (r: OfferRec) => r.kind === "edit" && r.target === top.id && r.by === by && offers(r, doc.rev, text);
+      const asked = isId("prp", args.proposalId) ? args.proposalId : undefined;
+      const known = asked && tx.sql.exec<OfferRec>("SELECT id, kind, target, by, args FROM proposal WHERE id = ?", asked)[0];
+      if (known && !same(known)) return refuse("taken");
+      // This request again, or this change offered already and waiting: the answer it had, and nothing new for the owner.
+      const offered = known || tx.sql.exec<OfferRec>("SELECT id, kind, target, by, args FROM proposal WHERE target = ? AND kind = 'edit' AND state = 'open'", top.id).find(same);
+      if (offered) return refuse("refused", "proposed", { proposalId: offered.id });
+      const proposalId = asked ?? crockfordId("prp");
       return refuseKeeping("refused", "proposed", { proposalId }, (k) =>
         openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: published ? "A change to the Doc" : "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
       );

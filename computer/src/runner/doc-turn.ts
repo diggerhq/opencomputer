@@ -30,6 +30,8 @@ const OTHER = 'Not now: this session is about to end, and only the Doc can be wr
 
 export class DocTurn {
   saved = false;
+  /** Its write was made an offer to the Doc's owner: over, and the Doc as it was. */
+  proposed = false;
   private refused = 0;
   private strays = 0;
   private doc?: Doc;
@@ -97,7 +99,8 @@ export class DocTurn {
         this.saved = true;
         return 'Saved. End now, with no reply.';
       } catch (e) {
-        this.refused = e instanceof CloudError && e.reason === 'proposed' ? TRIES : this.refused + 1;
+        this.proposed = e instanceof CloudError && e.reason === 'proposed';
+        this.refused = this.proposed ? TRIES : this.refused + 1;
         if (!(e instanceof CloudError && e.code === 'conflict')) throw e;
         this.doc = await fetchDoc(this.work);
         throw new Error(`the Doc was changed meanwhile. Take the change in and write it again. The Doc now:\n---\n${this.doc.text}\n---`);

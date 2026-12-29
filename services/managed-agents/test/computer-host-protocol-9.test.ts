@@ -387,10 +387,16 @@ describe("a host at protocol 9", () => {
       instance.publishedBots.named("cs_bot1", "Triage");
     });
     const give = (id: number, name: string) => inside(stub, (instance) => instance.botRepos.put("cs_bot1", { id, fullName: name }));
+    // Its runner is gone; each frame that starts one says so before it is up, as the host asks for the clones' token first.
+    const over = () => inside(stub, (instance) => instance.api.ended(instance.api.row(ID).key));
+    const stopped = () => inside(stub, (_, state) => void state.storage.sql.exec("UPDATE sessions SET status = 'stopped', start_sent_at = NULL"));
     await give(1, "acme/web");
     await stub.drain(ID);
+    await stopped();
+    expect(await over()).toBe(true);
     waiting("in_1");
     await stub.drain(ID);
+    expect(await over()).toBe(false);
     await give(2, "acme/api");
     waiting("in_2");
     await stub.drain(ID);
@@ -404,7 +410,9 @@ describe("a host at protocol 9", () => {
       expect(JSON.stringify(session.owner)).not.toMatch(/Ada|U1/i);
     }
     // The start the row was made with: by its own path to the same frame, whose list has not changed.
+    await stopped();
     await inside(stub, (instance) => instance.api.sendStart(ID, { entries: [], epoch: 3, lastSeq: 7 }));
+    expect(await over()).toBe(false);
     expect((await heard("start")).at(-1)).toMatchObject({ bot: { id: "cs_bot1", revision: now, repos: [web, api] }, session: { owner: { dir: "bot-cs_bot1" } } });
   });
 

@@ -201,7 +201,12 @@ const COLUMNS: Array<[string, string]> = [
   ["thread_writer", "TEXT"],
   // The published bot it runs as (design 031 3.2), from `start`. Whether the bot takes messages now is Org's to say.
   ["bot", "TEXT"],
+  // When a published bot's session was last sent a frame that starts its runner; null once a runner of it reports itself.
+  ["start_sent_at", "INTEGER"],
 ];
+
+/** How long after such a frame a runner may still be on its way up: its clones are fetched before it first reports. */
+const START_LASTS_MS = 10 * 60_000;
 
 /** What a report says its runner takes, as `runner_features` keeps it: nothing said is nothing taken, and no runner is null. */
 function featuresOf(report: CalvinSessionReport): string | null {
@@ -853,6 +858,7 @@ export class ComputerSessionsApi {
     this.requireSayable(routed?.session ?? this.spec(row), as.bot);
     const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
     const id = crypto.randomUUID();
+    this.startSent(row);
     const sent = this.deps.send({
       t: "start", id, session: routed?.session ?? this.spec(row), ...as, epoch: inbox.epoch, lastSeq: inbox.lastSeq,
       ...(secrets ? { secrets } : {}), role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
@@ -888,6 +894,20 @@ export class ComputerSessionsApi {
   /** What a frame with a spec says beside it (host-protocol/frames.ts `bot`): the bot, with the repositories it has now. Nothing: a person's. */
   private runsAs(row: ApiRow): { bot?: PublishedBot } {
     return row.bot === null ? {} : { bot: this.deps.publishedBot(row.bot) };
+  }
+
+  /** Before a frame with a spec: what the host asks for the session from here on may be for its start (`ended`). */
+  private startSent(row: ApiRow): void {
+    if (row.bot !== null) this.deps.sql.exec("UPDATE sessions SET start_sent_at = ? WHERE session_id = ?", this.now(), row.sessionId);
+  }
+
+  /**
+   * Whether a published bot's session has ended: its runner is gone and none is being started. The row alone does not
+   * say so: it stays `stopped` until the next runner reports itself, which is after that one's clones were asked for.
+   */
+  ended(key: string): boolean {
+    const row = [...this.deps.sql.exec<{ status: string | null; at: number | null }>("SELECT status, start_sent_at AS at FROM sessions WHERE runner_key = ?", key)][0];
+    return row?.status === "stopped" && (row.at === null || row.at < this.now() - START_LASTS_MS);
   }
 
   /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
@@ -945,6 +965,7 @@ export class ComputerSessionsApi {
       this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at), session_kind: session.kind, via: apiVia(entry.actor.via) });
     };
     const filePasses = passes && (await passes);
+    this.startSent(row);
     const outcome = await this.ask({
       t: "api",
       id: crypto.randomUUID(),
@@ -1341,6 +1362,7 @@ export class ComputerSessionsApi {
       featuresOf(report),
       report.key,
     );
+    if (report.status !== "stopped") this.deps.sql.exec("UPDATE sessions SET start_sent_at = NULL WHERE runner_key = ? AND start_sent_at IS NOT NULL", report.key);
     if (report.status === "stopped" || report.status === "error") {
       const row = this.rowByKey(report.key);
       if (row?.activeTurnId) this.deps.waitUntil(this.deps.scheduleRecover(this.now() + RECOVER_AFTER_MS + 1_000));

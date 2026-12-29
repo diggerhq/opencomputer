@@ -60,7 +60,7 @@ describe("the Doc turn's limits", () => {
     await t.turn.message();
     t.org.fail.push(new CloudError(403, 'refused', 'proposed', 'proposed'));
     expect((await t.write('New.')).isError).toBe(true);
-    expect([t.turn.saved, t.turn.over]).toEqual([false, true]);
+    expect([t.turn.saved, t.turn.proposed, t.turn.over]).toEqual([false, true, true]);
     await t.write('Again.');
     expect(t.org.saves).toEqual([]);
   });

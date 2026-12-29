@@ -1275,6 +1275,37 @@ describe("what a published bot's session is handed", () => {
     expect(await token(PERSONS)).toBe("ghs_x");
   });
 
+  it("is nothing once the session has ended, until a message starts it again, whose clones are fetched before its runner reports", async () => {
+    const { stub, mints, token } = await joined("org_bot_stopped");
+    await stub.putBotRepository("bot_a", 101);
+    const reports = (key: string, status: string) => inside(stub, (instance) => instance.report({ key, status }));
+    const sent = (ago = 0) => inside(stub, (instance, state) => {
+      instance.api.startSent(instance.api.rowByKey("api:bot"));
+      if (ago) state.storage.sql.exec("UPDATE sessions SET start_sent_at = start_sent_at - ?", ago);
+    });
+    const refused = async () => {
+      for (const more of [{}, { kind: "opencomputer" }, { bot: "bot_a" }]) expect(await token(BOTS, more), JSON.stringify(more)).toMatch(/has ended/);
+    };
+    for (const key of ["api:bot", "api:person"]) await reports(key, "stopped");
+    await refused();
+    expect(mints).toEqual([]);
+    expect(await token(PERSONS)).toBe("ghs_x");
+
+    await sent();
+    expect(await token(BOTS)).toBe("ghs_x");
+    // The runner before it, whose end is told only now.
+    await reports("api:bot", "stopped");
+    expect(await token(BOTS)).toBe("ghs_x");
+    // Its runner is up: from here its end is an end.
+    await reports("api:bot", "idle");
+    expect(await token(BOTS)).toBe("ghs_x");
+    await reports("api:bot", "stopped");
+    await refused();
+    // A start of which nothing came.
+    await sent(11 * 60_000);
+    await refused();
+  });
+
   it("is a key that says it is a person's only for a person's thread, whatever the host says of it", async () => {
     const { stub, token } = await joined("org_bot_key");
     const asked: unknown[] = [];

@@ -275,8 +275,9 @@ describe("the keys of a published bot's sessions, among themselves", () => {
     }
     expect(await offers()).toEqual([]);
 
-    // An empty Doc, which holds no line of a person's.
-    expect(error(await save(BOT, BOT, 0, "Releases go out on Monday."))).toEqual([409, "refused", "proposed"]);
+    // An empty Doc, which holds no line of a person's. Said again, as at each renewal, it is the offer that waits already.
+    for (let i = 0; i < 2; i++) expect(error(await save(BOT, BOT, 0, "Releases go out on Monday."))).toEqual([409, "refused", "proposed"]);
+    expect(await offers()).toHaveLength(1);
     expect(await doc()).toMatchObject({ rev: 0, text: "" });
     const [offer] = await offers();
     expect(offer).toMatchObject({ kind: "edit", target: BOT, what: "A change to the Doc", state: "open" });
