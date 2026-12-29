@@ -186,6 +186,15 @@ describe("publishing a bot", () => {
     expect(await told()).toHaveLength(1);
   });
 
+  it("keeps no revision of an earlier try's Doc, also when it is finished with none", async () => {
+    const { publish, leave, store } = await private_();
+    const id = await leave({ doc: "First try" });
+    const revisions = () => store((sql) => sql.exec("SELECT rev, text FROM doc_rev WHERE track_id = ?", docOf(sql, readSession(sql, id)!).key));
+    expect(await revisions()).toEqual([{ rev: 1, text: "First try" }]);
+    expect(await publish({ doc: "" })).toMatchObject({ status: 201, body: { id, doc: { rev: 0 } } });
+    expect(await revisions()).toEqual([]);
+  });
+
   it("is its owner's alone: no other member, no agent, and not of a bot that is published or ended", async () => {
     const { BOT, PRIVATE, call, agent, person, publish, made, store } = await private_();
     expect(error(await publish({}, undefined, BEN))).toEqual([404, "not_found", undefined]);
