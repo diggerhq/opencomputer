@@ -42,12 +42,15 @@ import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/ap
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
 import { type CalvinPerson, personForBot, personForMember } from "../../host-protocol/person.js";
 import type { SessionSecret } from "../../host-protocol/secrets.js";
+import type { CalvinSlackFile } from "../../host-protocol/slack-file.js";
 import { parseSessionKey, sessionKey } from "../../host-protocol/session-key.js";
 import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
 import type { PublishedBot } from "../../host-protocol/workspace.js";
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
 import { isId, isMemberId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackSessionIdNow } from "../../ids/slack-ids.js";
+import { filesOf } from "../../slack-api/file-pass.js";
+import { slackTurnOf } from "../../slack-api/turn-input.js";
 import { isSlackThread, surfaceOfSession, surfaceOfSpec } from "./telemetry/api.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
 
@@ -247,6 +250,8 @@ export interface SessionsApiDeps {
   linkOfSlack: (slackUserId: string) => string | undefined;
   /** The vault's secrets for a session (secrets-store.ts `forSession`), sent with its `start`. Absent: none. */
   secretsFor?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId" | "bot">) => Promise<SessionSecret[]>;
+  /** Passes to the files a Slack message carries, by file id (slack-api/file-pass.ts). Absent: none are made. */
+  filePasses?: (sessionId: string, files: CalvinSlackFile[]) => Promise<Record<string, string>>;
   slackTeamId: () => string | undefined;
   keys: ComputerKeys;
   tunnelId: () => string | null;
@@ -904,6 +909,8 @@ export class ComputerSessionsApi {
   private async deliver(row: ApiRow, entry: InboxEntry, inbox: Inbox): Promise<DeliveredOutcome | "lost"> {
     let session = this.spec(row);
     this.requireSayable(session, this.runsAs(row).bot, entry);
+    // Asked for beside the route and the secrets, so a message with files waits for the longest of them, and one without for nothing.
+    const passes = this.filePasses(row.sessionId, entry);
     let model: RoutedApiSession["model"];
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {
@@ -935,6 +942,7 @@ export class ComputerSessionsApi {
       // `via`: where this message came from; a Slack reply can reach a session started elsewhere that was bound to its thread.
       this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at), session_kind: session.kind, via: apiVia(entry.actor.via) });
     };
+    const filePasses = passes && (await passes);
     const outcome = await this.ask({
       t: "api",
       id: crypto.randomUUID(),
@@ -956,6 +964,7 @@ export class ComputerSessionsApi {
       // Design 022 3.1: the surface the message came from (none: not on the frame, which the runner reads as null), and the set.
       ...(entry.surfaceId ? { surfaceId: entry.surfaceId } : {}),
       ...(surfaces ? { surfaces } : {}),
+      ...(filePasses ? { filePasses } : {}),
     }, sent);
     if (sentAt !== undefined) {
       const duration_ms = Date.now() - sentAt;
@@ -968,6 +977,17 @@ export class ComputerSessionsApi {
     // The host's error whole: its status (409 `turn_not_cancellable`, …) and fields are the response's.
     const { retryable: _retryable, requestId: _requestId, ...error } = outcome.error;
     return { ok: false, ...error };
+  }
+
+  /** The passes to a Slack turn's files; undefined when it has none. Never throws: a file with no pass stays a link to Slack, and the message goes. */
+  private filePasses(sessionId: string, entry: InboxEntry): Promise<Record<string, string> | undefined> | undefined {
+    const turn = entry.actor.via === "slack" ? slackTurnOf(entry.body) : undefined;
+    const files = turn ? filesOf(turn) : [];
+    if (!files.length) return undefined;
+    return this.deps.filePasses?.(sessionId, files).catch((error: unknown) => {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.file_passes_failed", sessionId, message: String(error) }));
+      return undefined;
+    });
   }
 
   /** A frame the host answers by `id`; `computer_unavailable` when it is gone or silent. */
