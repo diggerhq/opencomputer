@@ -8,7 +8,7 @@ const tool = (name: string, inputSchema: object = { type: 'object' }) => ({ name
 
 /** A platform whose list and behaviour the test sets, and what it was sent. */
 async function platform() {
-  const p = { tools: [tool('a')], status: 200, sse: false, cut: false, hang: false, stall: false, valid: 'key-1', seen: [] as { method: string; headers: http.IncomingHttpHeaders }[], url: '', close: () => {} };
+  const p = { tools: [tool('a')], text: undefined as unknown, status: 200, sse: false, cut: false, hang: false, stall: false, valid: 'key-1', seen: [] as { method: string; headers: http.IncomingHttpHeaders }[], url: '', close: () => {} };
   const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
@@ -21,7 +21,7 @@ async function platform() {
     if (p.cut && m.method === 'tools/call') return void req.socket.destroy();
     if (p.status !== 200) return void res.writeHead(p.status).end();
     const at = Number(m.params?.cursor ?? 0); // a page each, so paging is always on
-    const page = { tools: p.tools.slice(at, at + 1), ...(at + 1 < p.tools.length && { nextCursor: String(at + 1) }) };
+    const page = { tools: p.tools.slice(at, at + 1), ...(at + 1 < p.tools.length && { nextCursor: String(at + 1) }), ...(p.text !== undefined && { _meta: { 'dev.opencomputer/instructions': p.text } }) };
     const answer = JSON.stringify({ jsonrpc: '2.0', id: m.id, result: m.method === 'tools/list' ? page : { ran: m.method } });
     if (!p.sse) return void res.writeHead(200, { 'content-type': 'application/json' }).end(answer);
     res.writeHead(200, { 'content-type': 'text/event-stream' }).end(`event: message\ndata: {"jsonrpc":"2.0","method":"notifications/message"}\n\nevent: message\ndata: ${answer}\n\n`);
@@ -56,10 +56,11 @@ describe('the connectors endpoint', () => {
     await list();
     p.seen = [];
     p.valid = 'key-2';
-    const res = await post('tools/call', { name: 'a' }, { authorization: 'Bearer mine', cookie: 'c=1', 'x-destination': 'elsewhere', 'mcp-name': 'a' });
+    const res = await post('tools/call', { name: 'a' }, { authorization: 'Bearer mine', cookie: 'c=1', 'x-destination': 'elsewhere', 'mcp-name': 'a', accept: 'application/json, text/event-stream' });
     expect(await res.json()).toMatchObject({ result: { ran: 'tools/call' } });
     expect(p.seen.map((s) => s.headers['x-api-key'])).toEqual(['key-1', 'key-2']);
-    expect(p.seen[1].headers).toMatchObject({ 'mcp-name': 'a' });
+    // Without this `accept` the platform would not stream, and a long call would be given up as silent.
+    expect(p.seen[1].headers).toMatchObject({ 'mcp-name': 'a', accept: 'application/json, text/event-stream' });
     expect(p.seen[1].headers).not.toHaveProperty('authorization');
     expect(p.seen[1].headers).not.toHaveProperty('cookie');
     expect(p.seen[1].headers).not.toHaveProperty('x-destination');
@@ -116,6 +117,21 @@ describe('the connectors endpoint', () => {
     expect(p.seen.map((s) => s.method)).toEqual(['tools/list']);
   });
 
+  it("gives the platform's text for the model in either handshake, whole or not at all, and never as a change of tools", async () => {
+    const said = async (text: unknown) => {
+      const { p, post, link, list } = await setup();
+      Object.assign(p, { text, tools: [tool('a'), tool('b')] });
+      const [older, modern] = [await post('initialize', { protocolVersion: '2025-11-25' }), await post('server/discover', {}, { 'mcp-protocol-version': '2026-07-28' })];
+      await list();
+      p.text = 'other words';
+      expect(await link.drift()).toBe('none');
+      return [(await older.json()).result.instructions, (await modern.json()).result.instructions];
+    };
+    const longest = 'x'.repeat(2000);
+    expect(await said(longest)).toEqual([longest, longest]);
+    for (const bad of [undefined, `${longest}x`, '', 7, { a: 1 }]) expect(await said(bad)).toEqual([undefined, undefined]);
+  });
+
   const trouble: [string, object][] = [401, 403, 404, 500, 503].map((status) => [String(status), { status }]);
   it.each([...trouble, ['a hang', { hang: true }]])("the platform's trouble (%s) is an empty server to a harness that starts, and takes nothing from one that has tools", async (_, bad) => {
     const cold = await setup();
@@ -123,8 +139,8 @@ describe('the connectors endpoint', () => {
     const t0 = Date.now();
     expect((await cold.post('initialize', { protocolVersion: '2025-11-25' })).status).toBe(200);
     expect(await cold.list()).toEqual([]);
+    expect(Date.now() - t0).toBeLessThan(1500); // one wait for both, not one each
     expect(await cold.link.drift()).toBe('none');
-    expect(Date.now() - t0).toBeLessThan(2000);
 
     let now = Date.now();
     const warm = await setup({ now: () => now });

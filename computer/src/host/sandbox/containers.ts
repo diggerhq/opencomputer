@@ -11,7 +11,8 @@
 //   and closes its token socket before it rejects. Its mounts are part of the
 //   start: a container that could not be given them does not stay up.
 // - `definition.json` in a run directory is the definition in effect: written
-//   at every start, and again for a running container when it changes.
+//   at every start, and again for a running container when it changes. A
+//   spare has none until it is bound (spares.ts).
 // - Stop never signals the unit (`systemctl --user kill` takes conmon with the
 //   payload, and Podman then says `running` for ever): past its timeout it
 //   kills the payload's cgroup.

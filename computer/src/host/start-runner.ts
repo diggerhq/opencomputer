@@ -65,7 +65,6 @@ import type {
   SpareReport,
 } from '../protocol.js';
 import type { RunnerApi } from '../protocol-api.js';
-import { isBotDir } from '../../contracts/host/subject.js';
 import { type HostToGateway, gatewayReport } from '../gateway-protocol.js';
 import { forkDir, forkInfo, mkdirAsRunner, workspacePrepared, workspacesEnabled } from '../workspaces/index.js';
 import { type RunRoot, lines, send, socketFor } from '../ipc.js';
@@ -75,7 +74,8 @@ import type { Dimensions } from '../telemetry/envelope.js';
 import { adoption, type First } from './adoption.js';
 import { claimSpare } from './claim.js';
 import { coldStart, forkFor } from './cold-start.js';
-import { type HostModelAccess, PROXY_DOWN } from './model-access.js';
+import { type HostModelAccess, PROXY_DOWN, slackOnly } from './model-access.js';
+import { sendCredentials } from './runner-credentials.js';
 import type { Pool } from './pool.js';
 import { Fenced, speaksAnotherRelease } from './release.js';
 import { type Reply, callRunner as call } from './runner-call.js';
@@ -199,8 +199,7 @@ export function runnerStarts(d: StartDeps) {
           d.pool.changed(r);
         }
         sock.on('close', () => d.closed(r));
-        const c = o.first ?? d.models.forRunner(r, d.creds(), r.harness);
-        if (c) send(sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
+        sendCredentials(r, o.first ?? d.models.forRunner(r, d.creds(), r.harness));
         resolve(r);
       };
       /** Set when the runner was stopped: what it had already sent is not read either. */
@@ -263,7 +262,7 @@ export function runnerStarts(d: StartDeps) {
    */
   async function claimSandboxed(spares: SandboxSpares, spec: SessionSpec, f: Dimensions, first?: HostCredentials): Promise<Runner | undefined> {
     const codex = spec.harness === 'codex';
-    if (isBotDir(spec.owner.dir) || !d.pool.enabled || spares.known(spec) || !workspacesEnabled() || !workspacePrepared(spec.owner)) return;
+    if (!d.pool.enabled || spares.known(spec) || !workspacesEnabled() || !workspacePrepared(spec.owner)) return;
     if (!d.models.canSpare()) return;
     const t0 = Date.now();
     const data: Record<string, string | number | boolean> = { launch_mode: 'podman', ...(d.image && { image: imageTag(d.image) }) };
@@ -285,14 +284,14 @@ export function runnerStarts(d: StartDeps) {
         return WORKSPACE;
       },
       claim: async (r, forkPath) => {
-        // As a claim outside a container: bound to the session at the model proxy first (C6), then Claude's credentials before the claim, Codex's after.
+        // As a claim outside a container: bound to the session at the model proxy first (C6), then the Slack token and Claude's credentials before the claim, Codex's after.
         await d.models.claim(r.id, spec, spec.harness ?? 'claude');
         const c = first ?? d.models.forRunner(spec, d.creds(), spec.harness ?? 'claude');
-        if (c && !codex) send(r.sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
+        sendCredentials(r, codex ? c && slackOnly(c) : c);
         const t1 = Date.now();
         await call(r, { t: 'claim', session: { ...bound!.session, forkPath }, api: bound!.api }, 5000);
         data['container.claim_ms'] = Date.now() - t1;
-        if (c && codex) send(r.sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
+        if (codex) sendCredentials(r, c);
       },
       discard: (r) => d.exit(r.sock),
     }).catch((e) => {
@@ -365,13 +364,13 @@ export function runnerStarts(d: StartDeps) {
         take: () => { const t = d.pool.take(d.models.kind(spec, 'claude'), codex); d.fillPool(); return t; },
         fork: async () => existing ?? d.inFork(f, () => forkFor(tm, spec, f)),
         claim: async (r, forkPath) => {
-          // Bound to the session first (C6); Claude's credentials go before the claim, Codex's after (its claim drops the spare's).
+          // Bound to the session first (C6); the Slack token and Claude's credentials go before the claim, Codex's after (its claim drops the spare's).
           r.sessionId = spec.sessionId; // before the claim: the runner asks for the session's key as it is claimed (a refused one is discarded)
           await d.models.claim(r.id, spec, spec.harness ?? 'claude');
           const c = first ?? d.models.forRunner(spec, d.creds(), spec.harness ?? 'claude');
-          if (c && !codex) send(r.sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
+          sendCredentials(r, codex ? c && slackOnly(c) : c);
           await call(r, { t: 'claim', session: { ...spec, forkPath }, api: await d.mint(spec, r.id) }, 5000);
-          if (c && codex) send(r.sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
+          if (codex) sendCredentials(r, c);
         },
         discard: (r) => d.exit(r.sock),
         release: (r) => r.sock.destroyed || d.pool.add(r),
