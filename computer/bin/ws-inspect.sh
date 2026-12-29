@@ -40,9 +40,13 @@ clean() (
   list=$(mktemp "$ws_tmp/links.XXXXXX")
   ws_q "$1" git ls-files --stage >"$list" || exit 1
   sed -n "s/^160000 [^$ws_tab]*$ws_tab//p" "$list" >"$list.sub"
+  real=$(cd "$1" && pwd -P) || exit 1
   while IFS= read -r link; do
     case $link in '"'*) exit 1 ;; esac # a name git had to quote: not looked into, so not called clean
-    [ ! -e "$1/$link/.git" ] || clean "$1/$link" || exit 1
+    [ -e "$1/$link/.git" ] || continue
+    # One reached through a link is another directory, or this one again without end.
+    [ "$(cd "$1/$link" && pwd -P)" = "$real/$link" ] || exit 1
+    clean "$1/$link" || exit 1
   done <"$list.sub"
 )
 
@@ -60,7 +64,7 @@ for repo in "$@"; do
       state=clean
       unpushed=$(ws_q "$wt" git rev-list --count HEAD --not --remotes) || unpushed=-1
     fi
-    branch=$(ws_q "$wt" git symbolic-ref --quiet --short HEAD) || branch=
+    branch=$(ws_branch "$wt") || branch=
     common=$ws_common
   fi
   set -- "$state" "$unpushed" "$branch" "$common"
@@ -69,7 +73,7 @@ for repo in "$@"; do
     line=$((line + 1))
     [ "$of" = "$n" ] && [ -n "$rel" ] || continue
     # check-ignore exits 0 only for an ignored path.
-    if ws_q "$wt" git check-ignore -q "$rel"; then set -- "$@" "$line"; fi
+    if ws_q "$wt" git check-ignore -q -- "$rel"; then set -- "$@" "$line"; fi
   done <"$ws_tmp/dirs"
   ws_ok "$n" "$@"
 done

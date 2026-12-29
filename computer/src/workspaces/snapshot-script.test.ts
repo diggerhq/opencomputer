@@ -26,6 +26,7 @@ const clone = path.join(tmp, 'clones', 'widgets');
 const workspace = path.join(tmp, 'sessions', 'k1');
 const wt = path.join(workspace, 'widgets');
 const socket = path.join(tmp, 'token.sock');
+const GITHUB = 'https://github.com/acme/widgets.git';
 const asked: unknown[] = [];
 const relay = tokenRelay((m) => {
   asked.push(m);
@@ -34,7 +35,7 @@ const relay = tokenRelay((m) => {
 }, createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} }));
 const server = relay.serveHelper(socket, () => ['acme/widgets']);
 const env = { ...base, SP_TOKEN_SOCKET: socket, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${mirror}.insteadOf`, GIT_CONFIG_VALUE_0: REMOTE };
-const snapshot = async () => (await run(script, [workspace, 'T1-C1-1-1', 'widgets'], { env })).stdout;
+const snapshot = async () => (await run(script, [workspace, 'T1-C1-1-1', `widgets=${GITHUB}`], { env })).stdout;
 const inMirror = (...args: string[]) => git(mirror, ...args);
 
 beforeAll(async () => {
@@ -48,7 +49,7 @@ beforeAll(async () => {
   writeFileSync(path.join(clone, 'gone.txt'), 'gone\n');
   git(clone, 'add', '-A');
   git(clone, 'commit', '--quiet', '-m', 'first');
-  git(clone, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(clone, 'remote', 'add', 'origin', GITHUB);
   git(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD'); // what GitHub has
   git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', wt);
 });
@@ -92,7 +93,7 @@ describe('ws-snapshot.sh', () => {
     expect(inMirror('show', '-s', '--format=%B', snap)).toContain(`Base: ${baseSha}\nHead: ${head}`);
     expect(() => inMirror('cat-file', '-e', baseSha)).toThrow();
     // With SNAP_TURN, the same commit is kept at the turn's own ref too.
-    await run(script, ['--turn=7', workspace, 'T1-C1-1-1', 'widgets'], { env });
+    await run(script, ['--turn=7', workspace, 'T1-C1-1-1', `widgets=${GITHUB}`], { env });
     expect(inMirror('rev-parse', 'refs/thread-turns/T1-C1-1-1/000007')).toBe(snap);
     expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(snap);
     expect(inMirror('ls-tree', '-r', '--name-only', snap).split('\n')).toEqual(['a.txt', 'c.txt', 'link', 'new file.txt', 'sub/s.txt']);
@@ -117,6 +118,26 @@ describe('ws-snapshot.sh', () => {
     } finally {
       for (const k of ['filter.planted.clean', 'url.https://elsewhere.example/.insteadOf', 'credential.helper', 'core.fsmonitor']) git(clone, 'config', '--unset', k);
     }
+  });
+
+  it("asks for the definition's repository, whatever the clone says its origin is", async () => {
+    // A second line was a second command of the shell git runs a credential helper with.
+    for (const origin of ['https://github.com/acme/secrets.git', 'https://github.com/a/b\nhttps://github.com/info/exclude']) {
+      git(clone, 'config', 'remote.origin.url', origin);
+      asked.length = 0;
+      try {
+        const [repo] = Object.values(parseSnapshot(await snapshot(), ['widgets']));
+        expect(repo).toMatchObject({ ok: true });
+        const snap = (repo as { snapshot: string }).snapshot;
+        expect((await run(path.resolve('bin/ws-restore-fetch.sh'), [workspace, 'T1-C1-1-1', `widgets=${snap}=${GITHUB}`], { env: { ...env, WS_CLONES: path.join(tmp, 'clones') } })).stdout).toBe('widgets\tok\n');
+        for (const a of asked) expect(a).toMatchObject({ repos: ['acme/widgets'] }); // none when the relay still holds that token
+      } finally {
+        git(clone, 'config', 'remote.origin.url', GITHUB);
+        rmSync(path.join(workspace, '.oc-restore'), { recursive: true, force: true });
+      }
+    }
+    // One the definition does not have (any more) has no mirror.
+    expect((await run(script, [workspace, 'T1-C1-1-1', 'widgets='], { env })).stdout).toBe('1\tok\tnone\t-\t-\t0\t-\n');
   });
 
   it("the credential helper answers a mirror only for its repository, asked as such", async () => {
@@ -160,7 +181,7 @@ describe('ws-restore-fetch.sh and ws-restore.sh', () => {
     // ws-add.sh: a new branch from the base.
     git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', wt, 'main');
 
-    const fetched = (await run(fetchScript, [workspace, 'T1-C1-1-1', `widgets=${snap}`], { env: renv })).stdout;
+    const fetched = (await run(fetchScript, [workspace, 'T1-C1-1-1', `widgets=${snap}=${GITHUB}`], { env: renv })).stdout;
     expect(fetched).toBe('widgets\tok\n');
     const restored = (await run(restoreScript, [workspace, 'T1-C1-1-1', `widgets=${snap}:${baseSha}:sp/k1`], { env: base })).stdout;
     expect(restored).toBe(`widgets\tok\tsp/k1\t${baseSha}\n`);
@@ -179,7 +200,7 @@ describe('ws-restore-fetch.sh and ws-restore.sh', () => {
     mkdirSync(path.join(workspace, '.oc-restore', 'widgets.git'), { recursive: true });
     const out = (await run(restoreScript, [workspace, 'T1-C1-1-1', `widgets=${snap}:${head}:sp/k1`], { env: base })).stdout;
     expect(out).toBe('widgets\tfailed\tthe worktree has changes; left as it is\n');
-    const wrong = (await run(fetchScript, [workspace, 'T1-C1-1-1', `widgets=${head}`], { env: renv })).stdout;
+    const wrong = (await run(fetchScript, [workspace, 'T1-C1-1-1', `widgets=${head}=${GITHUB}`], { env: renv })).stdout;
     expect(wrong).toMatch(/^widgets\tfailed\tthe mirror has [0-9a-f]+ for this thread, not the snapshot recorded/);
     expect(existsSync(path.join(workspace, '.oc-restore', 'widgets.git'))).toBe(false);
   });

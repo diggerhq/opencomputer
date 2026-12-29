@@ -1,5 +1,5 @@
 #!/bin/sh
-# ws-snapshot.sh [--turn=<n>] <workspace> <thread> <worktree>…
+# ws-snapshot.sh [--turn=<n>] <workspace> <thread> <worktree>=<url>…
 #
 # Work 183: after a turn, push to the organization's private mirror of each
 # repository on Code.Storage only what GitHub does not have: the files of the
@@ -17,17 +17,18 @@
 # worktree with nothing beyond its base pushes nothing: its snapshot is the
 # base, which GitHub has.
 #
-# Every <worktree> is a path below <workspace>, as for ws-inspect.sh. A
-# worktree whose origin is not on GitHub is skipped (`none`).
+# Every <worktree> is a path below <workspace>, as for ws-inspect.sh, and
+# <url> its repository's remote in the definition: which mirror it goes to is
+# never the clone's word. One that is not on GitHub, or no longer in the
+# definition (an empty <url>), is skipped (`none`).
 #
 # Nothing a session can configure runs here, since this script holds the
 # mirror's credential: HEAD, branch, remote branches and object directory are
-# read without the worktree's git configuration (ws_view in ws-lib.sh), its
-# origin's URL is read as data, and the trees are built and pushed from a throwaway
-# repository whose objects are borrowed from the clone (alternates) and whose
-# configuration is this script's, so no filter driver, `insteadOf`,
-# credential helper or proxy a session wrote applies. Nothing is written to
-# the worktree or its clone.
+# read without the worktree's git configuration (ws_view in ws-lib.sh), and the
+# trees are built and pushed from a throwaway repository whose objects are
+# borrowed from the clone (alternates) and whose configuration is this
+# script's, so no filter driver, `insteadOf`, credential helper or proxy a
+# session wrote applies. Nothing is written to the worktree or its clone.
 #
 # A new file over SNAP_MAX_FILE_KB (default 5120) is left out and counted.
 #
@@ -43,7 +44,7 @@ set -eu
 . "$(dirname "$0")/ws-lib.sh"
 turn=${SNAP_TURN:-}
 case ${1:-} in --turn=*) turn=${1#--turn=}; shift ;; esac
-[ $# -ge 3 ] || { echo "usage: ws-snapshot.sh [--turn=<n>] <workspace> <thread> <worktree>…" >&2; exit 2; }
+[ $# -ge 3 ] || { echo "usage: ws-snapshot.sh [--turn=<n>] <workspace> <thread> <worktree>=<url>…" >&2; exit 2; }
 workspace=$1 thread=$2
 shift 2
 case $thread in *[!A-Za-z0-9._-]* | '' | .*) echo "ws-snapshot.sh: bad thread key" >&2; exit 2 ;; esac
@@ -56,18 +57,18 @@ export GIT_AUTHOR_NAME=OpenComputer GIT_AUTHOR_EMAIL=computer@opencomputer.dev
 export GIT_COMMITTER_NAME=OpenComputer GIT_COMMITTER_EMAIL=computer@opencomputer.dev
 
 n=0
-for repo in "$@"; do
+for arg in "$@"; do
   n=$((n + 1))
+  repo=${arg%%=*} full=$(ws_github "${arg#*=}")
   wt=$workspace/$repo
   # The view for reading the worktree, named where it is meant: the rest runs in the throwaway repository.
   ws_view "$wt" || { ws_ok "$n" none - - 0 -; continue; }
   wtgit="git --git-dir=$GIT_DIR --work-tree=$wt --no-optional-locks"
   unset GIT_DIR GIT_WORK_TREE
-  origin=$(git config --file "$ws_common/config" --get remote.origin.url 2>/dev/null) || origin=
-  full=$(printf '%s' "$origin" | sed -n 's#^https://github\.com/\([A-Za-z0-9-]*/[A-Za-z0-9_.-]*\)$#\1#p' | sed 's/\.git$//')
   head=$(ws_q "$wt" $wtgit rev-parse --verify --quiet HEAD) || head=
   if [ -z "$full" ] || [ -z "$head" ]; then ws_ok "$n" none - - 0 -; continue; fi
-  branch=$(ws_q "$wt" $wtgit symbolic-ref --quiet --short HEAD) || branch=-
+  branch=$(ws_q "$wt" $wtgit symbolic-ref --quiet HEAD) || branch=-
+  branch=${branch#refs/heads/}
 
   bare=$ws_tmp/r$n
   git init --quiet --bare "$bare"

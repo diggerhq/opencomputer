@@ -141,7 +141,8 @@ export function sandboxHost(d: SandboxHostDeps) {
     prunedFile: path.join(d.data, 'state', 'artifacts-pruned.json') });
   const snapshots = sandboxSnapshots({ records, mounts: mnt, helper: scripts.helperScripts, scripts: scripts.sessionScripts, dir: path.join(d.data, 'state', 'snapshots'),
     home: volumeName, history: d.historyUrls && ((person, thread, object = HISTORY_OBJECT) => d.historyUrls!(`${person}/${thread}/${object}`)),
-    toolchain: (person, key) => toolchains.last(person, key) });
+    toolchain: (person, key) => toolchains.last(person, key),
+    remote: (name) => loadDefinition().repos.find((x) => x.name === name)?.remote ?? '' });
   // Threads last snapshotted before turns.json held their repositories: theirs there now, in the background.
   void snapshots.backfill();
   // A clones directory is `<people>/<person>/ws`: the helper is that person's.

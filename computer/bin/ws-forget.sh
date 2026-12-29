@@ -17,7 +17,7 @@ for repo in "$@"; do
     ws_failed "$repo" "$(ws_why "no clone at $repo")"
   elif ! ws_q "$clone" git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
     ws_ok "$repo"
-  elif ws_q "$clone" git branch -D "$branch" >/dev/null; then
+  elif ws_q "$clone" git branch -D -- "$branch" >/dev/null; then
     # What a session's `git push -u` wrote about it.
     git config --file "$ws_common/config" --remove-section "branch.$branch" 2>/dev/null || :
     ws_ok "$repo"

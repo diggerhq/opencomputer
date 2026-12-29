@@ -20,7 +20,8 @@
 #            `kept`: it is on another branch. <why> says so, and holds a
 #            failed fetch's message. Reads only, apart from the fetch.
 #            `<repo> failed <message>` when the base is not known.
-#            Either mode: `<repo> failed no clone at <repo>` for one that is not there.
+#            Any mode: `<repo> failed no clone at <repo>` for one that is not there, and
+#            `<repo> failed <message>` for one whose own origin is another repository (ws_view).
 #   forward  ws-sync.sh --only=forward for each: its line.
 #   refresh  a person is about to start a thread (src/workspaces/refresh.ts):
 #            fetch <base> of every clone at the same time, only that branch and
@@ -46,17 +47,18 @@ refresh_one() {
   repo=$1 url=$2 b=$3 clone=$clones/$1
   [ -d "$clone/.git" ] && [ ! -L "$clone/.git" ] || { ws_failed "$repo" "no clone at $repo"; return 0; }
   ws_view "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; return 0; }
+  [ -z "$ws_foreign" ] || { ws_failed "$repo" "$ws_foreign"; return 0; }
   if [ -z "$b" ]; then
     ws_base "$clone" || { ws_failed "$repo" "$(ws_why 'no default branch')"; return 0; }
     b=$ws_b
   fi
   t0=$(ms)
   fetch=fetched why= rc=0
-  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --no-tags --no-recurse-submodules origin "$b" >/dev/null || rc=$?
+  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --no-tags --no-recurse-submodules --end-of-options origin "refs/heads/$b" >/dev/null || rc=$?
   left=$((secs - ($(ms) - t0) / 1000))
   if [ "$rc" != 0 ] && [ "$rc" != 124 ] && [ "$rc" != 137 ] && [ "$left" -gt 0 ]; then
     rc=0
-    ws_in "$clone" timeout --kill-after=5 "$left" git fetch --quiet --no-tags --no-recurse-submodules origin "$b" >/dev/null || rc=$?
+    ws_in "$clone" timeout --kill-after=5 "$left" git fetch --quiet --no-tags --no-recurse-submodules --end-of-options origin "refs/heads/$b" >/dev/null || rc=$?
   fi
   case $rc in
     0) ;;
@@ -115,6 +117,7 @@ while IFS="$ws_tab" read -r repo url b || [ -n "${repo:-}" ]; do
   fi
 
   ws_view "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; continue; }
+  [ -z "$ws_foreign" ] || { ws_failed "$repo" "$ws_foreign"; continue; }
   if [ -z "$b" ]; then
     ws_base "$clone" || { ws_failed "$repo" "$(ws_why 'no default branch')"; continue; }
     b=$ws_b
@@ -122,7 +125,7 @@ while IFS="$ws_tab" read -r repo url b || [ -n "${repo:-}" ]; do
   ws_keep "$clone"
   fetch=fetched why=
   t0=$(ms)
-  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --prune --no-recurse-submodules origin >/dev/null || rc=$?
+  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet $ws_prune --no-recurse-submodules origin >/dev/null || rc=$?
   took=$(($(ms) - t0))
   case $rc in
     0) ;;
@@ -130,15 +133,15 @@ while IFS="$ws_tab" read -r repo url b || [ -n "${repo:-}" ]; do
     *) fetch=failed why="fetch: $(ws_why 'Command failed: git fetch --quiet --prune origin')" ;;
   esac
   state=current
-  cur=$(ws_q "$clone" git symbolic-ref --quiet --short HEAD) || cur=
+  cur=$(ws_branch "$clone") || cur=
   head=$(ws_q "$clone" git rev-parse --verify --quiet HEAD) || head=
-  remote=$(ws_q "$clone" git rev-parse --verify --quiet "origin/$b") || remote=
+  remote=$(ws_q "$clone" git rev-parse --verify --quiet "refs/remotes/origin/$b") || remote=
   if [ "$cur" != "$b" ]; then
     state=kept
     why=${why:+$why; }"checkout is on ${cur:-a detached HEAD}, not $b; not fast-forwarded"
   elif [ "$head" != "$remote" ]; then
     state=behind
   fi
-  short=$(ws_q "$clone" git rev-parse --short "origin/$b") || short=
+  short=$(ws_q "$clone" git rev-parse --short --verify "refs/remotes/origin/$b") || short=
   ws_ok "$repo" "$b" "$fetch" "$took" "$state" "$short" "$why"
 done

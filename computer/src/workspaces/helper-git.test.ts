@@ -125,6 +125,14 @@ const plants: Record<string, () => void> = {
     set(own, ['remote.e.url', `ext::${program}`], ['protocol.ext.allow', 'always'], ['remote.e.promisor', 'true'])();
     writeFileSync(path.join(clone, '.git', 'refs', 'remotes', 'origin', 'gone'), `${'1'.repeat(40)}\n`);
   },
+  // Not configuration but a value the scripts read from a file and gave git as an argument.
+  'an origin/HEAD that reads as an option of git fetch': () => {
+    set(sub, ['remote.origin.url', `ext::${program}`], ['protocol.ext.allow', 'always'])();
+    git(sub(), 'config', '--unset-all', 'remote.origin.url', `^${subRemote}$`);
+    writeFileSync(path.join(clone, '.git', 'refs', 'remotes', 'origin', 'HEAD'), 'ref: refs/remotes/origin/--recurse-submodules=yes\n');
+  },
+  'an origin/HEAD that names a program for git fetch': () =>
+    writeFileSync(path.join(clone, '.git', 'refs', 'remotes', 'origin', 'HEAD'), `ref: refs/remotes/origin/--upload-pack=${program}\n`),
 };
 
 describe('a helper runs nothing a session can write', () => {
@@ -135,17 +143,28 @@ describe('a helper runs nothing a session can write', () => {
     const was = touched.map((f) => readFileSync(f));
     for (const f of touched) appendFileSync(f, 'x\n');
     await run('ws-inspect.sh', ['--only=state', clones, clones, 'alpha']);
+    await run('ws-snapshot.sh', [clones, 'T1', 'alpha=https://github.com/acme/alpha.git']); // the only kind with a thread mirror
     const origin = git(clone, 'config', 'remote.origin.url');
-    git(clone, 'config', 'remote.origin.url', 'https://github.com/acme/alpha.git'); // the only kind with a thread mirror
-    await run('ws-snapshot.sh', [clones, 'T1', 'alpha']);
-    git(clone, 'config', 'remote.origin.url', origin);
     for (const [i, f] of touched.entries()) writeFileSync(f, was[i]!);
     await run('ws-inspect.sh', [clones, clones, 'alpha'], '1\tnode_modules\n');
+    const head = path.join(clone, '.git', 'refs', 'remotes', 'origin', 'HEAD');
+    const planted = readFileSync(head);
     for (const url of [remote, lockedUrl]) {
-      await run('ws-syncall.sh', ['fetch', clones, '10'], `alpha\t${url}\tmain\n`);
-      await run('ws-syncall.sh', ['refresh', clones, '10'], `alpha\t${url}\tmain\n`);
-      await run('ws-fetch.sh', [clones, 'alpha', url, 'main']);
+      // A clone of another remote is left alone, so the clone says this one, unless its remote is what is planted.
+      if ([remote, lockedUrl].includes(origin)) git(clone, 'config', 'remote.origin.url', url);
+      const [, ok, b] = (await run('ws-sync.sh', ['--only=base', clones, 'alpha', '', url])).trim().split('\t');
+      // The base as the host has it: from the definition, not known, and as the clone told it.
+      for (const base of ['main', '', ok === 'ok' ? b! : '']) {
+        for (const mode of ['fetch', 'refresh']) {
+          writeFileSync(head, planted);
+          await run('ws-syncall.sh', [mode, clones, '10'], `alpha\t${url}\t${base}\n`);
+        }
+        if (base) await run('ws-fetch.sh', [clones, 'alpha', url, base]);
+      }
     }
+    if ([remote, lockedUrl].includes(origin)) git(clone, 'config', 'remote.origin.url', remote);
+    writeFileSync(head, planted);
+    await run('ws-sync.sh', [clones, 'alpha', '', remote]);
     await run('ws-syncall.sh', ['forward', clones, '10'], `alpha\t${remote}\tmain\n`);
     await run('ws-sync.sh', [clones, 'alpha', 'main', remote]);
     await run('ws-forget.sh', [clones, 'sp/old', 'alpha']);
@@ -156,9 +175,8 @@ describe('a helper runs nothing a session can write', () => {
 describe("the scripts still do their work without the clone's configuration", () => {
   const tip = () => git(seed, 'rev-parse', 'HEAD');
 
-  it('ws-sync.sh fetches from the URL it is given, prunes what is packed and fast-forwards the checkout', async () => {
+  it('ws-sync.sh fetches, prunes what is packed and fast-forwards the checkout', async () => {
     git(clone, 'pack-refs', '--all');
-    git(clone, 'config', 'remote.origin.url', '/nowhere');
     const short = git(seed, 'rev-parse', '--short', 'HEAD');
     expect(await run('ws-sync.sh', [clones, 'alpha', '', remote])).toBe(`alpha\tok\tmoved\t${short}\t\n`);
     expect(git(clone, 'rev-parse', 'HEAD', 'main', 'origin/main').split('\n')).toEqual([tip(), tip(), tip()]);
@@ -172,6 +190,117 @@ describe("the scripts still do their work without the clone's configuration", ()
     git(clone, 'remote', 'set-head', 'origin', '--delete');
     expect(await run('ws-syncall.sh', ['refresh', clones, '10'], `alpha\t${remote}\t\n`)).toMatch(/^alpha\tok\tmain\tfetched\t\d+\t\n$/);
     expect(git(clone, 'rev-parse', 'origin/main')).toBe(tip());
+  });
+
+  it('an origin/HEAD that is no branch of origin is asked of the remote again', async () => {
+    for (const bad of ['refs/remotes/origin/--all', 'refs/heads/main', 'refs/remotes/origin/a..b', 'refs/remotes/origin/a\tb']) {
+      writeFileSync(path.join(clone, '.git', 'refs', 'remotes', 'origin', 'HEAD'), `ref: ${bad}\n`);
+      expect(await run('ws-sync.sh', ['--only=base', clones, 'alpha', '', remote]), bad).toBe('alpha\tok\tmain\n');
+    }
+  });
+
+  it("a branch or a tag called origin/main is not taken for the remote's", async () => {
+    git(clone, 'branch', 'origin/main');
+    git(clone, 'tag', 'origin/main');
+    expect(await run('ws-sync.sh', [clones, 'alpha', 'main', remote])).toMatch(/^alpha\tok\tmoved\t/);
+    expect(git(clone, 'rev-parse', 'HEAD')).toBe(tip());
+  });
+
+  it("a clone whose origin is not the definition's is left alone, and each script says so", async () => {
+    const fork = path.join(root, 'fork.git');
+    git(tmp, 'clone', '--quiet', '--bare', remote, fork);
+    git(fork, 'branch', 'mine', 'main');
+    git(clone, 'config', 'remote.origin.url', fork);
+    git(clone, 'fetch', '--quiet', 'origin', 'mine');
+    const refs = () => git(clone, 'for-each-ref', '--format=%(refname) %(objectname)');
+    const was = refs();
+    const why = "origin is not the definition's remote; clone left alone";
+    expect(await run('ws-sync.sh', ['--only=fetch', clones, 'alpha', '', remote])).toBe(`alpha\tfailed\t${why}\n`);
+    expect(await run('ws-sync.sh', ['--only=forward', clones, 'alpha', 'main', remote])).toBe(`alpha\tfailed\t${why}\n`);
+    expect(await run('ws-sync.sh', [clones, 'alpha', 'main', remote])).toBe(`alpha\tfailed\t${why}\n`);
+    for (const mode of ['fetch', 'forward', 'refresh'])
+      expect(await run('ws-syncall.sh', [mode, clones, '10'], `alpha\t${remote}\tmain\n`), mode).toBe(`alpha\tfailed\t${why}\n`);
+    expect(await run('ws-fetch.sh', [clones, 'alpha', remote, 'main'])).toBe(`alpha\tfailed\t${why}\n`);
+    expect(refs()).toBe(was);
+    // Threads still start from it: its base is only read.
+    expect(await run('ws-sync.sh', ['--only=base', clones, 'alpha', '', remote])).toBe('alpha\tok\tmain\n');
+  });
+
+  it('the same repository on GitHub under another spelling is still the definition\'s', async () => {
+    const own = "origin is not the definition's remote";
+    const url = 'https://github.invalid/Acme/alpha';
+    for (const [origin, same] of [[`${url}.git`, true], [`${url}/`, true], ['https://github.invalid/acme/other', false]] as const) {
+      git(clone, 'config', 'remote.origin.url', origin);
+      expect((await run('ws-fetch.sh', [clones, 'alpha', url, 'main'])).includes(own), origin).toBe(!same);
+    }
+    git(clone, 'config', 'remote.origin.url', 'git@github.com:acme/alpha.git');
+    expect(await run('ws-sync.sh', ['--only=forward', clones, 'alpha', 'main', 'https://github.com/Acme/alpha'])).not.toContain(own);
+  });
+
+  it("what a person's own refspec fetched is not pruned", async () => {
+    git(clone, 'config', '--add', 'remote.origin.fetch', '+refs/pull/*/head:refs/remotes/origin/pr/*');
+    git(clone, 'update-ref', 'refs/remotes/origin/pr/1', 'HEAD');
+    await run('ws-syncall.sh', ['fetch', clones, '10'], `alpha\t${remote}\tmain\n`);
+    await run('ws-sync.sh', [clones, 'alpha', 'main', remote]);
+    expect(git(clone, 'rev-parse', 'origin/pr/1', 'origin/main').split('\n')).toEqual([git(template, 'rev-parse', 'HEAD'), tip()]);
+  });
+
+  it('a split index is read, there and in a worktree, and is whole after a fast-forward', async () => {
+    git(clone, 'config', 'core.splitIndex', 'true');
+    git(clone, 'update-index', '--split-index');
+    git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', path.join(root, 'wt'));
+    git(path.join(root, 'wt'), 'update-index', '--split-index');
+    expect((await run('ws-inspect.sh', ['--only=state', clones, root, 'wt'])).split('\t').slice(1, 4)).toEqual(['ok', 'clean', '0']);
+    expect(await run('ws-sync.sh', [clones, 'alpha', 'main', remote])).toMatch(/^alpha\tok\tmoved\t[0-9a-f]+\t\n$/);
+    expect(git(clone, 'status', '--porcelain', '--ignore-submodules')).toBe('');
+    expect(git(clone, 'rev-parse', 'HEAD')).toBe(tip());
+  });
+
+  it('a sparse checkout stays sparse', async () => {
+    git(clone, 'status'); // the copy's files have new times: git keeps what it cannot tell is unchanged
+    git(clone, 'sparse-checkout', 'set', '--no-cone', '/.gitmodules');
+    expect(existsSync(path.join(clone, 'a.txt'))).toBe(false);
+    expect(await run('ws-sync.sh', [clones, 'alpha', 'main', remote])).toMatch(/^alpha\tok\tmoved\t/);
+    expect(existsSync(path.join(clone, 'a.txt'))).toBe(false);
+    expect(git(clone, 'status', '--porcelain', '--ignore-submodules')).toBe('');
+  });
+
+  it('a shallow clone is fetched and fast-forwarded', async () => {
+    rmSync(clone, { recursive: true });
+    git(tmp, 'clone', '--quiet', '--depth', '1', '--branch', 'main', `file://${remote}`, clone);
+    commit(seed, 'shallow.txt', 'shallow\n');
+    git(seed, 'push', '--quiet', remote, 'HEAD:main');
+    expect(await run('ws-sync.sh', [clones, 'alpha', 'main', `file://${remote}`])).toMatch(/^alpha\tok\tmoved\t/);
+    expect(git(clone, 'rev-parse', 'HEAD')).toBe(tip());
+    expect(git(clone, 'rev-parse', '--is-shallow-repository')).toBe('true');
+  });
+
+  it("a session's lock on the index is respected", async () => {
+    writeFileSync(path.join(clone, '.git', 'index.lock'), '');
+    const was = git(clone, 'rev-parse', 'HEAD');
+    expect(await run('ws-sync.sh', [clones, 'alpha', 'main', remote])).toMatch(/^alpha\tok\tkept\t.*index\.lock/);
+    expect(git(clone, 'rev-parse', 'HEAD')).toBe(was);
+  });
+
+  it('a name with a tab or a line break adds no field and no line', async () => {
+    for (const name of ['a\tb', 'a\n1\tok\tclean\t0']) {
+      writeFileSync(path.join(clone, '.git', 'HEAD'), `ref: refs/heads/${name}\n`);
+      const out = await run('ws-inspect.sh', ['--only=state', clones, clones, 'alpha']);
+      expect(out.split('\n')).toHaveLength(2);
+      expect(out.split('\t')).toHaveLength(6);
+    }
+  });
+
+  it('ws-inspect.sh takes a directory called like an option for a path, and does not follow a submodule elsewhere', async () => {
+    writeFileSync(path.join(clone, '.git', 'info', 'exclude'), '/--stdin\n');
+    mkdirSync(path.join(clone, '--stdin'));
+    expect(await run('ws-inspect.sh', ['--only=ignored', clones, clones, 'alpha'], '1\t--stdin\n')).toBe('1\tok\t-\t-\t-\t-\t1\n');
+    // A submodule that is a link to the clone itself never ends.
+    git(clone, 'update-index', '--add', '--cacheinfo', `160000,${tip()},me`);
+    git(clone, 'commit', '--quiet', '-m', 'me');
+    symlinkSync('.', path.join(clone, 'me'));
+    git(clone, 'config', 'status.showUntrackedFiles', 'no');
+    expect((await run('ws-inspect.sh', ['--only=state', clones, clones, 'alpha'])).split('\t')[2]).toBe('dirty');
   });
 
   it('a partial clone stays partial, and its checkout gets the contents it needs', async () => {
