@@ -35,7 +35,7 @@ Posts a file into the session's Slack thread. PNG, JPEG, GIF and WebP images ren
 
 | Rule | Value |
 | --- | --- |
-| File | Regular, non-empty, at most 100 MiB, inside the session directory or the system temp directory |
+| File | Regular, non-empty, at most 1 GiB, inside the session directory or the system temp directory |
 | Count | 50 files per runner |
 | Secrets | A file that contains the value of one of the session's secrets is refused |
 | Slack scope | `files:write` |
@@ -89,7 +89,7 @@ Starts a new session that works in parallel, owned by this session's owner and w
 | Rule | Value |
 | --- | --- |
 | Count | 8 per runner |
-| Open threads | 10 started by one session and not done; more are refused |
+| Open threads | 100 started by one session and not done; more are refused |
 | Approval | Asked outside `bypassPermissions` mode |
 
 ## read_thread
