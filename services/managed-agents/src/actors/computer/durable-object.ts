@@ -1909,6 +1909,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return { sessionKey: row.key, ...names, ...(row.ownerIds.length ? { ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : {}) };
   }
 
+  /** Their linked Slack user comes first, as a grant made in a thread names them (app-connections.ts). */
+  async grantorNames(accountId: string, userId: string): Promise<string[]> {
+    this.bind(accountId);
+    const slack = this.access.agents.view(userId).linkedSlackUser?.id;
+    return slack ? [slack, userId] : [userId];
+  }
+
   async grantSubjects(subject: string): Promise<string[]> {
     return this.threadNames(subject);
   }

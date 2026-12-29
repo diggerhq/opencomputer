@@ -171,6 +171,8 @@ export interface ComputerRpc {
    * A name of no session here is only itself.
    */
   grantSubjects(subject: string): Promise<string[]>;
+  /** The names a person's own grants of a built-in service may be stored under, the one a new one is stored under first. */
+  grantorNames(accountId: string, userId: string): Promise<string[]>;
   /** Told who a person of the session API is, before what they ask for: their sessions name them by the member id alone. */
   notePerson(accountId: string, userId: string): Promise<void>;
 
