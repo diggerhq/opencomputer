@@ -51,12 +51,14 @@ import { createdOf } from '../api/created.js';
 import { ensureJournalDir, ensureSessionJournalDir, forgetJournalFile, Journal, journalPath, readJournalFile } from '../api/journal.js';
 import { moveFlatJournals, moveFlatSessionLogged } from './journal-flat-move.js';
 import { journalReports } from './journal-reports.js';
-import { type HostWriterOptions, HostSessionWriter, scanJournals } from './session-writer.js';
+import { type HostWriterOptions, HostSessionWriter } from './session-writer.js';
+import { journalEpoch, settleJournalsIn } from './settle-journals.js';
 import { isSessionId } from '../session-ids.js';
 import { type RunRoot, runnersDir as runnersDirOf } from '../ipc.js';
 import { log } from '../log.js';
 import { RunnerLeaving } from './start-gate.js';
 import { startRetrying } from './start-retry.js';
+import { secretSets } from './secret-sets.js';
 import { apiBridge, localPort, type WriterPort } from './api-bridge.js';
 import { mirrorAcks } from './mirror-acks.js';
 import { type Dial, remotePort } from './remote-port.js';
@@ -98,6 +100,7 @@ export function apiHost(d: ApiHostDeps) {
   const reports = journalReports(journals, (sessionId) => logs.get(sessionId)?.epoch);
   /** The runner serving each session (its RunnerApi), and a port to it. */
   const live = new Map<string, { runnerId: string; api: RunnerApi; port: ReturnType<typeof remotePort> }>();
+  const sets = secretSets((sessionId) => live.has(sessionId));
   const hostWriters = new Map<string, { w: Promise<HostWriter>; socket: string; token: string; epoch: number }>();
   /** A runner is being started for the session: its writer is neither the host's nor known yet. */
   const pending = new Map<string, { done: Promise<void>; resolve(): void }>();
@@ -131,11 +134,7 @@ export function apiHost(d: ApiHostDeps) {
     meter: meter?.mirror,
   });
 
-  /** The journal's epoch; 0 for events with no epoch line (an adoption into a new file torn before it: review r3 P2-4); undefined: no journal. */
-  const fileEpoch = (sessionId: string) => {
-    const f = readJournalFile(journalPath(d.dataDir, sessionId), Number.MAX_SAFE_INTEGER, 0);
-    return f.epoch || (f.lastSeq ? 0 : undefined);
-  };
+  const fileEpoch = (sessionId: string) => journalEpoch(journalPath(d.dataDir, sessionId));
   /** A session of this host: seen in a gateway frame, or with a journal here (one suspended before the host restarted). */
   const known = (sessionId: string) => specs.has(sessionId) || (isSessionId(sessionId) && existsSync(journalPath(d.dataDir, sessionId)));
   const logOf = (sessionId: string) => logs.get(sessionId) ?? { epoch: fileEpoch(sessionId) || 1, lastSeq: 0 };
@@ -379,10 +378,10 @@ export function apiHost(d: ApiHostDeps) {
   }
 
   /** The one way to `d.start`. `bot` is the frame's own, never one kept from before: a bot's session without it is refused. */
-  async function begin(spec: SessionSpec, { secrets, model, bot }: StartOptions) {
+  async function begin(spec: SessionSpec, { secrets, model, bot }: Extract<GatewayToHost, { t: 'start' | 'api' }>) {
     const refused = subjectRefusal(spec.owner, bot);
     if (refused) throw new Error(refused);
-    return startRetrying(() => d.start(spec, { secrets, model, bot }), spec.sessionId);
+    return startRetrying(() => d.start(spec, { secrets: () => sets.newest(spec.sessionId) ?? secrets, model, bot }), spec.sessionId);
   }
 
   async function start(m: Extract<GatewayToHost, { t: 'start' }>) {
@@ -430,33 +429,38 @@ export function apiHost(d: ApiHostDeps) {
         (e) => refuse(String(e?.message ?? e), e instanceof RunnerLeaving ? 'computer_unavailable' : undefined), // that code: the gateway keeps the message and asks again
       );
     calls.set(m.sessionId, step);
-    void step.then(() => calls.get(m.sessionId) === step && calls.delete(m.sessionId));
+    return step.then(() => void (calls.get(m.sessionId) === step && calls.delete(m.sessionId)));
+  }
+
+  /**
+   * A `start` or `api` frame. One whose epoch is ahead of the host's returns a promise, settled once its `epoch` frame's
+   * adoption commits (main awaits it, so the turn runs under it). Its secrets count from its arrival (secret-sets.ts).
+   */
+  function serve(m: Extract<GatewayToHost, { t: 'start' | 'api' }>): boolean | Promise<boolean> {
+    const sid = m.t === 'api' ? m.sessionId : m.session.sessionId;
+    const served = sets.arrived(sid, m);
+    const go = (): boolean | Promise<boolean> => {
+      if (ahead(sid, m.epoch)) {
+        // After a restart this frame is the first to say whose session it is: the adoption it waits for needs that to free the journal.
+        if (m.session) specs.set(sid, m.session);
+        return hold(sid, m.epoch!, m.t).then(go);
+      }
+      if (m.t === 'api') seed(m.session, sid, m.epoch, m.lastSeq);
+      void (m.t === 'api' ? call(m) : start(m)).finally(served);
+      return true;
+    };
+    return go();
   }
 
   /** Settle the journals no runner holds (`only`: that session's), and mirror what they hold. */
-  async function settleJournals(only?: string) {
-    const found = await (d.scan ?? scanJournals)(journals, { only }).catch((e) => (log.warn(`boot scan: ${e?.message ?? e}`), []));
-    for (const s of found) {
-      if (s.skipped) continue;
-      if (s.closedTurns.length) log.info(`boot scan: ${s.sessionId} closed ${s.closedTurns.length} turn(s)`);
-      bridge.backlog(s.sessionId, s.epoch, s.lastSeq);
-    }
-    return found;
-  }
+  const settleJournals = (only?: string) => settleJournalsIn(journals, { only, scan: d.scan, backlog: bridge.backlog });
 
   return {
     /**
      * A gateway frame. Returns true when it was the API's alone (main does nothing more); `welcome` and `previews` are
-     * seen here and then go on to main. A `start` or `api` whose epoch is ahead of the host's returns a promise, settled once its
-     * `epoch` frame's adoption commits (main awaits it, so the turn runs under it).
+     * seen here and then go on to main, and so does `secrets`.
      */
     onGateway(m: GatewayToHost): boolean | Promise<boolean> {
-      const sid = m.t === 'api' ? m.sessionId : m.t === 'start' ? m.session.sessionId : undefined;
-      if ((m.t === 'start' || m.t === 'api') && ahead(sid, m.epoch)) {
-        // After a restart this frame is the first to say whose session it is: the adoption it waits for needs that to free the journal.
-        if (m.session) specs.set(sid, m.session);
-        return hold(sid, m.epoch!, m.t).then(() => this.onGateway(m));
-      }
       switch (m.t) {
         case 'welcome':
           ensureJournalDir(d.dataDir);
@@ -466,11 +470,11 @@ export function apiHost(d: ApiHostDeps) {
           return false;
         case 'previews':
           return relay.previews(m.preview.key), false;
+        case 'secrets':
+          return sets.changed(m.sessionId, m), false;
         case 'start':
-          return void start(m), true;
         case 'api':
-          seed(m.session, m.sessionId, m.epoch, m.lastSeq);
-          return call(m), true;
+          return serve(m);
         case 'watch':
           return bridge.watch(m.sessionId, m.until), true;
         case 'block':
@@ -537,7 +541,7 @@ export function apiHost(d: ApiHostDeps) {
       const sessionId = api.sessionId;
       const r = live.get(sessionId);
       if (r?.runnerId !== runnerId) return;
-      live.delete(sessionId);
+      live.delete(sessionId), sets.gone(sessionId);
       const f = failed.get(sessionId);
       if (f) f.next = 0; // the writer that held the adoption let go: adopt the kept frame now (review r3 P1-1)
       const k = kept.get(sessionId);
@@ -569,6 +573,8 @@ export function apiHost(d: ApiHostDeps) {
     terminalsOpen: (sessionId: string | undefined) => !!sessionId && (terminals.get(sessionId) ?? 0) > 0,
     /** Subagents run in the runner (its report says so): it is not idle, whatever `status` says. */
     workRunning,
+    /** The session's newest secrets, while a runner serves it or is being started. */
+    secrets: sets.newest,
     /** The session id of a runner's session, if it is an API writer. */
     sessionOf: (runnerId: string) => apis.get(runnerId)?.sessionId,
     get spooledBytes() {

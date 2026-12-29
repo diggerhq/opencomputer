@@ -79,7 +79,8 @@ export function sessionStart(d: StartSessionDeps) {
       const cold = r.cold;
       r.cold = undefined;
       sendCredentials(r, credentials);
-      if (o.secrets) send(r.sock, { t: 'secrets', secrets: o.secrets } satisfies HostToRunner);
+      const secrets = o.secrets?.(); // as they are now, not as the frame brought them
+      if (secrets) send(r.sock, { t: 'secrets', secrets } satisfies HostToRunner);
       // A container that started for this call serves no preview yet: its runner is told the ports its thread had (work 103, "Previews").
       const ports = cold && r.sandbox ? d.sandbox!.previews.ports.all().flatMap((e) => (e.id === r.id && e.name ? [{ port: e.port, name: e.name }] : [])) : [];
       if (ports.length) send(r.sock, { t: 'preview-ports', ports } satisfies HostToRunner);

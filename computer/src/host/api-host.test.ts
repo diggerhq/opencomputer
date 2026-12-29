@@ -124,7 +124,7 @@ describe('apiHost', () => {
     t.a.onGateway({ t: 'start', id: 's3', session: spec, bot, epoch: 1, lastSeq: 0 }); // a person's folder
     t.a.onGateway(api('a1', 'turns.send', { session: its }));
     await tick(5);
-    expect(t.started).toEqual([{ spec: its, o: { bot } }]);
+    expect(t.started).toEqual([{ spec: its, o: { bot, secrets: expect.any(Function) } }]);
     expect(t.sent.flatMap((m) => (m.t === 'started' && m.error ? [[m.id, m.error.message]] : []))).toEqual([
       ['s2', "a published bot's folder, and no bot named"], ['s3', "a published bot, and another's folder"]]);
     expect(results(t.sent).map((m) => [m.id, m.error?.message])).toEqual([['a1', expect.stringMatching(/no bot named/)]]);
@@ -156,6 +156,33 @@ describe('apiHost', () => {
     await t.a.stop();
   });
 
+  // A secret taken off while its session starts: the runner is told the set of then, not the one its start came with.
+  it('gives a start the newest secrets as it asks for them, whatever order the sets arrive in, and keeps none once no runner is left', async () => {
+    let go = () => {};
+    const gate = new Promise<void>((r) => (go = r));
+    const started: StartOptions[] = [];
+    const t = setup({ start: async (s, o) => (started.push(o), await gate, await t.a.mint(s, 'beef'), t.a.up('beef'), 'idle') });
+    t.a.onGateway(welcome());
+    const secrets = [{ name: 'TOKEN', value: 'fixture-old', scope: 'bot' as const }];
+    t.a.onGateway(api('a1', 'turns.send', { session: spec, epoch: 1, lastSeq: 0, secrets, secretsRev: 4 }));
+    await tick(5);
+    expect(started[0]!.secrets!()).toEqual(secrets);
+    expect(t.a.onGateway({ t: 'secrets', sessionId: S, secrets: [], secretsRev: 5 })).toBe(false); // main tells a runner that is up
+    expect(started[0]!.secrets!()).toEqual([]);
+    t.a.onGateway(api('a2', 'turns.send', { session: spec, epoch: 1, lastSeq: 0, secrets, secretsRev: 4 }));
+    t.a.onGateway({ t: 'secrets', sessionId: S, secrets, secretsRev: 4 });
+    expect(started[0]!.secrets!()).toEqual([]);
+    go();
+    await tick(10);
+    expect(started[1]!.secrets!()).toEqual([]);
+    expect(t.a.secrets(S)).toEqual([]);
+    t.a.down('beef');
+    expect(t.a.secrets(S)).toBeUndefined();
+    t.a.onGateway({ t: 'secrets', sessionId: S, secrets, secretsRev: 6 });
+    expect(t.a.secrets(S)).toBeUndefined();
+    await t.a.stop();
+  });
+
   it('starts the runner for a `turns.send` with the frame\'s secrets and model before the call, and keeps the session\'s frames in order (protocol 6)', async () => {
     let go = () => {};
     const gate = new Promise<void>((r) => (go = r));
@@ -175,7 +202,8 @@ describe('apiHost', () => {
     t.a.onGateway(api('a1', 'turns.send', { session: spec, epoch: 1, lastSeq: 0, secrets, model, idempotencyKey: 'in_1' }));
     t.a.onGateway(api('a2', 'sessions.interrupt'));
     await tick(5);
-    expect(started).toEqual([{ credentials: undefined, secrets, model }]);
+    expect(started).toEqual([{ secrets: expect.any(Function), model }]);
+    expect(started[0]!.secrets!()).toEqual(secrets);
     expect(results(t.sent)).toEqual([]); // neither reaches a writer before the start ends
     go();
     await tick(10);

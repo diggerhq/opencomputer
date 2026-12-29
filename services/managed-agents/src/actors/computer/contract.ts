@@ -11,6 +11,9 @@ import type { AssertedApiKey } from "../../edge/auth.js";
 import type { OrgFallbackKind, OrgKeyProvider } from "./held-for-org/model-access/org-model-key.js";
 import type { CalvinCiSize, CalvinCiStatus } from "../../host-protocol/frames.js";
 
+/** What a secret can be, for a route to say why before anything is sent. */
+export { MAX_VALUE as SECRET_MAX_BYTES, botSecretNameProblem } from "./held-for-org/secrets/secrets.js";
+
 /** The organization's model fallbacks (work 164), as the dashboard routes name them. */
 export type { OrgFallbackKind, OrgKeyProvider };
 
@@ -55,8 +58,8 @@ export type RepositoryRights = "read" | "write";
 
 /** One thing a published bot can use (design 031 3.1), as the store that holds it says it. */
 export interface BotGrant {
-  kind: "connection" | "repository";
-  /** The connection's id, or the repository's id at GitHub. */
+  kind: "connection" | "repository" | "secret";
+  /** The connection's id, the repository's id at GitHub, or the secret's name. */
   id: string;
   /** "Linear", "acme/api": all that whoever talks to the bot is told of it. */
   name: string;
@@ -65,6 +68,8 @@ export interface BotGrant {
   rights: "use" | RepositoryRights;
   /** A connector's: the tools the bot may call, each as it was approved. */
   tools?: { name: string; digest: string }[];
+  /** A secret's: its value is in a file, whose path the variable holds. */
+  file?: true;
   /** False while the connection is disconnected, or the repository is not one the organization's GitHub App reaches. */
   available: boolean;
   addedAt: string;
@@ -78,6 +83,10 @@ export interface PutBotGrant {
   tools?: { name: string; digest: string }[];
   /** A repository's; absent: `read`. */
   rights?: RepositoryRights;
+  /** A secret's, and nothing else has one: it is kept sealed, and no answer has it. */
+  secret?: { value: string; file: boolean };
+  /** Where its owner made the change; absent: the platform did. */
+  via?: Principal["via"];
   /** The bot asked for it: it is added to what the bot has, and lowers nothing. */
   asked?: true;
 }
@@ -126,6 +135,8 @@ export interface ComputerRpc {
   putBotRepository(bot: string, id: number, rights?: RepositoryRights): Promise<(BotRepository & TokenOut) | null>;
   /** Taken back, with the tokens for it; without `id`, all the bot has. */
   removeBotRepository(bot: string, id?: number): Promise<TokenOut>;
+  /** The bot has ended for good: every GitHub token it holds is revoked, and its secrets are deleted. Its other grants stay as rows, which nothing uses. */
+  endBot(bot: string): Promise<void>;
 
   // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
   // The Org decides who may call, and sends one change to a bot at a time.
@@ -134,7 +145,7 @@ export interface ComputerRpc {
   givableToBot(q: { owner: string; grants: Pick<PutBotGrant, "kind" | "id" | "tools">[] }): Promise<EntryRefused | null>;
   putBotGrant(put: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }>;
   /** Removing what is not there is the same. */
-  removeBotGrant(q: Pick<PutBotGrant, "bot" | "kind" | "id">): Promise<GrantsAfter>;
+  removeBotGrant(q: Pick<PutBotGrant, "bot" | "kind" | "id" | "via"> & { owner?: string }): Promise<GrantsAfter>;
 
   // ---------------------------------------------------------------- SessionLog
   /** Its owed `drain` only: the session's drain is owed here; resolves once delivered, or waiting for the host. */

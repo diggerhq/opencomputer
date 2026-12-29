@@ -27,6 +27,7 @@ import { SidePane } from '../SidePane'
 import { replyTo } from '../thread-acts'
 import { Tray } from '../Tray'
 import { NoBox } from './NoBox'
+import { iconOf } from './grant-icon'
 import { BotLine } from './PublishedSections'
 import { rightsLine, sentence } from './publish-form'
 
@@ -376,7 +377,7 @@ function About({ card }: { card: BotCard }) {
           {card.canUse.map((u, i) => (
             <BotLine
               key={`${u.kind}:${u.label}`}
-              icon={u.kind === 'repository' ? I.repo : I.connection}
+              icon={iconOf(u.kind)}
               title={usesOf(card)[i]}
             >
               {u.available

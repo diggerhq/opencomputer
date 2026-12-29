@@ -69,7 +69,8 @@ export type CalvinGatewayToHost =
   | { t: "people"; people: CalvinPerson[] }
   /** `models` replaces the whole map of the `welcome`. */
   | { t: "credentials"; credentials: CalvinHostCredentials; models?: Partial<Record<CalvinHarness, ModelRoute>> }
-  | { t: "secrets"; sessionKey: string; secrets: SessionSecret[] }
+  /** `secretsRev`: which state of the secrets it is (computer/contracts/host/frames.ts), here and on `start` and `api`. */
+  | { t: "secrets"; sessionKey: string; secrets: SessionSecret[]; secretsRev?: number }
   /** Work 080: a connection was granted to a session from the app; its runner closes the matching connection ask. */
   | { t: "connection-granted"; sessionKey: string; service: string }
   /**
@@ -202,6 +203,7 @@ export type CalvinGatewayToHostV4 =
       lastSeq: number;
       credentials?: CalvinHostCredentials;
       secrets?: SessionSecret[];
+      secretsRev?: number;
       model?: ModelRoute;
     }
   /** An HTTP route's operation, named by its WebSocket method; answered by `api-result` (15 s here). */
@@ -224,6 +226,7 @@ export type CalvinGatewayToHostV4 =
       lastSeq?: number;
       credentials?: CalvinHostCredentials;
       secrets?: SessionSecret[];
+      secretsRev?: number;
       model?: ModelRoute;
       /** Design 022 3.1: the surface the message came from; absent when none did (the runner writes null). */
       surfaceId?: string;
