@@ -7,7 +7,9 @@ import { claimThreadWriter } from "../src/actors/thread-writer/contract.js";
 import type { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
 import { oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
 import { seal } from "../src/crypto/seal.js";
-import type { Sql } from "../src/durable/sql.js";
+import { said as saidOf } from "../src/actors/slack/whom.js";
+import { owed } from "../src/durable/outbox.js";
+import { type Sql, sqlOf } from "../src/durable/sql.js";
 import { forgetUntrusted } from "../src/http/slack/delivery.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../src/http/slack/webhooks.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../src/ids/slack-ids.js";
@@ -1631,5 +1633,178 @@ describe("a session's thread writer (design 029, S6)", () => {
     const child = { sessionId: "cs_late", parent: "cs_parent", brief: "a child" };
     expect(await slackOf(org).announce(child)).toEqual({ threadKey: null });
     expect(await slackOf(org).announce(child)).toEqual({ threadKey: null });
+  });
+});
+
+/**
+ * Whom a message is for, where a published bot has an app of its own in Slack (design 031, 6.6). A contract between
+ * apps that cannot see each other's answers: wrong, a person is answered twice, or by nobody.
+ */
+describe("the Slack actor: whom a message is for, with a bot's app beside it", () => {
+  let began = 0;
+  const at = (s: number) => `${began + s}.000100`;
+  const said = (org: string, ts: string, app: string, took: boolean) => runInDurableObject(slackOf(org), (o, state) => {
+    const waited = saidOf(sqlOf(state.storage), "C1", ts, app, took);
+    if (waited) owed.due(sqlOf(state.storage), waited);
+    return (o as unknown as { sendOwedNow(): Promise<void> }).sendOwedNow();
+  });
+  let orgs = 0;
+  const person = (method: string) => (method === "users.info" ? { ok: true, user: { id: "U1", team_id: "T1", name: "ann" } } : undefined);
+  /** An organization whose bot `sp_bot` is `UBOT2` in Slack. `say`: a message as Slack sends the organization's app every one. */
+  async function beside() {
+    const org = `org_whom${++orgs}`;
+    began = Math.floor(Date.now() / 1_000) - orgs * 500; // a thread's session goes by its key alone
+    await linked(org);
+    await inSlack(org, (exec) => exec("INSERT INTO bot_apps (attempt, bot, name, state, started_by, since, bot_user, bot_token) VALUES ('a1', 'sp_bot', 'Bot', 'active', 'usr_a', 0, 'UBOT2', 'sealed')"));
+    const calls = await recordSlack(org, person);
+    const send = (text: string, ts: string, thread?: string, more: object = {}) => {
+      const m = message({ text, ts, thread, mention: false, ...more });
+      if (m.body.event.channel.startsWith("D")) m.body.event.channel_type = "im";
+      return slackOf(org).accept(m);
+    };
+    const say = async (...a: Parameters<typeof send>) => { await send(...a); await settled(org, 900); };
+    /** What became turns in the thread, in order. */
+    const turns = async (root: string) => (await callsOf(logOf(await sessionIdFor(`T1:C1:${root}`)))).map((c) => (c.args[1] as { body: { input: string; slack: { linked: any[] } } }).body);
+    const inputs = async (root: string) => (await turns(root)).map((t) => t.input);
+    return { org, calls, send, say, turns, inputs };
+  }
+
+  it("starts no turn when a bot is named in a thread it follows, and takes the thread back when named", async () => {
+    const { org, calls, say, inputs } = await beside();
+    await say("<@UBOT> one", at(1));
+    await calls();
+    await say("<@UBOT2> two", at(2), at(1));
+    // Nothing is shown or kept of a message that is another's.
+    expect(await calls()).toEqual([]);
+    expect(await inSlack(org, (exec) => exec("SELECT ts FROM marks WHERE ts = ?", at(2)))).toEqual([]);
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM session_context"))).toEqual([]);
+    await said(org, at(2), "sp_bot", true);
+    await say("three", at(3), at(1));
+    expect(await inputs(at(1))).toEqual(["one"]);
+    await say("<@UBOT> four", at(4), at(1));
+    await say("five", at(5), at(1));
+    expect(await inputs(at(1))).toEqual(["one", "four", "five"]);
+    // In a thread of its own, and in another where no bot was named, nothing changes.
+    await say("<@UBOT> else", at(10));
+    await say("go on", at(11), at(10));
+    expect(await inputs(at(10))).toEqual(["else", "go on"]);
+  });
+
+  it("a bot that does not take it leaves the thread where it was; what follows waits for its answer, unacknowledged", async () => {
+    const { org, calls, send, inputs } = await beside();
+    await send("<@UBOT> one", at(1));
+    await settled(org);
+    await send("<@UBOT2> two", at(2), at(1));
+    await calls();
+    await send("three", at(3), at(1));
+    expect(await calls()).toEqual([]);
+    expect(await inputs(at(1))).toEqual(["one"]);
+    await said(org, at(2), "sp_bot", false);
+    await settled(org);
+    expect(await inputs(at(1))).toEqual(["one", "three"]);
+    expect((await calls()).filter(([m, b]) => m === "agents.sessions.setStatus" && b.status === "processing")).toHaveLength(1);
+    // Later word that it took it after all moves what comes next, and nothing before.
+    await said(org, at(2), "sp_bot", true);
+    await send("three", at(3), at(1), { id: "EvAgain" });
+    await send("four", at(4), at(1));
+    await settled(org);
+    expect(await inputs(at(1))).toEqual(["one", "three"]);
+  });
+
+  it("goes by Slack's time and the place in the text, not by which request came first", async () => {
+    const { org, say, inputs } = await beside();
+    await say("<@UBOT> one", at(1));
+    await say("<@UBOT> later", at(6), at(1));
+    await say("<@UBOT2> earlier", at(4), at(1));
+    await said(org, at(4), "sp_bot", true);
+    await say("after both", at(7), at(1));
+    await say("between", at(5), at(1));
+    expect(await inputs(at(1))).toEqual(["one", "later", "after both"]);
+    // Both are named: each is spoken to, and the rightmost has what follows.
+    await say("<@UBOT> and <@UBOT2> both", at(8), at(1));
+    await said(org, at(8), "sp_bot", true);
+    await say("for the bot", at(9), at(1));
+    await say("<@UBOT2> and <@UBOT> both", at(10), at(1));
+    await said(org, at(10), "sp_bot", true);
+    await say("for this one", at(11), at(1));
+    expect((await inputs(at(1))).slice(3)).toEqual(["and <@UBOT2> both", expect.stringContaining("both"), "for this one"]);
+  });
+
+  it("a bot that never answers holds what follows for some seconds only", async () => {
+    const { org, send, say, inputs } = await beside();
+    await say("<@UBOT> one", at(1));
+    await say("<@UBOT2> two", at(2), at(1));
+    await inSlack(org, (exec) => exec("UPDATE named SET until = ? WHERE app = 'sp_bot'", Date.now() + 700));
+    await send("three", at(3), at(1));
+    expect(await inputs(at(1))).toEqual(["one"]);
+    await settled(org, 900);
+    expect(await inputs(at(1))).toEqual(["one", "three"]);
+  });
+
+  it("reads what was said to the bot when it is spoken to again, once", async () => {
+    const { org, say, turns } = await beside();
+    const texts = [[1, "one"], [2, "to the bot"], [3, "and more"], [4, "back"], [5, "on"]] as const;
+    const calls = await recordSlack(org, (method) =>
+      method === "conversations.replies" ? { ok: true, messages: texts.map(([s, text]) => ({ type: "message", user: "U1", ts: at(s), thread_ts: at(1), text })) }
+      : method === "conversations.info" ? { ok: true, channel: { id: "C1", name: "general", is_channel: true, is_member: true } }
+      : person(method));
+    await say("<@UBOT> one", at(1));
+    await say("<@UBOT2> to the bot", at(2), at(1));
+    await said(org, at(2), "sp_bot", true);
+    await say("and more", at(3), at(1));
+    await calls();
+    await say("<@UBOT> back", at(4), at(1));
+    await say("on", at(5), at(1));
+    const got = (await turns(at(1))).slice(1).map((t) => t.slack.linked);
+    expect(got[0]).toMatchObject([{ ok: true, here: true }]);
+    expect(got[0]![0].messages.map((m: { text: string }) => m.text)).toEqual(["to the bot", "and more"]);
+    expect(got[1]).toEqual([]);
+  });
+
+  it("without a bot in Slack nothing is asked or stored, and direct messages never are", async () => {
+    const { org, say, inputs } = await beside();
+    await say("<@UBOT2> in private", at(1), undefined, { channel: "D1" });
+    const asked = () => inSlack(org, (exec) => exec("SELECT ts FROM named UNION SELECT ts FROM whom"));
+    expect(await asked()).toEqual([]);
+    expect(await callsOf(logOf(await sessionIdFor(`T1:D1:${at(1)}`)))).toHaveLength(1);
+    // Its app was removed: its name is a word like another.
+    await inSlack(org, (exec) => exec("UPDATE bot_apps SET bot_token = NULL"));
+    await say("<@UBOT> one", at(2));
+    await say("<@UBOT2> two", at(3), at(2));
+    expect(await inputs(at(2))).toHaveLength(2);
+    expect(await asked()).toEqual([]);
+  });
+
+  it("a thread whose bot left Slack is the organization's app's again", async () => {
+    const { org, say, inputs } = await beside();
+    await say("<@UBOT> one", at(1));
+    await say("<@UBOT2> two", at(2), at(1));
+    await said(org, at(2), "sp_bot", true);
+    await inSlack(org, (exec) => exec("INSERT INTO bot_apps (attempt, bot, name, state, started_by, since, bot_user, bot_token) SELECT 'a2', 'sp_other', name, state, started_by, since, 'UBOT3', 'sealed' FROM bot_apps"));
+    await inSlack(org, (exec) => exec("UPDATE bot_apps SET bot_token = NULL WHERE bot = 'sp_bot'"));
+    await say("three", at(3), at(1));
+    expect(await inputs(at(1))).toEqual(["one", "three"]);
+  });
+
+  it("a naming it refused or could not run does not give it the thread", async () => {
+    const { org, say, inputs } = await beside();
+    await say("<@UBOT> one", at(1));
+    await say("<@UBOT2> two", at(2), at(1));
+    await said(org, at(2), "sp_bot", true);
+    await say("<@UBOT>", at(3), at(1)); // a name alone is nothing to do
+    await say("four", at(4), at(1));
+    expect(await inputs(at(1))).toEqual(["one"]);
+  });
+
+  it("forgets after a day what no thread needs, and keeps which bot has one", async () => {
+    const { org, say } = await beside();
+    const old = (s: number) => `${began - 2 * 86_400 + s}.000100`;
+    await inSlack(org, (exec) => {
+      for (const [ts, app, state, key] of [[old(1), "sp_bot", "taken", "a"], [old(2), "sp_bot", "taken", "a"], [old(3), "sp_bot", "not", "a"], [old(4), "", "taken", "b"]]) exec("INSERT INTO named VALUES ('C1', ?, ?, ?, 0, ?, 0)", ts, app, key, state);
+      for (const [s, missed] of [[1, 0], [2, 1]]) exec("INSERT INTO whom VALUES ('C1', ?, 'a', '[]', ?)", old(s!), missed);
+    });
+    await say("<@UBOT> now", at(1));
+    expect(await inSlack(org, (exec) => exec("SELECT ts FROM named ORDER BY ts"))).toEqual([{ ts: old(2) }, { ts: at(1) }]);
+    expect(await inSlack(org, (exec) => exec("SELECT ts FROM whom ORDER BY ts"))).toEqual([{ ts: old(2) }, { ts: at(1) }]);
   });
 });

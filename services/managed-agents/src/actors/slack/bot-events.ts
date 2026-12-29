@@ -8,10 +8,12 @@ import { verifySlackSignature } from "../../channels/slack-events.js";
 import { unseal } from "../../crypto/seal.js";
 import { owed, RetryAfter } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
+import { sessionKey } from "../../host-protocol/session-key.js";
 import { parseInteraction, parseSlackEnvelope, type ParsedSlackEvent, slackApi, slackRateLimited, slackTokenDead } from "../../slack-api/web-api.js";
 import { appSecrets, beingMade, type BotAppsAt, forgetNotices, secretContext } from "./bot-apps.js";
 import { POST_SCHEDULE } from "./outbox.js";
 import { settings } from "./tables.js";
+import { mayHave } from "./whom.js";
 
 /** One request Slack sent to an app's address: the untouched body and what signs it. */
 export interface BotDelivery {
@@ -128,7 +130,9 @@ export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery)
   // what a request leaves out of that, Slack's copy says (bot-heard.ts).
   if (said.edited) return { result: "ignored", reason: "edited", ...about };
   const { job } = parsed;
-  if (!job.mentioned && job.channelType !== "im" && !job.text.includes(`<@${row.bot_user}>`)) return { result: "ignored", reason: "not_spoken_to", ...about };
+  // Without its name, a message may still be the bot's: a reply where it was the one last named (whom.ts).
+  const reply = job.threadTs !== job.messageTs && mayHave(at.sql, bot, sessionKey(job.teamId, job.channelId, job.threadTs), job.messageTs);
+  if (!job.mentioned && job.channelType !== "im" && !job.text.includes(`<@${row.bot_user}>`) && !reply) return { result: "ignored", reason: "not_spoken_to", ...about };
   const not = oweHeard(at.sql, { attempt, channel: job.channelId, ts: job.messageTs, told: Date.now() }, row.since);
   return not ? { result: "ignored", reason: not, ...about } : { result: "accepted", ...about };
 }
