@@ -9,9 +9,10 @@
 // `status`; only `resolveManagedModelCredential` and `slackApp` unseal, for the actor and for the
 // entry's Slack routes.
 
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, RpcTarget } from "cloudflare:workers";
 import type { AccountStub } from "../actors/computer/contract.js";
 import { seal, unseal } from "../crypto/seal.js";
+import type { ConnectorStore } from "../edge/connectors/store.js";
 import type { SetupStatus, SetupWrite } from "./setup.js";
 
 interface Sealed {
@@ -37,6 +38,13 @@ interface AccountEnv {
 
 const KEY = "setup";
 
+/** The connector store of an organization that added none: what GET /v1/connections, the one route that reaches it here, asks. */
+class NoConnectors extends RpcTarget implements Pick<ConnectorStore, "connector"> {
+  connector(): null {
+    return null;
+  }
+}
+
 export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> implements AccountStub {
   /**
    * No GitHub App to install: /setup keeps an app's ID, slug and key, but no OAuth client and no
@@ -49,6 +57,9 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> impl
   /** The dashboard's Connections page (GET /v1/connections): no tool connections here. */
   async listConnections(_ownerUserId?: string): Promise<[]> {
     return [];
+  }
+  connectors(): NoConnectors {
+    return new NoConnectors();
   }
   /** The Connections page's agents (GET /v1/agents): agents are a hosted product. */
   async listAgents(): Promise<[]> {
