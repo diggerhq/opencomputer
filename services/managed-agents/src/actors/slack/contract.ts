@@ -4,6 +4,8 @@
 import type { ThreadWriterBinder } from "../thread-writer/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import type { BotSlack } from "../../api-objects/bot-slack.js";
+import type { LeftInSlack } from "./bot-apps.js";
+import type { InstallOutcome, InstallReturn } from "./bot-install.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
 import type { SlackResult } from "../../slack-api/web-api.js";
@@ -88,7 +90,10 @@ export interface SlackRpc extends ThreadWriterBinder {
   botApp(p: Principal, bot: string, link: boolean): Promise<BotSlack>;
   /** `made`: Slack was asked now; otherwise the attempt that is there answers. */
   startBotApp(p: Principal, ask: { bot: string; name: string; configurationToken: string; retryKey?: string }): Promise<Reply<{ slack: BotSlack; made: boolean }>>;
-  dropBotApp(p: Principal, bot: string): Promise<Reply<object>>;
+  /** Out of Slack too. `slack_unavailable`: Slack may do it later, and it is still there. `left`: Slack will not, and it is forgotten here. */
+  dropBotApp(p: Principal, bot: string): Promise<Reply<{ left?: LeftInSlack }>>;
+  /** Slack's Allow page came back to the bot's owner, by a link that had seen `returns` of them. */
+  installBotApp(p: Principal, attempt: string, returns: number, back: InstallReturn): Promise<InstallOutcome>;
   // The team router: the Slack object named `slack-team:<teamId>` holds which organization a workspace links to.
   claimTeam(teamId: string, org: string): Promise<{ ok: true } | { ok: false; holder: string }>;
   teamOrg(): Promise<string | null>;

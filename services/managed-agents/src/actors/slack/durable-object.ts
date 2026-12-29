@@ -57,7 +57,8 @@ import {
   computerHeld,
   sessionGoneText,
 } from "./access.js";
-import { botApp, type BotAppsAt, dropBotApp, startBotApp } from "./bot-apps.js";
+import { botApp, type BotAppsAt, dropBotApp, leaveWorkspace, startBotApp } from "./bot-apps.js";
+import { installBotApp } from "./bot-install.js";
 import { ACCESS_VIEW, ownerView, readOnlyView, submittedKey, submittedPeople } from "./access-view.js";
 import {
   joinRequestMessages,
@@ -1289,10 +1290,12 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const org = this.org();
     this.mayInstall(p);
     const sealed = await seal(grant.botToken, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "slack-bot-token", `${org}\0${grant.teamId}`);
+    let takeOut: ReturnType<typeof leaveWorkspace> | undefined;
     this.sql.transaction(() => {
       if (settings.get(this.sql, "slackTeamId") !== grant.teamId) {
         this.sql.exec("DELETE FROM join_requests");
         this.names.clear();
+        takeOut = leaveWorkspace(this.sql);
       }
       settings.put(this.sql, "slackTeamId", grant.teamId);
       settings.put(this.sql, "slackTeamName", grant.teamName);
@@ -1309,6 +1312,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     });
     this.token = undefined;
     this.access = undefined;
+    if (takeOut) this.ctx.waitUntil(takeOut(this.botApps()));
     await this.sendOwedNow();
   }
 
@@ -1326,14 +1330,16 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   }
 
   private forget(): void {
-    this.sql.transaction(() => {
+    const takeOut = this.sql.transaction(() => {
       for (const key of ["slackTeamId", "slackTeamName", "slackBotUserId", "slackBotToken", "slackInstallerUserId"]) settings.drop(this.sql, key);
       this.sql.exec("DELETE FROM join_requests");
       this.names.clear();
       owed.add(this.sql, { group: "changed", key: "changed:slack", call: "changed", body: "slack" });
+      return leaveWorkspace(this.sql);
     });
     this.token = undefined;
     this.access = undefined;
+    this.ctx.waitUntil(takeOut(this.botApps()));
   }
 
   async startInstall(p: Principal, nonce: string): Promise<void> {
@@ -1405,13 +1411,16 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   private async botAppsFor(p: Principal): Promise<BotAppsAt> {
     await this.ready();
-    const org = this.org();
-    if (p.org !== org) throw new Error("forbidden: another organization's bot");
-    return { sql: this.sql, org, origin: this.publicOrigin(), sealKey: this.env.BLUE_CHANNEL_ENCRYPTION_KEY };
+    if (p.org !== this.org()) throw new Error("forbidden: another organization's bot");
+    return this.botApps();
   }
 
-  async botApp(p: Principal, bot: string, owner: boolean): ReturnType<SlackRpc["botApp"]> {
-    return botApp(await this.botAppsFor(p), bot, owner);
+  private botApps(): BotAppsAt {
+    return { sql: this.sql, org: this.org(), origin: this.publicOrigin(), sealKey: this.env.BLUE_CHANNEL_ENCRYPTION_KEY };
+  }
+
+  async botApp(p: Principal, bot: string, link: boolean): ReturnType<SlackRpc["botApp"]> {
+    return botApp(await this.botAppsFor(p), bot, link ? p.subject : null);
   }
 
   async startBotApp(p: Principal, ask: Parameters<SlackRpc["startBotApp"]>[1]): ReturnType<SlackRpc["startBotApp"]> {
@@ -1420,6 +1429,10 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   async dropBotApp(p: Principal, bot: string): ReturnType<SlackRpc["dropBotApp"]> {
     return dropBotApp(await this.botAppsFor(p), bot);
+  }
+
+  async installBotApp(p: Principal, attempt: string, returns: number, back: Parameters<SlackRpc["installBotApp"]>[3]): ReturnType<SlackRpc["installBotApp"]> {
+    return installBotApp(await this.botAppsFor(p), attempt, returns, back);
   }
 
   // ------------------------------------------------------------------ the team router (`slack-team:<teamId>`)

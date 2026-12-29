@@ -213,17 +213,19 @@ describe("a connector", () => {
   it("is read no further than its metadata may be long", async () => {
     const metadata = (length: number) => JSON.stringify({ pad: "x".repeat(length), authorization_servers: ["https://issuer.example"] });
     await set({ key: "Bearer right", metadata: metadata(10) });
-    expect(await refusal(ALICE, "POST", "/connectors", { name: "Signs in", url: `https://${host}/mcp` })).toEqual([422, "sign_in_not_supported"]);
-    await set({ metadata: metadata(300 * 1024) });
+    expect(await refusal(ALICE, "POST", "/connectors", { name: "Signs in", url: `https://${host}/mcp` })).toEqual([422, "server_not_supported"]);
+    await set({ metadata: metadata(600 * 1024) });
     expect((await api(ALICE, "POST", "/connectors", { name: "Too long", url: `https://${host}/mcp` })).body.auth).toBe("header");
   });
 });
 
 describe("the page for a key", () => {
   const opened: string[] = [];
-  const submit = async (fields: Record<string, string>) => {
+  const submit = async (fields: Record<string, string>, userId: string | null = "alice") => {
     const request = new Request("https://managedagents.test/v1/connect/header", { method: "POST", body: new URLSearchParams(fields) });
-    return (await submitHeaderForm(request, SEALING_KEY, (accountId) => (opened.push(accountId), storeOf(accountId)))).status;
+    return (await submitHeaderForm(request, {
+      visitor: userId === null ? null : { userId, admin: false, accountId: "org-a" }, origin: "https://app.example", sealingKey: SEALING_KEY, storeOf: (accountId) => (opened.push(accountId), storeOf(accountId)),
+    })).status;
   };
 
   it("opens by its own link only, reaches no organization by another, and is spent with the key", async () => {
@@ -234,7 +236,7 @@ describe("the page for a key", () => {
 
     const flipped = (link.link.at(-5) === "A" ? "B" : "A");
     for (const made of [{ ...link, org: "org-b" }, { ...link, link: link.link.slice(0, -5) + flipped + link.link.slice(-4) }, { org: "org-a", link: "" }, { org: "", link: link.link }]) {
-      expect(await submit(made)).toBe(404);
+      expect(await submit(made)).toBe(400);
     }
     expect(opened).toEqual([]);
 
@@ -243,6 +245,17 @@ describe("the page for a key", () => {
     expect(await submit({ ...link, name: "Authorization", value: "right" })).toBe(200);
     expect(await submit(link)).toBe(404);
     expect((await api(ALICE, "GET", `/connections/${id}`)).body.next).toMatchObject({ action: "review_tools" });
+  });
+
+  it("takes a key from who started the connection only", async () => {
+    await set({ key: "Bearer right" });
+    const { id, next } = (await api(ALICE, "POST", "/connections", { connector: await add() })).body;
+    const link = Object.fromEntries(new URLSearchParams(new URL(next.url).hash.slice(1)));
+    for (const fields of [link, { ...link, name: "Authorization", value: "right" }]) {
+      expect(await submit(fields, "bob")).toBe(403);
+      expect(await submit(fields, null)).toBe(401);
+    }
+    expect((await api(ALICE, "GET", `/connections/${id}`)).body.state).toBe("pending");
   });
 
   it("opens no more once its link has expired", async () => {

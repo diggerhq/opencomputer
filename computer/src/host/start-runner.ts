@@ -40,8 +40,8 @@
 //   the two are set together when a spare is bound, before `claim` is sent.
 //   Until then nothing it asks for is handled (spare-frames.ts); after, it is
 //   asked for the record's thread, whether or not the claim was answered yet.
-// - A published bot's thread takes no spare: one was started with the organization's list of repositories and its
-//   credentials, which nothing a bot runs in is given (design 031).
+// - A published bot's thread takes a spare as a person's does: until it is taken a spare holds neither the organization's
+//   list of repositories nor its credentials (sandbox/spares.ts, runner-credentials.ts; design 031).
 // - A spare in a container that leaves is never only asked to: one the pool
 //   evicts has its socket destroyed and is stopped and Removed by container.
 // - A spare taken and not claimed, for whatever reason, is told to exit and

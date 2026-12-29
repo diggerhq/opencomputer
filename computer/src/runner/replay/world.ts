@@ -58,7 +58,7 @@ export async function world(o: WorldOptions = {}) {
   const tmp = tempSession();
   const log = await openLog(tmp.file, tmp.sessionId);
   // As main.ts hands a person's message to the session.
-  const people = new PersonInput({ take: () => sess, refusal: () => undefined, fetch: async () => [] });
+  const people = new PersonInput({ take: () => sess, refusal: () => undefined, fetch: async () => [], stage: () => {} });
   const api = new SessionApi(log, sess, { owner: OWNER, ownerSlackId: OWNER_SLACK, said: (text, input, from) => people.handle(text, input, from), suspend: () => {} });
   const sub = log.subscribe({ deltas: true, onEvent: tl.event, onDelta: tl.delta, onDetached: () => {} });
   if ('error' in sub) throw new Error(sub.error.message);

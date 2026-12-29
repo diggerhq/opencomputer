@@ -16,12 +16,13 @@ import { isSessionId } from "../../ids/session-ids.js";
 import type { ComputerGrantScope } from "../../protocol.js";
 import { NO_USER, type RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
+import { connectLink, mayChange } from "./connect-page.js";
 import type { Connector, ConnectorGrant, RetryKey, ToolInventory, ToolPin } from "./contract.js";
-import { headerFormLink } from "./header-form.js";
 import { knownNameElsewhere } from "./known-names.js";
 import { listAgain } from "./mcp-route.js";
 import { AddressRefused, publicHttpsUrl } from "./network.js";
-import { authOf } from "./probe.js";
+import { discoverSignIn, signInTrouble, type SignInService } from "./oauth.js";
+import { challengeOf } from "./probe.js";
 import { allInReach } from "./reach.js";
 import { RemoteFailure } from "./remote.js";
 import type { ConnectionView, RemoteConnectorStore } from "./store.js";
@@ -41,7 +42,7 @@ export interface ConnectorRoutesDeps {
   store: RemoteConnectorStore;
   /** Where people open this deployment. */
   origin: string;
-  /** What the link to the form for a key is sealed with. */
+  /** What the link to the page a person connects on is sealed with. */
   sealingKey: string | undefined;
   /** Ends a connection of any kind: its credential and its grants. */
   disconnect: (connectionId: string) => Promise<unknown>;
@@ -54,6 +55,12 @@ export interface ConnectorRoutesDeps {
 interface Caller {
   userId: string;
   admin: boolean;
+}
+
+/** The person a request is from; null for a computer, a project or a key nobody made. */
+export function personOf({ principal, ocPrincipal, kind, projectId, userId, role }: RequestIdentity): Caller | null {
+  const person = !principal && kind === "user" && !projectId && userId !== NO_USER && (!ocPrincipal || isPerson(ocPrincipal));
+  return person ? { userId, admin: role === "admin" || ocPrincipal?.admin === true } : null;
 }
 
 /** The answer, or null when the request is not about a connector. */
@@ -82,9 +89,7 @@ class ConnectorRoutes {
     this.#reply = replyTo(request);
     this.#store = deps.store;
     this.#method = request.method;
-    const { principal, ocPrincipal, kind, projectId, userId, role } = identity;
-    const person = !principal && kind === "user" && !projectId && userId !== NO_USER && (!ocPrincipal || isPerson(ocPrincipal));
-    this.#person = person ? { userId, admin: role === "admin" || ocPrincipal?.admin === true } : null;
+    this.#person = personOf(identity);
   }
 
   async answer(): Promise<Response | null> {
@@ -167,17 +172,23 @@ class ConnectorRoutes {
     const there = await this.#store.connectorAt(url, retry ?? undefined);
     if (there) return this.#reply.send(200, connectorOf(there));
 
-    let found;
+    let challenge: string | null;
+    let service: SignInService | null = null;
     try {
-      found = await authOf(url);
+      challenge = await challengeOf(url);
+      if (challenge !== null && auth !== "header") service = await discoverSignIn(url, challenge);
     } catch (error) {
+      const trouble = signInTrouble(error);
+      if (trouble) return this.#reply.error(422, "server_not_supported", `${trouble} If the server also takes a key, add it with auth "header".`);
       return this.#serverTrouble(error);
     }
-    if (found === "oauth" && auth !== "header") {
-      return this.#reply.error(422, "sign_in_not_supported", 'This server signs people in with OAuth, which connectors do not support yet. If it also takes a key, add it with auth "header".');
-    }
     const { connector, made } = await this.#store.createConnector({
-      name: asked.name, url, auth: auth === "header" ? "header" : found, addedBy: person.userId, ...(retry ? { retry } : {}),
+      name: asked.name,
+      url,
+      auth: auth === "header" ? "header" : challenge === null ? "none" : service ? "oauth" : "header",
+      ...(service ? { issuer: service.issuer } : {}),
+      addedBy: person.userId,
+      ...(retry ? { retry } : {}),
     });
     return this.#reply.send(made ? 201 : 200, connectorOf(connector));
   }
@@ -189,7 +200,7 @@ class ConnectorRoutes {
     if (this.#method !== "GET" && !this.#person) return this.#peopleOnly();
     if (!connector) return this.#notFound("Connector");
     if (this.#method === "GET") return this.#reply.send(200, connectorOf(connector));
-    if (connector.addedBy !== this.#person!.userId && !this.#person!.admin) {
+    if (!mayChange(connector, this.#person!)) {
       return this.#reply.error(403, "forbidden", "Only who added a connector, or an admin, changes it.");
     }
     if (this.#method === "PATCH") {
@@ -265,14 +276,16 @@ class ConnectorRoutes {
   }
 
   /** What its owner does now, or null when there is nothing to do. */
-  async #next({ connection, connector, changed }: ConnectionView): Promise<Record<string, unknown> | null> {
-    if (connection.state === "disconnected") return null;
-    if (connector.auth === "header" && !connection.hasCredential) {
-      // Only its owner's key belongs in it.
-      if (connection.ownerUserId !== this.#person?.userId) return { action: "enter_header", url: null, expiresAt: null };
-      return { action: "enter_header", ...(await headerFormLink(this.deps.sealingKey, this.deps.origin, this.identity.accountId, connection.id)) };
+  async #next({ connection, connector, changed, lost }: ConnectionView): Promise<Record<string, unknown> | null> {
+    const next = (action: string, link: { url: string | null; expiresAt: string | null } = { url: null, expiresAt: null }) => ({ action, ...link });
+    if (connection.state === "disconnected") return lost ? next("connect_again") : null;
+    if (connector.auth !== "none" && !connection.hasCredential) {
+      const action = connector.auth === "oauth" ? "sign_in" : "enter_header";
+      // Only its owner's credential belongs in it.
+      if (connection.ownerUserId !== this.#person?.userId) return next(action);
+      return next(action, await connectLink(this.deps.sealingKey, this.deps.origin, connector.auth, this.identity.accountId, connection.id));
     }
-    return connection.state !== "connected" || changed ? { action: "review_tools", url: null, expiresAt: null } : null;
+    return connection.state !== "connected" || changed ? next("review_tools") : null;
   }
 
   // ── Tools ──────────────────────────────────────────────────────────────────

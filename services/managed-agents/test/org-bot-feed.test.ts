@@ -171,7 +171,7 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
           return { ok: true, id: entry.id, duplicate, outcome } as never;
         },
       }),
-      slack: () => ({ announce: async () => ({ threadKey: "T1:C1:1.2" }), notify: nothing, sessionGone: nothing }),
+      slack: () => ({ announce: async () => ({ threadKey: "T1:C1:1.2" }), notify: nothing, sessionGone: nothing, dropBotApp: async () => ({ ok: true }) }),
       live: () => ({ publish: async () => ({ head: "" }) }),
       created: nothing,
       installationIndexed: nothing,

@@ -69,6 +69,8 @@ export function computerApiRouteFamily(suffix: string): string {
   const parts = suffix.split("/").filter(Boolean); // ["computer", ...]
   const [, first, second, third] = parts;
   if (first === "slack") {
+    // A published bot's own app (design 031).
+    if (second === "apps") return parts.length === 4 && third === "callback" ? "slack_apps_callback" : "other";
     return second === "callback" || second === "events" || second === "interactivity" ? `slack_${second}` : "other";
   }
   if (first === "connect") return "connect";
