@@ -4,7 +4,7 @@ import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
 
 import { fakeWorkerdRuntime } from "./test/fixtures/fake-workerd-runtime.mjs";
-import { fakeMcpOutbound } from "./test/fixtures/mcp-fakes.mjs";
+import { COMPOSIO_KEY, fakeMcpOutbound } from "./test/fixtures/mcp-fakes.mjs";
 import { fakeSlackOutbound } from "./test/fixtures/slack-fakes.mjs";
 import { fakeComputerOutbound, fakeComputerPlatform } from "./test/fixtures/computer-fakes.mjs";
 import { artifactBundle, mockModel } from "./test/fixtures/memory-integrated-fixture.mjs";
@@ -63,10 +63,10 @@ export default defineConfig({
         plugins: [
           cloudflareTest({
             wrangler: { configPath: "./wrangler.jsonc" },
-            miniflare: { outboundService: fakeMcpOutbound },
+            miniflare: { outboundService: fakeMcpOutbound, bindings: { COMPOSIO_API_KEY: COMPOSIO_KEY } },
           }),
         ],
-        test: { name: "connectors", include: ["test/connectors.test.ts", "test/connector-routes.test.ts", "test/connector-sign-in.test.ts"] },
+        test: { name: "connectors", include: ["test/connectors.test.ts", "test/connector-routes.test.ts", "test/connector-sign-in.test.ts", "test/connector-catalogue.test.ts"] },
       },
       {
         plugins: [
@@ -307,7 +307,7 @@ export default defineConfig({
         ],
         test: {
           name: "computer",
-          include: ["test/computer-routes.test.ts", "test/computer-operator.test.ts", "test/computer-pool-probe-do.test.ts", "test/computer-agent-routes.test.ts", "test/computer-size.test.ts", "test/computer-grants-by-id.test.ts", "test/computer-self-managed.test.ts", "test/computer-disk.test.ts", "test/computer-model-access-do.test.ts", "test/computer-model-profiles-do.test.ts", "test/computer-hosted-do.test.ts", "test/computer-tracks.test.ts", "test/computer-host-protocol-9.test.ts", "test/computer-attachment-objects.test.ts"],
+          include: ["test/computer-routes.test.ts", "test/computer-operator.test.ts", "test/computer-pool-probe-do.test.ts", "test/computer-agent-routes.test.ts", "test/computer-size.test.ts", "test/computer-grants-by-id.test.ts", "test/computer-self-managed.test.ts", "test/computer-disk.test.ts", "test/computer-model-access-do.test.ts", "test/computer-model-profiles-do.test.ts", "test/computer-hosted-do.test.ts", "test/computer-tracks.test.ts", "test/computer-bot-slack.test.ts", "test/computer-host-protocol-9.test.ts", "test/computer-attachment-objects.test.ts"],
         },
       },
       {
@@ -526,7 +526,7 @@ export default defineConfig({
             "test/computer-disk-growth.test.ts",
             "test/deployment-region.test.ts",
             "test/object-moved.test.ts",
-            "test/thread-writer.test.ts",
+            "test/thread-writer.test.ts", "test/thread-writer-bot.test.ts",
             "test/thread-writer-show.test.ts",
             "test/thread-writer-fed.test.ts",
             "test/thread-feed.test.ts",
@@ -582,6 +582,7 @@ export default defineConfig({
             "test/previews.test.ts",
             "test/computer-previews.test.ts",
             "test/computer-sessions-api.test.ts",
+            "test/member-subscription.test.ts",
           "test/git-deploy.test.ts",
             "test/automation-repository.test.ts",
             "test/computer-memory-repository.test.ts",

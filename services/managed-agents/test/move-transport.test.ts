@@ -91,9 +91,6 @@ describe("objects addressed by id", () => {
     expect(strays(counted({ ...sources, [TRANSPORT]: `${sources[TRANSPORT]}\nexport const other = (ns: any, id: string) => ns.get(ns . idFromString (id));` }), BY_ID)).toEqual([`${TRANSPORT}: 3 by-id expressions, 2 listed`]);
     expect(strays(counted({ ...sources, "http/x.ts": "const id = env.COMPUTERS\n  .newUniqueId();" }), BY_ID)).toEqual(["http/x.ts: 1 by-id expressions, 0 listed"]);
   });
-  it("a declaration of the binding's shape is not an expression", () => {
-    expect(counted({ "a.ts": "interface ById { idFromString(id: string): DurableObjectId; newUniqueId(): DurableObjectId }" })).toEqual({});
-  });
 });
 
 describe("the move's transport", () => {

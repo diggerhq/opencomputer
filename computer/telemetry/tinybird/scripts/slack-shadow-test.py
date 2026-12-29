@@ -39,8 +39,8 @@ def started(turn, ms, seq=2, key=KEY):
     return ev("turn.started", ms, turn=f"r_{turn}", key=key, data={"public_turn_id": turn, "turn_seq": seq})
 
 
-def runner(turn, ms, method, item=None, offset=0, status="ok", key=KEY):
-    text = {"offset_unit": "shown", "last_item": item, "last_offset": offset, "first_item": item, "first_offset": 0} if item else {}
+def runner(turn, ms, method, item=None, offset=0, status="ok", key=KEY, first=0):
+    text = {"offset_unit": "shown", "last_item": item, "last_offset": offset, "first_item": item, "first_offset": first} if item else {}
     return ev("surface.call", ms + 80, turn=f"r_{turn}" if turn else "", key=key, data={"method": method, "status": status, "requested_at": BASE + ms, **text})
 
 
@@ -55,7 +55,7 @@ events = [
     started("tn_same", 1000, seq=1),
     runner("tn_same", 1100, "agents.sessions.setStatus"), shadow("tn_same", 1140, "agents.sessions.setStatus"),
     runner("tn_same", 1200, "chat.startStream", "b1", 10), shadow("tn_same", 1190, "chat.startStream", "b1", 12),
-    runner("tn_same", 1500, "chat.appendStream", "b1", 30), shadow("tn_same", 1490, "chat.appendStream", "b1", 30, first=12),
+    runner("tn_same", 1500, "chat.appendStream", "b1", 30, first=10), shadow("tn_same", 1490, "chat.appendStream", "b1", 30, first=12),
     runner("tn_same", 1900, "chat.stopStream"), shadow("tn_same", 1940, "chat.stopStream"),
     runner("tn_same", 1300, "chat.appendStream", status="error"),  # refused: the retry above is the call
     # tn_diff, warm.
@@ -114,8 +114,8 @@ def check(name, key, **want):
 check("a turn both made is neither missing nor extra", ("turns", "cold", ""), n=1, missing=0, extra=0)
 check("a turn the writer never made is missing, in a thread it folds and in one it never did", ("turns", "warm", ""), n=3, missing=2, extra=0)
 check("a turn no runner names is extra, start unknown", ("turns", "unknown", ""), n=1, missing=0, extra=1)
-check("a refused runner call is not a call", ("calls", "cold", "chat.appendStream"), n=1, missing=0, extra=0)
-check("one appendStream fewer is a cut, not a miss", ("calls", "warm", "chat.appendStream"), n=1, missing=0, extra=0)
+check("a refused runner call is not a call", ("calls", "cold", "chat.appendStream with text"), n=1, missing=0, extra=0)
+check("one appendStream fewer is a cut, not a miss", ("calls", "warm", "chat.appendStream with text"), n=1, missing=0, extra=0)
 check("the runner append count is visible", ("appends", "warm", "runner"), n=2, missing=0, extra=0)
 check("the writer append count is visible too", ("appends", "warm", "writer"), n=1, missing=0, extra=0)
 check("one chat.update more", ("calls", "warm", "chat.update"), n=0, missing=0, extra=1)
@@ -207,7 +207,7 @@ def parity(events):
     return {r["split"]: (r["n"], r["missing"], r["extra"], r["differ"]) for r in measures(events) if r["measure"] == "text"}
 
 
-cut = {"not compared": (1, 0, 0, 0), "": (1, 0, 0, 0)}
+cut = {"unknown end": (1, 0, 0, 0), "": (1, 0, 0, 0)}
 warm = spanning(last=2)
 for row in warm[-2:]:
     row["data"] = json.dumps(json.loads(row["data"]) | {"first_item": "b1", "first_offset": 545, "last_offset": 2, "text_chars": 58})
@@ -230,26 +230,26 @@ def timing(cut, other, delay, tail):
     rows = measures([started("timing", 1000),
                      runner("timing", 1100, "chat.appendStream", "b1", cut),
                      shadow("timing", 1100 + delay, "chat.appendStream", "b1", other),
-                     runner("timing", 1700, "chat.stopStream", "b1", 600),
+                     runner("timing", 1700, "chat.stopStream", "b1", 600, first=cut),
                      shadow("timing", 1700 + tail, "chat.stopStream", "b1", 600, first=other)])
     return {r["split"] if r["measure"] == "ready_lag" else "worst": round(r["max"], 6)
             for r in rows if r["measure"] in ("ready_lag", "worst_character")}
 
 
 same("A/A cut jitter delays four characters by a tick", timing(179, 175, 0, 0),
-     dict(first_text=0, text=4, last_text=0, worst_character=600))
+     dict(stream=0, first_text=0, text=4, last_text=0, worst_character=600))
 same("a uniform 100 ms delay survives averaging", timing(179, 179, 100, 100),
-     dict(first_text=100, text=100, last_text=100, worst_character=100))
+     dict(stream=100, first_text=100, text=100, last_text=100, worst_character=100))
 same("one late final character has its own moment", timing(599, 599, 0, 200),
-     dict(first_text=0, text=0.333333, last_text=200, worst_character=200))
+     dict(stream=200, first_text=0, text=0.333333, last_text=200, worst_character=200))
 lost = [started("lost", 1000), runner("lost", 1100, "chat.appendStream", "b1", 100),
         runner("lost", 1200, "chat.stopStream", "b2", 50), shadow("lost", 1100, "chat.appendStream", "b1", 60),
         shadow("lost", 1200, "chat.stopStream", "b1", 100, first=60)]
-same("equal earlier block does not hide a lost final block", parity(lost), cut | {"": (1, 0, 0, 1)})
+same("equal earlier block does not hide a lost final block", parity(lost), {"": (2, 0, 0, 1)})
 held = [started("held", 1000), runner("held", 1100, "chat.appendStream", "b1", 3),
         shadow("held", 1100, "chat.appendStream", "b1", 3, first=0, chars=2)]
-same("the fold holds one of three units", parity(held), {"": (1, 0, 0, 0)})
-held.append(runner("held", 1200, "chat.stopStream", "b1", 5))
+same("a held unit is still owed at the last write", parity(held), {"": (1, 0, 0, 1)})
+held.append(runner("held", 1200, "chat.stopStream", "b1", 5, first=3))
 same("the next call carries the suffix", parity(held + [shadow("held", 1200, "chat.stopStream", "b1", 5, first=3, chars=3)]),
      {"": (1, 0, 0, 0)})
 same("six units across two calls exceed the five given to the fold",
@@ -276,16 +276,16 @@ def named(events):
 
 
 label = [runner("tt", 1200, "chat.appendStream"), shadow("tt", 1210, "chat.appendStream")]
-same("a second label append with no text position is a cut even across a runner rename",
+same("a second label append is owed even across a runner rename",
      named(titled + label + [runner("tt", 1300, RENAME), runner("tt", 1400, "chat.appendStream")])[0],
-     {"chat.appendStream": (1, 0, 0), RENAME: (1, 0, 0)})
+     {"chat.appendStream": (2, 1, 0), RENAME: (1, 0, 0)})
 same("a second append separated by a post is still owed",
      named(titled + label + [runner("tt", 1300, "chat.postMessage"), shadow("tt", 1310, "chat.postMessage"),
                              runner("tt", 1400, "chat.appendStream")])[0]["chat.appendStream"], (2, 1, 0))
 same("append order across blocks is strict",
      named(titled + [runner("tt", 1200, "chat.appendStream", "a", 5), runner("tt", 1400, "chat.appendStream", "b", 5),
                      shadow("tt", 1200, "chat.appendStream", "b", 5), shadow("tt", 1400, "chat.appendStream", "a", 5)])[0],
-     {"chat.appendStream": (2, 2, 2)})
+     {"chat.appendStream with text": (2, 2, 2)})
 
 same("two runner renames in a turn count it once, with nothing missing, ordered or timed",
      named(titled + [runner("tt", 1050, RENAME), runner("tt", 1500, RENAME)]), ({RENAME: (1, 0, 0)}, [(2, 0)], []))
@@ -295,5 +295,27 @@ same("a writer's rename is not paired with the runner's", named(titled + [shadow
 same("a turn of the runner's with a rename alone is no turn to cover", turns(titled + [started("tr", 5000), runner("tr", 5100, RENAME)]), {"warm": (1, 0, 0)})
 same("another method the writer does not make is still missing",
      named(titled + [runner("tt", 1500, "agents.sessions.setTitle")])[0], {"agents.sessions.setTitle": (1, 1, 0)})
+
+def broken(events):
+    return any(r["differ"] for r in measures(events) if r["measure"] in ("text", "order"))
+
+
+append = "chat.appendStream"
+same("a shorter earlier block fails despite a matching final block", broken(titled + [
+    runner("tt", 1200, append, "second", 10), shadow("tt", 1210, append, "second", 9),
+    runner("tt", 1300, append, "last", 10), shadow("tt", 1310, append, "last", 10)]), True)
+same("reordered blocks cannot cancel as two forgiven cuts", broken(titled + [
+    runner("tt", 1200, append, "a", 5), runner("tt", 1400, append, "b", 5),
+    shadow("tt", 1200, append, "b", 5), shadow("tt", 1400, append, "a", 5)]), True)
+same("a duplicate endpoint cannot conceal an extra write", broken(titled + [shadow("tt", 1200, append, "b1", 10)]), True)
+same("a gap cannot hide behind an equal endpoint", broken(titled + [
+    runner("tt", 1200, append, "b1", 20, first=10), shadow("tt", 1210, append, "b1", 20, first=12)]), True)
+same("two extra cuts in one turn exceed the exception", broken(titled + [
+    runner("tt", 1200, append, "b1", 40, first=10),
+    *[shadow("tt", 1200 + n, append, "b1", n, first=n-10) for n in (20, 30, 40)]]), True)
+edits = measures([started("ed", 1000), runner("ed", 1100, "chat.update"), shadow("ed", 1101, "chat.update"),
+                  runner("ed", 1200, "chat.update", "b", 10), shadow("ed", 1215, "chat.update", "b", 10)])
+same("card and reply edits are timed separately", {r["split"]: r["p95"] for r in edits if r["split"] in ("edit", "text_edit")},
+     {"edit": 1, "text_edit": 15})
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)

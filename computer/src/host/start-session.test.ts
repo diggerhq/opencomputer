@@ -14,7 +14,7 @@ function rig(o: { person?: string; cold?: boolean; container?: boolean; follow?:
   const did: string[] = [];
   const sock = Object.assign(new net.Socket(), { writable: true, write: (d: string) => {
     const m = JSON.parse(d);
-    return did.push(`sent ${m.t}${m.ports ? ` ${JSON.stringify(m.ports)}` : ''}`) > 0;
+    return did.push(`sent ${m.t}${m.ports || m.secrets ? ` ${JSON.stringify(m.ports ?? m.secrets)}` : ''}`) > 0;
   } });
   const r = { id: 'r1', sessionId: 'cs_1', sock, calls: new Map(), cold: o.cold, report: { forkPath: '/fork' }, sandbox: o.person && { record: { person: o.person } } } as unknown as Runner;
   const d: StartSessionDeps = {
@@ -33,6 +33,13 @@ describe("a session's start", () => {
     expect(t.did).toEqual([`follow ${BOT} 1`, 'runner', 'sent credentials', 'touch r1']);
   });
 
+  it('tells the runner the secrets as they are when it is up, not when the start began', async () => {
+    let token = ['old'];
+    const t = rig({ person: BOT, follow: async () => void (token = []) });
+    await t.start(spec(BOT), { bot, secrets: () => token.map((value) => ({ name: 'TOKEN', value, scope: 'bot' })) });
+    expect(t.did).toContain('sent secrets []');
+  });
+
   it('starts nothing when the folder could not follow, or outside a container', async () => {
     const t = rig({ person: BOT, follow: () => Promise.reject(new Error('rm: failed')) });
     await expect(t.start(spec(BOT), { bot })).rejects.toThrow('rm: failed');
@@ -48,12 +55,6 @@ describe("a session's start", () => {
       await expect(t.start(spec(asked), asked === BOT ? { bot } : {})).rejects.toThrow('a runner in another folder');
       expect(t.did.filter((x) => x.startsWith('sent'))).toEqual([]);
     }
-  });
-
-  it("follows no list for a person's thread, whose folder may have got another name", async () => {
-    const t = rig({ person: 'slack-U1' });
-    await t.start(spec('user-usr_1'), { secrets: [] });
-    expect(t.did).toEqual(['runner', 'sent credentials', 'sent secrets', 'touch r1']);
   });
 
   it("tells a container started for this call its own thread's preview ports, and no other", async () => {

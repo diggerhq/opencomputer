@@ -3,14 +3,15 @@
 
 import type { Bot, BotAudience, BotCard, BotDoc, BotEvent, BotGrants, BotNeed, BotProposal, BotUse, Conversation, GrantKind, NeedState } from "../../api-objects/bot.js";
 import type { UsedEntry } from "./bot-uses.js";
+import type { SpokenAt } from "./conversations.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
-import type { Access, Principal } from "../../auth/principal.js";
+import type { Access, Closed, Principal } from "../../auth/principal.js";
 import type { Subject } from "../../auth/subject.js";
 import type { Dead } from "../../durable/outbox.js";
 import type { Reply } from "../../durable/rpc-reply.js";
-import type { PublicComputerState } from "../computer/contract.js";
+import type { GivenRepository, PublicComputerState, RepositoryRights } from "../computer/contract.js";
 import type { Summary } from "../session-log/contract.js";
 import type { Attachment, AttachmentFailure, AttachmentMeta, AttachmentSpec } from "./attachments.js";
 
@@ -18,12 +19,12 @@ export type { Attachment, AttachmentExternal, AttachmentFailure, AttachmentMeta,
 export { AGENT_FIELDS, completeRefused, notCreator, urlRefused } from "./attachments.js";
 // The object store the API handler signs URLs of (work 126, section 5): Org's, so the route reaches it here.
 export { ATTACHMENT_BYTES_MAX } from "./limits.js";
-export { USE_FRESH_MS } from "./limits.js";
+export { MESSAGE_TEXT_MAX, USE_FRESH_MS } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 
 /** Who a caller is and the keys conversations go by, which the bots routes check before they ask Org. */
 export { areFeedTypes } from "./bot-feed.js";
-export { isClientKey, personKey } from "./conversations.js";
+export { conversationId, isClientKey, personKey, slackKey } from "./conversations.js";
 export { isMember } from "./who-may.js";
 
 /** The mutation table: the API's `/work` routes match it (org/mutations/table.ts, which the SDK copies). */
@@ -53,6 +54,8 @@ export interface SessionRow extends Session {
   published: boolean;
   /** The key a conversation is addressed by beneath its bot (design 028 7.5); null for any other thread. */
   conversation: string | null;
+  /** The member it is to look after (conversations.ts `holderOf`): its owner, but of a published bot's conversation its person; null for one of several. */
+  holder: string | null;
   /** On a bot: the end of its own log when it became one; null for a bot from its start, and for any other thread. */
   botFromSeq: number | null;
   /** When a bot is next checked in on, if nothing else wakes it (check-in.ts); null for any other thread, and one that is Done. */
@@ -167,11 +170,11 @@ export type BotWrite =
   | { op: "tell"; bot: string; text: string }
   | { op: "publish"; bot: string; doc: string; docRev: number; audience: BotAudience; grants: BotGrantAsked[]; name?: string };
 
-/** What a bot is to be able to use, as its owner names it. `tools`: of a connector, those it may call; absent, every approved one. `rights`: of a repository to write to. */
-export type BotGrantAsked = { kind: GrantKind; id: string; tools?: { name: string; digest: string }[]; rights?: "write" };
+/** What a bot is to be able to use, as its owner names it. `tools`: of a connector, those it may call; absent, every approved one. `rights`: of a repository to write to. A secret is given to the bot once it is published. */
+export type BotGrantAsked = { kind: Exclude<GrantKind, "secret">; id: string; tools?: { name: string; digest: string }[]; rights?: "write" };
 
-/** One change to what a published bot can use. `rev`: the list it was made from. */
-export type GrantWrite = { bot: string; kind: GrantKind; id: string } & ({ op: "put"; tools?: { name: string; digest: string }[]; rights?: "write"; rev: number } | { op: "delete"; rev?: number });
+/** One change to what a published bot can use. `rev`: the list it was made from. `secret`: a secret's, which Org hands on and keeps nowhere. */
+export type GrantWrite = { bot: string; kind: GrantKind; id: string } & ({ op: "put"; tools?: { name: string; digest: string }[]; rights?: "write"; secret?: { value: string; file: boolean }; rev: number } | { op: "delete"; rev?: number });
 
 export type BotWritten =
   | { op: "bot"; bot: Bot; made: boolean }
@@ -300,7 +303,7 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "ask
  * What a bot asks for (design 031 5): `name`, as its sessions may say it, and the entry of what it can use that a yes adds;
  * null where there is none to give. `connector`: the name is one a person of the organization chose.
  */
-export type AskFacts = { kind: GrantKind; name: string; connector?: boolean; entry: Pick<BotProposal, "id" | "label" | "rights" | "tools"> | null };
+export type AskFacts = { kind: GrantKind; name: string; connector?: boolean; entry: Pick<BotProposal, "id" | "label" | "rights" | "tools" | "file"> | null };
 /** What the edge looks that entry up with. `used`: the connections the bot it was made from has used, the latest first. */
 export type AskStart = { bot: string; machine: string; owner: string; used: string[] };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
@@ -388,7 +391,8 @@ export type LinkRow = { thread: { id: string; title: string | null }; fromSeq: n
 export type ThreadLinks = { id: string; title: string; out: LinkRow[]; in: LinkRow[]; highlights: { seq: number; passage: string; by: string; at: string }[] };
 export type SlackEcho =
   | { kind: "refused"; threadKey: string; person: string; code: string }
-  | { kind: "machine"; state: MachineState; threadKeys: string[] };
+  /** `conversations`: published bots' in Slack, by session; `threadKeys`: the organization's own app's threads. */
+  | { kind: "machine"; state: MachineState; threadKeys: string[]; conversations?: string[] };
 export type SummaryPub = {
   sessionId: string;
   revision: number;
@@ -450,6 +454,16 @@ export interface OrgExportTooLarge {
 
 export type BotSlackAct = "read" | "add" | "remove";
 
+/** A message someone wrote to a published bot in Slack. `id`: its turn's, which follows from the message, so that Slack's second delivery is the same turn. */
+export interface SlackMessage extends SpokenAt {
+  bot: string;
+  text: string;
+  id: string;
+  /** In a direct message, the message it is answered under: the one that began the thread there. Absent: at the top level. */
+  root?: string;
+  trace?: string;
+}
+
 export interface OrgRpc {
   /**
    * The store as it stands, for rehearsing the things migration on a copy (work 174). Operator only
@@ -480,7 +494,7 @@ export interface OrgRpc {
   result(p: Principal, id: string): Promise<ResultRow | null>;
   /** Before the edge merges or reverts a result's pull request: whether `p` may, and the row. `replay`: the reply this request already got (its `Idempotency-Key`), to send again. */
   /** Before `grant.ask`: whether the session may ask its bot's owner, and whose the entry would be. */
-  askStart(p: Principal, sessionId: string, kind: GrantKind | "secret"): Promise<Reply<AskStart>>;
+  askStart(p: Principal, sessionId: string, kind: GrantKind): Promise<Reply<AskStart>>;
   mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>>;
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
@@ -526,6 +540,13 @@ export interface OrgRpc {
    * `adds`: whether the caller may add it, now.
    */
   botForSlack(p: Principal, bot: string, act: BotSlackAct): Promise<Reply<{ name: string; adds: boolean }>>;
+  /**
+   * Takes a message from Slack into the conversation it is in, made if there is none (design 031 6.2). `p`: the member who wrote it.
+   * Refused for each message whose writer may not talk to the bot (`not_in_audience`), or when the bot takes none.
+   */
+  takeFromSlack(p: Principal, m: SlackMessage): Promise<Reply<{ sessionId: string; made: boolean }>>;
+  /** The Slack actor only: why the bot takes no message of this member's now, null where it does; `member` null for a Slack user linked to none. */
+  closedTo(bot: string, member: string | null): Promise<Closed | null>;
   /** Every write of the bots API, under one `Idempotency-Key` rule. */
   writeBot(p: Principal, w: BotWrite, edge: { idem?: string; trace?: string; person?: CreateSession["person"]; analyticsUserId?: string }): Promise<Reply<BotWritten & { replayed: boolean }>>;
 
@@ -540,6 +561,11 @@ export interface OrgRpc {
   access(sessionId: string): Promise<Access | null>;
   /** Whom a session acts as: asked at each use, by whatever decides what it may use (auth/subject.ts). */
   subjectOf(sessionId: string): Promise<Subject>;
+  /**
+   * With whose reach the platform acts on a repository a session names: the organization's (`org`) for a person's thread,
+   * and for a published bot's or one beneath it only what that bot was given; else why there is none.
+   */
+  reachOf(sessionId: string, fullName: string, rights: RepositoryRights): Promise<"org" | GivenRepository | { none: Closed | "not_given" }>;
   /** Computer only. */
   forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
   /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */

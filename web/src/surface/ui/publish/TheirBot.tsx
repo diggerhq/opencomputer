@@ -30,6 +30,7 @@ import { NoBox } from './NoBox'
 import { BotLine } from './BotLine'
 import { InSlack } from './InSlack'
 import { usePeople } from './people'
+import { iconOf } from './grant-icon'
 import { rightsLine, sentence } from './publish-form'
 
 const firstOf = (name: string) => name.split(' ')[0]
@@ -379,7 +380,7 @@ function About({ card }: { card: BotCard }) {
           {card.canUse.map((u, i) => (
             <BotLine
               key={`${u.kind}:${u.label}`}
-              icon={u.kind === 'repository' ? I.repo : I.connection}
+              icon={iconOf(u.kind)}
               title={usesOf(card)[i]}
             >
               {u.available

@@ -111,7 +111,7 @@ export function demoPublish(o: {
   const chats: Conversation[] = []
   const rows: Row[] = []
   const given = (g: Pick<BotGrant, 'kind' | 'id'> & { rights?: BotGrant['rights'] }): BotGrant => ({ kind: g.kind, id: g.id, rights: g.kind === 'repository' ? (g.rights ?? 'read') : 'use', label: labels.get(`${g.kind}:${g.id}`) ?? g.id, name: (labels.get(`${g.kind}:${g.id}`) ?? g.id).split(/ as | · /)[0], available: true, addedBy: ME, addedAt: iso(Date.now()) })
-  const chat = (bot: string, sessionId: string, who: string, last: number | null): Conversation => ({ key: `user:${who}`, botId: bot, sessionId, status: 'idle', needs: [], createdAt: iso(now - 2 * DAY), lastMessageAt: last === null ? null : iso(last) })
+  const chat = (bot: string, sessionId: string, key: string, last: number | null): Conversation => ({ key, botId: bot, sessionId, status: 'idle', needs: [], createdAt: iso(now - 2 * DAY), lastMessageAt: last === null ? null : iso(last) })
   const doc = (id: string, text: string, version: number): Row => ({ kind: 'doc', id, version, trackId: id, sessionId: id, rev: 4, text, spans: [] })
 
   function make(body: PublishBotBody, version: number, state: 'published' | 'publishing' = 'published'): Row[] {
@@ -121,7 +121,7 @@ export function demoPublish(o: {
     grants = body.grants.map(given)
     o.logs[PUBLISHED] = []
     o.logs[OWN_CHAT] = []
-    chats.push(chat(PUBLISHED, OWN_CHAT, ME, null))
+    chats.push(chat(PUBLISHED, OWN_CHAT, `user:${ME}`, null))
     const at = { version, createdAt: iso(Date.now()), lastActiveAt: iso(Date.now()) }
     return [
       o.thread(PUBLISHED, 'Releases', [], { ...at, bot: true, published: true, botFromSeq: null, page: { summary: bot.summary!, at: iso(now), replies: [], hiddenAt: null } }),
@@ -136,16 +136,22 @@ export function demoPublish(o: {
   if (o.published) {
     rows.push(...make({ doc: DOC, docRev: 4, audience: 'org', grants: [{ kind: 'repository', id: '101', rights: 'read' }] }, rows.length || 1))
     grants[0].addedAt = iso(now - 9 * DAY)
+    const inSlack = asked.get('app') === 'active' ? [
+      { who: 'usr_tom', key: 'slack:T0DEMO:D0TOM', at: now - 40 * 60_000, q: 'Did 3.11 go out?', a: 'Not yet. It is tagged on Thursday.' },
+      { who: 'usr_mei', key: 'slack:T0DEMO:C0RELEASES:1.1', at: now - 2 * HOUR, q: 'Who fixed the export bug?', a: 'Dana, in a change merged on Monday.' },
+    ] : []
     ;[
+      ...inSlack,
       { who: 'usr_priya', at: now - 10 * 60_000, q: 'Is the billing fix in 3.11?', a: 'I can’t see `acme/billing`, so I can’t say yet. I’ve asked Igor whether I may read it.' },
       { who: 'usr_tom', at: now - 3 * HOUR, q: 'What goes out on Thursday?', a: '3.11: 23 commits, two of them fixes people asked for. The notes are drafted.' },
       { who: 'usr_mei', at: now - DAY, q: 'What changed in 3.10?', a: 'Search got faster, and exports now carry their time zone.' },
-    ].forEach(({ who, at, q, a }, i) => {
-      const id = `cs_demo0relschat0${i}`
+    ].forEach(({ who, at, q, a, ...more }: { who: string; at: number; q: string; a: string; key?: string }, i) => {
+      const key = more.key ?? `user:${who}`
+      const id = `cs_demo0relschat0${more.key ? `s${i}` : i - inSlack.length}`
       const events = o.log(id, [{ by: 'me', input: q, answer: a, at }])
       o.logs[id] = events.map((e) => (e.type === 'message.received' ? ({ ...e, actor: { id: who, name: demoPeople.members.find((m) => m.id === who)!.name, via: 'app', client: null } }) : e))
-      rows.push(o.thread(id, 'Releases', events, { parentSession: PUBLISHED, conversation: `user:${who}`, lastText: a.replace(/`/g, '') }))
-      chats.push(chat(PUBLISHED, id, who, at))
+      rows.push(o.thread(id, 'Releases', events, { parentSession: PUBLISHED, conversation: key, holder: key.includes(':C0') ? null : who, lastText: a.replace(/`/g, '') }))
+      chats.push(chat(PUBLISHED, id, key, at))
     })
     open = true
     labels.set('repository:103', 'acme/billing')
@@ -160,6 +166,17 @@ export function demoPublish(o: {
       labels.set('connection:conn_tracker', 'Tracker as Igor')
       Object.assign(row, { what: 'Let Releases use Tracker as Igor?', options: [{ label: 'Yes, it can use it' }, { label: 'No' }] })
       Object.assign(row.proposal, { kind: 'connection', id: 'conn_tracker', name: 'Tracker', label: 'Tracker as Igor', rights: 'use', tools })
+    }
+    if (asked.get('ask') === 'write') {
+      const row = rows[rows.length - 1] as unknown as { proposal: object }
+      Object.assign(row, { what: "Let Releases push to acme/billing, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.", options: [{ label: 'Yes, it can write to it' }, { label: 'No' }] })
+      Object.assign(row.proposal, { rights: 'write' })
+    }
+    if (asked.get('ask') === 'secret') {
+      const row = rows[rows.length - 1] as unknown as { proposal: object }
+      labels.set('secret:STRIPE_KEY', 'STRIPE_KEY')
+      Object.assign(row, { what: 'Releases asks you for the secret STRIPE_KEY. Anyone who can talk to it can get the value out of it, so give it one made for this bot, which reaches no more than it needs.', options: [{ label: 'Give it a value' }, { label: 'No' }] })
+      Object.assign(row.proposal, { kind: 'secret', id: 'STRIPE_KEY', name: 'STRIPE_KEY', label: 'STRIPE_KEY', rights: 'use' })
     }
     if (asked.get('ask') === 'schedule') {
       const input = 'Draft the release notes from what merged since the last release'
@@ -237,11 +254,13 @@ export function demoPublish(o: {
       if (method === 'PUT') grants = [...grants.filter((g) => g.id !== b), given({ kind: a as BotGrant['kind'], id: b, rights: body.rights as BotGrant['rights'] | undefined })]
       if (method === 'DELETE') grants = grants.filter((g) => g.id !== b)
       if (method !== 'GET') rev++
+      const closes = method === 'PUT' && a === 'secret' && open
+      if (closes) open = false
       const notice = [
         ...(method === 'DELETE' && a === 'repository' ? ['Commits the bot has not pushed to this repository will be lost.'] : []),
         ...(method !== 'GET' && a === 'repository' && body.rights !== 'write' && asked.get('ended') === 'no' ? ["GitHub did not confirm that the bot's token for this repository has ended. It may work until it expires, within an hour."] : []),
       ].join(' ')
-      return ok({ grants, rev, ...(notice ? { notice } : {}) })
+      return ok({ grants, rev, ...(notice ? { notice } : {}) }, closes ? answered(rows.find((r) => r.id === need), next(), 0) : [])
     }
     if (part === 'slack') {
       if (method === 'POST') {

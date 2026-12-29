@@ -1309,6 +1309,39 @@
    }
   },
   {
+   "at": 7600,
+   "out": "call",
+   "n": 14,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Question",
+      "status": "complete",
+      "details": "→ SQLite · the one nearest to Lisbon",
+      "output": "SQLite, nearest to Lisbon"
+     },
+     {
+      "type": "markdown_text",
+      "text": "SQLite, in Europe."
+     }
+    ]
+   }
+  },
+  {
+   "at": 7640,
+   "out": "result",
+   "n": 14,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 7680,
    "in": "source",
    "what": {
@@ -1349,39 +1382,6 @@
    "in": "source",
    "what": {
     "t": "message"
-   }
-  },
-  {
-   "at": 7880,
-   "out": "call",
-   "n": 14,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.3",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#3",
-      "title": "Question",
-      "status": "complete",
-      "details": "→ SQLite · the one nearest to Lisbon",
-      "output": "SQLite, nearest to Lisbon"
-     },
-     {
-      "type": "markdown_text",
-      "text": "SQLite, in Europe."
-     }
-    ]
-   }
-  },
-  {
-   "at": 7920,
-   "out": "result",
-   "n": 14,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {

@@ -25,9 +25,13 @@
 //   kept past a claim that failed, until the owed one answers. Nothing reaches a writer before its `open`.
 // - Calls to one writer leave in the order they were said: one stub per id is kept, and calls on a stub arrive
 //   in order. A stub whose call failed is dropped, and the next call makes another.
-// - Only the session's own thread is told: the one its runner writes to (`kind: "thread"`, its channel and ts). A
-//   Slack surface that is another thread (a child announced in its parent's channel) shows nothing of the session
-//   today, and its writer hears nothing.
+// - Only the session's own place is told: the thread its runner writes to (`kind: "thread"`, its channel and ts), or
+//   the place a published bot's conversation is, which Org names at `start` and the runner is never told of. A Slack
+//   surface that is another thread (a child announced in its parent's channel) shows nothing of the session today, and
+//   its writer hears nothing.
+// - In a bot's place each turn says what it answers (`ThreadOpen.asked`), also one nobody wrote in Slack. A turn whose
+//   `open` may not have arrived is told again by every later one until one has, in the order of their dispatches: with
+//   one owed `open` per place, the last, a turn it replaced would else have no root. `ASKED_MOST` of them at the most.
 // - `committed` is said only with what the log answered (its ack), never with what was sent to it.
 // - The host sends live text only while someone watches the session (computer/src/host/delta-link.ts), and a writer is
 //   a reader of it like a browser: the feed asks at a turn's `open`, also while the claim is out, and the watch holds
@@ -40,12 +44,16 @@ import type { SessionFacts } from "../../../../../computer/contracts/slack/threa
 import type { CalvinDelta, CalvinJournalEvent } from "../../host-protocol/api-shapes.js";
 import type { CalvinApiSurface } from "../../host-protocol/frames.js";
 import type { CalvinSessionSpec } from "../../host-protocol/session.js";
-import type { SlackThread, ThreadOpen, ThreadWriterRpc } from "../thread-writer/contract.js";
+import { ASKED_MOST, type AskedTurn, type SlackThread, type ThreadOpen, type ThreadWriterRpc } from "../thread-writer/contract.js";
 
-interface Shown {
+/** Where a session is shown in Slack: the surface's id and its place. */
+export interface Shown {
   id: string;
   thread: SlackThread;
 }
+
+/** What a turn of a published bot's conversation answers: the message it goes under, if any, and who wrote it (`AskedTurn`). */
+export type Asked = Pick<AskedTurn, "root" | "person">;
 
 type Writer = Pick<ThreadWriterRpc, "open" | "events" | "deltas" | "committed">;
 
@@ -55,8 +63,8 @@ export interface ThreadFeedDeps {
   machine(): string;
   /** A writer by its id. */
   writer(id: string): Writer;
-  /** The session's surfaces (`CalvinApiSurface[]` as JSON), its own thread and its writer's id, as its row has them, for an object that woke in the middle of a turn. */
-  row(sessionId: string): { surfaces: string | null; own: Own | undefined; writer: string | null } | undefined;
+  /** The session's surfaces (`CalvinApiSurface[]` as JSON), its own thread, or its place as a published bot's conversation, and its writer's id, as its row has them, for an object that woke in the middle of a turn. */
+  row(sessionId: string): { surfaces: string | null; own: Own | undefined; place?: Shown; writer: string | null } | undefined;
   /** For a session whose row has no writer: the claim of its thread's (first claim wins, everyone gets the stored id), or null when the session does not hold the thread. */
   bound(thread: SlackThread, sessionId: string): Promise<string | null>;
   /** The number of the session's next dispatch: above every one before it, also after a reset of the Computer. */
@@ -128,18 +136,20 @@ export class ThreadFeed {
 
   /**
    * A turn is about to go to the host: the session's thread is told, before the turn has output. `writer`: the id in
-   * the session's row, or null until its claim has answered.
+   * the session's row, or null until its claim has answered. `bot`: the place of a published bot's conversation, and
+   * what the turn answers there.
    */
-  open(sessionId: string, spec: CalvinSessionSpec, surfaces: CalvinApiSurface[] | undefined, at: { epoch: number; lastSeq: number }, writer: string | null, turnId?: string): void {
+  open(sessionId: string, spec: CalvinSessionSpec, surfaces: CalvinApiSurface[] | undefined, at: { epoch: number; lastSeq: number }, writer: string | null, turnId?: string, bot?: { place: Shown; asked?: Asked }): void {
     const own = spec.kind === "thread" && spec.channel && spec.threadTs ? { channel: spec.channel, ts: spec.threadTs, ...(spec.teamId ? { team: spec.teamId } : {}) } : undefined;
-    const shown = slackThreads(surfaces, own);
+    const shown = bot ? [bot.place] : slackThreads(surfaces, own);
     if (!shown.length) return void this.shown.set(sessionId, null);
     this.watch(sessionId, true);
-    const about = { facts: facts(spec), title: spec.title, starter: spec.owner.slackUserId ?? "" };
+    const about = { facts: facts(spec), title: spec.title, starter: (bot ? bot.asked?.person : spec.owner.slackUserId) ?? "" };
     const org = this.deps.organizationId();
     const machine = this.deps.machine();
     const dispatched = this.deps.dispatched(sessionId);
-    const opens = shown.map((surface): ThreadOpen => this.from(sessionId, { org, machine, session: sessionId, surface, epoch: at.epoch, dispatched, head: at.lastSeq, ...(turnId ? { turnId } : {}), about, seq: at.lastSeq }));
+    const answers = bot && turnId ? { asked: [{ turn: turnId, dispatched, ...bot.asked }] } : {};
+    const opens = shown.map((surface): ThreadOpen => this.from(sessionId, { org, machine, session: sessionId, surface, epoch: at.epoch, dispatched, head: at.lastSeq, ...(turnId ? { turnId } : {}), ...answers, about, seq: at.lastSeq }));
     if (writer) {
       // A claim that failed and was not asked again here: the row names the writer now, and what it kept is of no use.
       if (this.claiming.get(sessionId)?.asking === false) this.claiming.delete(sessionId);
@@ -333,7 +343,7 @@ export class ThreadFeed {
     let told = this.shown.get(sessionId);
     if (told === undefined) {
       const row = this.deps.row(sessionId);
-      const surfaces = row?.writer ? slackThreads(parse(row.surfaces), row.own) : [];
+      const surfaces = !row?.writer ? [] : row.place ? [row.place] : slackThreads(parse(row.surfaces), row.own);
       told = row?.writer && surfaces.length ? { writer: row.writer, surfaces } : null;
       this.shown.set(sessionId, told);
     }
@@ -368,9 +378,24 @@ interface Claim {
   turn?: string | null;
 }
 
-/** `next`, from where `first` began when that is an `open` of the same epoch and an earlier place. Its `head` stays its own. */
+/** The most turns one `open` tells of: what a writer that is not reached is owed of a bot's place. The oldest go first, and a file or a card of one is then lost and said (`thread.no_place`). */
+export { ASKED_MOST };
+
+/**
+ * `next`, from where `first` began when that is an `open` of the same epoch and an earlier place, and with the turns
+ * `first` told of, whatever its epoch. Its `head` stays its own.
+ */
 function later(first: ThreadOpen | undefined, next: ThreadOpen): ThreadOpen {
-  return first && first.epoch === next.epoch && (first.seq ?? 0) < (next.seq ?? 0) ? { ...next, seq: first.seq ?? 0 } : next;
+  if (!first) return next;
+  const seq = first.epoch === next.epoch && (first.seq ?? 0) < (next.seq ?? 0) ? { seq: first.seq ?? 0 } : {};
+  return { ...next, ...seq, ...(first.asked ? { asked: both(first.asked, next.asked ?? []) } : {}) };
+}
+
+/** The turns of two `open`s, each once and as its first dispatch said it, in the order of their dispatches. */
+function both(first: AskedTurn[], next: AskedTurn[]): AskedTurn[] {
+  const turns = new Map<string, AskedTurn>();
+  for (const asked of [...first, ...next].sort((a, b) => a.dispatched - b.dispatched)) if (!turns.has(asked.turn)) turns.set(asked.turn, asked);
+  return [...turns.values()].slice(-ASKED_MOST);
 }
 
 /** The `open` owed is `open` itself: that of the same dispatch, not one of another turn in its slot, and not gone. What a turn's `open` looks like is not who it is: two turns can say the same title, facts and place. */

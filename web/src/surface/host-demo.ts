@@ -184,6 +184,10 @@ function reply(path: string, empty: boolean): Response {
     to: string
     version: number
   }
+  // `&plan=limited` or `&plan=invalid`: the notice over the text box.
+  const plan = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('plan')
+  if (url.pathname === '/me' && plan)
+    return json(200, { subscription: { provider: 'claude', health: plan, limitedUntil: plan === 'limited' ? new Date(Date.now() + 26 * 3_600_000).toISOString() : null, fallback: 'credits' } })
   if (url.pathname === '/work/search') return empty ? json(200, { rows: [] }) : json(200, demoSearch(url.searchParams.get('q') ?? ''))
   if (url.pathname === '/feed') {
     if (empty) return json(200, { ...feed, rows: [], counts: { earlier: 0 } })
@@ -401,6 +405,7 @@ export function demoHost(o: {
     platform: o.platform ?? 'web',
     demo: true,
     principal: recording.principal,
+    connections: '/managed-agents/connections',
     name: 'Igor',
     connections: '/managed-agents/connections',
     people: () => Promise.resolve(demoPeople),

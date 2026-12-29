@@ -7,7 +7,7 @@ import { cursor } from "../src/durable/cursor.js";
 import { type Emitter } from "../src/telemetry/log-emitter.js";
 import { idem } from "../src/durable/idempotency.js";
 import { migrate } from "../src/durable/migrations.js";
-import { owed, RetryAfter } from "../src/durable/outbox.js";
+import { NotYet, owed, RetryAfter } from "../src/durable/outbox.js";
 import { crockfordId } from "../src/ids/crockford.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 
@@ -365,6 +365,34 @@ describe("owed", () => {
       const rows = sql.exec<{ at: number }>("SELECT at FROM _owed");
       expect(rows).toHaveLength(2);
       for (const row of rows) expect(row.at).toBeGreaterThanOrEqual(before + 60_000);
+    });
+  });
+  it("a call that waits for something costs no try, and has all of them when it fails", async () => {
+    await withSql("owed-not-yet", async (sql) => {
+      owed.add(sql, { group: "a", call: "a", at: 0, schedule: [0, 0] });
+      const row = () => sql.exec<{ at: number; tries: number }>("SELECT at, tries FROM _owed")[0];
+      let go = async (): Promise<void> => { throw new NotYet("waits", 60_000); };
+      const run = () => owed.run(sql, () => go(), Date.now(), quiet);
+      for (let i = 0; i < 5; i++) {
+        const before = Date.now();
+        owed.due(sql, "a");
+        await run();
+        expect(row()!.tries).toBe(0);
+        expect(row()!.at).toBeGreaterThanOrEqual(before + 60_000);
+      }
+      // What it waits for came while it was being sent: it goes again at once.
+      let sends = 0;
+      go = async () => {
+        if (++sends === 1) owed.due(sql, "a");
+        throw new NotYet("waits", 60_000);
+      };
+      owed.due(sql, "a");
+      await run();
+      expect(sends).toBe(2);
+      go = async () => { throw new Error("failed"); };
+      owed.due(sql, "a");
+      for (let i = 0; i < 3; i++) await run();
+      expect(owed.dead(sql)).toMatchObject([{ call: "a", tries: 3, lastError: "failed" }]);
     });
   });
   it("due: a call that waited for an event goes now", async () => {

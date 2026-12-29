@@ -22,14 +22,14 @@ describe('askOwner', () => {
     expect(text(r)).toContain('Asked Dana Okafor to let this bot use Linear');
   });
 
-  it.each([
-    ['declined', 'do not ask again'],
-    ['not_a_service', 'call this again with service github and repository'],
-    ['no_secrets', 'never ask for a secret in the chat'],
-  ])('refused with %s, says what to do instead', async (reason, words) => {
-    const r = await ask(refuses(reason));
-    expect(r?.isError).toBe(true);
-    expect(text(r)).toContain(words);
+  it('of a secret, never sends the agent to the chat for it, asked or there already', async () => {
+    const secret = (w: Work) => askOwner(w, { kind: 'secret', id: 'STRIPE_KEY', reason: 'To refund' }, { id: 'toolu_1' });
+    const asked = text(await secret(work(() => ({ value: { label: 'the secret STRIPE_KEY', owner: 'Dana Okafor' } }))));
+    expect(asked).toContain('Asked Dana Okafor to give this bot the secret STRIPE_KEY');
+    const has = text(await secret(refuses('already_given')));
+    expect(has).toContain('This bot has $STRIPE_KEY');
+    for (const t of [asked, has]) expect(t).toContain('never ask for it in the chat');
+    expect(text(await secret(refuses('too_many_asks')))).toContain('never ask for a secret in the chat');
   });
 
   it('leaves the person to be asked when it is no published bot, or the server has no such route', async () => {

@@ -18,10 +18,21 @@ const ofThread = (sql: Sql, key: string): Mark[] => sql.exec<Mark & Record<strin
 
 export const marks = {
   /** A message that will run as a turn, in the caller's transaction. */
-  add: (tx: Sql, key: string, ts: string) => void tx.exec("INSERT INTO marks (thread_key, ts) VALUES (?, ?) ON CONFLICT DO NOTHING", key, ts),
+  add: (tx: Sql, key: string, ts: string, under: string | null = null) => void tx.exec("INSERT INTO marks (thread_key, ts, under) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", key, ts, under),
   /** 👀 is about to be put on it. */
   eyes: (sql: Sql, key: string, ts: string) => void sql.exec("UPDATE marks SET eyes = 1 WHERE thread_key = ? AND ts = ?", key, ts),
   drop: (tx: Sql, key: string, ts: string) => void tx.exec("DELETE FROM marks WHERE thread_key = ? AND ts = ?", key, ts),
+  /** Where the message at `ts` is answered, while it waits. */
+  under: (sql: Sql, key: string, ts: string | undefined): { under: string | null } | undefined =>
+    ts === undefined ? undefined : sql.exec<{ under: string | null }>("SELECT under FROM marks WHERE thread_key = ? AND ts = ?", key, ts)[0],
+  /** `what` is about to be said to those who wait. The latest message there; undefined when none waits, or one that does was told. */
+  tell(tx: Sql, key: string, what: string): { ts: string; under: string | null } | undefined {
+    const all = tx.exec<{ ts: string; under: string | null; told: string }>("SELECT ts, under, told FROM marks WHERE thread_key = ? ORDER BY rowid", key);
+    if (all.some((m) => m.told.split(" ").includes(what))) return undefined;
+    tx.exec("UPDATE marks SET told = told || ' ' || ? WHERE thread_key = ?", what, key);
+    return all.at(-1);
+  },
+  untold: (tx: Sql, key: string): void => void tx.exec("UPDATE marks SET told = '' WHERE thread_key = ?", key),
   /** The thread's messages, the latest last. */
   in: (sql: Sql, key: string): string[] => ofThread(sql, key).map((m) => m.ts),
   /** The turn id of each of the thread's messages, by its `ts`. */

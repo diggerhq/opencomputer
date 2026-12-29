@@ -41,16 +41,15 @@ export const groupsOf = (used: readonly Used[]) => ({
 export const suggested = (e: Pick<Used, 'kind' | 'checkedOut'>) =>
   e.kind === 'repository' && e.checkedOut
 
-/** What a publish gives: a connection to use, a repository to read, or to write to where `writes` has its key. */
+/** What a publish gives: a connection to use, a repository to read, or to write to where `writes` has its key. A secret is given to the published bot. */
 export const grantsOf = (
   entries: readonly Entry[],
   writes: ReadonlySet<string>,
 ) =>
-  entries.map((e) => ({
-    kind: e.kind,
-    id: e.id,
-    rights: rightsOf(e, writes),
-  }))
+  entries.flatMap((e) => {
+    const { kind, id } = e
+    return kind === 'secret' ? [] : [{ kind, id, rights: rightsOf(e, writes) }]
+  })
 
 const rightsOf = (e: Entry, writes: ReadonlySet<string>): BotGrant['rights'] =>
   e.kind === 'connection' ? 'use' : writes.has(keyOf(e)) ? 'write' : 'read'

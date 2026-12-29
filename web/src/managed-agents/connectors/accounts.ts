@@ -155,6 +155,12 @@ export function isSecurePage(url: string) {
   }
 }
 
+/** Where a connector is, as people read it; nothing for a catalogue service, which its name says. */
+export const whereOf = (connector: {
+  url: string
+  catalogue?: string | null
+}) => (connector.catalogue ? '' : hostOf(connector.url))
+
 export const hostOf = (url: string) => {
   try {
     return new URL(url).host

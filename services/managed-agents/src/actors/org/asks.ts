@@ -13,6 +13,8 @@
 //   changed that entry themselves (`ownerChanged`). It holds while `bot_ask` has rows of it;
 // - one open ask per bot and entry: a second session that lacks the same joins it (`bot_ask`), and hears the answer too;
 // - only the bot's owner answers, signed in, by a choice they press. Words never give a bot anything;
+// - a yes to a secret is its value, which its owner puts on the bot's list (`ownerChanged`): no need, answer or message
+//   has one, and pressing yes alone gives nothing;
 // - the need closes and the entry is owed in one transaction. The entry's store is asked until it answers, and only then
 //   is anyone told that the bot has it;
 // - these needs are the platform's (`IS_PLATFORM_NEED`): no message answers one, and no agent withdraws one.
@@ -32,7 +34,6 @@ import { nameOfMember, readSession, type SessionRec } from "./records.js";
 import type { Tx } from "./tx.js";
 import { isOwnSession } from "./who-may.js";
 
-export type AskKind = GrantKind | "secret";
 /** The place of yes in an ask's options; the other is no. */
 const YES = 0;
 export const NO = 1;
@@ -42,21 +43,20 @@ export const proposalOf = (need: Pick<NeedRec, "proposal">): BotProposal | null 
 const titleOf = (bot: SessionRec): string => bot.title ?? "this bot";
 const ownerName = (sql: Sql, bot: SessionRec): string | null => bot.owner_name ?? nameOfMember(sql, bot.owner);
 
-/** The published bot a session may ask for, or why it may not: its own agent asks, and of one kind of entry nobody can give yet. */
+/** The published bot a session may ask for, or why it may not: only its own agent asks. */
 function asking(sql: Sql, p: Principal, sid: unknown, kind: unknown): { s: SessionRec; bot: SessionRec } | MutationRefusal {
   const s = typeof sid === "string" ? readSession(sql, sid) : null;
   if (!s || !isOwnSession(p, s.id)) return refuse("not_found");
   if (s.subject === null) return refuse("refused", "not_published");
   const closed = closedOf(sql, s);
   if (closed) return refuse("refused", closed);
-  if (kind === "secret") return refuse("refused", "no_secrets");
   const bot = readSession(sql, s.subject.slice("bot:".length))!;
   if (kind === "connection" && needsAdmin(sql, bot)) return refuse("refused", "owner_cannot_give");
   return { s, bot };
 }
 
 /** Before the edge looks the entry up: whose it would be, and which connections the bot it was made from has used. */
-export function askStart(sql: Sql, p: Principal, sid: string, kind: AskKind): Reply<AskStart> {
+export function askStart(sql: Sql, p: Principal, sid: string, kind: GrantKind): Reply<AskStart> {
   const found = asking(sql, p, sid, kind);
   if ("ok" in found) return found;
   const { bot } = found;
@@ -65,8 +65,8 @@ export function askStart(sql: Sql, p: Principal, sid: string, kind: AskKind): Re
 }
 
 /** An entry's name for a session: a connector's, which any member chose, stands in quotes (`plainName`). */
-const called = (name: string, connector: boolean): string => (connector ? `"${name}"` : name);
-const calledIn = (e: BotProposal): string => called(e.name, e.tools !== undefined);
+const called = (kind: GrantKind, name: string, connector: boolean): string => (kind === "secret" ? `the secret ${name}` : connector ? `"${name}"` : name);
+const calledIn = (e: BotProposal): string => called(e.kind, e.name, e.tools !== undefined);
 
 /** How many characters of tools' names one question holds: some hundred names, which a person can still go through. */
 const TOOLS_SHOWN = 3_000;
@@ -90,13 +90,25 @@ type Entry = Pick<BotProposal, "kind" | "rights">;
 const writes = (e: Entry): boolean => e.kind === "repository" && e.rights === "write";
 const verbOf = (e: Entry): string => (writes(e) ? "write to" : e.kind === "repository" ? "read" : "use");
 
-/** A write is bounded only by the repository: whoever talks to the bot can bring it to push, and what it pushed is run by others. */
-const question = (bot: SessionRec, e: Entry & Pick<BotProposal, "label"> & Tools): { what: string; options: { label: string }[] } => {
+/**
+ * A write is bounded only by the repository: whoever talks to the bot can bring it to push, and what it pushed is run by
+ * others. A secret is not bounded at all: whoever talks to the bot can bring it to say the value.
+ */
+const question = (bot: SessionRec, e: Entry & Pick<BotProposal, "label" | "file"> & Tools): { what: string; options: { label: string }[] } => {
   const verb = verbOf(e);
-  if (writes(e))
+  if (writes(e)) {
+    const words = (label: string) => `Let ${titleOf(bot).slice(0, 60)} push to ${label}, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. Its approval counts as a review: where one is enough, they can have it merge their own pull request. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.`;
+    // A need holds 500 characters. A long name gives way, never the warning; the proposal has the name whole.
+    const room = 500 - words("").length;
     return {
-      what: `Let ${titleOf(bot).slice(0, 60)} push to ${e.label}, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. Its approval counts as a review: where one is enough, they can have it merge their own pull request. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.`.slice(0, 500),
+      what: words(e.label.length > room ? `${e.label.slice(0, room - 1)}…` : e.label),
       options: [{ label: "Yes, it can write to it" }, { label: "No" }],
+    };
+  }
+  if (e.kind === "secret")
+    return {
+      what: `${titleOf(bot).slice(0, 80)} asks you for the secret ${e.label}${e.file ? ", as a file" : ""}. Anyone who can talk to it can get the value out of it, so give it one made for this bot, which reaches no more than it needs.`,
+      options: [{ label: "Give it a value" }, { label: "No" }],
     };
   return { what: `Let ${titleOf(bot)} ${verb} ${e.label}${withTools(e)}?`, options: [{ label: `Yes, it can ${verb} it` }, { label: "No" }] };
 };
@@ -108,7 +120,7 @@ export function ask(tx: Tx, p: Principal, args: { sid: unknown; kind: unknown; r
   const { s, bot } = found;
   if (!asks) return refuse("invalid_request", "id");
   const { kind, name, connector = false, entry } = asks;
-  const reply = applied({ label: called(name, connector), owner: ownerName(tx.sql, bot) });
+  const reply = applied({ label: called(kind, name, connector), owner: ownerName(tx.sql, bot) });
   if (!entry) {
     noneToGive(tx, bot, asks);
     return reply;
@@ -126,15 +138,21 @@ export function ask(tx: Tx, p: Principal, args: { sid: unknown; kind: unknown; r
     asked(tx, waiting.id, s.id);
     return reply;
   }
+  if (kind === "secret" && secretsAskedToday(tx, bot) >= SECRETS_A_DAY) return refuse("refused", "too_many_asks");
   // Asked before the audience changed: it says what is no longer so, and this ask is in its place.
   for (const n of earlier) if (n.state === "open") lapse(tx, bot, n);
-  const { id, label, rights, tools } = entry;
-  const proposal: BotProposal = { kind, id, name, label, rights, ...(tools ? shown(tools) : {}), audience: JSON.parse(audience), asked: { sessionId: s.id, reason: args.reason, at: new Date(tx.now).toISOString() } };
+  const { id, label, rights, tools, file } = entry;
+  const proposal: BotProposal = { kind, id, name, label, rights, ...(tools ? shown(tools) : {}), ...(file ? { file } : {}), audience: JSON.parse(audience), asked: { sessionId: s.id, reason: args.reason, at: new Date(tx.now).toISOString() } };
   const needId = addNeed(tx, { sessionId: bot.id, ...question(bot, proposal), recommend: null, holds: null, proposal });
   asked(tx, needId, s.id);
   tx.occurFor("thread.attention", bot, byOf(p));
   return reply;
 }
+
+/** Any name can be asked for here too, and each is a question to the owner. */
+const SECRETS_A_DAY = 5;
+const secretsAskedToday = (tx: Tx, bot: SessionRec): number =>
+  tx.sql.exec("SELECT 1 FROM need WHERE session_id = ? AND json_extract(proposal, '$.kind') = 'secret' AND created_at > ?", bot.id, tx.now - 86_400_000).length;
 
 /** Every ask of `bot` for one entry, whichever rights it asked for, the latest first. */
 const asksFor = (sql: Sql, bot: SessionRec, e: { kind: GrantKind; id: string }): NeedRec[] =>
@@ -150,7 +168,7 @@ function noneToGive(tx: Tx, bot: SessionRec, { kind, name, connector }: AskFacts
   const what = repository
     ? `${titleOf(bot)} asked for ${name}, and ${UNREACHED}. Once it does, the bot can ask you for it.`
     : connector
-      ? `${titleOf(bot)} asked to use ${called(name, true)}, and you have no connection to it with an approved tool to give it. Connect one and approve its tools, and it can ask you for it.`
+      ? `${titleOf(bot)} asked to use ${called(kind, name, true)}, and you have no connection to it with an approved tool to give it. Connect one and approve its tools, and it can ask you for it.`
       : `${titleOf(bot)} asked to use ${name}, and you have no ${name} connection to give it. Connect one, and it can ask you for it.`;
   if (repository && tx.sql.exec("SELECT 1 FROM note WHERE session_id = ? AND instr(what, ?) > 0 AND created_at > ?", bot.id, UNREACHED, tx.now - 86_400_000).length >= UNREACHED_A_DAY) return;
   if (tx.sql.exec("SELECT 1 FROM note WHERE session_id = ? AND what = ?", bot.id, what).length > 0) return;
@@ -178,7 +196,7 @@ function tell(tx: Tx, needId: string, lines: readonly string[]): void {
 function lapse(tx: Tx, bot: SessionRec, need: NeedRec): void {
   if (!closeNeed(tx, need, "void", "platform")) return;
   settle(tx, bot.id);
-  tell(tx, need.id, [`You asked to ${verbOf(proposalOf(need)!)} ${calledIn(proposalOf(need)!)}. Who can talk to this bot changed before its owner answered, so nothing was added.`, "If you still need it, ask again with request_connection."]);
+  tell(tx, need.id, [`You asked to ${verbOf(proposalOf(need)!)} ${calledIn(proposalOf(need)!)}. Who can talk to this bot changed before its owner answered, so nothing was added.`, `If you still need it, ask again with ${proposalOf(need)!.kind === "secret" ? "request_secret" : "request_connection"}.`]);
 }
 
 /**
@@ -194,6 +212,7 @@ export function answerAsk(tx: Tx, p: Principal, need: NeedRec, bot: SessionRec, 
   const entry = proposalOf(need)!;
   const { kind } = entry;
   if (option === YES && kind === "connection" && needsAdmin(tx.sql, bot)) return refuse("refused", "owner_cannot_give");
+  if (option === YES && kind === "secret") return refuse("refused", "needs_value");
   closeNeed(tx, need, "answered", byOf(p), { option, via: "choice" });
   settle(tx, bot.id);
   if (option === YES) tx.owe({ group: giveGroup(need.id), call: GIVE_CALL, body: { needId: need.id } });
@@ -206,14 +225,15 @@ export function answerAsk(tx: Tx, p: Principal, need: NeedRec, bot: SessionRec, 
  * no more once the list has `changed`, and a yes still on its way gives nothing after a removal. Put there, whoever asked
  * for it has it.
  */
-export function ownerChanged(tx: Tx, p: Principal, bot: SessionRec, w: { op: "put" | "delete"; kind: GrantKind; id: string; rights?: "write" }, changed: boolean): void {
+export function ownerChanged(tx: Tx, p: Principal, bot: SessionRec, w: { op: "put" | "delete"; kind: GrantKind; id: string; rights?: "write"; secret?: { file: boolean } }, changed: boolean): void {
   for (const need of asksFor(tx.sql, bot, w)) {
     // Given for reading, a bot that asked to write has not what it asked for: that ask stays open.
     const has = w.op === "put" && (w.rights === "write" || !writes(proposalOf(need)!));
     if (need.state === "open" && has) {
       if (!closeNeed(tx, need, "answered", byOf(p), { option: YES, via: "choice" })) continue;
       settle(tx, bot.id);
-      tellGiven(tx, need);
+      if (w.secret) tellSecret(tx, need, w.secret.file);
+      else tellGiven(tx, need);
     } else if (changed && need.state === "answered" && saidNo(need)) {
       tx.sql.exec("DELETE FROM bot_ask WHERE need_id = ?", need.id);
     } else if ((w.op === "delete" || !has) && owed.pending(tx.sql, giveGroup(need.id))) {
@@ -253,6 +273,11 @@ export function toGive(sql: Sql, needId: string): { bot: SessionRec; entry: BotP
 
 const tellGiven = (tx: Tx, need: NeedRec): void =>
   tell(tx, need.id, [`This bot can now ${verbOf(proposalOf(need)!)} ${calledIn(proposalOf(need)!)}: its owner said yes.`, "Go on with what needed it, and answer the person here."]);
+/** Sent after the value has gone to its sessions, which have it from their next command on. */
+const tellSecret = (tx: Tx, need: NeedRec, file: boolean): void => {
+  const { name } = proposalOf(need)!;
+  tell(tx, need.id, [`This bot's owner gave it the secret ${name}: ${file ? `$${name} is the path of a file with it` : `it is in $${name}`}, from your next Bash command on. Never print it or say it.`, "Go on with what needed it, and answer the person here."]);
+};
 const tellNotGiven = (tx: Tx, need: NeedRec): void =>
   tell(tx, need.id, [`${calledIn(proposalOf(need)!)} could not be given to this bot.`, "Tell the person here in one line that you cannot reach it."]);
 

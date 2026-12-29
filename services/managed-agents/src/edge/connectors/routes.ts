@@ -16,6 +16,7 @@ import { isSessionId } from "../../ids/session-ids.js";
 import type { ComputerGrantScope } from "../../protocol.js";
 import { NO_USER, type RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
+import { CATALOGUE, catalogueAddress, catalogueEntry, entryAt } from "./catalogue.js";
 import { connectLink, mayChange } from "./connect-page.js";
 import type { Connector, ConnectorGrant, RetryKey, ToolInventory, ToolPin } from "./contract.js";
 import { knownNameElsewhere } from "./known-names.js";
@@ -57,6 +58,8 @@ export interface ConnectorRoutesDeps {
   grantorNames: (userId: string) => Promise<string[]>;
   /** The built-in services' connections. */
   services: ServiceConnections;
+  /** Whether the catalogue's services can be connected here (./catalogue.ts): not without the key it is served with. */
+  catalogue?: boolean;
 }
 
 interface Caller {
@@ -108,6 +111,7 @@ class ConnectorRoutes {
       if (this.#method === "POST") return this.#person ? this.#addConnector(this.#person) : this.#peopleOnly();
       return this.#noMethod("GET, POST");
     }
+    if (pathname === "/v1/connectors/catalogue") return this.#method === "GET" ? this.#listCatalogue() : this.#noMethod("GET");
     const connectorId = /^\/v1\/connectors\/([^/]+)$/.exec(pathname)?.[1];
     if (connectorId) return this.#oneConnector(connectorId);
     if (pathname.startsWith("/v1/connectors/")) return this.#notFound("Route");
@@ -164,10 +168,41 @@ class ConnectorRoutes {
     return this.#reply.send(200, { connectors: items.map(connectorOf), nextCursor: after === null ? null : encodeCursor("c", after, "") });
   }
 
+  /** The services that are connected from the catalogue, each with its connector here once somebody added it. */
+  async #listCatalogue(): Promise<Response> {
+    if (this.identity.projectId) return this.#peopleOnly();
+    if (!this.deps.catalogue) return this.#reply.send(200, { services: [] });
+    const services = await Promise.all(CATALOGUE.map(async (entry) => ({
+      id: entry.id, name: entry.name, connector: (await this.#store.connectorAt(catalogueAddress(entry)))?.id ?? null,
+    })));
+    return this.#reply.send(200, { services });
+  }
+
+  /** A catalogue service's connector, the one there is or a new one. */
+  async #addFromCatalogue(person: Caller, id: unknown, others: Record<string, unknown>): Promise<Response> {
+    if (Object.values(others).some((value) => value !== undefined)) {
+      return this.#refuse(invalid("catalogue", "catalogue is given alone: the service brings its name and address."));
+    }
+    const entry = typeof id === "string" ? catalogueEntry(id) : undefined;
+    if (!entry) return this.#refuse(invalid("catalogue", "catalogue is the id of a service GET /v1/connectors/catalogue lists."));
+    if (!this.deps.catalogue) return this.#reply.error(503, "catalogue_unavailable", "The catalogue's services cannot be connected here.");
+    const url = catalogueAddress(entry);
+    const retry = await this.#retryKey(`connectors:${person.userId}`, { catalogue: entry.id });
+    if (retry && "error" in retry) return this.#refuse(retry);
+    const before = retry && (await this.#store.madeBefore(retry));
+    if (before && "conflict" in before) return this.#reusedKey();
+    if (before) return this.#reply.send(before.made ? 201 : 200, connectorOf((await this.#store.connector(before.id))!));
+    const { connector, made } = await this.#store.createConnector({
+      name: entry.name, url, auth: "catalogue", addedBy: person.userId, ...(retry ? { retry } : {}),
+    });
+    return this.#reply.send(made ? 201 : 200, connectorOf(connector));
+  }
+
   async #addConnector(person: Caller): Promise<Response> {
-    const read = await fieldsOf(this.request, ["name", "url", "auth"]);
+    const read = await fieldsOf(this.request, ["name", "url", "auth", "catalogue"]);
     if ("error" in read) return this.#refuse(read);
-    const { name, url: address, auth } = read.body;
+    const { name, url: address, auth, catalogue } = read.body;
+    if (catalogue !== undefined) return this.#addFromCatalogue(person, catalogue, { name, url: address, auth });
     if (!isName(name)) return this.#refuse(invalid("name", `name is a string of 1 to ${NAME_MAX} characters.`));
     if (typeof address !== "string") return this.#refuse(invalid("url", "url is the server's https:// address."));
     if (auth !== undefined && auth !== "header") return this.#refuse(invalid("auth", 'auth is "header", to connect with a key, or left out.'));
@@ -178,6 +213,7 @@ class ConnectorRoutes {
       if (!(error instanceof AddressRefused)) throw error;
       return this.#refuse(invalid("url", `${error.message}.`));
     }
+    if (entryAt(url)) return this.#refuse(invalid("url", "That address is the catalogue's: add the service with catalogue instead."));
     const known = knownNameElsewhere(name, url);
     if (known) return this.#knownName(known);
     const asked = { name: name.trim(), url, auth: auth ?? null };
@@ -224,8 +260,9 @@ class ConnectorRoutes {
       const read = await fieldsOf(this.request, ["name"]);
       if ("error" in read) return this.#refuse(read);
       if (!isName(read.body.name)) return this.#refuse(invalid("name", `name is a string of 1 to ${NAME_MAX} characters.`));
+      // A catalogue service is the one its entry names, and may go by that.
       const known = knownNameElsewhere(read.body.name, connector.url);
-      if (known) return this.#knownName(known);
+      if (known && !(connector.auth === "catalogue" && known === entryAt(connector.url)?.name)) return this.#knownName(known);
       const renamed = await this.#store.renameConnector(id, read.body.name.trim());
       return renamed ? this.#reply.send(200, connectorOf(renamed)) : this.#notFound("Connector");
     }
@@ -299,7 +336,7 @@ class ConnectorRoutes {
     const next = (action: string, link: { url: string | null; expiresAt: string | null } = { url: null, expiresAt: null }) => ({ action, ...link });
     if (connection.state === "disconnected") return lost ? next("connect_again") : null;
     if (connector.auth !== "none" && !connection.hasCredential) {
-      const action = connector.auth === "oauth" ? "sign_in" : "enter_header";
+      const action = connector.auth === "header" ? "enter_header" : "sign_in";
       // Only its owner's credential belongs in it.
       if (connection.ownerUserId !== this.#person?.userId) return next(action);
       return next(action, await connectLink(this.deps.sealingKey, this.deps.origin, connector.auth, this.identity.accountId, connection.id));
@@ -506,7 +543,8 @@ const arePins = (value: unknown): value is ToolPin[] =>
   Array.isArray(value) && value.length > 0 && value.length <= DIGESTS_MAX &&
   value.every((pin) => typeof pin?.name === "string" && typeof pin.digest === "string" && Object.keys(pin).length === 2);
 
-const connectorOf = (connector: Connector) => ({ ...connector, issuer: connector.issuer ?? null });
+/** A catalogue service's address is the platform's own placeholder, so it is named by the entry instead. */
+const connectorOf = (connector: Connector) => ({ ...connector, issuer: connector.issuer ?? null, catalogue: connector.auth === "catalogue" ? entryAt(connector.url)?.id ?? null : null });
 
 const toolsOf = ({ revision, listedAt, tools }: ToolInventory) => ({
   revision,

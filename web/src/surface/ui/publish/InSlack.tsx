@@ -15,6 +15,7 @@ import {
   failedTitle,
   SLACK_APPS,
   slackReturn,
+  YOURS_IN_SLACK,
 } from './slack-words'
 import { useBotSlack } from './use-bot-slack'
 
@@ -302,6 +303,7 @@ function State({
               </Button>
             ) : null}
           </Acts>
+          {owner ? <Note>{YOURS_IN_SLACK}</Note> : null}
         </>
       )
     }

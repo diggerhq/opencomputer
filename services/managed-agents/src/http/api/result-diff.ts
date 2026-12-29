@@ -18,7 +18,7 @@ export type ResultDiffEnv = PullEnv;
 export async function resultDiff(request: Request, env: ResultDiffEnv, p: Principal, resultId: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   if (!PATH_ID.resultId!(resultId)) return out.error(404, "not_found", "No such result.");
   const row = await org().result(p, resultId);
-  const pull = await pullAccess(env, p, row, { contents: "read", pull_requests: "read" }, out);
+  const pull = await pullAccess(env, p, row, { contents: "read", pull_requests: "read" }, org, out);
   if (pull instanceof Response) return pull;
   const { unavailable } = pull;
   const github = (accept: string) => pull.github(`/pulls/${pull.number}`, { accept });

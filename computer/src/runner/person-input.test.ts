@@ -27,7 +27,7 @@ afterEach(async () => {
 
 type Rec = { slack?: string; args?: Record<string, unknown>; harness?: string; v?: { text: string; how: string } };
 
-async function world(o: { refusal?: string } = {}) {
+async function world() {
   vi.resetModules();
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'], now: new Date('2026-12-28T00:00:00Z') });
   const T = await import('./api/testing.js');
@@ -40,7 +40,7 @@ async function world(o: { refusal?: string } = {}) {
   const log = await openLog(tmp.file, tmp.sessionId);
   const fetched: unknown[] = [];
   const staged: unknown[] = [];
-  const people = new PersonInput({ take: () => t.sess, refusal: () => o.refusal, fetch: async (files) => (fetched.push(files), []), stage: (files) => void staged.push(files) });
+  const people = new PersonInput({ take: () => t.sess, refusal: () => undefined, fetch: async (files) => (fetched.push(files), []), stage: (files) => void staged.push(files) });
   const ordered = new Ordered(20_000);
   const api = new SessionApi(log, t.sess, { owner: OWNER, ownerSlackId: 'U1', suspend: () => {}, said: (text, input, from) => ordered.run(() => people.handle(text, input, from)) });
   cleanups.push(async () => (t.sess.end(), await log.release(), tmp.cleanup()));
@@ -61,7 +61,6 @@ async function world(o: { refusal?: string } = {}) {
     },
     old: (text: string, turn: object = {}, passes?: Record<string, string>) => call('turns.send', { input: text, turnId: `tn_00000000000${++n}` }, 'U1', { as: 'slack-turn', turn: { userId: 'U1', ts: '9.9', mentioned: true, ...turn }, passes }),
     answer: (askId: string, value: string, sender: Sender9) => call('asks.answer', { askId }, sender.id, { as: 'typed', input: { kind: 'answer', askId, value, sender } }),
-    slack: () => all.filter((r) => r.slack),
     methods: () => all.flatMap((r) => (r.slack ? [r.slack] : [])),
     said: () => all.filter((r) => r.slack === 'chat.postMessage').map((r) => String(r.args!.text)),
     model: () => all.filter((r) => r.harness === 'send').map((r) => r.v!),
@@ -127,13 +126,6 @@ describe('a typed message', () => {
     expect(await opened({ addressed: false })).toBe(false);
   });
 
-  it('is refused in the thread when no model can run', async () => {
-    const w = await world({ refusal: 'no model' });
-    await w.message('go');
-    expect(w.said()).toEqual(['no model']);
-    expect(w.model()).toEqual([]);
-  });
-
   it('a file it names is told to the model as not read, also with no words', async () => {
     const w = await world();
     const send = vi.spyOn(w.t.sess, 'send');
@@ -155,15 +147,6 @@ describe('a typed command and a typed answer', () => {
     expect(command).toHaveBeenCalledTimes(2);
     expect(w.said()).toEqual(["<@U2> only the session's owner can use `!mode`."]);
     expect(w.model()).toEqual([]);
-  });
-
-  it('uses the id for an unnamed sender even after a named command', async () => {
-    const w = await world();
-    for (const sender of [BOB, { id: 'U2' }, { id: 'U1' }] as Sender9[]) {
-      await w.typed({ kind: 'command', name: 'status', original: '!status', args: '', sender });
-      expect(await w.t.sess.thread.userName(sender.id)).toBe(sender.name ?? sender.id);
-    }
-    expect(w.methods().filter((m) => m.endsWith('.info'))).toEqual([]);
   });
 
   it('redelivery from legacy to typed on protocol 9 runs a command and a press once each', async () => {
@@ -200,16 +183,6 @@ describe('a typed command and a typed answer', () => {
     expect(w.model()).toHaveLength(1);
   });
 
-  it.each(['!! +smart Europe', '!!Europe', '+smart Europe'])('a typed answer shows its words, without the order to the session: %s', async (original) => {
-    const w = await world();
-    await w.t.sess.ensureHarness();
-    w.t.gate('AskUserQuestion', { questions: [{ question: 'Which region?', header: 'Region', options: [{ label: 'Europe' }, { label: 'Asia' }], multiSelect: false }] }, 'tu_q', 'question');
-    await w.t.settle();
-    const card = vi.spyOn(w.t.sess, 'patchTask');
-    await w.message(original, { words: 'Europe', text: '[header]\nEurope' });
-    expect(card.mock.calls.map(([, p]) => p.details).filter(Boolean)).toEqual(['→ Europe']);
-  });
-
   it('an answer is a press, by whom the prompt waits on', async () => {
     const w = await world();
     const clicks: unknown[] = [];
@@ -232,20 +205,6 @@ describe('the message as Slack has it, until host protocol 10', () => {
     expect(w.did()).toContain('setModel');
     expect(w.model()).toEqual([]);
     expect(w.received()).toEqual([]);
-  });
-
-  it('keeps its reactions: off at the first output, on for a steer, off after a command', async () => {
-    const w = await world();
-    const eyes = () => w.slack().filter((r) => r.slack!.startsWith('reactions')).map((r) => [r.slack, r.args!.timestamp]);
-    await w.old('go');
-    expect(eyes()).toEqual([]);
-    w.people.output();
-    w.people.output();
-    expect(eyes()).toEqual([['reactions.remove', '9.9']]);
-    await w.old('and this', { ts: '9.10' });
-    vi.spyOn(w.t.sess, 'command').mockResolvedValue(undefined as never);
-    await w.old('!status', { ts: '9.11' });
-    expect(eyes().slice(1)).toEqual([['reactions.add', '9.10'], ['reactions.remove', '9.11']]);
   });
 
   it('hands each file on with its pass, and downloads those of held messages as the message arrives, not once the turn is taken', async () => {

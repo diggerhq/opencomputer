@@ -61,6 +61,8 @@ export interface Fakes {
   /** Every publish. */
   published: { topic: string; value: EventPush | { head: string } }[];
   publishFails: boolean;
+  /** How long Live takes to answer a publish, ms. */
+  publishMs: number;
   /** Every `progress` told to the Slack actor. */
   progress: { sessionId: string; said: MessageProgress[] }[];
 }
@@ -81,6 +83,7 @@ export async function openLog(over: Partial<Fakes> = {}) {
     drain: () => undefined,
     published: [],
     publishFails: false,
+    publishMs: 0,
     progress: [],
     ...over,
   };
@@ -111,6 +114,7 @@ export async function openLog(over: Partial<Fakes> = {}) {
       live: () => ({
         publish: async (topic, value) => {
           if (fakes.publishFails) throw new Error("live is down");
+          if (fakes.publishMs) await new Promise((r) => setTimeout(r, fakes.publishMs));
           fakes.published.push({ topic, value: value as EventPush | { head: string } });
           return { head: "to" in value ? value.to : "head" in value ? value.head : "" };
         },

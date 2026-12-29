@@ -332,6 +332,7 @@ import { handleMcpRoute } from "./connectors/mcp-route.js";
 import { clientDocument } from "./connectors/oauth.js";
 import { personOf, routeConnectors } from "./connectors/routes.js";
 import { finishSignIn, submitSignIn } from "./connectors/sign-in.js";
+import { finishCatalogueSignIn, submitCatalogueSignIn } from "./connectors/catalogue-sign-in.js";
 import type { RemoteConnectorStore } from "./connectors/store.js";
 import { connectionCallSucceeded } from "./connection-use.js";
 import { SessionLogDurableObject } from "../actors/session-log/durable-object.js";
@@ -1523,6 +1524,7 @@ async function routeConnectPages(request: Request, env: Env, url: URL, caller: R
     },
     origin: publicOrigin(env as Env & ComputerEdgeEnv),
     storeOf: (accountId: string) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
+    catalogueKey: (env as Env & PlatformEnv).COMPOSIO_API_KEY || undefined,
   };
   const [, connectorId = "", page] = /^\/v1\/connect\/(?:(cn_[0-9a-f]{32})\/(?=callback$|client\.json$))?([a-z.-]+)$/.exec(url.pathname) ?? [];
   switch (`${request.method} ${connectorId && "{connector}/"}${page}`) {
@@ -1534,8 +1536,15 @@ async function routeConnectPages(request: Request, env: Env, url: URL, caller: R
       return openingPage("Sign in");
     case "POST sign-in":
       return await submitSignIn(request, deps);
+    case "GET catalogue":
+      return openingPage("Sign in");
+    case "POST catalogue":
+      return await submitCatalogueSignIn(request, deps);
     case "GET {connector}/callback":
-      return await finishSignIn(request, connectorId, deps);
+      // Composio answers with a status, a service with a code or an error (catalogue-sign-in.ts).
+      return url.searchParams.has("status") && !url.searchParams.has("code") && !url.searchParams.has("error")
+        ? await finishCatalogueSignIn(request, connectorId, deps)
+        : await finishSignIn(request, connectorId, deps);
     case "GET {connector}/client.json":
       return Response.json(clientDocument({ origin: deps.origin, connectorId }));
   }
@@ -11549,6 +11558,7 @@ export default {
           threadNames: (sessionId) => threadNames(env, identity.accountId, sessionId),
           grantorNames: (userId) => grantorNames(env, identity.accountId, userId),
           services: account,
+          catalogue: Boolean((env as Env & PlatformEnv).COMPOSIO_API_KEY),
         });
         if (response) return withCors(response);
       }

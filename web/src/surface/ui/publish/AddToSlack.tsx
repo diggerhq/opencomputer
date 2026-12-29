@@ -13,7 +13,7 @@ import {
 import { StepNote, TaskStep } from '@/components/task-step'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../../hooks'
-import { SLACK_APPS } from './slack-words'
+import { SLACK_APPS, YOURS_IN_SLACK } from './slack-words'
 import type { UseBotSlack } from './use-bot-slack'
 
 /** Gives a published bot its own Slack app: one paste, and one click in Slack. */
@@ -141,7 +141,7 @@ export function AddToSlack({
         </TaskBody>
         <TaskFoot
           error={notMade && !notMade.onToken ? notMade.message : undefined}
-          note="In Slack the app is yours: you can see and change it at api.slack.com/apps."
+          note={YOURS_IN_SLACK}
         >
           <Button type="button" size="choice" variant="ghost" onClick={onClose}>
             {link ? 'Later' : 'Cancel'}

@@ -226,6 +226,21 @@ function changeAgain(a: Account) {
 
 const missing = () => new ApiError('Not found', 404)
 
+/** A few of the platform's catalogue; one added from it signs in like any other. */
+const CATALOGUE = [
+  ['asana', 'Asana'],
+  ['attio', 'Attio'],
+  ['calendly', 'Calendly'],
+  ['clickup', 'ClickUp'],
+  ['confluence', 'Confluence'],
+  ['figma', 'Figma'],
+  ['hubspot', 'HubSpot'],
+  ['jira', 'Jira'],
+  ['notion', 'Notion'],
+  ['salesforce', 'Salesforce'],
+  ['zoom', 'Zoom'],
+]
+
 export function connectorsMock(
   path: string,
   method: string,
@@ -256,6 +271,33 @@ export function connectorsMock(
 
   if (kind === 'connectors') {
     if (scenario() === 'error') throw new ApiError('Unavailable', 503)
+    const atCatalogue = (entry: string) =>
+      d.connectors.find((c) => c.url === `https://catalogue.invalid/${entry}`)
+    if (id === 'catalogue')
+      return {
+        services: CATALOGUE.map(([entry, name]) => ({
+          id: entry,
+          name,
+          connector: atCatalogue(entry)?.id ?? null,
+        })),
+      }
+    if (method === 'POST' && typeof sent.catalogue === 'string') {
+      const entry = CATALOGUE.find(([e]) => e === sent.catalogue)
+      if (!entry) throw new ApiError('No such service.', 400, 'invalid_request')
+      const there = atCatalogue(entry[0])
+      if (there) return there
+      const added = {
+        ...connector(
+          `mcp_${d.connectors.length}`,
+          entry[1],
+          `https://catalogue.invalid/${entry[0]}`,
+          'catalogue',
+        ),
+        catalogue: entry[0],
+      }
+      d.connectors.push(added)
+      return added
+    }
     if (method === 'POST') {
       const url = String(sent.url)
       if (url.includes('down'))

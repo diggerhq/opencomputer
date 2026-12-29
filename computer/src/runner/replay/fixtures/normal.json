@@ -357,6 +357,38 @@
    }
   },
   {
+   "at": 1560,
+   "out": "call",
+   "n": 6,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#1",
+      "title": "Thought for 1s",
+      "status": "complete",
+      "details": "Looking at the last run."
+     },
+     {
+      "type": "markdown_text",
+      "text": "word0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 1600,
+   "out": "result",
+   "n": 6,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 1640,
    "in": "delta",
    "delta": {
@@ -384,38 +416,6 @@
     },
     "at": 1792972801720,
     "sessionId": "cs#1"
-   }
-  },
-  {
-   "at": 1760,
-   "out": "call",
-   "n": 6,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.1",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#1",
-      "title": "Thought for 1s",
-      "status": "complete",
-      "details": "Looking at the last run."
-     },
-     {
-      "type": "markdown_text",
-      "text": "word0 word1 word2"
-     }
-    ]
-   }
-  },
-  {
-   "at": 1800,
-   "out": "result",
-   "n": 6,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {
@@ -494,6 +494,31 @@
    }
   },
   {
+   "at": 2160,
+   "out": "call",
+   "n": 7,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " word1 word2 word3 word4 word5 word6 word7"
+     }
+    ]
+   }
+  },
+  {
+   "at": 2200,
+   "out": "result",
+   "n": 7,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 2200,
    "in": "delta",
    "delta": {
@@ -525,22 +550,6 @@
   },
   {
    "at": 2360,
-   "out": "call",
-   "n": 7,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.1",
-    "chunks": [
-     {
-      "type": "markdown_text",
-      "text": " word3 word4 word5 word6 word7 word8 word9"
-     }
-    ]
-   }
-  },
-  {
-   "at": 2360,
    "in": "delta",
    "delta": {
     "type": "message.delta",
@@ -552,15 +561,6 @@
     },
     "at": 1792972802360,
     "sessionId": "cs#1"
-   }
-  },
-  {
-   "at": 2400,
-   "out": "result",
-   "n": 7,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {
@@ -637,6 +637,22 @@
   },
   {
    "at": 2760,
+   "out": "call",
+   "n": 8,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " word8 word9 word10 word11 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 2760,
    "in": "source",
    "what": {
     "t": "block",
@@ -664,6 +680,15 @@
    }
   },
   {
+   "at": 2800,
+   "out": "result",
+   "n": 8,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 2840,
    "in": "source",
    "what": {
@@ -678,37 +703,6 @@
    "in": "source",
    "what": {
     "t": "message"
-   }
-  },
-  {
-   "at": 2960,
-   "out": "call",
-   "n": 8,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.1",
-    "chunks": [
-     {
-      "type": "markdown_text",
-      "text": " word10 word11 "
-     },
-     {
-      "type": "task_update",
-      "id": "run#2",
-      "title": "Bash…",
-      "status": "in_progress"
-     }
-    ]
-   }
-  },
-  {
-   "at": 3000,
-   "out": "result",
-   "n": 8,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {
@@ -750,7 +744,7 @@
    }
   },
   {
-   "at": 3560,
+   "at": 3360,
    "out": "call",
    "n": 9,
    "method": "chat.appendStream",
@@ -768,7 +762,7 @@
    }
   },
   {
-   "at": 3600,
+   "at": 3400,
    "out": "result",
    "n": 9,
    "ok": true,

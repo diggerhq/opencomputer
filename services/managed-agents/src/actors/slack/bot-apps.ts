@@ -163,7 +163,7 @@ export async function dropBotApp(at: BotAppsAt, bot: string): Promise<Reply<{ le
     const out = await takeOut(at, row);
     if (out === "later") return refused("slack_unavailable", "Slack did not take the app out. Try again in a minute.", { retryAfterMs: 60_000 });
     at.sql.exec("DELETE FROM bot_apps WHERE attempt = ? AND bot_token = ?", row.attempt, row.bot_token);
-    forgetNotices(at.sql);
+    forgetPlaces(at.sql);
     // Installed again meanwhile, with another token.
     if (rowOf(at.sql, bot)) return refused("slack_unavailable", "The app was added to Slack again just now. Try again.", { retryAfterMs: 1_000 });
     return { ok: true, ...(out === "never" ? { left: { id: row.app_id, name: row.name } } : {}) };
@@ -214,12 +214,19 @@ async function takeOut(at: BotAppsAt, row: Kept): Promise<"out" | "later" | "nev
 export function leaveWorkspace(sql: Sql): (at: BotAppsAt) => Promise<unknown> {
   const rows = sql.exec<Kept & Record<string, string>>(`SELECT ${KEPT} FROM bot_apps WHERE bot_token IS NOT NULL`);
   sql.exec(`UPDATE bot_apps SET state = 'failed', failure = 'workspace_changed', since = ?, bot_token = NULL, bot_user = NULL, team_id = NULL, team_name = NULL WHERE state = 'active' OR ${OPEN}`, Date.now());
-  forgetNotices(sql);
+  forgetPlaces(sql);
   return (at) => Promise.all(rows.map((row) => takeOut(at, row)));
 }
 
-/** What a thread was told is kept while the app is in Slack: added again, it says it again. */
-export const forgetNotices = (sql: Sql): void => void sql.exec("DELETE FROM bot_notices WHERE attempt NOT IN (SELECT attempt FROM bot_apps WHERE bot_token IS NOT NULL)");
+/** What an app said in a place, and how far it read there, is kept while it is in Slack: added again, it begins anew. */
+export function forgetPlaces(sql: Sql): void {
+  const out = "attempt NOT IN (SELECT attempt FROM bot_apps WHERE bot_token IS NOT NULL)";
+  sql.transaction(() => {
+    sql.exec(`DELETE FROM marks WHERE thread_key IN (SELECT session_id FROM bot_place WHERE ${out})`);
+    sql.exec(`DELETE FROM bot_place WHERE ${out}`);
+    sql.exec(`DELETE FROM bot_notices WHERE ${out}`);
+  });
+}
 
 export const appSecrets = async (at: BotAppsAt, a: { bot: string; attempt: string; secrets: string }): Promise<{ client: string; signing: string }> =>
   JSON.parse(await unseal(a.secrets, at.sealKey, "bot-slack-app", secretContext(at.org, a.bot, a.attempt))) as { client: string; signing: string };

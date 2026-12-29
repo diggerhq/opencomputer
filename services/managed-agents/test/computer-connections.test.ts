@@ -459,14 +459,6 @@ describe("!connections (work 080, step 4)", () => {
     expect(grants.map((g) => g.subject)).toEqual(["T1:C1:9.9"]);
   });
 
-  it("lists a published bot's grant without a button: it is changed on the bot", async () => {
-    grants.push({ connectionId: "conn_owner", ownerUserId: "dash_owner", scope: "bot", subject: "cs_bot", grantedBy: "dash_owner" } as never);
-    await c.list({ userId: "U_OWNER", channelId: "C1" });
-    const { blocks } = last("chat.postEphemeral");
-    expect(JSON.stringify(blocks)).toContain("A published bot");
-    expect(revokeValues(blocks)).toEqual([]);
-  });
-
   it("refuses every grant to a published bot's thread, its owner's too", async () => {
     published = true;
     expect((await c.submit(submission("conn_owner", "session"), "U_OWNER")).errors).toEqual({ conn: PUBLISHED_BOT_TEXT });

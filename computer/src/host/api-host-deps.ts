@@ -11,7 +11,8 @@ import type { SandboxPlace } from './sandbox/scripts.js';
 import type { HostSessionWriter, HostWriterOptions, scanJournals } from './session-writer.js';
 
 export interface StartOptions {
-  secrets?: SessionSecret[];
+  /** The session's newest set, asked for in the moment it is sent (secret-sets.ts): it can change while the start waits. */
+  secrets?(): SessionSecret[] | undefined;
   model?: ModelRoute;
   /** The published bot it runs as; absent: a person. */
   bot?: PublishedBot;

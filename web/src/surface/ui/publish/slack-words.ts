@@ -11,6 +11,10 @@ import { sentence } from './publish-form'
 /** Where a person makes the token, and finds the apps they made. */
 export const SLACK_APPS = 'https://api.slack.com/apps'
 
+/** Said to the owner before the app is made and while it is there: what we cannot keep for them. */
+export const YOURS_IN_SLACK =
+  'In Slack the app is yours. You, and anyone you add to it at api.slack.com/apps, can read its signing secret and token there, and change what it may do.'
+
 /** `onToken`: another token is what helps, so it is said on the field. */
 export interface NotMade {
   onToken: boolean

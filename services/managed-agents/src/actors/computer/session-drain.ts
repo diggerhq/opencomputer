@@ -25,10 +25,10 @@ import type { DeliveredOutcome, Inbox, InboxEntry, InboxKind } from "../session-
 import type { DeltaPush, LiveRpc } from "../live/contract.js";
 import type { ApiOp, ApiReply, ApiRequest, StartSpec } from "./contract.js";
 import type { ApiTelemetry, Prepared } from "./telemetry/api.js";
-import type { RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
+import type { MemberSubscription, RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { type SessionAddress, deliveryRefusal } from "./host-bridge.js";
 import { logOf, threadWriterOf } from "../addresses.js";
-import { ThreadFeed } from "./thread-feed.js";
+import { ThreadFeed, type Asked, type Shown } from "./thread-feed.js";
 import type { SlackThread, ThreadOpen, ThreadWriterRpc } from "../thread-writer/contract.js";
 import { emitter, type Emitter } from "../../telemetry/log-emitter.js";
 import type { Sql } from "../../durable/sql.js";
@@ -41,6 +41,7 @@ import type { ComputerKeys } from "./held-for-org/keys/keys.js";
 import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/api-shapes.js";
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
 import { type CalvinPerson, personForBot, personForMember } from "../../host-protocol/person.js";
+import { inOrder } from "./held-for-org/secrets/secrets-store.js";
 import type { SessionSecret } from "../../host-protocol/secrets.js";
 import type { CalvinSlackFile } from "../../host-protocol/slack-file.js";
 import { parseSessionKey, sessionKey } from "../../host-protocol/session-key.js";
@@ -95,6 +96,12 @@ export const STALE_EPOCH_RESEND_MS = 5_000;
 const APPLIED_MAX = 1_024;
 /** A journal gap closes the host's socket (it reconnects and resends from the last ack) at most this often. */
 export const GAP_CLOSE_INTERVAL_MS = 30_000;
+/**
+ * Appends of one session out at the log at once. A host sends a batch (512 KiB at most) without waiting for the ack
+ * of the one before, and a backlog whole after a relink: this bounds what the log's queue holds of a session. A
+ * batch past it is sent when the ones before it are answered.
+ */
+export const JOURNAL_OUT_MOST = 8;
 const TICKETS_PER_MINUTE = 60;
 /** Who typed while no host was there is told to it at its `hello`, for this long: a page still typing asks again every 45 s. */
 export const PREPARE_WAITS_MS = 5 * 60_000;
@@ -143,6 +150,8 @@ export interface ApiRow {
   threadWriter: string | null;
   /** The published bot the session runs as (its id), from `start`; null: a person's thread. */
   bot: string | null;
+  /** Where the session is in Slack as a published bot's conversation (`Shown` as JSON), from `start`; null for any other. */
+  botPlace: string | null;
 }
 
 /**
@@ -166,7 +175,7 @@ const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id A
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
   active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces,
-  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, runner_features AS runnerFeatures, thread_writer AS threadWriter, bot FROM sessions`;
+  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, runner_features AS runnerFeatures, thread_writer AS threadWriter, bot, bot_place AS botPlace FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -201,12 +210,14 @@ const COLUMNS: Array<[string, string]> = [
   ["thread_writer", "TEXT"],
   // The published bot it runs as (design 031 3.2), from `start`. Whether the bot takes messages now is Org's to say.
   ["bot", "TEXT"],
-  // When a published bot's session was last sent a frame that starts its runner; null once a runner of it reports itself.
+  // Where it is in Slack as that bot's conversation (design 031 6.2), from `start`: the platform's alone, never sent to a host.
+  ["bot_place", "TEXT"],
+  // When the session was last sent a frame that starts its runner; null once a runner of it reports itself.
   ["start_sent_at", "INTEGER"],
 ];
 
 /** How long after such a frame a runner may still be on its way up: its clones are fetched before it first reports. */
-const START_LASTS_MS = 10 * 60_000;
+export const START_LASTS_MS = 10 * 60_000;
 
 /** What a session's row says of a runner that has gone: it ended, or the host lost it. */
 const isGone = (status: string | null | undefined): boolean => status === "stopped" || status === "error";
@@ -232,6 +243,8 @@ export interface SessionsApiDeps {
   /** Starts or wakes the computer (no Slack notice). */
   wake: () => Promise<void>;
   computerStatus: () => "ready" | "asleep" | "not_set_up";
+  /** The subscription this member's threads run on; null when they have none. */
+  subscriptionOf?: (member: string) => Promise<MemberSubscription | null>;
   /**
    * Billing's admission for a session's spending entries, asked before the machine is woken or a frame
    * sent (cached); a refusal owes the session's paywall. Throws when billing is unavailable.
@@ -258,6 +271,8 @@ export interface SessionsApiDeps {
   linkOfSlack: (slackUserId: string) => string | undefined;
   /** The vault's secrets for a session (secrets-store.ts `forSession`), sent with its `start`. Absent: none. */
   secretsFor?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId" | "bot">) => Promise<SessionSecret[]>;
+  /** The number of the secrets' state (secrets-store.ts `rev`), read around `secretsFor`. Absent: sets go without one. */
+  secretsRev?: () => number;
   /** Passes to the files a Slack message carries, by file id (slack-api/file-pass.ts). Absent: none are made. */
   filePasses?: (sessionId: string, files: CalvinSlackFile[]) => Promise<Record<string, string>>;
   slackTeamId: () => string | undefined;
@@ -277,7 +292,7 @@ export interface SessionsApiDeps {
   /** A Slack thread's writer, by id (actors/addresses.ts `threadWriterOf`). Absent: the `THREAD_WRITERS` binding. */
   threadWriter?: (id: string) => ThreadWriterRpc;
   /** The claim of the writer of a thread a session holds (design 029, S6): its id, the same for everyone who asks; null when the session does not hold the thread. Absent: no session is fed. */
-  threadWriterFor?: (key: string, sessionId: string, emit: Emitter) => Promise<string | null>;
+  threadWriterFor?: (place: SlackThread, sessionId: string, emit: Emitter) => Promise<string | null>;
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId" | "bot">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
@@ -340,9 +355,9 @@ export class ComputerSessionsApi {
       const row = [...this.deps.sql.exec(`${ROW_SELECT} WHERE session_id = ?`, sessionId)][0] as unknown as ApiRow | undefined;
       if (!row) return undefined;
       const at = addressOf(row);
-      return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, writer: row.threadWriter ?? null };
+      return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, ...(row.botPlace ? { place: JSON.parse(row.botPlace) as Shown } : {}), writer: row.threadWriter ?? null };
     },
-    bound: (thread: SlackThread, sessionId) => this.deps.threadWriterFor?.(sessionKey(thread.team, thread.channel, thread.ts), sessionId, this.emit) ?? Promise.resolve(null),
+    bound: (thread, sessionId) => this.deps.threadWriterFor?.(thread, sessionId, this.emit) ?? Promise.resolve(null),
     // One durable counter per Computer. Rebuilding a session row must not let a clock step back
     // make the next turn look older than an open the writer has already accepted.
     dispatched: () => {
@@ -364,7 +379,8 @@ export class ComputerSessionsApi {
       this.watching(sessionId);
     },
   });
-  private readonly chains = new Map<string, Promise<void>>();
+  /** A session's journal batches that are out: the log's stub they went by, and the last one's answer taken. */
+  private readonly chains = new Map<string, { log: SessionLogRpc; last: Promise<void>; out: number; held: number }>();
   private readonly tickets = new Map<string, number[]>();
   private gapClosedAt = 0;
   /** People (their `dir`) who typed while no host was there, and until when it is worth telling it. In memory: a hint, like `watches`. */
@@ -582,8 +598,10 @@ export class ComputerSessionsApi {
     }
   }
 
-  private me(caller: ApiRequest): ApiReply {
+  private async me(caller: ApiRequest): Promise<ApiReply> {
     const key = caller.apiKey;
+    // A person's own, so only their own credential is told: never an agent's or a project's.
+    const personal = caller.principal.kind !== "agent" && key?.kind !== "project";
     return {
       status: 200,
       body: {
@@ -595,6 +613,7 @@ export class ComputerSessionsApi {
         computer: { status: this.deps.computerStatus(), region: null, wireUrl: this.deps.env.WIRE_PUBLIC_URL || null },
         defaults: { model: MODELS[0]!.id, effort: null, mode: DEFAULT_MODE, speed: null },
         capabilities: capabilities(attachmentsOf(this.deps.env) !== null),
+        subscription: (personal && (await this.deps.subscriptionOf?.(caller.principal.subject))) || null,
       },
     };
   }
@@ -700,23 +719,23 @@ export class ComputerSessionsApi {
     const now = this.now();
     const role = spec.role ? JSON.stringify(spec.role) : null;
     const metadata = Object.keys(s.metadata ?? {}).length ? JSON.stringify(s.metadata) : null;
-    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null, spec.bot?.id ?? null];
+    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null, spec.bot?.id ?? null, spec.place ? JSON.stringify(spec.place) : null];
     if (this.row(s.id)) {
-      this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ? WHERE session_id = ?", ...set, s.id);
+      this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ?, bot_place = ? WHERE session_id = ?", ...set, s.id);
     } else if (this.rowByKey(key)) {
       // A Slack thread this Computer already ran: the same row, now named by its session.
       // A writer belongs to the previous session alone. The new one must claim its own.
       this.deps.sql.exec(
-        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ?, session_id = ?, thread_writer = NULL, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
+        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ?, bot_place = ?, session_id = ?, thread_writer = NULL, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
         ...set, s.id, member, key,
       );
     } else {
       const names = storageNames(key);
       const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email, bot: spec.bot?.id });
       this.deps.sql.exec(
-        `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by, bot,
+        `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by, bot, bot_place,
            created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email, storage_dir, codex_name, owner_dir)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         key, slack?.teamId ?? "", slack?.channelId ?? "", slack?.threadTs ?? "", slackUser,
         ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email, names?.dir ?? null, names?.codexName ?? null, dir,
       );
@@ -861,15 +880,17 @@ export class ComputerSessionsApi {
     if (routed?.error) return;
     const as = this.runsAs(row);
     this.requireSayable(routed?.session ?? this.spec(row), as.bot);
-    const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
-    // Routing and secrets can also yield. Only the current session may start this folder.
-    if (row.originType === "slack" && !this.hasRow(sessionId)) return;
     const id = crypto.randomUUID();
-    this.startSent(row);
-    const sent = this.deps.send({
-      t: "start", id, session: routed?.session ?? this.spec(row), ...as, epoch: inbox.epoch, lastSeq: inbox.lastSeq,
-      ...(secrets ? { secrets } : {}), role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
+    const sent = await this.withSecrets(row, (secrets) => {
+      // Routing and secrets can also yield. Only the current session may start this folder.
+      if (row.originType === "slack" && !this.hasRow(sessionId)) return undefined;
+      this.startSent(row);
+      return this.deps.send({
+        t: "start", id, session: routed?.session ?? this.spec(row), ...as, epoch: inbox.epoch, lastSeq: inbox.lastSeq,
+        ...secrets, role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
+      });
     });
+    if (sent === undefined) return;
     if (!sent) return this.awaitHost(sessionId, true, [], token);
     this.pending.set(id, { sessionId, resolve: () => undefined, timer: setTimeout(() => this.settle(id, {}), HOST_CALL_TIMEOUT_MS) });
   }
@@ -903,9 +924,16 @@ export class ComputerSessionsApi {
     return row.bot === null ? {} : { bot: this.deps.publishedBot(row.bot) };
   }
 
-  /** Before a frame with a spec: what the host asks for the session from here on may be for its start (`ended`). */
+  /** `send` in the step the session's secrets are as they are now (secrets-store.ts `inOrder`), given what the frame says of them. */
+  private async withSecrets<T>(row: ApiRow, send: (secrets: { secrets?: SessionSecret[]; secretsRev?: number }) => T): Promise<T> {
+    const { secretsFor, secretsRev } = this.deps;
+    if (!secretsFor) return send({});
+    return secretsRev ? inOrder(() => secretsFor(row), secretsRev, send) : send({ secrets: await secretsFor(row) });
+  }
+
+  /** Before a frame with a spec: what the host asks for the session from here on may be for its start (`ended`), and a change of its secrets is for it too. */
   private startSent(row: ApiRow): void {
-    if (row.bot !== null) this.deps.sql.exec("UPDATE sessions SET start_sent_at = ? WHERE session_id = ?", this.now(), row.sessionId);
+    this.deps.sql.exec("UPDATE sessions SET start_sent_at = ? WHERE session_id = ?", this.now(), row.sessionId);
   }
 
   /**
@@ -937,7 +965,7 @@ export class ComputerSessionsApi {
   private async deliver(row: ApiRow, entry: InboxEntry, inbox: Inbox): Promise<DeliveredOutcome | "lost"> {
     let session = this.spec(row);
     this.requireSayable(session, this.runsAs(row).bot, entry);
-    // Asked for beside the route and the secrets, so a message with files waits for the longest of them, and one without for nothing.
+    // Asked for beside the route, so a message with files waits for the longer of them, and one without for nothing.
     // None for a published bot: a pass reads with the organization's Slack app.
     const passes = row.bot === null ? this.filePasses(row.sessionId, entry) : undefined;
     let model: RoutedApiSession["model"];
@@ -954,16 +982,17 @@ export class ComputerSessionsApi {
         model = routed.model;
       }
     }
-    const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
     // A turn's attachments (work 126) ride beside `params`, not in them: the runner reads the frame's own
     // `attachments` and takes an unknown field in `params` as `invalid_request`.
-    const { attachments, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
+    // Nor what a turn answers in Slack (`asked`), which is the thread's writer's to know and no runner's.
+    const { attachments, asked, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
     const method = DRAIN_METHODS[entry.kind];
     const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
     const dims = { ...dispatchOf(entry), session_key: row.sessionId, surface: surfaceOfSession(row), method };
     // The session's threads hear of the turn before the host does: their fold is there for its first text. Not waited for.
     const turnId = entry.kind === "turn" && isId("tn", entry.id) ? entry.id : undefined;
-    this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null, turnId);
+    const place = row.botPlace ? { place: JSON.parse(row.botPlace) as Shown, ...(asked ? { asked: asked as Asked } : {}) } : undefined;
+    this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null, turnId, place);
     let sentAt: number | undefined;
     const sent = () => {
       sentAt = Date.now();
@@ -972,30 +1001,32 @@ export class ComputerSessionsApi {
       this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at), session_kind: session.kind, via: apiVia(entry.actor.via) });
     };
     const filePasses = passes && (await passes);
-    this.startSent(row);
-    const outcome = await this.ask({
-      t: "api",
-      id: crypto.randomUUID(),
-      sessionId: row.sessionId,
-      method: DRAIN_METHODS[entry.kind],
-      // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
-      params: { ...body, sessionId: row.sessionId, ...(turnId ? { turnId } : {}) },
-      ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
-      actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
-      member: entry.actor.subject,
-      idempotencyKey: entry.id,
-      ...(entry.trace ? { requestId: entry.trace } : {}),
-      session,
-      ...this.runsAs(row),
-      epoch: inbox.epoch,
-      lastSeq: inbox.lastSeq,
-      ...(secrets ? { secrets } : {}),
-      ...(model ? { model } : {}),
-      // Design 022 3.1: the surface the message came from (none: not on the frame, which the runner reads as null), and the set.
-      ...(entry.surfaceId ? { surfaceId: entry.surfaceId } : {}),
-      ...(surfaces ? { surfaces } : {}),
-      ...(filePasses ? { filePasses } : {}),
-    }, sent);
+    const outcome = await this.withSecrets(row, (secrets) => {
+      this.startSent(row);
+      return this.ask({
+        t: "api",
+        id: crypto.randomUUID(),
+        sessionId: row.sessionId,
+        method: DRAIN_METHODS[entry.kind],
+        // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
+        params: { ...body, sessionId: row.sessionId, ...(turnId ? { turnId } : {}) },
+        ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
+        actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
+        member: entry.actor.subject,
+        idempotencyKey: entry.id,
+        ...(entry.trace ? { requestId: entry.trace } : {}),
+        session,
+        ...this.runsAs(row),
+        epoch: inbox.epoch,
+        lastSeq: inbox.lastSeq,
+        ...secrets,
+        ...(model ? { model } : {}),
+        // Design 022 3.1: the surface the message came from (none: not on the frame, which the runner reads as null), and the set.
+        ...(entry.surfaceId ? { surfaceId: entry.surfaceId } : {}),
+        ...(surfaces ? { surfaces } : {}),
+        ...(filePasses ? { filePasses } : {}),
+      }, sent);
+    });
     if (sentAt !== undefined) {
       const duration_ms = Date.now() - sentAt;
       if (outcome.timedOut) this.emit("dispatch.replied", { ...dims, duration_ms, outcome: "timed_out", error_type: "timeout" }, "warn");
@@ -1195,27 +1226,55 @@ export class ComputerSessionsApi {
   /** One journal batch, after the session's previous ones: stored, mirrored to the row, acked. */
   journal(sessionId: string, epoch: number, events: Extract<CalvinHostToGatewayV4, { t: "journal" }>["events"]): Promise<void> {
     const received = performance.now();
+    // A frame naming a session with no runner row here is dropped (spec 36.3).
+    if (!this.hasRow(sessionId)) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.journal_unknown_session", sessionId }));
+      return Promise.resolve();
+    }
+    if (!Number.isInteger(epoch) || !Array.isArray(events)) return Promise.resolve();
+    // One stub while batches are out: its calls reach the log in the order they are made.
+    const chain = this.chains.get(sessionId) ?? { log: this.log(sessionId), last: Promise.resolve(), out: 0, held: 0 };
+    const { log } = chain;
+    // Said beside the append, not after it: what extends a reply that exists is shown without waiting for the log.
+    if (events.length) this.threads.events(sessionId, epoch, events);
+    // Sent as the frame comes, not when the batches before it are answered: the log takes them one at a time in
+    // the order they were sent and refuses one whose predecessor it does not hold (`gap`), so a burst of batches is
+    // held after one answer's time, not one for each. A writer of an older epoch is fenced by the log itself
+    // (`stale_epoch`, in `appended`).
+    // An empty batch is the host asking for the epoch it is missing (a held frame past its deadline,
+    // review r3 P1-1): answered as a stale batch is, rate-limited. At the log's epoch it is nothing.
+    // The epoch is the SessionLog's (spec 40.10): read there, never kept here.
+    let sent = received;
+    const send = () => {
+      chain.out++;
+      sent = performance.now();
+      return new Promise<AppendResult | Awaited<ReturnType<SessionLogRpc["epochTail"]>>>((resolve) =>
+        resolve(events.length ? log.append(this.identity(sessionId), epoch, events) : log.epochTail(this.identity(sessionId))),
+      ).then(
+        (value) => ({ value, at: performance.now() }),
+        (error: unknown) => ({ error, at: performance.now() }),
+      );
+    };
+    // At most `JOURNAL_OUT_MOST` out; one past that waits for its turn, and so does every one behind it, or it
+    // would reach the log first.
+    const held = chain.held > 0 || chain.out >= JOURNAL_OUT_MOST;
+    if (held) chain.held++;
+    let out = held ? undefined : send();
+    // Answers are taken in the order of their batches: the row, the ack and the writer never hear a later one first.
     const run = async () => {
-      const ran = performance.now();
-      // A frame naming a session with no runner row here is dropped (spec 36.3).
-      if (!this.hasRow(sessionId)) {
-        console.warn(JSON.stringify({ level: "warn", event: "computer.journal_unknown_session", sessionId }));
-        return;
+      if (!out) {
+        chain.held--;
+        out = send();
       }
-      if (!Number.isInteger(epoch) || !Array.isArray(events)) return;
-      // An empty batch is the host asking for the epoch it is missing (a held frame past its deadline,
-      // review r3 P1-1): answered as a stale batch is, rate-limited. At the log's epoch it is nothing.
-      // The epoch is the SessionLog's (spec 40.10): read there, never kept here.
-      if (events.length === 0) {
-        const at = await this.log(sessionId).epochTail(this.identity(sessionId));
+      const answer = await out;
+      chain.out--;
+      const ran = performance.now();
+      if ("error" in answer) throw answer.error;
+      if (!events.length) {
+        const at = answer.value as Awaited<ReturnType<SessionLogRpc["epochTail"]>>;
         return at && epoch < at.epoch ? this.staleEpoch(sessionId) : undefined;
       }
-      // A writer of an older epoch is fenced by the log itself (`stale_epoch`, in `appended`).
-      const began = performance.now();
-      // Said beside the append, not after it: what extends a reply that exists is shown without waiting for the log.
-      this.threads.events(sessionId, epoch, events);
-      const result = await this.log(sessionId).append({ sessionId, organizationId: this.deps.organizationId() }, epoch, events);
-      const answered = performance.now();
+      const result = answer.value as AppendResult;
       if (result.ok) this.threads.committed(sessionId, epoch, result.ack);
       this.appended(sessionId, epoch, result);
       const acked = performance.now();
@@ -1223,20 +1282,21 @@ export class ComputerSessionsApi {
         sessionId,
         epoch,
         events,
-        appendMs: answered - began,
-        chainWaitMs: ran - received,
-        preMs: began - received,
-        postMs: acked - answered,
+        appendMs: answer.at - sent,
+        chainWaitMs: ran - answer.at,
+        preMs: sent - received,
+        postMs: acked - ran,
         ...(result.ok ? { ackMs: acked - received } : {}),
         result,
       });
     };
-    const next = (this.chains.get(sessionId) ?? Promise.resolve()).then(run).catch((error: unknown) => {
+    const next = chain.last.then(run).catch((error: unknown) => {
       console.error(JSON.stringify({ level: "error", event: "computer.journal_append_failed", sessionId, message: String(error) }));
     });
-    this.chains.set(sessionId, next);
+    chain.last = next;
+    this.chains.set(sessionId, chain);
     void next.finally(() => {
-      if (this.chains.get(sessionId) === next) this.chains.delete(sessionId);
+      if (chain.last === next) this.chains.delete(sessionId);
     });
     return next;
   }

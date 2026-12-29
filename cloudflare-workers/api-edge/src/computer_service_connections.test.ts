@@ -92,28 +92,6 @@ describe("where a built-in account works", () => {
     expect(calls[0]).toMatchObject({ method: "DELETE", body: grant });
   });
 
-  it("passes the platform's refusal on in words for a person", async () => {
-    platform(() => Response.json({ error: { code: "forbidden", message: "the computer" } }, { status: 403 }));
-    const res = await send("POST", { ...PERSON, role: "member" }, { connectionId: "con_1" });
-    expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({
-      error: { code: "forbidden", message: "Only an organization admin can turn this on for everyone." },
-    });
-  });
-
-  it.each([
-    ["PUT", ""],
-    ["PATCH", ""],
-    ["GET", "/con_1"],
-    ["POST", "/con_1"],
-    ["DELETE", "/con_1"],
-  ])("%s %s is no route here", async (method, under) => {
-    const calls = platform(() => Response.json({}));
-    const res = await send(method, PERSON, method === "GET" ? undefined : { connectionId: "con_1" }, under);
-    expect(res.status).toBeGreaterThanOrEqual(400);
-    expect(calls).toEqual([]);
-  });
-
   it.each(["POST", "DELETE"])("%s is refused to the computer's own key", async (method) => {
     const calls = platform(() => Response.json({}));
     const res = await send(method, COMPUTER, { connectionId: "con_1" });

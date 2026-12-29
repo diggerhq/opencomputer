@@ -3,6 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import type { BotAudience, BotGrant } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
+import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { listed } from '@/managed-agents/connectors/accounts'
 import { useS, useSurface } from '../../hooks'
@@ -19,6 +20,7 @@ import { RepositoryMenu } from './RepositoryMenu'
 import { AudienceDialog } from './AudienceDialog'
 import { BotLine, Note } from './BotLine'
 import { InSlack } from './InSlack'
+import { iconOf } from './grant-icon'
 import { usePeople, type People } from './people'
 import { keyOf, rightsLine } from './publish-form'
 import { useAsks, useGrants, type Told } from './use-grants'
@@ -30,14 +32,19 @@ const AT_LABEL = 'absolute right-1 bottom-0.5'
 const NAMED = 3
 const CHATS = 5
 
-const iconOf = (kind: BotGrant['kind']) =>
-  kind === 'repository' ? I.repo : I.connection
-
 /** A name for a member: one who left is no longer listed, and none is until the list is read. */
 const nameOf = (people: People | null, id: string) =>
   people
     ? (people.members.find((m) => m.id === id)?.name ?? 'Someone who left')
     : 'A teammate'
+
+/** Whose a chat is, by its key. A direct message in Slack goes by its person once its row says who that is; a thread there has several. */
+function chatOf(key: string, holder: string | null | undefined, people: People | null) {
+  const [, channel] = /^slack:[^:]+:([^:]+)/.exec(key) ?? []
+  if (!channel) return nameOf(people, key.replace(/^user:/, ''))
+  if (!channel.startsWith('D')) return 'Thread in Slack'
+  return holder ? nameOf(people, holder) : 'Direct message in Slack'
+}
 
 function whoLine(audience: BotAudience | null, people: People | null) {
   if (audience === 'org' || !audience)
@@ -81,7 +88,9 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
       description: `${
         g.kind === 'repository'
           ? `${bot.title} can’t reach ${g.label} any more. Commits it has not pushed to this repository will be lost.`
-          : `${bot.title} stops acting through ${g.label} at once.`
+          : g.kind === 'secret'
+            ? `${bot.title} has it no more from its next command on. Whoever copied it still has it: to end that, replace it where it came from.`
+            : `${bot.title} stops acting through ${g.label} at once.`
       } What it already read stays in what it knows and in its chats. For a clean break, close this bot and publish afresh.`,
       confirmLabel: 'Take it off',
       destructive: true,
@@ -287,7 +296,8 @@ function Chats({ bot, people }: { bot: string; people: People | null }) {
   return (
     <Section title="Chats">
       {shown.map((c) => {
-        const line = sessions.get(c.sessionId)?.lastText
+        const row = sessions.get(c.sessionId)
+        const line = row?.lastText
         return (
           <Pressable
             key={c.sessionId}
@@ -295,10 +305,16 @@ function Chats({ bot, people }: { bot: string; people: People | null }) {
             className={SIDE_ROW}
             onClick={() => surface.openThread(c.sessionId)}
           >
-            <span className="text-muted-foreground flex-none">{I.chat}</span>
+            <span className="text-muted-foreground flex-none">
+              {c.key.startsWith('slack:') ? (
+                <SlackMark className="size-3.5" />
+              ) : (
+                I.chat
+              )}
+            </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate">
-                {nameOf(people, c.key.replace(/^user:/, ''))}
+                {chatOf(c.key, row?.holder, people)}
               </span>
               <span className="text-muted-foreground flex text-xs">
                 {line ? <span className="truncate">{line}</span> : null}

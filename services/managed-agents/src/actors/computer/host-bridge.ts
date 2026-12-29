@@ -56,7 +56,7 @@ export function encode(frame: CalvinGatewayToHost, rows: BridgeRows, hostFeature
     case "people":
       return { frame: { t: "people", people: homes(frame.people) } };
     case "secrets":
-      return named(rows, frame.sessionKey, (sessionId) => ({ t: "secrets", sessionId, secrets: frame.secrets }));
+      return named(rows, frame.sessionKey, (sessionId) => ({ t: "secrets", sessionId, secrets: frame.secrets, ...(frame.secretsRev === undefined ? {} : { secretsRev: frame.secretsRev }) }));
     case "connection-granted":
       return named(rows, frame.sessionKey, (sessionId) => ({ t: "connection-granted", sessionId, service: frame.service }));
     case "model":

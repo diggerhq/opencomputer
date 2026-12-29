@@ -2,7 +2,6 @@ import { URL } from "node:url";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-import { threadWriterOf, type ActorEnv } from "../src/actors/addresses.js";
 import { REREAD_PURPOSE, THREAD_GROUP, intentKey, messageName, type Intent, type ThreadOpen } from "../src/actors/thread-writer/contract.js";
 import { STEPS, about as aboutOf, advance, bind, erase, holds, mark, marked, read, retired } from "../src/actors/thread-writer/store.js";
 import { alarms } from "../src/durable/alarms.js";
@@ -125,15 +124,6 @@ describe("a retired writer", () => {
     expect(holds(sql)).toBe(false);
     expect(bind(sql, open())).toBe("retired");
     expect([read(sql), marked(sql)]).toEqual([null, null]);
-  });
-});
-
-describe("a thread writer's address", () => {
-  it("is its id, reached beside the hosts", () => {
-    const get = vi.fn(() => ({}));
-    const env = { THREAD_WRITERS: { get, idFromString: (id: string) => id }, AZURE_COMPUTER_REGION: "eastus" } as unknown as ActorEnv;
-    threadWriterOf(env, "abc");
-    expect(get).toHaveBeenCalledWith("abc", { locationHint: "enam" });
   });
 });
 

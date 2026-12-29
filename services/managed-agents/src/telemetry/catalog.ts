@@ -54,7 +54,12 @@ export const CATALOG = {
   'command.handled': gateway('command'),
   // Raw times, epoch ms: Slack's own of the message, the event received, the status asked for; `occurred_at`: confirmed. `dispatch_id`: the message's `tn_` id.
   // `by`: `person`, or `agent` for a post into the thread from another one, which no person waits on.
-  'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'requested_at'),
+  // `received_at` is the edge's clock for a person's message (the actor's for an agent's post, or under an edge from before the stamps).
+  // The way in, only for a message acknowledged as it is accepted (raw, epoch ms): `looked_up_at`, the edge's clock when the workspace's
+  // organization was known (`lookup`: memory | colo | router, the layer that answered; after a stale link, the second lookup's).
+  // Then the actor's clock: `constructed_at` (the object loaded: after `received_at` means it was asleep for this message),
+  // `entered_at` (`accept` began), `ready_at` (its `ready()` done). A Durable Object's clock stands still between I/O.
+  'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'looked_up_at', 'lookup', 'constructed_at', 'entered_at', 'ready_at', 'requested_at'),
   'links.resolved': gateway('count', 'timed_out', 'forwarded'),
   'dispatch.created': gateway('attempt'),
   // `wait_ms`: since the dispatch row was created (work 068); on the inbox path, since the entry was accepted.
@@ -98,9 +103,15 @@ export const CATALOG = {
   // A session's writer asked for at a dispatch (`kept` claimed | had_one | none: it holds no thread). `wanted`: the Computer's city;
   // `city`: where the one offered was made, of `made` tries. The share with `same_city` false is what a move of placement would show in.
   'thread.writer_claimed': gateway('kept', 'wanted', 'city', 'same_city', 'made'),
-  // A session's turn was announced to a writer that is not its own: `reason` retired (its session was deleted) | session | thread.
-  'thread.open_refused': gateway('reason'),
+  // A published bot's token lookup failed. The call will be retried.
+  'thread.bot_lookup_failed': gateway(),
+  // An open after its root wait ended (no_place), or a writer that refused the binding (retired, session, thread).
+  'thread.open_refused': gateway('reason', 'public_turn_id'),
+  // A post the writer would not send, for good: `code` Slack's, or wrong_place | not_held (it names a place that is not the writer's, or one it does not write).
+  'thread.post_refused': gateway('method', 'code'),
   'thread.card_refused': gateway('gateway_session_id', 'card_id', 'reason'),
+  // A call of a bot's turn that no `open` told the place of (`PLACE_MS`): not sent, and lost.
+  'thread.no_place': gateway('gateway_session_id', 'public_turn_id', 'waited_ms'),
   // A read of the session's log failed (design 029 S4, catch-up). The feed reads again, slower each time: a writer
   // that never reads its log is this event again and again, and no `thread.caught_up`.
   'thread.log_unread': gateway('epoch', 'seq'),
@@ -113,12 +124,13 @@ export const CATALOG = {
   // revoked|failed|rejected|unconfigured; `tries` actor calls (retryable errors again, up to 3; the stale-link retry). Unverified requests carry only `reason`
   // and `skipped` (how many this isolate did not send since its last). duration_ms: received → result. An actor call that
   // hangs until the isolate or its waitUntil ends leaves no row.
-  // `app`: a published bot's own app, by its attempt; absent for the organization's.
+  // `app`: a published bot's own app, by its attempt; absent for the organization's. Its messages are `accepted` to be read
+  // back from Slack; what became of each is the log line `slack.bot_message` (actors/slack/bot-heard.ts).
   // `dm`: a direct message to the app (Slack's channel_type im), so one that never became a turn can be told apart.
   'slack.delivery': gateway('route', 'result', 'reason', 'app', 'kind', 'dm', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),
   // One per Slack message the actor accepted, once it is settled (work 216; actors/slack/durable-object.ts): `result`
   // turn (SessionLog took it: started or queued; with session_key) | command | ignored | refused | failed (the queue gave
-  // up). `reason`: ignored other_team|not_addressed|empty|duplicate; refused not_member|forbidden|inbox_full|
+  // up). `reason`: ignored other_team|not_addressed|empty|duplicate|for_another_app; refused not_member|forbidden|inbox_full|
   // use_conversation|bot_closed|bot_ended|bot_suspended|not_in_audience|not_found|idempotency_conflict|session_<code>; command the command; failed gave_up. Codes outside
   // [a-z0-9_] are `other`. `addressed` dm|mention|thread (a reply in a thread the app runs)|none. `surface_event_id`
   // joins it to `slack.delivery`. Never text, channel or person.

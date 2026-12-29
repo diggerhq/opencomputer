@@ -378,7 +378,7 @@ const link = gatewayLink({
   hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover', 'typed-input', ...(sandbox ? ['published-bots'] : [])], hostId: identity.hostId, version: VERSION,
     sessions: [...runners.values()].flatMap((r) => (r.report ? [gatewayReport(r.report)] : [])), profiles: subs.profiles(), journals: api.journals() }),
   message: (m) => void onGateway(m).catch((e) => log.error('gateway message', m.t, e)),
-  closed: (code) => void updateOnClose(code, HOST_RUN),
+  closed: (code) => (tokens.unlinked(), void updateOnClose(code, HOST_RUN)),
 });
 function toGateway(m: HostToGateway) {
   link.send(m);
@@ -410,6 +410,7 @@ setInterval(() => {
 
 async function onGateway(m: GatewayToHost) {
   if (m.t === 'welcome' && updateOnWelcome(m.protocol, PROTOCOL_VERSION, HOST_RUN)) return link.refuse();
+  if (m.t === 'welcome') tokens.linked(); // requests held over the redial, and those the closed link left unanswered (tokens.ts)
   if (ci.onGateway(m)) return; // `ci-assign`, `ci-status`, `ci-drain`, `ci-marker` (work 168, ci-link.ts)
   if (subs.onGateway(m)) return; // `model`, `model-request` (work 097); reads `models` from `welcome` and `credentials`
   if (await api.onGateway(m)) return; // `start`, `api`, `open-blocks`, `journal-ack`, `access`, `revoked` (work 084, api-host.ts)
@@ -438,9 +439,9 @@ async function onGateway(m: GatewayToHost) {
     }
     case 'people': return org.peopleChanged(m);
     case 'secrets': {
-      // A session without a runner gets them with its next start.
+      // A session without a runner gets them with its next start, one whose start is under way with that (secret-sets.ts).
       const r = runners.find(m);
-      if (r) send(r.sock, { t: 'secrets', secrets: m.secrets } satisfies HostToRunner);
+      if (r) send(r.sock, { t: 'secrets', secrets: api.secrets(m.sessionId) ?? m.secrets } satisfies HostToRunner);
       return;
     }
     case 'connection-granted': {
@@ -519,6 +520,7 @@ for (const r of ofAnotherRelease(runners.values(), VERSION)) {
 }
 tm.emit('host.release_runners', { data: { kept: keptIdleMs.size, stopped: fenced, wire: WIRE ?? '' } });
 log.info(`host ${identity.hostId} (${VERSION}) run=${HOST_RUN} launch=${LAUNCH} ${workspacesEnabled() ? 'workspaces' : 'laptop'} mode, ${runners.size} live runner(s), pool ${POOL_SIZE}`);
+tokens.dialing(); // a request made during boot is held from here, not from when it was made (tokens.ts)
 link.dial();
 setInterval(fillPool, 30_000).unref();
 // The first Codex session after a boot would page in Codex's binaries as it starts (codex-preread.ts).

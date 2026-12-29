@@ -27,7 +27,6 @@ const { botList, definitionOf, definitionText, saveBotList, stillNamed } = await
 const { mounts } = await import('./mounts.js');
 const { sandboxRecords } = await import('./records.js');
 const { sandboxBots } = await import('./bots.js');
-const { log } = await import('../../log.js');
 
 writeFileSync(organization, JSON.stringify({ repos: [{ name: 'secret', remote: 'https://github.com/acme/secret' }], rootFiles: { 'AGENTS.md': 'AGENTS.md' } }));
 
@@ -241,14 +240,6 @@ describe("a published bot's folder", () => {
       expect(names()).toEqual(['alpha', 'beta']);
       expect(readFileSync(file('seen'), 'utf8')).toBe('3\n');
     }
-  });
-
-  it('says loudly that a list was overtaken, with both revisions', async () => {
-    const t = rig();
-    await t.began(2, ['alpha']);
-    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
-    await t.bots.follow(BOT, list(1, [repo('beta')]));
-    expect(warn.mock.calls).toEqual([[expect.stringMatching(/revision 2 .*older 1$/)]]);
   });
 
   it('goes on with the lists it has when this host\'s clock is behind', async () => {

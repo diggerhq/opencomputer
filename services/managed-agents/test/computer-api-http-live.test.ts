@@ -148,7 +148,7 @@ describe("the agents' routes (spec 37.2)", () => {
 
 describe("result diffs (spec 37.1)", () => {
   it("fetches the pull request's diff with an installation token; ETag is the head", async () => {
-    const org = { result: vi.fn(async () => ({ id: RID, ref: "https://github.com/o/r/pull/7" })) };
+    const org = { reachOf: async () => "org", result: vi.fn(async () => ({ id: RID, ref: "https://github.com/o/r/pull/7" })) };
     const accounts = {
       listGitHubInstallations: vi.fn(async () => [{ id: 5, accountLogin: "o", state: "active" }]),
       mintGitHubInstallationToken: vi.fn(async () => ({ outcome: "minted", token: "t" })),
@@ -165,7 +165,7 @@ describe("result diffs (spec 37.1)", () => {
   });
 
   it("a result that is no pull request is 404; another owner's is 409", async () => {
-    const org = { result: vi.fn(async () => ({ id: RID, ref: "https://example.test/x" })) };
+    const org = { reachOf: async () => "org", result: vi.fn(async () => ({ id: RID, ref: "https://example.test/x" })) };
     expect((await setup({ ORGS: ns(org) })("GET", `/work/results/${RID}/diff`)).status).toBe(404);
     org.result.mockResolvedValue({ id: RID, ref: "https://github.com/other/r/pull/7" });
     const accounts = { listGitHubInstallations: vi.fn(async () => [{ id: 5, accountLogin: "o", state: "active" }]) };
@@ -175,12 +175,13 @@ describe("result diffs (spec 37.1)", () => {
 
 describe("merging a result's pull request (work 118)", () => {
   const HEAD = "a".repeat(40);
-  const row = (over: Record<string, unknown> = {}) => ({ id: RID, ref: "https://github.com/o/r/pull/7", type: "pr", state: "open", meta: null, pull: null, ...over });
+  const row = (over: Record<string, unknown> = {}) => ({ id: RID, sessionId: SID, ref: "https://github.com/o/r/pull/7", type: "pr", state: "open", meta: null, pull: null, ...over });
   const accounts = () => ({
     listGitHubInstallations: vi.fn(async () => [{ id: 5, accountLogin: "o", state: "active" }]),
     mintGitHubInstallationToken: vi.fn(async () => ({ outcome: "minted", token: "t" })),
   });
-  const orgOf = (result: unknown) => ({
+  const orgOf = (result: unknown, reach: unknown = "org") => ({
+    reachOf: vi.fn(async () => reach),
     mergeStart: vi.fn(async () => ({ ok: true, result, replay: null as unknown })),
     mergeIntent: vi.fn(async () => ({ ok: true })),
     mutate: vi.fn(async () => ({ protocol: 1, ops: [], results: {} })),
@@ -363,13 +364,40 @@ describe("merging a result's pull request (work 118)", () => {
   });
 
   it("a pull request just added is read from GitHub once, after the reply", async () => {
-    const org = { mutate: vi.fn(async () => ({ protocol: 1, value: { resultId: RID } })), result: vi.fn(async () => row()), acceptPull: vi.fn(async () => undefined) };
+    const org = { mutate: vi.fn(async () => ({ protocol: 1, value: { resultId: RID } })), reachOf: async () => "org", result: vi.fn(async () => row()), acceptPull: vi.fn(async () => undefined) };
     github({ "GET /pulls/7": () => Response.json(open) });
     const pending: Promise<unknown>[] = [];
     const r = await setup({ ORGS: ns(org), ACCOUNTS: ns(accounts()) }, (p) => pending.push(p))("PUT", `/work/results/${RID}`, { body: { sid: "cs_0000000000000001", kind: "pr", ref: "https://github.com/o/r/pull/7", title: "Login PR" } });
     expect(r.status).toBe(200);
     await Promise.all(pending);
     expect(org.acceptPull).toHaveBeenCalledWith({ url: "https://github.com/o/r/pull/7", state: "open", checks: null, title: "Login PR", at: expect.any(Number), head: HEAD, draft: false, base: "main", sha: null });
+  });
+
+  it("on a published bot's thread, a repository it was not given is neither merged in, reverted in nor read: nothing is minted, asked of GitHub or begun", async () => {
+    const mock = github({});
+    for (const [method, path, rights, state] of [["POST", "merge", "write", "open"], ["POST", "revert", "write", "merged"], ["GET", "diff", "read", "open"]] as const) {
+      const org = { ...orgOf(row({ state }), { none: "not_given" }), result: async () => row({ state }) };
+      const acc = accounts();
+      expect(await setup({ ORGS: ns(org), ACCOUNTS: ns(acc) })(method, `/work/results/${RID}/${path}`, method === "POST" ? { body: {} } : {}), path).toMatchObject({ status: 403, body: { error: { code: "forbidden", reason: "not_given" } } });
+      expect(org.reachOf, path).toHaveBeenCalledWith(SID, "o/r", rights);
+      expect([acc.mintGitHubInstallationToken.mock.calls, org.mergeIntent.mock.calls, org.mutate.mock.calls], path).toEqual([[], [], []]);
+    }
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it("on the thread of a bot that takes no message, the same is refused with why, and not as a repository to give", async () => {
+    for (const [none, said] of [["bot_ended", "has ended"], ["bot_suspended", "is suspended"], ["not_in_audience", "The person this conversation is with"]]) {
+      const r = await setup({ ORGS: ns(orgOf(row(), { none })), ACCOUNTS: ns(accounts()) })("POST", `/work/results/${RID}/merge`, { body: {} });
+      expect(r).toMatchObject({ status: 403, body: { error: { code: "forbidden", reason: none, message: expect.stringContaining(said!) } } });
+    }
+  });
+
+  it("in one it was given, with a token for that repository alone, by its id", async () => {
+    const org = orgOf(row(), { installationId: "9", repositoryId: 101 });
+    const acc = accounts();
+    github({ "GET /pulls/7": () => Response.json({ ...open, merged: true }) });
+    expect((await setup({ ORGS: ns(org), ACCOUNTS: ns(acc) })("POST", `/work/results/${RID}/merge`, { body: {} })).status).toBe(200);
+    expect(acc.mintGitHubInstallationToken.mock.calls).toEqual([[{ installationId: "9", repositoryIds: [101], permissions: { contents: "write", pull_requests: "write" } }]]);
   });
 
   it("an agent does not merge", async () => {

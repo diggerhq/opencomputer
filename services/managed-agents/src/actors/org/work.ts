@@ -16,7 +16,7 @@ import { DAY_MS, RETAIN_MS } from "./limits.js";
 import { rank, refWords, wordsOf } from "./match.js";
 import { parse } from "./parse-json.js";
 import { IS_CONVERSATION, descendantsOf, isConversation, nameOfMember, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
-import { personKey, personOf, selfOf } from "./conversations.js";
+import { ofSeveral, ofSpeaker, personKey, personOf, selfOf, speakersOf } from "./conversations.js";
 import { docOf } from "./mutations/doc.js";
 import { needsFor, openNeeds, toldTo } from "./needs.js";
 import { arrangementOf, forgetThing } from "./page.js";
@@ -82,7 +82,12 @@ export function acceptMachine(sql: Sql, now: number, pub: MachinePub): { accepte
 
 // ------------------------------------------------------------------ pull requests (spec 40.9, rule:pr-merged)
 
-export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
+/** The published bots' threads that name this pull request: whether each may read it is asked before it is told (`acceptPull`). */
+export const pullOnBots = (sql: Sql, url: string): string[] =>
+  sql.exec<{ id: string }>("SELECT DISTINCT s.id FROM result r JOIN session s ON s.id = r.session_id WHERE r.kind = 'pr' AND r.ref = ? AND s.subject IS NOT NULL", url).map((row) => row.id);
+
+/** What GitHub says of a pull request, to the people's threads that name it, or (`bots`) to these threads of published bots, and to no other of theirs. */
+export function acceptPull(sql: Sql, now: number, pub: PullPub, bots: ReadonlySet<string> | null = null): void {
   transact(sql, now, (tx) => {
     const results = sql.exec<PullRec & { title: string | null }>("SELECT id, session_id, kind, ref, state, pull, audience, title FROM result WHERE kind = 'pr' AND ref = ?", pub.url);
     const sessions = new Set<string>();
@@ -90,6 +95,7 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
     const ran = new Set<string>();
     const isRevert = sql.exec("SELECT 1 FROM result WHERE kind = 'pr' AND json_extract(pull, '$.revert.url') = ? LIMIT 1", pub.url).length > 0;
     for (const r of results) {
+      if (bots === null ? readSession(sql, r.session_id)?.subject !== null : !bots.has(r.session_id)) continue;
       const pull = pullOf(r);
       // Absent from the event (`head` and `draft` of an older sender): as it was. Checks are of one head: a new head has none yet.
       const head = pub.head ?? pull.head ?? null;
@@ -411,7 +417,7 @@ export function start(sql: Sql, p: Principal, sessionId: string, now: number): S
   };
   if (!self) return { bot: true, ...standing };
   const k = own.conversation_key!;
-  const person = personOf(k);
+  const person = !ofSpeaker(own) ? personOf(k) : ofSeveral(own) ? null : (speakersOf(own)[0] ?? null);
   const told = sql.exec("SELECT 1 FROM bot_event WHERE session_id = ? AND n > ? LIMIT 1", own.id, s.told ?? 0).length === 0;
   return { bot: false, conversation: { key: k, bot: s.id, told, who: person === null ? null : nameOfMember(sql, person) }, ...standing };
 }
@@ -537,14 +543,16 @@ export function echo(sql: Sql, n: number): SlackEcho | null {
     const machine = sql.exec<{ state: string }>("SELECT state FROM machine WHERE id = ?", id)[0];
     if (!machine) return null;
     // The Slack threads waiting on the machine: those with an entry in the inbox or a turn under way.
-    const threadKeys = sql
-      .exec<SessionRec>("SELECT * FROM session WHERE machine = ? AND slack_thread_key IS NOT NULL", id)
+    const waiting = sql
+      .exec<SessionRec>("SELECT * FROM session WHERE machine = ? AND (slack_thread_key IS NOT NULL OR conversation_key LIKE 'slack:%')", id)
       .filter((s) => {
         const summary = summaryOf(s);
         return summary.inbox.some((e) => e.error === null) || summary.activeTurnId !== null || summary.status === "running";
-      })
-      .map((s) => s.slack_thread_key!);
-    return threadKeys.length > 0 ? { kind: "machine", state: machine.state as never, threadKeys } : null;
+      });
+    if (!waiting.length) return null;
+    const threadKeys = waiting.flatMap((s) => s.slack_thread_key ?? []);
+    const conversations = waiting.filter((s) => s.slack_thread_key === null).map((s) => s.id);
+    return { kind: "machine", state: machine.state as never, threadKeys, ...(conversations.length ? { conversations } : {}) };
   }
   return null;
 }
