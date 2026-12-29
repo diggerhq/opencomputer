@@ -12,7 +12,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { atOnce } from '../phone/nav'
 import { PHONE } from '../phone/use-phone'
 import { nameOf, pinsOf, scheduledView, threadsOf, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
@@ -24,7 +23,7 @@ import { Mk, TitleMk } from './Mark'
 import { keepItem, markDone, mayPin } from './thread-acts'
 import { useConfirm } from './use-confirm'
 import { MenuItems, type MenuItem } from './MenuButton'
-import { startThread } from './start-thread'
+import { NewBot } from './NewBot'
 
 // S1, design 026 4.1: the list. Bots, then Threads (things and loose threads together, a
 // thing's mark a square), then the Earlier and Done folds, each in `position` order, drawn as one virtual list so a long Earlier
@@ -488,11 +487,11 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
   )
 }
 
-// Its bots' label, with the way to one more. There with no bots too, as that is where a person finds out that
-// there can be one: it then says what a bot is, and its "+" shows without the pointer.
+// Its bots' label, with the way to one more: its "+" opens New bot, which says what a bot is for and offers kinds to
+// start from. There with no bots too, as that is where a person finds out that there can be one: it then says what a
+// bot is, and its "+" shows without the pointer.
 function BotsLabel({ none }: { none: boolean }) {
-  const surface = useSurface()
-  const phone = useIsPhone()
+  const [making, setMaking] = useState(false)
   const label = (
     <div className={cn(SEC, 'group/sec relative')}>
       Bots
@@ -506,11 +505,12 @@ function BotsLabel({ none }: { none: boolean }) {
             !none && 'opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 phone:opacity-100 [@media(hover:none)]:opacity-100',
           )}
           aria-label="New bot"
-          onClick={() => startThread(surface, phone ? atOnce : undefined, true)}
+          onClick={() => setMaking(true)}
         >
           {I.plus}
         </Button>
       </Hint>
+      {making && <NewBot close={() => setMaking(false)} />}
     </div>
   )
   if (!none) return label
