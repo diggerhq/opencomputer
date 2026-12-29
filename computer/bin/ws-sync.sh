@@ -54,12 +54,15 @@ fi
 forward() {
   why=
   state=kept
-  cur=$(ws_branch "$clone") || cur=
+  rc=0
+  cur=$(ws_branch "$clone") || rc=$?
+  [ "$rc" -le 1 ] || { why="fast-forward: $(ws_why 'Command failed: git symbolic-ref HEAD')"; return 0; }
+  rc=0
   if [ "$cur" != "$b" ]; then
     why="checkout is on ${cur:-a detached HEAD}, not $b; not fast-forwarded"
     return 0
   fi
-  changes=$(ws_q "$clone" git status --porcelain --ignore-submodules=dirty) || { why="fast-forward: $(ws_why 'Command failed: git status --porcelain')"; return 0; }
+  changes=$(ws_q "$clone" git --no-optional-locks status --porcelain --ignore-submodules=dirty) || { why="fast-forward: $(ws_why 'Command failed: git status --porcelain')"; return 0; }
   if [ -n "$changes" ]; then
     why='checkout has local changes; not fast-forwarded'
     return 0
@@ -70,12 +73,14 @@ forward() {
     state=current
     return 0
   fi
-  if ! ws_q "$clone" git merge-base --is-ancestor "$head" "$remote"; then
-    why="$b has diverged from origin/$b; not fast-forwarded"
-    return 0
-  fi
+  ws_q "$clone" git merge-base --is-ancestor "$head" "$remote" || rc=$?
+  case $rc in
+    0) ;;
+    1) why="$b has diverged from origin/$b; not fast-forwarded"; return 0 ;;
+    *) why="fast-forward: $(ws_why 'Command failed: git merge-base --is-ancestor')"; return 0 ;;
+  esac
   # The view has a copy of HEAD: a branch switched to since would get this one's files.
-  if ! cmp -s "$ws_common/HEAD" "$GIT_DIR/HEAD"; then
+  if ! timeout 10 cmp -s "$ws_common/HEAD" "$GIT_DIR/HEAD" </dev/null; then
     why='checkout changed branch meanwhile; not fast-forwarded'
     return 0
   fi

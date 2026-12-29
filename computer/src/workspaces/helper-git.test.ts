@@ -46,6 +46,14 @@ const quickScripts = () => {
   for (const f of readdirSync(dir).filter((x) => /^ws-.*\.sh$/.test(x))) writeFileSync(path.join(dir, f), readFileSync(path.join(dir, f), 'utf8').replace(/\bws_quick=[1-9]\d*/g, 'ws_quick=3'));
   return dir;
 };
+/** A script with those limits, where git never answers one command in the clone (`*`: any), as at a pipe it reads. */
+const quickly = (command: string, script: string, args: string[], input?: string) => {
+  const slow = path.join(root, `slow-${command === '*' ? 'any' : command}`);
+  mkdirSync(slow);
+  writeFileSync(path.join(slow, 'git'), `#!/bin/sh\nfor a in "$@"; do case $PWD:$a in ${clone}:${command}) exec sleep 30 ;; esac; done\nPATH=${env.PATH} exec git "$@"\n`, { mode: 0o755 });
+  rmSync(path.join(root, 'bin'), { recursive: true, force: true });
+  return execFileSync('sh', [path.join(quickScripts(), script), ...args], { env: { ...env, PATH: `${slow}:${env.PATH}` }, encoding: 'utf8', input, timeout: 20_000 });
+};
 const commit = (dir: string, file: string, text: string) => {
   writeFileSync(path.join(dir, file), text);
   git(dir, 'add', '-A');
@@ -346,25 +354,49 @@ describe("the scripts still do their work without the clone's configuration", ()
       expect(await run('ws-syncall.sh', ['fetch', clones, '10'], lines), file).toMatch(/^alpha\tfailed\tfatal: .* is a link or no plain file.*\nbeta\tok\tmain\tfetched\t/);
       rmSync(f);
     }
-    // One this script cannot see: in a directory the clone borrows objects from.
-    const lent = path.join(root, 'lent', 'info');
-    mkdirSync(lent, { recursive: true });
-    execFileSync('mkfifo', [path.join(lent, 'alternates')]);
-    writeFileSync(path.join(clone, '.git', 'objects', 'info', 'alternates'), `${path.dirname(lent)}\n`);
-    // Ends by the helper's own limits, here three seconds each: the fetch's, then one question's, and no other is asked.
-    const out = execFileSync('sh', [path.join(quickScripts(), 'ws-syncall.sh'), 'fetch', clones, '3'], { env, encoding: 'utf8', input: lines, timeout: 20_000 });
+    // One this script cannot see: the clone's git never answers. It ends by the helper's own limits, here three seconds
+    // each: the fetch's, then one question's, and no other is asked.
+    const out = quickly('*', 'ws-syncall.sh', ['fetch', clones, '3'], lines);
     expect(out).toMatch(/^alpha\tok\tmain\ttimeout\t\d+\tkept\t\tfetch: timed out; fatal: git gave no answer in 3 s\nbeta\tok\tmain\tfetched\t/);
-  }, 40_000);
+  });
+
+  it('a clone that borrows objects from another directory is left alone', async () => {
+    writeFileSync(path.join(clone, '.git', 'objects', 'info', 'alternates'), `${template}/.git/objects\n`);
+    expect(await run('ws-sync.sh', [clones, 'alpha', 'main', remote])).toMatch(/^alpha\tfailed\tfatal: .* borrows objects from another directory/);
+    expect(await run('ws-inspect.sh', ['--only=state', clones, clones, 'alpha'])).toMatch(/^1\tok\tdirty\t/);
+  });
+
+  it("a pipe in what git keeps about a worktree is found, and costs no other clone its turn", async () => {
+    execFileSync('cp', ['-a', template, path.join(clones, 'beta')]);
+    git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', path.join(root, 'wt'));
+    const lines = `alpha\t${remote}\tmain\nbeta\t${remote}\tmain\n`;
+    for (const file of ['HEAD', 'gitdir']) {
+      const f = path.join(clone, '.git', 'worktrees', 'wt', file);
+      const was = readFileSync(f);
+      rmSync(f);
+      execFileSync('mkfifo', [f]);
+      expect(await run('ws-syncall.sh', ['fetch', clones, '10'], lines), file).toMatch(/^alpha\tfailed\tfatal: .*worktrees\/wt\/\S+ is a link or no plain file.*\nbeta\tok\tmain\tfetched\t/);
+      expect(await run('ws-forget.sh', [clones, 'sp/old', 'alpha']), file).toMatch(/^alpha\tfailed\t/);
+      rmSync(f);
+      writeFileSync(f, was);
+    }
+  });
+
+  it('ws-sync.sh does not call no answer a detached HEAD or a diverged branch', async () => {
+    git(clone, 'fetch', '--quiet', 'origin');
+    for (const asked of ['symbolic-ref', 'merge-base'])
+      expect(quickly(asked, 'ws-sync.sh', ['--only=forward', clones, 'alpha', 'main', remote]), asked).toMatch(/^alpha\tok\tkept\t[0-9a-f]+\tfast-forward: fatal: git gave no answer in 3 s\n$/);
+  });
 
   it('ws-forget.sh does not call a branch gone when git gives no answer', async () => {
-    // As git 2.56 does at a pipe in a directory the clone borrows objects from.
-    const slow = path.join(root, 'slow');
-    mkdirSync(slow);
-    writeFileSync(path.join(slow, 'git'), `#!/bin/sh\n[ "$1" != rev-parse ] || exec sleep 30\nPATH=${env.PATH} exec git "$@"\n`, { mode: 0o755 });
-    const short = quickScripts();
-    const out = execFileSync('sh', [path.join(short, 'ws-forget.sh'), clones, 'sp/old', 'alpha'], { env: { ...env, PATH: `${slow}:${env.PATH}` }, encoding: 'utf8', timeout: 20_000 });
-    expect(out).toMatch(/^alpha\tfailed\t.*git gave no answer in 3 s\n$/);
-  }, 30_000);
+    expect(quickly('rev-parse', 'ws-forget.sh', [clones, 'sp/old', 'alpha'])).toMatch(/^alpha\tfailed\t.*git gave no answer in 3 s\n$/);
+  });
+
+  it('ws-forget.sh does not call a branch gone when git cannot read it', async () => {
+    writeFileSync(path.join(clone, '.git', 'HEAD'), 'nonsense\n');
+    expect(await run('ws-forget.sh', [clones, 'sp/old', 'alpha'])).toMatch(/^alpha\tfailed\tfatal: /);
+    expect(existsSync(path.join(clone, '.git', 'refs', 'heads', 'sp', 'old'))).toBe(true);
+  });
 
   it('a link to a file of patterns is read, and a pipe in the worktree is waited for a limited time', async () => {
     writeFileSync(path.join(root, 'mine'), '/new.txt\n');
