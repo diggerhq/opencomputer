@@ -1,9 +1,5 @@
 import { Refused } from '@opencomputer/sdk/computer'
-import type {
-  BotAudience,
-  BotGrant,
-  GrantKind,
-} from '@opencomputer/sdk/computer'
+import type { BotAudience, BotGrant } from '@opencomputer/sdk/computer'
 import { listed, plural } from '@/managed-agents/connectors/accounts'
 import { whyNot } from '../../store/bot-calls'
 import { sayFailure } from '../../store/failure-text'
@@ -45,13 +41,19 @@ export const groupsOf = (used: readonly Used[]) => ({
 export const suggested = (e: Pick<Used, 'kind' | 'checkedOut'>) =>
   e.kind === 'repository' && e.checkedOut
 
-/** What a publish gives: a connection to use, a repository to read. */
-export const grantsOf = (entries: readonly Entry[]) =>
-  entries.map(({ kind, id }) => ({
-    kind,
-    id,
-    rights: kind === 'repository' ? ('read' as const) : ('use' as const),
+/** What a publish gives: a connection to use, a repository to read, or to write to where `writes` has its key. */
+export const grantsOf = (
+  entries: readonly Entry[],
+  writes: ReadonlySet<string>,
+) =>
+  entries.map((e) => ({
+    kind: e.kind,
+    id: e.id,
+    rights: rightsOf(e, writes),
   }))
+
+const rightsOf = (e: Entry, writes: ReadonlySet<string>): BotGrant['rights'] =>
+  e.kind === 'connection' ? 'use' : writes.has(keyOf(e)) ? 'write' : 'read'
 
 /** What a repository it was given is for. */
 export const rightsLine = (rights: BotGrant['rights']) =>
@@ -59,20 +61,27 @@ export const rightsLine = (rights: BotGrant['rights']) =>
 
 const NAMED = 2
 
-/** "It can read acme/api and act through Linear as Dana." Many are counted. */
-export function canUseLine(entries: readonly Entry[]): string {
-  const names = (kind: GrantKind, one: string, many: string) => {
-    const of = entries.filter((e) => e.kind === kind).map((e) => e.label)
+/** "It can write to acme/api and act through Linear as Dana." Many are counted. */
+export function canUseLine(
+  entries: readonly Entry[],
+  writes: ReadonlySet<string>,
+): string {
+  const names = (rights: BotGrant['rights'], one: string, many: string) => {
+    const of = entries
+      .filter((e) => rightsOf(e, writes) === rights)
+      .map((e) => e.label)
     return of.length > NAMED ? plural(of.length, one, many) : listed(of)
   }
-  const repositories = names('repository', 'repository', 'repositories')
-  const accounts = names('connection', 'account', 'accounts')
+  const written = names('write', 'repository', 'repositories')
+  const read = names('read', 'repository', 'repositories')
+  const accounts = names('use', 'account', 'accounts')
   const parts = [
-    repositories && `read ${repositories}`,
+    written && `write to ${written}`,
+    read && `read ${read}`,
     accounts && `act through ${accounts}`,
   ].filter(Boolean)
   return parts.length
-    ? `It can ${parts.join(' and ')}.`
+    ? `It can ${listed(parts)}.`
     : 'It starts with nothing to use.'
 }
 
