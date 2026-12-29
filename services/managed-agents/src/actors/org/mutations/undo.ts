@@ -162,9 +162,11 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     // Nor does an agent set again whether a thread is a bot where a person took that back.
     if (table === "session" && back.bot !== undefined && isPerson(by)) back.bot_by = by;
     if (table === "session" && typeof back.parent_session === "string") {
-      // Where it was may be gone, or under it by now, or it was made a bot since: then it goes to the top level.
+      // Where it was may be gone, or under it by now, or it was made a bot since, or its id is another thread's that
+      // does not act as this one does: then it goes to the top level, which beneath a published bot is the bot (design 031 2).
+      const top = readSession(tx.sql, key)?.subject?.slice("bot:".length) ?? null;
       const no = placeRefusal(tx.sql, key, back.parent_session);
-      if (!readSession(tx.sql, back.parent_session) || no === "cycle" || no === "not_top" || no === "is_conversation") back.parent_session = null;
+      if (!readSession(tx.sql, back.parent_session) || (no !== null && no !== "too_deep")) back.parent_session = top;
     }
     // It was put under another since: that comes back first.
     if (table === "session" && back.bot === 1 && (readSession(tx.sql, key)?.parent_session ?? null) !== null) return refuse("refused", "not_top");

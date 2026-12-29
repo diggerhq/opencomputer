@@ -441,7 +441,7 @@ export function overview(sql: Sql, p: Principal): Overview {
     const own = p.session ? readSession(sql, p.session) : null;
     if (!own) return { tracks: [], threads: [] };
     if (own.role === "actor") {
-      sessionRows = sql.exec<SessionRec>(`SELECT * FROM session s WHERE owner = ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL AND NOT ${IS_CONVERSATION("s")} ORDER BY COALESCE(last_active_at, created_at) DESC LIMIT 500`, own.owner);
+      sessionRows = sql.exec<SessionRec>(`SELECT * FROM session s WHERE owner = ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL AND NOT ${IS_CONVERSATION("s")} AND subject IS NULL ORDER BY COALESCE(last_active_at, created_at) DESC LIMIT 500`, own.owner);
     } else {
       const above = own.parent_session ? readSession(sql, own.parent_session) : null;
       // A conversation is shown what its bot is, less the other conversations (design 028 3.3).

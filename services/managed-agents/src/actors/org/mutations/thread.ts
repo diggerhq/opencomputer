@@ -63,8 +63,8 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
 
   if (p.kind === "agent") {
     // It moves itself and what is under it, to under itself or a thread under it, to the top level, or
-    // to another top-level thread of the same owner (where it may also start one).
-    const into = parent === null || reach(tx.sql, p, parent) === "act" || (parent.parent_session === null && parent.owner === s.owner);
+    // to another top-level thread of the same owner that acts as it does (where it may also start one).
+    const into = parent === null || reach(tx.sql, p, parent) === "act" || (parent.parent_session === null && parent.owner === s.owner && parent.subject === s.subject);
     if (reach(tx.sql, p, s) !== "act" || !into) return refuse("not_found");
     if (isPerson(s.placed_by) && (s.parent_session ?? null) !== (parent?.id ?? null)) return refuse("refused", "user_set");
   } else if (p.kind !== "platform") {
@@ -296,9 +296,9 @@ const threadWriters: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!(p.kind === "platform" || ownsSession(p, t.s) || (isMember(p) && p.admin))) return refuse("not_found");
-  // A bot is its owner's alone, and so is each of its conversations (design 031 1).
+  // A bot is its owner's alone, and so is each of its conversations (design 031 1); of a published one, everything beneath it.
   const { s } = t;
-  if (isSelf(s) || isConversation(tx.sql, s)) return refuse("refused", "bot_access");
+  if (isSelf(s) || isConversation(tx.sql, s) || s.subject !== null) return refuse("refused", "bot_access");
   const ch = new Changes(tx, byFor(p, args));
   const writers = JSON.stringify(w === "members" ? "members" : [...new Set(w as string[])]);
   ch.set("session", s.id, { writers });
@@ -335,6 +335,8 @@ const threadDelete: MutationFn = (tx, p, args) => {
   const under = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key === null);
   const seen = under.filter((c) => seesSession(tx.sql, p, c));
   if (seen.length > 0 && !threads) return refuse("refused", "choose_threads", { threads: seen.map((c) => c.id) });
+  // Kept, they would be at the top level, which nothing beneath a published bot leaves for (design 031 2).
+  if (under.length > 0 && threads !== "delete" && t.s.subject !== null) return refuse("refused", "bot_boundary");
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   const top = (c: SessionRec) => ch.set("session", c.id, { parent_session: null, placed_by: by, position: tx.now });

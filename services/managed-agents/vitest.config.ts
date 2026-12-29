@@ -66,7 +66,7 @@ export default defineConfig({
             miniflare: { outboundService: fakeMcpOutbound },
           }),
         ],
-        test: { name: "connectors", include: ["test/connectors.test.ts"] },
+        test: { name: "connectors", include: ["test/connectors.test.ts", "test/connector-routes.test.ts"] },
       },
       {
         plugins: [
