@@ -155,6 +155,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addBotState,
   // Design 031 5: what a published bot asks its owner for, and which sessions asked.
   addBotAsks,
+  // Design 031 7: the count of changes to what a published bot can use.
+  addGrantsRev,
 ];
 
 /**
@@ -275,6 +277,12 @@ function addBotAsks(sql: Sql): void {
   sql.exec("ALTER TABLE need ADD COLUMN proposal TEXT");
   sql.exec("CREATE TABLE bot_ask (need_id TEXT NOT NULL, session_id TEXT NOT NULL, owner_user TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (need_id, session_id))");
   sql.exec("CREATE INDEX bot_ask_session ON bot_ask (session_id)");
+}
+
+/** `session.grants_rev` (bot-grants.ts); and whose a connection is, is looked up when it is given. Only when missing, so `completeFolded` may run it too. */
+function addGrantsRev(sql: Sql): void {
+  if (!columnsOf(sql, "session").has("grants_rev")) sql.exec("ALTER TABLE session ADD COLUMN grants_rev INTEGER NOT NULL DEFAULT 0");
+  if (columnsOf(sql, "bot_ask").has("owner_user")) sql.exec("ALTER TABLE bot_ask DROP COLUMN owner_user");
 }
 
 /**
@@ -459,6 +467,7 @@ export function completeFolded(sql: Sql): void {
   addBotUse(sql);
   addBotState(sql);
   addBotAsks(sql);
+  addGrantsRev(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

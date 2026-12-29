@@ -24,6 +24,14 @@ export interface Principal {
   credential: { id: string; expiresAt: number | null };
 }
 
+/** The member that every API key with no maker on record counts as: `memberId("")` (ids/session-ids.ts). */
+export const NOBODY = "usr_xe3b0c44298fc1c149afbf4c899";
+/**
+ * An API key that does not say who made it. Every such key is the same member, so it is never the owner of a published
+ * bot, nor a person who talks to one (design 031 2): what one of them said or saw, another would.
+ */
+export const isNobody = (p: Principal): boolean => p.kind === "key" && p.subject === NOBODY;
+
 /** Why a published bot takes no message: still being published, ended, its owner has left the organization, or whose conversation it is may not use it any more. */
 export type Closed = "bot_closed" | "bot_ended" | "bot_suspended" | "not_in_audience";
 export const CLOSED_WORDS: Record<Closed, string> = {
@@ -78,6 +86,7 @@ export function platformPrincipal(org: string): Principal {
 export function mayRead(p: Principal, access: Access, sessionId: string): boolean {
   if (p.kind === "platform") return true;
   if (p.kind === "agent") return p.session === sessionId || access.readers.includes(byOf(p));
+  if (access.published && isNobody(p)) return false;
   return p.audiences.includes(access.audience) || access.readers.includes(byOf(p));
 }
 
@@ -92,6 +101,7 @@ export const knows = (p: Principal, access: Access, sessionId: string) => p.via 
 
 /** Who may put an entry of this kind (an `InboxKind`) in a session's inbox (spec 36.2): SessionLog's rule, and Org's before it owes one. */
 export function mayWrite(p: Principal, kind: string, access: Access, sessionId: string): boolean {
+  if (access.published && isNobody(p)) return false;
   const by = byOf(p);
   // `agents` (the session that started it, its track's agent) write whatever `writers` says (spec 40.7).
   const listed = (access.writers !== "members" && access.writers.includes(by)) || (p.kind === "agent" && !!access.agents?.includes(by));

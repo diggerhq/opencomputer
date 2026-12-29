@@ -34,6 +34,11 @@ export class BotRepositories {
     return [...this.sql.exec<{ id: number; fullName: string; folder: string }>("SELECT repo_id AS id, full_name AS fullName, folder FROM bot_repositories WHERE bot = ? ORDER BY rowid", bot)];
   }
 
+  /** The same with when each was added, for the list its owner reads (bot-grants.ts). */
+  rows(bot: string): (BotRepository & { at: number })[] {
+    return [...this.sql.exec<{ id: number; fullName: string; at: number }>("SELECT repo_id AS id, full_name AS fullName, at FROM bot_repositories WHERE bot = ? ORDER BY rowid", bot)];
+  }
+
   put(bot: string, repository: BotRepository): void {
     this.sql.exec(
       "INSERT INTO bot_repositories (bot, repo_id, full_name, at, folder) VALUES (?, ?, ?, ?, ?) ON CONFLICT (bot, repo_id) DO NOTHING",

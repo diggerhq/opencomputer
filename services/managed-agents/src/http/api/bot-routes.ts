@@ -2,8 +2,9 @@
 // message goes from here to its conversation's log before it is answered, so a refusal is heard.
 
 import { logOf, type ActorEnv } from "../../actors/addresses.js";
-import { areFeedTypes, isClientKey, isMember, personKey, type BotWrite, type CreateSession, type OrgRpc } from "../../actors/org/contract.js";
+import { areFeedTypes, isClientKey, isMember, personKey, type BotWrite, type CreateSession, type GrantWrite, type OrgRpc } from "../../actors/org/contract.js";
 import { checkSettings } from "../../api-objects/capabilities.js";
+import type { BotAudience, GrantKind } from "../../api-objects/bot.js";
 import type { Principal } from "../../auth/principal.js";
 import { botSlackRoute } from "./bot-slack-routes.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
@@ -35,10 +36,13 @@ async function createOf(request: Request): Promise<BotWrite | Invalid> {
 }
 
 async function updateOf(request: Request, bot: string): Promise<BotWrite | Invalid> {
-  const read = await fieldsOf(request, SETTINGS);
+  const read = await fieldsOf(request, [...SETTINGS, "audience"]);
   if ("error" in read) return read;
   if (badName(read.body)) return invalid("name", NAME);
-  const { name, ...rest } = read.body;
+  const { name, audience, ...rest } = read.body;
+  // What it may be is Org's to say (actors/org/bot-grants.ts), which knows the members and the bot.
+  const who = audience !== undefined ? { audience: audience as BotAudience } : {};
+  if (audience !== undefined && Object.keys(read.body).length === 1) return { op: "update", bot, patch: who };
   const patch = validatePatch({ ...rest, ...(name !== undefined ? { title: name } : {}) });
   if ("error" in patch) return patch;
   const { title, metadata, access: _access, archived: _archived, ...settings } = patch.value;
@@ -52,6 +56,7 @@ async function updateOf(request: Request, bot: string): Promise<BotWrite | Inval
       ...(title !== undefined ? { title } : {}),
       ...(metadata !== undefined ? { metadata } : {}),
       ...(Object.keys(settings).length > 0 ? { settings } : {}),
+      ...who,
     },
   };
 }
@@ -74,6 +79,32 @@ async function docOf(request: Request, bot: string): Promise<BotWrite | Invalid>
   if (!Number.isInteger(baseRev) || (baseRev as number) < 0) return invalid("baseRev", "baseRev is the rev the text was changed from.");
   return { op: "doc", bot, text, baseRev: baseRev as number };
 }
+
+const RIGHTS: Record<GrantKind, string> = { connection: "use", repository: "read" };
+const isGrantKind = (kind: string | undefined): kind is GrantKind => kind !== undefined && Object.hasOwn(RIGHTS, kind);
+const TOOLS_MAX = 1_000;
+const areTools = (v: unknown): v is { name: string; digest: string }[] =>
+  Array.isArray(v) && v.length > 0 && v.length <= TOOLS_MAX && v.every((t) => typeof t?.name === "string" && typeof t.digest === "string" && Object.keys(t).length === 2);
+
+/** `PUT` and `DELETE …/grants/{kind}/{id}`. `rev` guards a change to the list its owner read; taking an entry away needs none. */
+async function grantOf(request: Request, query: URLSearchParams, entry: Pick<GrantWrite, "bot" | "kind" | "id">): Promise<GrantWrite | Invalid> {
+  if (request.method === "DELETE") {
+    const none = await fieldsOf(request, []);
+    if ("error" in none) return none;
+    const rev = query.get("rev");
+    if (rev !== null && !PATH_ID.rev!(rev)) return invalid("rev", REV);
+    return { ...entry, op: "delete", ...(rev !== null ? { rev: Number(rev) } : {}) };
+  }
+  const read = await fieldsOf(request, ["rights", "tools", "rev"]);
+  if ("error" in read) return read;
+  const { rights, tools, rev } = read.body;
+  if (rights !== undefined && rights !== RIGHTS[entry.kind]) return invalid("rights", `rights of a ${entry.kind} is ${RIGHTS[entry.kind]}.`);
+  if (tools !== undefined && entry.kind !== "connection") return invalid("tools", "tools is for a connector.");
+  if (tools !== undefined && !areTools(tools)) return invalid("tools", `tools is a list of 1 to ${TOOLS_MAX} of a connector's tools, each {name, digest} as the connector lists it.`);
+  if (!Number.isInteger(rev) || (rev as number) < 0) return invalid("rev", REV);
+  return { ...entry, op: "put", rev: rev as number, ...(tools !== undefined ? { tools } : {}) };
+}
+const REV = "rev is the one of the list the change was made from.";
 
 /** A key a client wrote: `me` is whoever calls. `made`: the platform's own keys, which a client reads and does not make. */
 function keyOf(p: Principal, key: string, read: boolean): { key: string } | Invalid {
@@ -110,10 +141,12 @@ async function writeOf(request: Request, p: Principal, op: string, bot: string, 
       const none = await fieldsOf(request, []);
       return "error" in none ? none : { op: "conversation", bot, ...key };
     }
-    default: {
+    case "bots.delete": {
       const none = await fieldsOf(request, []);
       return "error" in none ? none : { op: "delete", bot };
     }
+    default:
+      throw new Error(`${op} is no write to a bot`);
   }
 }
 
@@ -135,6 +168,15 @@ export async function botRoute(
   // An id of the wrong shape names nothing.
   if (args.bot !== undefined && !PATH_ID.sid!(bot)) return out.error(404, "not_found", "No such bot.");
   if (args.need !== undefined && !PATH_ID.needId!(args.need)) return out.error(404, "not_found", "No such need.");
+  if (args.kind !== undefined) {
+    if (!isGrantKind(args.kind)) return out.error(404, "not_found", "What a bot can use is a connection or a repository.");
+    const w = await grantOf(request, query, { bot, kind: args.kind, id: args.id! });
+    if ("error" in w) return out.error(...w.error);
+    const r = await org().writeGrant(p, w, idem ? { idem } : {});
+    if (!r.ok) return refusalOf(out, r);
+    if (r.replayed) out.facts.replayed = true;
+    return out.send(200, { grants: r.grants, rev: r.rev, ...(r.notice ? { notice: r.notice } : {}) });
+  }
   if (route.op.startsWith("bots.slack.")) return botSlackRoute(request, env, p, route.op, bot, idem, org, out);
   if (request.method === "GET") return read(p, route.op, bot, args, query, org, out);
 
@@ -183,6 +225,14 @@ async function read(p: Principal, op: string, bot: string, args: Record<string, 
   if (op === "bots.doc.get") {
     const r = await org().botDoc(p, bot);
     return r.ok ? out.send(200, r.doc) : refusalOf(out, r);
+  }
+  if (op === "bots.grants.list") {
+    const r = await org().botGrants(p, bot);
+    return r.ok ? out.send(200, { grants: r.grants, rev: r.rev }) : refusalOf(out, r);
+  }
+  if (op === "bots.card") {
+    const r = await org().botCard(p, bot);
+    return r.ok ? out.send(200, r.card) : refusalOf(out, r);
   }
   const named = args.key ?? (op === "bots.events" || op === "bots.needs.list" ? query.get("conversation") : null);
   const key = named === null ? null : keyOf(p, named, true);

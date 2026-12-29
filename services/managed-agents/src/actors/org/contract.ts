@@ -1,7 +1,7 @@
 // Org's contract (tracks and threads, spec 35 and 36.1): its RPC methods and the values they pass,
 // the session rows and feed rows the edge and other actors hold, and the limits both sides check.
 
-import type { Bot, BotDoc, BotEvent, BotNeed, BotUse, Conversation, NeedState } from "../../api-objects/bot.js";
+import type { Bot, BotAudience, BotCard, BotDoc, BotEvent, BotGrants, BotNeed, BotUse, Conversation, GrantKind, NeedState } from "../../api-objects/bot.js";
 import type { UsedEntry } from "./bot-uses.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
@@ -49,6 +49,8 @@ export interface SessionRow extends Session {
   keep: boolean;
   /** A bot (design 028): a top-level thread that does not end. */
   bot: boolean;
+  /** A published bot (design 031), a suspended or ended one too: it is one for life. False on its conversations, and on any other thread. */
+  published: boolean;
   /** The key a conversation is addressed by beneath its bot (design 028 7.5); null for any other thread. */
   conversation: string | null;
   /** On a bot: the end of its own log when it became one; null for a bot from its start, and for any other thread. */
@@ -156,13 +158,16 @@ export interface BotEventsQuery {
 export type BotWrite =
   | { op: "create"; body: Pick<CreateSessionBody, "title" | "model" | "effort" | "mode" | "speed" | "metadata">; doc?: string }
   | { op: "from"; from: string }
-  | { op: "update"; bot: string; patch: Pick<SessionPatch, "title" | "metadata"> & { settings?: SettingsEntry["body"] } }
+  | { op: "update"; bot: string; patch: Pick<SessionPatch, "title" | "metadata"> & { settings?: SettingsEntry["body"]; audience?: BotAudience } }
   | { op: "delete"; bot: string }
   | { op: "conversation"; bot: string; key: string }
   | { op: "message"; bot: string; key: string; text: string }
   | { op: "answer"; bot: string; need: string; option?: number; text?: string }
   | { op: "doc"; bot: string; baseRev: number; text: string }
   | { op: "tell"; bot: string; text: string };
+
+/** One change to what a published bot can use. `rev`: the list it was made from. */
+export type GrantWrite = { bot: string; kind: GrantKind; id: string } & ({ op: "put"; tools?: { name: string; digest: string }[]; rev: number } | { op: "delete"; rev?: number });
 
 export type BotWritten =
   | { op: "bot"; bot: Bot; made: boolean }
@@ -289,11 +294,11 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "ask
 };
 /**
  * What a bot asks for (design 031 5): `name`, as its sessions may say it, and the entry of what it can use that a yes adds;
- * null where its owner has none to give. `ownerUserId`: the identity of the bot's owner that has the connection.
+ * null where there is none to give.
  */
-export type AskFacts = { name: string; entry: { kind: "connection"; id: string; label: string; rights: string; ownerUserId: string } | null };
+export type AskFacts = { kind: GrantKind; name: string; entry: { id: string; label: string; rights: string } | null };
 /** What the edge looks that entry up with. `used`: the connections the bot it was made from has used, the latest first. */
-export type AskStart = { bot: string; machine: string; owner: string; ownerName: string | null; used: string[] };
+export type AskStart = { bot: string; machine: string; owner: string; used: string[] };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
 export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
 /** A merge's revert: its pull request, and whether GitHub merged it (`why` not, in its words). */
@@ -471,7 +476,7 @@ export interface OrgRpc {
   result(p: Principal, id: string): Promise<ResultRow | null>;
   /** Before the edge merges or reverts a result's pull request: whether `p` may, and the row. `replay`: the reply this request already got (its `Idempotency-Key`), to send again. */
   /** Before `grant.ask`: whether the session may ask its bot's owner, and whose the entry would be. */
-  askStart(p: Principal, sessionId: string, kind: "connection" | "secret"): Promise<Reply<AskStart>>;
+  askStart(p: Principal, sessionId: string, kind: GrantKind | "secret"): Promise<Reply<AskStart>>;
   mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>>;
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
@@ -506,6 +511,11 @@ export interface OrgRpc {
   botNeeds(p: Principal, bot: string, conversation?: string): Promise<Reply<{ needs: BotNeed[] }>>;
   botDoc(p: Principal, bot: string): Promise<Reply<{ doc: BotDoc }>>;
   botUses(p: Principal, bot: string, q: { limit?: number; cursor?: string }): Promise<Reply<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }>>;
+  /** What a published bot can use, for its owner. */
+  botGrants(p: Principal, bot: string): Promise<Reply<BotGrants>>;
+  writeGrant(p: Principal, w: GrantWrite, edge: { idem?: string }): Promise<Reply<BotGrants & { replayed: boolean }>>;
+  /** The same for anyone it talks to: by name, with who made it. */
+  botCard(p: Principal, bot: string): Promise<Reply<{ card: BotCard }>>;
   /**
    * Whether the caller may do this about the bot's own Slack app, which only a published bot has (design 031, 7); the
    * app itself is the Slack actor's. `add` and `remove` are its owner's; a bot that ended or is suspended can still have its app removed.

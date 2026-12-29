@@ -116,6 +116,10 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "GET", path: "/bots/{bot}/doc", op: "bots.doc.get", scope: R, actors: true },
   { method: "PUT", path: "/bots/{bot}/doc", op: "bots.doc.put", scope: W, actors: true },
   { method: "GET", path: "/bots/{bot}/uses", op: "bots.uses.list", scope: R, actors: true },
+  { method: "GET", path: "/bots/{bot}/card", op: "bots.card", scope: R, actors: true },
+  { method: "GET", path: "/bots/{bot}/grants", op: "bots.grants.list", scope: R, actors: true },
+  { method: "PUT", path: "/bots/{bot}/grants/{kind}/{id}", op: "bots.grants.put", scope: W, actors: true },
+  { method: "DELETE", path: "/bots/{bot}/grants/{kind}/{id}", op: "bots.grants.delete", scope: W, actors: true },
   { method: "POST", path: "/bots/{bot}/tell", op: "bots.tell", scope: W, actors: true },
   { method: "GET", path: "/bots/{bot}/slack", op: "bots.slack.get", scope: R, actors: true },
   { method: "POST", path: "/bots/{bot}/slack", op: "bots.slack.add", scope: W, actors: true },
@@ -185,7 +189,7 @@ const MUTATION_OPS = ["mutate", "work.merge", "work.revert", "work.ask"] as cons
 const SPLIT = API_ROUTES.map((route) => ({ route, parts: route.path.split("/").filter(Boolean) }));
 
 /** The path's parameters a handler reads by name, from `args`. */
-export const ARGS: ReadonlySet<string> = new Set(["sid", "rev", "scheduleId", "runId", "bot", "key", "need"]);
+export const ARGS: ReadonlySet<string> = new Set(["sid", "rev", "scheduleId", "runId", "bot", "key", "need", "kind", "id"]);
 
 /** A path id's shape, by its argument's name: a malformed one is `not_found`. */
 export const PATH_ID: Record<string, (value: string) => boolean> = {

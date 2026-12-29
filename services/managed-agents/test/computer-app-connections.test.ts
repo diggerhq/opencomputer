@@ -94,8 +94,8 @@ describe("what a published bot asks its owner for (design 031 5)", () => {
 
   it("is the owner's own: what the bot it was made from used, else their first", async () => {
     const { app } = setup("U1");
-    expect(await app.toAsk(ask())).toMatchObject({ id: "conn_mine", ownerUserId: "user_owner" });
-    expect(await app.toAsk(ask({ used: ["conn_gone", "conn_slack", "conn_mine"] }))).toMatchObject({ id: "conn_slack", ownerUserId: "slack:U1" });
+    expect(await app.toAsk(ask())).toMatchObject({ id: "conn_mine" });
+    expect(await app.toAsk(ask({ used: ["conn_gone", "conn_slack", "conn_mine"] }))).toMatchObject({ id: "conn_slack" });
     expect(await app.toAsk(ask({ member: "usr_other" }))).toBe("none");
     expect(await app.toAsk(ask({ service: "linear" }))).toBe("none");
     expect(await app.toAsk(ask({ service: "constructor" }))).toBe("no_service");
