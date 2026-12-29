@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureAsRunner } from './as-runner.js';
 import { hostScripts } from './script-runner.js';
 
@@ -36,12 +36,14 @@ let n = 0;
 let root: string;
 let clones: string;
 let clone: string;
+// Many script runs in a case: the default five seconds depend on the machine's load.
+vi.setConfig({ testTimeout: 30_000 });
 const run = (script: string, args: string[], stdin?: string) => hostScripts(clones).run(script, args, { stdin, timeoutMs: 20_000 });
-/** The scripts with a limit of a second on each quick git. */
+/** The scripts with a limit of three seconds on each quick git: enough for one that answers, on a loaded machine too. */
 const quickScripts = () => {
   const dir = path.join(root, 'bin');
   execFileSync('cp', ['-a', path.resolve('bin'), dir]);
-  for (const f of readdirSync(dir).filter((x) => /^ws-.*\.sh$/.test(x))) writeFileSync(path.join(dir, f), readFileSync(path.join(dir, f), 'utf8').replace(/\bws_quick=[1-9]\d*/g, 'ws_quick=1'));
+  for (const f of readdirSync(dir).filter((x) => /^ws-.*\.sh$/.test(x))) writeFileSync(path.join(dir, f), readFileSync(path.join(dir, f), 'utf8').replace(/\bws_quick=[1-9]\d*/g, 'ws_quick=3'));
   return dir;
 };
 const commit = (dir: string, file: string, text: string) => {
@@ -349,9 +351,9 @@ describe("the scripts still do their work without the clone's configuration", ()
     mkdirSync(lent, { recursive: true });
     execFileSync('mkfifo', [path.join(lent, 'alternates')]);
     writeFileSync(path.join(clone, '.git', 'objects', 'info', 'alternates'), `${path.dirname(lent)}\n`);
-    // Ends by the helper's own limits, here a second each: the fetch's, then one question's, and no other is asked.
-    const out = execFileSync('sh', [path.join(quickScripts(), 'ws-syncall.sh'), 'fetch', clones, '1'], { env, encoding: 'utf8', input: lines, timeout: 20_000 });
-    expect(out).toMatch(/^alpha\tok\tmain\ttimeout\t\d+\tkept\t\tfetch: timed out; fatal: git gave no answer in 1 s\nbeta\tok\tmain\tfetched\t/);
+    // Ends by the helper's own limits, here three seconds each: the fetch's, then one question's, and no other is asked.
+    const out = execFileSync('sh', [path.join(quickScripts(), 'ws-syncall.sh'), 'fetch', clones, '3'], { env, encoding: 'utf8', input: lines, timeout: 20_000 });
+    expect(out).toMatch(/^alpha\tok\tmain\ttimeout\t\d+\tkept\t\tfetch: timed out; fatal: git gave no answer in 3 s\nbeta\tok\tmain\tfetched\t/);
   }, 40_000);
 
   it('ws-forget.sh does not call a branch gone when git gives no answer', async () => {
@@ -361,7 +363,7 @@ describe("the scripts still do their work without the clone's configuration", ()
     writeFileSync(path.join(slow, 'git'), `#!/bin/sh\n[ "$1" != rev-parse ] || exec sleep 30\nPATH=${env.PATH} exec git "$@"\n`, { mode: 0o755 });
     const short = quickScripts();
     const out = execFileSync('sh', [path.join(short, 'ws-forget.sh'), clones, 'sp/old', 'alpha'], { env: { ...env, PATH: `${slow}:${env.PATH}` }, encoding: 'utf8', timeout: 20_000 });
-    expect(out).toMatch(/^alpha\tfailed\t.*git gave no answer in 1 s\n$/);
+    expect(out).toMatch(/^alpha\tfailed\t.*git gave no answer in 3 s\n$/);
   }, 30_000);
 
   it('a link to a file of patterns is read, and a pipe in the worktree is waited for a limited time', async () => {
@@ -372,11 +374,10 @@ describe("the scripts still do their work without the clone's configuration", ()
     const state = async () => (await run('ws-inspect.sh', ['--only=state', clones, clones, 'alpha'])).split('\t')[2];
     expect(await state()).toBe('clean');
     execFileSync('mkfifo', [path.join(clone, '.gitignore')]);
-    const t0 = Date.now();
     const short = quickScripts();
-    expect(execFileSync('sh', [path.join(short, 'ws-sync.sh'), '--only=forward', clones, 'alpha', 'main', remote], { env, encoding: 'utf8', timeout: 20_000 })).toMatch(/^alpha\tok\tkept\t.*git gave no answer in 1 s\n$/);
-    expect(execFileSync('sh', [path.join(short, 'ws-inspect.sh'), clones, clones, 'alpha'], { env, encoding: 'utf8', timeout: 20_000, input: '1\tx\n1\ty\n1\tz\n' })).toMatch(/^1\tok\tdirty\t-\tmain\t[^\t]*\n$/);
-    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(execFileSync('sh', [path.join(short, 'ws-sync.sh'), '--only=forward', clones, 'alpha', 'main', remote], { env, encoding: 'utf8', timeout: 20_000 })).toMatch(/^alpha\tok\tkept\t.*git gave no answer in 3 s\n$/);
+    // Twelve paths to ask about: only if the first without an answer is the last does it end in time.
+    expect(execFileSync('sh', [path.join(short, 'ws-inspect.sh'), clones, clones, 'alpha'], { env, encoding: 'utf8', timeout: 20_000, input: '1\tx\n'.repeat(12) })).toMatch(/^1\tok\tdirty\t-\tmain\t[^\t]*\n$/);
   }, 40_000);
 
   it("a pipe or the script's own input in the git directory costs no other clone its turn", async () => {
