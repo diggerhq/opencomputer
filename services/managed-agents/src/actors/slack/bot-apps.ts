@@ -172,7 +172,7 @@ function words(code: FailureCode, name: string, team: string): string {
     case "name_not_accepted":
       return `Slack did not accept "${name}" as an app's name. Rename the bot and try again.`;
     case "address_not_accepted":
-      return "Slack could not use the address where OpenComputer listens for it. Your token is fine, and so is the bot. Try again in a minute; if it stays, tell whoever runs OpenComputer for you.";
+      return "Slack could not use the address where OpenComputer listens for this app: it has to be public, on https, and answer Slack. Whoever runs OpenComputer for you can set that right. Your token is fine, and so is the bot.";
     case "app_not_accepted":
       return "Slack did not accept the app as we described it. That is ours to fix: your token is fine, and so is the bot.";
     case "removed_from_slack":

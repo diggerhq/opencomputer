@@ -7,17 +7,24 @@ const NAME_MAX = 35;
 export const BOT_SCOPES = ["app_mentions:read", "channels:history", "channels:read", "chat:write", "files:read", "files:write", "im:history", "im:read", "im:write", "reactions:write", "users:read"] as const;
 const EVENTS = ["app_mention", "app_uninstalled", "message.channels", "message.im", "tokens_revoked"] as const;
 
-/** A bot's name as Slack takes one: on one line, nothing in it that cannot be seen, at most 35 characters. */
+/** What turns text around, breaks it or hides in it. The joiners U+200C and U+200D stay: emoji and whole scripts are written with them. */
+const HIDDEN = /[\p{Bidi_Control}\u00ad\u200b\u2060-\u206f\ufeff]|(?!\s)\p{Cc}/gu;
+/** A letter, a digit or an emoji, and not one of the letters that show as nothing (U+3164). */
+const SEEN = /(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
+
+/** A bot's name as Slack takes one: on one line, at most 35 characters, and never one that shows as nothing. */
 export function slackAppName(name: string): string {
-  const line = name.replace(/\p{Cf}|(?!\s)\p{Cc}/gu, "").trim().replace(/\s+/g, " ");
-  const chars = [...line];
-  if (line.length <= NAME_MAX) return line || "Bot";
-  let kept = "";
-  for (const c of chars) {
-    if (kept.length + c.length > NAME_MAX - 1) break;
-    kept += c;
+  let line = name.replace(HIDDEN, "").trim().replace(/\s+/g, " ");
+  if (line.length > NAME_MAX) {
+    let kept = "";
+    // By what a reader sees as one character: half of a joined emoji is another emoji.
+    for (const { segment } of new Intl.Segmenter().segment(line)) {
+      if (kept.length + segment.length > NAME_MAX - 1) break;
+      kept += segment;
+    }
+    line = `${kept.trimEnd()}…`;
   }
-  return `${kept.trimEnd()}…`;
+  return SEEN.test(line) ? line : "Bot";
 }
 
 export function botManifest(name: string, at: { events: string; interactivity: string; redirect: string }): Record<string, unknown> {

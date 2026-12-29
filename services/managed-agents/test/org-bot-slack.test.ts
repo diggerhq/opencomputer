@@ -243,12 +243,11 @@ describe("a published bot's own Slack app", () => {
     expect((await w.get("usr_a")).body).toMatchObject({ state: "awaiting_consent" });
   });
 
-  it.each([["xoxe-1-refresh"], ["xoxb-bot"], [""], [7]])("refuses %j as a token before Slack hears of it, without repeating it", async (token) => {
+  it.each([["xoxe-1-refresh"], ["xoxb-bot"], [""], [70_007_000_700]])("refuses %j as a token before Slack hears of it, without repeating it", async (token) => {
     const w = await world();
     const r = await w.add(token);
     expect(r).toMatchObject({ status: 400, body: { error: { field: "configurationToken" } } });
-    // The message alone: a request id is random and may hold a "7".
-    if (token) expect(r.body.error.message).not.toContain(String(token));
+    if (token) expect(JSON.stringify(r.body)).not.toContain(String(token));
     expect(asked).toHaveLength(0);
   });
 });
@@ -256,7 +255,9 @@ describe("a published bot's own Slack app", () => {
 it("a bot's name is cut to what Slack takes", () => {
   expect(slackAppName("  Release \n notes ")).toBe("Release notes");
   expect(slackAppName("\u202eRe\u200blea\u0007ses\ufeff\u2066")).toBe("Releases");
-  expect(slackAppName("\u200b\u0000")).toBe("Bot");
+  for (const kept of ["👩‍💻 Dev", "می‌خواهم", "क्‍ष", "🇮🇳", "❤️", "7"]) expect(slackAppName(kept)).toBe(kept);
+  for (const blank of ["\u200b\u0000", "\u3164", "\u115f\u1160", "\u2800", "\u034f", "\ufe0f", "\u200d", "\u3164".repeat(40), "—"]) expect(slackAppName(blank)).toBe("Bot");
+  expect(slackAppName(`${"a".repeat(30)}👩‍💻 and more`)).toBe(`${"a".repeat(30)}…`);
   const long = slackAppName(`${"a".repeat(33)}😀 and more`);
   expect([long.length <= 35, long]).toEqual([true, `${"a".repeat(33)}…`]);
 });
