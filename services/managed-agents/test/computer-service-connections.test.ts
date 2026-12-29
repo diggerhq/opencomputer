@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { ComputerServiceAttachment } from "../src/protocol.js";
 import type { Subject } from "../src/auth/subject.js";
-import type { RequestIdentity } from "../src/edge/auth.js";
+import { NO_USER, type RequestIdentity } from "../src/edge/auth.js";
 import worker from "../src/edge/index.js";
 import { routeComputerServiceConnections } from "../src/edge/computer-service-connections.js";
 
@@ -235,6 +235,8 @@ describe("computer service attachments", () => {
     expect((await call(computer, "GET")).status).toBe(403);
     expect((await call(computer, "POST", { connectionId: "route-computer" })).status).toBe(403);
     expect((await call({ ...person("alice", "admin"), projectId: "p1" }, "GET")).status).toBe(403);
+    // All keys that record no creator would be one person.
+    expect((await call(person(NO_USER), "GET")).status).toBe(403);
     // Through the computer API, who asks arrives only as `ocPrincipal`: the computer's key is refused,
     // and a member's admin comes from it.
     const via = (kind: "agent" | "member", admin: boolean, userId: string): RequestIdentity => ({

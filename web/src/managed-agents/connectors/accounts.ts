@@ -1,5 +1,9 @@
 import { useContext, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { getOrgMembers } from '@/api/client'
 import { AuthContext } from '@/hooks/useAuth'
 import {
@@ -7,7 +11,6 @@ import {
   listConnections,
   listConnectors,
   listGrants,
-  listServiceGrants,
   type Connection,
   type Connector,
   type Grant,
@@ -90,9 +93,22 @@ function current(connections: Connection[], me: string) {
   return mine.filter((c) => c.next?.action === 'connect_again').slice(-1)
 }
 
-/** `enabled` only where the organization has threads: without them there is no such list. */
-export const useServiceGrants = (enabled: boolean) =>
-  useQuery({ queryKey: SERVICE_GRANTS, queryFn: listServiceGrants, enabled })
+/** Where accounts at OpenComputer's own services work, by account; null for one that could not be read. */
+export const useServiceGrants = (accounts: string[]) =>
+  useQuery({
+    queryKey: [...SERVICE_GRANTS, ...accounts],
+    queryFn: async () =>
+      new Map(
+        await Promise.all(
+          accounts.map(
+            async (id) => [id, await listGrants(id).catch(() => null)] as const,
+          ),
+        ),
+      ),
+    enabled: accounts.length > 0,
+    // While an account more is read, what is known of the others stays.
+    placeholderData: keepPreviousData,
+  })
 
 export const useTools = (connection: string, enabled = true) =>
   useQuery({

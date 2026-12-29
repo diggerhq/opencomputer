@@ -3,23 +3,27 @@
 // Invariants:
 // - a private bot is its owner's alone, and so is each of its conversations: nothing shares one, and a thread that was
 //   shared and becomes a bot stops being shared, with what is beneath it (`madePrivate`);
-// - a published bot is made published (`NewSession.published`) and stays it: no write changes `bot_audience`;
+// - a published bot is made published (`NewSession.published`) and stays it: whom it is for changes (bot-grants.ts
+//   `changeAudience`), that it is for someone does not;
 // - `subject` is whom a thread acts as: null for its owner, `bot:<id>` for a published bot and everything beneath it.
 //   It is written once, when the thread is made (tx.ts `addSession`), from the thread it is made beneath;
 // - whether a published bot takes a message is one question, asked of a thread's subject (`closedOf`): its log asks it
 //   as part of its access (access.ts, session-log), and what answers a caller before the log does asks the same. A
-//   conversation takes one while its person is in the bot's audience: one taken out reads what was said and says no more.
+//   conversation takes one while its person is in the bot's audience and in the organization: one who is not reads what
+//   was said and says no more;
+// - an API key whose maker is not on record speaks for nobody: every such key is the same member (`NOBODY`), so what one
+//   said to a bot another would read.
 
 import type { BotAudience, BotState } from "../../api-objects/bot.js";
-import type { Closed } from "../../auth/principal.js";
+import { NOBODY, type Closed } from "../../auth/principal.js";
 import type { Subject } from "../../auth/subject.js";
 import type { Sql } from "../../durable/sql.js";
 import { isSelf, ofSpeaker, personOf } from "./conversations.js";
 import { closeNeeds } from "./needs.js";
 import { parse } from "./parse-json.js";
 import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
-import { ownerLeft } from "./schedule-rows.js";
-import { setRows } from "./sessions.js";
+import { hasLeft, ownerLeft } from "./schedule-rows.js";
+import { adminsOf, setRows } from "./sessions.js";
 import { summaryOf, working } from "./summary.js";
 import type { Tx } from "./tx.js";
 
@@ -29,11 +33,15 @@ export const audienceOfBot = (s: SessionRec): BotAudience | null => parse<BotAud
 
 /** Whether `member` may talk to a published bot: its owner, and whom its audience names. */
 export function mayTalk(bot: SessionRec, member: string): boolean {
+  if (member === NOBODY) return false;
   const audience = audienceOfBot(bot);
   return bot.owner === member || audience === "org" || audience?.people.includes(member) === true;
 }
 
 export const stateOf = (sql: Sql, s: SessionRec): BotState => (!isPublished(s) ? "private" : ownerLeft(sql, s.id) ? "suspended" : "published");
+
+/** What a grant to everyone needs an admin for, a bot everyone talks to does too (design 031 3.1): one of whose owner is none. */
+export const needsAdmin = (sql: Sql, bot: SessionRec): boolean => audienceOfBot(bot) === "org" && !adminsOf(sql).includes(bot.owner);
 
 /** The bot published from this one, the latest if there are more. */
 export const publishedAs = (sql: Sql, s: SessionRec): string | null =>
@@ -48,7 +56,7 @@ export function closedOf(sql: Sql, s: Pick<SessionRec, "subject" | "conversation
   if (ownerLeft(sql, bot.id)) return "bot_suspended";
   if (!ofSpeaker(s)) return null;
   const person = personOf(s.conversation_key!);
-  return person !== null && mayTalk(bot, person) ? null : "not_in_audience";
+  return person !== null && mayTalk(bot, person) && !hasLeft(sql, person) ? null : "not_in_audience";
 }
 
 /** Whom a session acts as, for what decides what it may use: a bot that takes no message may use nothing either. */
@@ -71,17 +79,24 @@ export function admissionChanged(tx: Tx, bot: SessionRec): void {
   if (bot.done_at !== null) tx.owe({ group: `bot-app:${bot.id}`, key: `bot-app:${bot.id}`, call: "Slack.dropBotApp", body: { sessionId: bot.id }, schedule: { first: [5_000, 60_000, 60_000, 600_000], every: 3_600_000 } });
   // A new version: a log keeps only an access later than the one it holds.
   tx.stamp("session", bot.id);
-  for (const s of [bot, ...descendantsOf(tx.sql, bot.id)]) {
-    tx.sendAccess(s.id);
-    const closed = closedOf(tx.sql, s);
-    if (closed !== null && working(summaryOf(s))) tx.interrupt(s.id);
-    if (closed === "not_in_audience") closeNeeds(tx, s.id, "withdrawn", "platform");
-  }
+  for (const s of [bot, ...descendantsOf(tx.sql, bot.id)]) threadChanged(tx, s);
 }
 
-/** The same for each published bot of `member`, who left the organization or is back. */
-export function ownerMoved(tx: Tx, member: string): void {
+function threadChanged(tx: Tx, s: SessionRec): void {
+  tx.sendAccess(s.id);
+  const closed = closedOf(tx.sql, s);
+  if (closed !== null && working(summaryOf(s))) tx.interrupt(s.id);
+  if (closed === "not_in_audience") closeNeeds(tx, s.id, "withdrawn", "platform");
+}
+
+/** `member` left the organization or is back: the same for each bot they published, and for what they say to others'. */
+export function memberMoved(tx: Tx, member: string): void {
   for (const bot of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE owner = ? AND bot_audience IS NOT NULL", member)) admissionChanged(tx, bot);
+  for (const s of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE subject IS NOT NULL AND conversation_key IS NOT NULL")) {
+    if (!ofSpeaker(s) || personOf(s.conversation_key!) !== member) continue;
+    tx.stamp("session", s.id);
+    threadChanged(tx, s);
+  }
 }
 
 type Rows = { audience: string; writers: string };

@@ -22,7 +22,7 @@ import { inspectReply, withToolIO } from './demo-inspect'
 // `?fake=tools` make one thread (LONG) a long one (demo-log.ts), read in pages
 // the way the server answers them, each after a network's delay. `?fake=schedules` adds threads with
 // schedules, whose times are taken from now (demo-schedules.ts). `?fake=bot` adds bots whose pages read two
-// logs (demo-bot.ts).
+// logs (demo-bot.ts); `&edit` proposes a change to one's instructions.
 //
 // Attachments (work 126) are the one thing the fake plays: a message of the
 // recording carries files so their chips can be seen, their bytes are drawn
@@ -380,7 +380,7 @@ export function demoHost(o: {
   const recorded = (replies['/feed'] as { rows: Row[]; version: number })
   const pull = recorded.rows.find((r) => r.kind === 'result')!
   const like = recorded.rows.find((r): r is SessionRow => r.kind === 'session' && r.id === 'cs_demo0nodeup0000')!
-  bots = o.bots ? demoBot({ like, version: recorded.version }) : null
+  bots = o.bots ? demoBot({ like, version: recorded.version, edit: new URLSearchParams(location.search).get('edit') }) : null
   schedules = o.schedules
     ? demoSchedules({
         like,
