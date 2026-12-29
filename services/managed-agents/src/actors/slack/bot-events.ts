@@ -237,9 +237,11 @@ function unreadable(bot: string, attempt: string): void {
   console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_unreadable", bot, attempt }));
 }
 
-/** Owes a line, in the caller's transaction. Those of a `group` go one after another. */
-export const oweNotice = (tx: Sql, group: string, notice: Omit<Notice, "until">): void =>
+/** Owes a line, in the caller's transaction. Those of a `group` go one after another. One for everyone there is never a channel's own: where its thread is not known, nothing is said. */
+export const oweNotice = (tx: Sql, group: string, notice: Omit<Notice, "until">): void => {
+  if (notice.text && !notice.thread && !notice.channel.startsWith("D")) return;
   owed.add(tx, { group: `bot:${notice.attempt}:${group}`, call: "botNotice", body: { ...notice, until: Date.now() + NOTICE_MS } satisfies Notice, schedule: { first: POST_SCHEDULE, every: NOTICE_MS } });
+};
 
 /**
  * Owed: the bot's app says a line, as to one person why it does not answer them (6.3). `byWriter`: has the writer of that place

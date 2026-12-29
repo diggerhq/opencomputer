@@ -197,6 +197,8 @@ async function missed(
       if (part.end) [long, before] = [span, { said: replies(part), end: part.end }];
       else [short, newest] = [span, start === before.end ? [...before.said, ...replies(part).filter((m) => (m.ts as string) > start)] : replies(part)];
     }
+    // It is told that the newest were read, so without them it is given none.
+    if (!newest.length) return TOO_MUCH;
     all = [...read.said.filter((m) => m.ts === thread), ...newest];
   }
   const people = [...new Set([...all.slice(0, 1), ...all.slice(-ABOVE_MAX)].flatMap((m) => (byAnApp(m) || typeof m.user !== "string" ? [] : [m.user])))];
@@ -209,6 +211,7 @@ async function missed(
   );
   return above(all, (user) => answered.has(user), where, read.end !== null);
 }
+const TOO_MUCH: Linked[] = [{ url: "", ok: false, here: true, reason: "too much was said there at once to find the newest" }];
 const NOT_GIVEN: Linked[] = [{ url: "", ok: false, here: true, reason: "Slack did not give them" }];
 
 const called = (c: Record<string, unknown> | undefined, id: string): string => (typeof c?.name === "string" ? `#${c.name}` : `channel ${id}`);
@@ -269,11 +272,11 @@ function settled(sql: Sql, hint: Hint, app: InSlack, reason: string, given: stri
   if (first) console.log(JSON.stringify({ level: "info", event: "slack.bot_message", bot: app.bot, attempt, result: reason }));
 }
 
-/** Owes a line, unless it was said there. */
-function tell(sql: Sql, notice: Omit<Notice, "until">): void {
+/** Owes a line, unless it was said there. `group`: the lines it goes in order with. */
+export function tell(sql: Sql, notice: Omit<Notice, "until">, group = notice.place): void {
   const { attempt, place } = notice;
   const now = Date.now();
   sql.exec("DELETE FROM bot_notices WHERE at < ?", now - TOLD_MS);
   if (!sql.exec("INSERT OR IGNORE INTO bot_notices (attempt, place, at) VALUES (?, ?, ?) RETURNING place", attempt, place, now).length) return;
-  oweNotice(sql, place, notice);
+  oweNotice(sql, group, notice);
 }

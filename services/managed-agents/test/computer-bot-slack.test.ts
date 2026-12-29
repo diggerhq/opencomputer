@@ -227,7 +227,8 @@ async function world() {
     computer.admission = async () => (what.credits ? { deliver: false, reason: "no_credits" } : { deliver: true });
     computer.api.deps.planRefusal = async () => (what.model ? "No model." : undefined);
   }) as never);
-  return { ...machine, say, shown, inSlack, refuse, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
+  const became = (session: string, said: Parameters<SlackDurableObject["progress"]>[1]) => slack.progress(session, said);
+  return { ...machine, say, shown, inSlack, refuse, became, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
 }
 
 it("answers a mention in its thread, and a direct message at top level or under the message it replies to", async () => {
@@ -369,4 +370,26 @@ it("says once that its computer is starting to those who wait for it, and to nob
   await w.machineIs(session, "ready");
   await w.machineIs(session, "waking");
   await w.shown(answered, starting, { ...starting, text: "could not start" }, starting);
+}, 40_000);
+
+it("says once that a turn was refused, however often it is told, and nothing where it does not know the thread", async () => {
+  const w = await world();
+  await w.say(1, `<@${ONE.user}> in a channel`);
+  const answer = { by: ONE, channel: "C1", under: 1, text: "Re: in a channel" };
+  await w.shown(answer);
+  const session = (await w.inSlack((sql) => sql.exec<{ session_id: string }>("SELECT session_id FROM bot_place")))[0]!.session_id;
+  const refused = (turnId: string) => [{ is: "began" as const, seq: 90, turnId }, { is: "ended" as const, seq: 91, turnId, refused: "credits" }] as never;
+  await w.became(session, refused("tn_again"));
+  await w.became(session, refused("tn_again"));
+  const said = [answer, { ...answer, text: "This did not run" }];
+  await w.shown(...said);
+  // As every place and waiting message was before it was kept where they are answered.
+  await w.inSlack((sql) => {
+    sql.exec("UPDATE bot_place SET under = NULL");
+    sql.exec("INSERT INTO marks (thread_key, ts, eyes) VALUES (?, ?, 1)", session, at(2));
+  });
+  await w.became(session, refused("tn_before"));
+  await w.machineIs(session, "failed");
+  expect(await w.inSlack((sql) => sql.exec("SELECT call FROM _owed"))).toEqual([]);
+  await w.shown(...said);
 }, 40_000);

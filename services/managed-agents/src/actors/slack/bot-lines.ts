@@ -6,7 +6,7 @@ import type { Sql } from "../../durable/sql.js";
 import type { MachineState } from "../org/contract.js";
 import type { MessageProgress } from "../session-log/contract.js";
 import { oweEyes, oweNotice } from "./bot-events.js";
-import { placeOf } from "./bot-heard.js";
+import { placeOf, tell } from "./bot-heard.js";
 import { marks } from "./marks.js";
 
 const why = (code: string, billing: string): string =>
@@ -31,7 +31,7 @@ export function became(tx: Sql, session: string, ids: ReadonlyMap<string, string
   if (!place) return;
   for (const one of said) {
     const say = (id: string, code: string, under: string | null) =>
-      oweNotice(tx, session, { ...place, place: `refused:${id}`, ...(under ? { thread: under } : {}), text: why(code, billing) });
+      tell(tx, { ...place, place: `refused:${id}`, ...(under ? { thread: under } : {}), text: why(code, billing) }, session);
     if (one.is === "began") {
       const own = marks.under(tx, session, ids.get(one.turnId));
       // A turn that no message began, as one an answer in the app goes on with, is answered where the last was.
