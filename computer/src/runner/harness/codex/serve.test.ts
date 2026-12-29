@@ -70,6 +70,18 @@ describe('Served', () => {
     expect(by.asks).toHaveLength(0);
   });
 
+  it("a connector's tool is asked for by its name; what a server itself asks is declined unseen", async () => {
+    const p = { serverName: 'connectors', _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'notes_echo_ab12cd', tool_params: { text: 'hi' } } };
+    const { s, asks } = served(() => ({ ...allow, remember: true }));
+    expect(await s.request('mcpServer/elicitation/request', p, 1)).toEqual({ action: 'accept', content: {}, _meta: { persist: 'session' } });
+    expect(asks).toMatchObject([{ name: 'mcp__connectors__notes_echo_ab12cd', input: { text: 'hi' }, ask: { kind: 'tool' } }]);
+    expect(await s.request('mcpServer/elicitation/request', { ...p, _meta: {} }, 2)).toEqual({ action: 'decline' });
+    expect(await s.request('mcpServer/elicitation/request', { ...p, serverName: 'other' }, 3)).toEqual({ action: 'decline' });
+    expect(asks).toHaveLength(1);
+    const no = served(() => ({ behavior: 'deny', message: 'no' })).s;
+    expect(await no.request('mcpServer/elicitation/request', p, 4)).toEqual({ action: 'decline' });
+  });
+
   it('an ask Codex stops waiting for, or the turn ends under, is aborted', async () => {
     const signals: AbortSignal[] = [];
     const { s } = served(

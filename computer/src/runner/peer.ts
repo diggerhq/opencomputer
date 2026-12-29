@@ -1,4 +1,6 @@
-// Who is on the other end of a loopback connection, asked of the kernel
+// Who is on the other end of a loopback connection, asked of the kernel, for
+// the runner's listeners: Codex's way to the model (harness/codex/loopback.ts)
+// and the connectors' endpoint (connectors.ts)
 // (work 082, #129 review). Every runner runs as the same user, so a key in
 // Codex's environment is readable by any other session's shell through
 // /proc/<pid>/environ; which processes hold the connecting socket is not
@@ -33,7 +35,10 @@
 // - `roots` exists for tests (a fake /proc); production passes the defaults.
 
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import type net from 'node:net';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { log } from '../log.js';
 
 export interface Roots {
   /** procfs, `/proc`. */
@@ -138,4 +143,47 @@ function children(pid: number, roots: Roots) {
   } catch {
     return [];
   }
+}
+
+export interface PeerCheckOptions {
+  /** Attest each peer's cgroup; false only where runners have no cgroup of their own. */
+  peerCheck: boolean;
+  /** A peer was refused, or attesting one took over `SLOW_CHECK_MS` (telemetry; not every check: Codex connects per request). */
+  checked?(c: PeerCheck): void;
+  /** Where /proc and the cgroup tree are (tests). */
+  roots?: Roots;
+}
+
+export interface PeerCheck {
+  ok: boolean;
+  code?: Refusal | 'not_loopback';
+  ms: number;
+  pids?: number;
+  fds?: number;
+}
+
+/** An accepted check this slow is reported; a refusal always is. */
+export const SLOW_CHECK_MS = 5;
+
+/** A peer on this machine's loopback (IPv4, or IPv4 mapped into IPv6). */
+function isLoopbackPeer(address: string | undefined) {
+  return address === '127.0.0.1' || address === '::ffff:127.0.0.1';
+}
+
+/** Whether the listener `name` on `port` may serve this connection: its peer is on the loopback and, with the check on, attested. */
+export function admits(inbound: net.Socket, port: number, o: PeerCheckOptions & { name: string; likely?: Iterable<number> }): boolean {
+  if (!isLoopbackPeer(inbound.remoteAddress)) {
+    log.warn(`${o.name}: refused a peer at ${inbound.remoteAddress}`);
+    o.checked?.({ ok: false, code: 'not_loopback', ms: 0 });
+    return false;
+  }
+  if (!o.peerCheck) return true;
+  const t0 = performance.now();
+  const a = attest(inbound.remotePort ?? 0, port, o.roots ?? ROOTS, o.likely);
+  const ms = performance.now() - t0;
+  const took = ms.toFixed(2);
+  if (!a.ok || ms > SLOW_CHECK_MS) o.checked?.({ ok: a.ok, ...(a.ok ? {} : { code: a.code }), ms, pids: a.pids, fds: a.fds });
+  if (a.ok) log.info(`${o.name}: pid ${a.pid} attested in ${took} ms (${a.pids} pids, ${a.fds} fds)`);
+  else log.warn(`${o.name}: refused a connection from port ${inbound.remotePort}: ${a.why} (${took} ms, ${a.pids ?? 0} pids, ${a.fds ?? 0} fds)`);
+  return a.ok;
 }
