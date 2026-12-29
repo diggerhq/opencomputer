@@ -1,67 +1,30 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useState, type KeyboardEvent } from 'react'
 import type { SettingsPatch } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Kbd } from '@/components/ui/kbd'
-import { Pressable } from '@/components/ui/pressable'
 import { Textarea } from '@/components/ui/textarea'
-import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { oneLayer } from './one-layer'
 import { SettingsPickers } from './SettingsPickers'
-import { BOT_PLACEHOLDER } from './start-thread'
 
-// The list's "+" by Bots: what a bot is for, said where one is made. A kind fills the box with words to start from,
-// which the person makes their own; what they send is the bot's first message, as from Home's box (design 028 8.1).
+// The list's "+" by Bots: what a bot is for, said where one is made, and a sentence to finish. It is open ended on
+// purpose, as what people make bots for is not known yet. What they send is the bot's first message, as from Home's
+// box (design 028 8.1).
 
-const BOT_KINDS: { label: string; hint: string; text: string }[] = [
-  {
-    label: 'Watch a repository',
-    hint: 'Pull requests, CI and issues, fixed or flagged as they come',
-    text: 'Look after the repository <owner/name>: keep an eye on its pull requests, CI and new issues, fix what you can and tell me what needs me.',
-  },
-  {
-    label: 'A daily digest',
-    hint: 'What happened, read for you and summed up each morning',
-    text: 'Every weekday at 9, read what happened in <Slack channels, Linear, GitHub> since the day before and send me a short digest of what matters.',
-  },
-  {
-    label: 'Triage what comes in',
-    hint: 'New issues, alerts or requests sorted and answered',
-    text: 'Triage new <issues, alerts, support requests> as they come in: sort them, answer or fix what you can, and raise the rest to me.',
-  },
-  {
-    label: 'Keep an eye on something',
-    hint: 'A metric, a page, a competitor: told when it changes',
-    text: 'Check <a metric, a page, a competitor> every day and tell me when something changes that I should know about.',
-  },
-]
+const START = 'I want a bot to '
 
 export function NewBot({ close }: { close: () => void }) {
   const surface = useSurface()
   const phone = useIsPhone()
-  const [text, setText] = useState('')
+  const [text, setText] = useState(START)
   const [settings, setSettings] = useState<SettingsPatch>({})
-  const box = useRef<HTMLTextAreaElement>(null)
-  const ready = !!text.trim()
+  const ready = !!text.trim() && text.trim() !== START.trim()
   const make = () => {
     if (!ready) return
     close()
     void surface.startBot(text.trim(), { settings })
-  }
-  // A kind's words, with its first <placeholder> selected to be written over.
-  const pick = (kindText: string) => {
-    setText(kindText)
-    requestAnimationFrame(() => {
-      const el = box.current
-      if (!el) return
-      el.focus()
-      const from = kindText.indexOf('<')
-      const to = kindText.indexOf('>', from)
-      if (from >= 0 && to > from) el.setSelectionRange(from, to + 1)
-      else el.setSelectionRange(kindText.length, kindText.length)
-    })
   }
   const keys = (e: KeyboardEvent) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -80,37 +43,24 @@ export function NewBot({ close }: { close: () => void }) {
           <DialogTitle className="text-base font-medium">New bot</DialogTitle>
           <DialogDescription className="text-muted-foreground mt-1 text-sm">
             A bot looks after something for you, for as long as it matters: it keeps its own notes, runs on its own
-            schedule and tells you when something needs you. What kind?
+            schedule and tells you when something needs you.
           </DialogDescription>
         </div>
-        <div className="flex min-h-0 flex-col gap-1 overflow-y-auto px-3 phone:flex-1">
-          {BOT_KINDS.map((k) => (
-            <Pressable
-              key={k.label}
-              type="button"
-              data-kind={k.label}
-              className={cn(
-                'hover:bg-hover flex flex-col items-start rounded-lg px-2.5 py-2 text-left',
-                text === k.text && 'bg-row-selected',
-              )}
-              onClick={() => pick(k.text)}
-            >
-              <span className="text-sm">{k.label}</span>
-              <span className="text-muted-foreground text-meta">{k.hint}</span>
-            </Pressable>
-          ))}
+        <div className="flex min-h-0 flex-col px-3 phone:flex-1">
           <Textarea
-            ref={box}
-            aria-label="What the bot should look after"
-            placeholder={`${BOT_PLACEHOLDER} Or pick a kind above.`}
+            aria-label="What the bot should do"
             rows={4}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={keys}
-            className="mt-2 min-h-24"
+            // Written on from the end of the sentence.
+            // eslint-disable-next-line jsx-a11y/no-autofocus
+            autoFocus
+            onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+            className="min-h-24"
           />
         </div>
-        <div className="flex flex-none flex-wrap items-center gap-1 pt-3 pr-3 pb-3 pl-3 phone:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="flex flex-none flex-wrap items-center gap-1 p-3 phone:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             <SettingsPickers value={settings} onChange={(p) => setSettings((s) => ({ ...s, ...p }))} />
           </div>

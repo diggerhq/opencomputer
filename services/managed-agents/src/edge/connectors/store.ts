@@ -687,18 +687,11 @@ export class ConnectorStore extends RpcTarget {
     tools?: ToolPin[];
     grantedBy: string;
   }): GrantOutcome {
-    const connection = this.connection(input.connectionId);
-    if (!connection) return { refused: "not_found" };
-    if (connection.state !== "connected") return { refused: "not_connected" };
-    const toOthers = input.scope !== "session" && !(input.scope === "user" && input.subject === connection.ownerUserId);
+    const given = this.wouldGrant(input);
+    if ("refused" in given) return given;
+    const { connection, toOthers, pins } = given;
     const subject = input.scope === "everyone" ? "" : input.subject;
     if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
-    const approved = this.inventory(input.connectionId)!.tools.filter((tool) => tool.state === "approved");
-    if (toOthers && approved.length === 0) return { refused: "no_approved_tools" };
-    const pins = (input.tools ?? approved).map(({ name, digest }) => ({ name, digest }));
-    if (toOthers && !pins.every((pin) => approved.some((tool) => tool.name === pin.name && tool.digest === pin.digest))) {
-      return { refused: "tool_not_approved" };
-    }
     const now = new Date().toISOString();
     this.#sql.exec(
       `INSERT INTO connector_grants (connection_id, scope, scope_subject, tools_json, scopes_json, granted_by, created_at, updated_at)
@@ -711,6 +704,21 @@ export class ConnectorStore extends RpcTarget {
       input.grantedBy, now, now,
     );
     return { grant: this.grants(input.connectionId).find((grant) => grant.scope === input.scope && grant.subject === subject)! };
+  }
+
+  /** What `grant` would give, or why it would give nothing. Writes nothing. */
+  wouldGrant(input: { connectionId: string; scope: ComputerGrantScope; subject: string; tools?: ToolPin[] }): Extract<GrantOutcome, { refused: unknown }> | { connection: ConnectorConnection; toOthers: boolean; pins: ToolPin[] } {
+    const connection = this.connection(input.connectionId);
+    if (!connection) return { refused: "not_found" };
+    if (connection.state !== "connected") return { refused: "not_connected" };
+    const toOthers = input.scope !== "session" && !(input.scope === "user" && input.subject === connection.ownerUserId);
+    const approved = this.inventory(input.connectionId)!.tools.filter((tool) => tool.state === "approved");
+    if (toOthers && approved.length === 0) return { refused: "no_approved_tools" };
+    const pins = (input.tools ?? approved).map(({ name, digest }) => ({ name, digest }));
+    if (toOthers && !pins.every((pin) => approved.some((tool) => tool.name === pin.name && tool.digest === pin.digest))) {
+      return { refused: "tool_not_approved" };
+    }
+    return { connection, toOthers, pins };
   }
 
   revoke(connectionId: string, scope: ComputerGrantScope, subject: string): boolean {

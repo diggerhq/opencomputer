@@ -37,7 +37,7 @@ import {
 import { linearConnectionPrincipal } from "./linear-contract.js";
 import { googleServiceForScopes } from "../connections/selection.js";
 import { isConnectorId } from "../connections/service-name.js";
-import { BotConnections, type BotConnection, type GiveConnection, type GiveRefusal } from "./bot-grants.js";
+import { BotConnections, type BotConnection, type GiveConnection, type GiveRefusal, type NotGivable } from "./bot-grants.js";
 import { ConnectorStore, ensureConnectorSchema } from "./connectors/store.js";
 import {
   LinearConnections,
@@ -7236,12 +7236,9 @@ export class AccountDurableObject extends DurableObject<Env> {
       grantComputerServiceConnection: (input) => this.grantComputerServiceConnection(input),
       revokeComputerServiceConnection: (input) => this.revokeComputerServiceConnection(input),
       getConnectionForUser: (id, owner) => this.getConnectionForUser(id, owner),
-      attachable: (id) => {
-        try {
-          return Boolean(this.attachableService(id, "the computer"));
-        } catch {
-          return false;
-        }
+      accountOf: (id) => {
+        const found = this.attachable(id, "the computer");
+        return typeof found === "string" ? null : `${found.service}:${found.connection.label}`;
       },
     },
     this.connectorStore,
@@ -7253,6 +7250,10 @@ export class AccountDurableObject extends DurableObject<Env> {
 
   giveConnectionToBot(give: GiveConnection): GiveRefusal | null {
     return this.botGrants.give(give);
+  }
+
+  givableToBot(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): NotGivable | null {
+    return this.botGrants.givable(list);
   }
 
   takeConnectionFromBot(bot: string, connectionId: string): void {

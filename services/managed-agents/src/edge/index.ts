@@ -1,3 +1,4 @@
+import { TEMPORARY } from "../actors/relocate.js";
 import type {
   ManagedAgentIdentity,
   AgentInputValue,
@@ -14257,6 +14258,12 @@ export default {
           message: error instanceof Error ? error.message : String(error),
         }),
       );
+      // A log being moved, asked in the moment between its source's commit and its own word of it: the one bounded temporary answer (design 029).
+      if (error instanceof Error && error.message === TEMPORARY) {
+        const response = problem(503, "temporarily_unavailable", "Try again in a moment");
+        response.headers.set("retry-after", "1");
+        return withCors(response);
+      }
       return withCors(
         problem(500, "internal_error", "The request could not be completed"),
       );
