@@ -5,6 +5,7 @@ import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { secretContext } from "../src/actors/slack/bot-apps.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
+import { attachmentKey } from "../src/attachments/store.js";
 import type { Principal } from "../src/auth/principal.js";
 import { routeSlackPublic } from "../src/http/slack/webhooks.js";
 import { sealAddress } from "../src/slack-api/bot-address.js";
@@ -18,7 +19,7 @@ import { open, publish } from "./published-bot.js";
  * Slack's API. The order calls arrive in, and the main app beside it, are thread-writer-bot.test.ts's.
  */
 
-const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; COMPUTERS: DurableObjectNamespace; SLACK: DurableObjectNamespace<SlackDurableObject>; BLUE_CHANNEL_ENCRYPTION_KEY: string };
+const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; COMPUTERS: DurableObjectNamespace; SLACK: DurableObjectNamespace<SlackDurableObject>; BLUE_CHANNEL_ENCRYPTION_KEY: string; ATTACHMENTS: R2Bucket };
 const ONE = { bot: "cs_00000000000b0e01", attempt: "bsa_one", app: "A0ONE", user: "UBOTONE01", token: "xoxb-the-first-bots-token", signing: "the-first-signing-secret" };
 const TWO = { bot: "cs_00000000000b0e02", attempt: "bsa_two", app: "A0TWO", user: "UBOTTWO02", token: "xoxb-the-second-bots-token", signing: "the-second-signing-secret" };
 type Bot = typeof ONE;
@@ -35,6 +36,9 @@ let messages: { ts: string; auth: string | null; channel: string; root: string |
 let written: { ts: string; user: string; channel: string; thread_ts?: string; text: string }[] = [];
 let eyes: string[] = [];
 let posted = 0;
+/** The bytes put at Slack to be shared. */
+let uploaded: string[] = [];
+const CHART = "at_00000000000chart";
 const logged: string[] = [];
 
 // biome-ignore lint/suspicious/noExplicitAny: Slack's arguments, as they come
@@ -70,6 +74,14 @@ function land(method: string, auth: string | null, args: any): object {
     case "chat.update":
       at!.text = said();
       return { ok: true };
+    case "files.getUploadURLExternal":
+      return { ok: true, upload_url: "https://files.slack.com/upload/v1/1", file_id: "F0CHART" };
+    case "files.completeUploadExternal": {
+      const [file] = typeof args.files === "string" ? JSON.parse(args.files) : args.files;
+      const ts = `${began + 500}.${String(++posted).padStart(6, "0")}`;
+      messages.push({ ts, auth, channel: args.channel_id, root: args.thread_ts, text: `${file.id} ${args.initial_comment}`, open: false });
+      return { ok: true, files: [file] };
+    }
     case "chat.delete":
       messages = messages.filter((m) => m !== at);
       return { ok: true };
@@ -81,13 +93,17 @@ function land(method: string, auth: string | null, args: any): object {
 const botOf = (auth: string | null): Bot => [ONE, TWO].find((b) => auth === `Bearer ${b.token}`)!;
 
 beforeEach(() => {
-  [messages, written, eyes, logged.length] = [[], [], [], 0];
+  [messages, written, eyes, uploaded, logged.length] = [[], [], [], [], 0];
   const real = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    if (url.hostname === "files.slack.com") {
+      uploaded.push(await request.text());
+      return new Response("OK");
+    }
     if (url.hostname !== "slack.com") return real(request);
-    const text = await request.text();
+    const text = request.method === "GET" ? url.search : await request.text();
     const auth = request.headers.get("authorization");
     expect(botOf(auth), "whose token").toBeDefined();
     return Response.json(land(url.pathname.replace("/api/", ""), auth, text.startsWith("{") ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text))));
@@ -140,6 +156,7 @@ async function host(org: string): Promise<{ frames: string[]; inputs: string[]; 
       running.delete(sessionId);
       // What the runner says of a turn the managed model's provider refused for credits.
       if (line.includes("no credits")) return void say("turn.completed", { refused: "credits" });
+      if (line.includes("the chart")) say("attachment.shared", { attachment: { id: CHART, name: "chart.png", mimetype: "image/png", bytes: 5, external: null }, caption: "This week", title: null, alt: null, callId: null });
       const [blockId, text] = [`b_${turnId}`, `Re: ${lines.join(" + ")}`];
       const delta = (part: string, offset: number) => send({ t: "delta", sessionId, epoch, deltas: [{ type: "message.delta", turnId, data: { blockId, text: part }, offset, afterSeq: seqs.get(sessionId) }] });
       delta(text.slice(0, 4), 0);
@@ -228,7 +245,7 @@ async function world() {
     computer.api.deps.planRefusal = async () => (what.model ? "No model." : undefined);
   }) as never);
   const became = (session: string, said: Parameters<SlackDurableObject["progress"]>[1]) => slack.progress(session, said);
-  return { ...machine, say, shown, inSlack, refuse, became, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
+  return { ...machine, org: ORG, say, shown, inSlack, refuse, became, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
 }
 
 it("answers a mention in its thread, and a direct message at top level or under the message it replies to", async () => {
@@ -392,4 +409,32 @@ it("says once that a turn was refused, however often it is told, and nothing whe
   await w.machineIs(session, "failed");
   expect(await w.inSlack((sql) => sql.exec("SELECT call FROM _owed"))).toEqual([]);
   await w.shown(...said);
+}, 40_000);
+
+it("shows a file its agent sends in the thread that asked, and in a direct message at top level", async () => {
+  const w = await world();
+  // The test's Worker has a bucket and no key for its URLs, which is how a deployment says that it stores files.
+  const open = ThreadWriterDurableObject.prototype.open;
+  // biome-ignore lint/suspicious/noExplicitAny: the writer's environment is its own
+  vi.spyOn(ThreadWriterDurableObject.prototype, "open").mockImplementation(function (this: any, input) {
+    this.env = { ...this.env, ATTACHMENTS_URL_KEY: "test-attachments-url-key" };
+    return open.call(this, input);
+  });
+  const stored = async (n: number) => {
+    await vi.waitFor(() => expect(w.inputs).toHaveLength(n), { timeout: 5_000 });
+    const sessions = await w.inSlack((sql) => sql.exec<{ session_id: string }>("SELECT session_id FROM bot_place"));
+    for (const { session_id } of sessions) await bindings.ATTACHMENTS.put(attachmentKey(w.org, session_id, CHART), "chart");
+  };
+  await w.say(1, `<@${ONE.user}> the chart`);
+  // The log says that a file is shared before its bytes are stored.
+  await stored(1);
+  const files = () => messages.filter((m) => m.text.startsWith("F0CHART")).map((m) => [botOf(m.auth).app, m.channel, m.root, m.text]);
+  const inChannel = [ONE.app, "C1", at(1), "F0CHART This week"];
+  await vi.waitFor(() => expect(files()).toEqual([inChannel]), { timeout: 8_000 });
+  await w.say(2, "the chart here", { channel: "D1" });
+  await stored(2);
+  await vi.waitFor(() => expect(files()).toEqual([inChannel, [ONE.app, "D1", undefined, "F0CHART This week"]]), { timeout: 8_000 });
+  // The answer comes as well, before the file or after it: the file waits for its bytes.
+  await vi.waitFor(() => expect(messages.map((m) => m.text)).toEqual(expect.arrayContaining(["Re: the chart", expect.stringContaining("Re: the chart here")])), { timeout: 8_000 });
+  expect(uploaded).toEqual(["chart", "chart"]);
 }, 40_000);
