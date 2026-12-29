@@ -235,7 +235,7 @@ describe("a sign-in's token", () => {
       return ((await response.json()) as any).result;
     };
     const listed = await rpc("tools/list");
-    expect(listed._meta["dev.opencomputer/instructions"]).toBe("Tools of connected services, by service and account: Test Tracker. Search for a service's name to find its tools.");
+    expect(listed._meta["dev.opencomputer/instructions"]).toBe("Services connected when this conversation started: Test Tracker. Search for a service's name to find its tools.");
     expect(await rpc("tools/call", { name: listed.tools[0].name, arguments: {} })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("more access") }] });
     expect((await api("GET", `/connections/${id}`)).body.state).toBe("connected");
     expect((await sent((await waiting(connector)).form)).to.searchParams.get("scope")).toBe("read write");

@@ -160,13 +160,15 @@ const sourceOf = (connectorName: string, accountLabel: string): string =>
 
 /**
  * What the machine's own server tells the model before it has searched for a tool: which services
- * there are. Names are people's words, so each is kept to one line and short.
+ * there are. Names are people's words, so each is kept to one line and short. A harness may show
+ * the text once in a conversation, or only its first 247 characters: it speaks of the start, and
+ * the names come first.
  */
 function instructionsFor(tools: OfferedTool[]): string | null {
   const short = (name: string) => name.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, SOURCE_MAX);
   const sources = [...new Set(tools.map(({ connectorName, accountLabel }) => sourceOf(short(connectorName), short(accountLabel))))];
   if (!sources.length) return null;
-  let text = "Tools of connected services, by service and account: ";
+  let text = "Services connected when this conversation started: ";
   for (const [at, source] of sources.entries()) {
     const more = `and ${sources.length - at} more`;
     if (text.length + source.length + 2 > INSTRUCTIONS_MAX - INSTRUCTIONS_END.length - more.length) return `${text}${more}${INSTRUCTIONS_END}`;
