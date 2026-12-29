@@ -5,7 +5,8 @@
 // Two hosts, one after the other, on the same directories:
 //   A  SP_POOL_SIZE=0: the refusals; what a shell inside a bot's session finds of the owner, of the organization's
 //      repositories and of its Slack token; the real `checkout_repo` for a repository on the list and one that is not; a
-//      shell in the bot's helper container and what its token socket answers; the list changed under a running thread; the
+//      shell in the bot's helper container and what its token socket answers, while a session of the bot is live and after;
+//      a person's session at that socket; the model each session runs on; the list changed under a running thread; the
 //      person's thread after all that; the first reply of new threads, the bot's and the person's.
 //   B  SP_POOL_SIZE=2: the same for a bot's thread that takes a spare, and the first reply from one.
 //
@@ -40,6 +41,8 @@ export interface BotKit extends SpareKit {
 const N = Number(process.env.SP_CHECK_N ?? 6);
 const POOL = 2;
 const BOT_ID = 'cs_sandboxcheckbot';
+/** What the bot's own route is known by; the computer's has another. */
+const OWN_KEY = 'the-bots-own-route';
 const HELLO = { name: 'hello', remote: 'https://github.com/octocat/Hello-World' };
 const SPOON = { name: 'spoon', remote: 'https://github.com/octocat/Spoon-Knife' };
 
@@ -55,7 +58,7 @@ export async function botChecks(k: BotKit) {
   const people = path.join(k.data, 'people');
   const listed = Date.now();
   /** Changed in place: every frame of the bot's threads carries it as it is then. */
-  const said: Said & { bot: NonNullable<Said['bot']> } = { bot: { id: BOT_ID, revision: listed, repos: [SPOON] }, model: k.route };
+  const said: Said & { bot: NonNullable<Said['bot']> } = { bot: { id: BOT_ID, revision: listed, repos: [SPOON] }, model: { ...k.route!, key: OWN_KEY } as Said['model'] };
   let n = 200;
   const botThread = (its: Said = said) => k.thread(owner, n++, mintId('cs'), its);
   const personThread = () => k.thread(PAT, n++);
@@ -80,6 +83,8 @@ export async function botChecks(k: BotKit) {
   const drop = async (ts: SpareThread[]) => {
     for (const t of ts) if (t.id()) await podman(['rm', '--force', '--volumes', containerName(t.id())], 60_000).catch(() => {});
   };
+  /** What the host last said it bound a session's runner to. */
+  const bound = (sessionId: string) => k.events.filter((e): e is Extract<HostToGateway, { t: 'model-bound' }> => e.t === 'model-bound' && e.sessionId === sessionId).at(-1);
   const pid = async (t: SpareThread) => Number((await podman(pidArgs(t.id()))).trim());
 
   /** The places inside that hold `word`: every process's environment, its run directory, its files. Not the release, whose sources name the check's own. As the container's root, which reads the session's. */
@@ -178,6 +183,16 @@ export async function botChecks(k: BotKit) {
     check(!!db.reply?.ok, `the first thread of the bot → ok in ${db.ms} ms (${db.reply?.error ?? ''})`);
     if (!db.reply?.ok) throw new Error('no session of the bot: nothing more can be checked');
     await contained(b, p, 'cold');
+
+    // ---- the model it runs on
+    const mb = await until(() => bound(b.sessionId), 10_000);
+    const mp = await until(() => bound(p.sessionId), 10_000);
+    check(mb?.mode === 'profile' && mb.key === OWN_KEY && mp?.mode === 'profile' && mp.key !== OWN_KEY, `the bot's session runs on the route it was sent, the person's on the computer's: ${mb?.key}, ${mp?.key}`);
+    const none = botThread({ bot: said.bot });
+    await none.start();
+    const mn = await until(() => bound(none.sessionId), 10_000);
+    check(mn?.mode === 'refuse', `a session of the bot sent no route has none, not the computer's: ${JSON.stringify(mn)}`);
+    await drop([none]);
     const its = path.dirname(k.clone(owner, 'spoon'));
     check(ls(its) === '', `on the host: nothing is cloned for the bot ahead of a checkout (${JSON.stringify(ls(its))})`);
 
@@ -194,11 +209,15 @@ export async function botChecks(k: BotKit) {
     const h = await helper(owner.dir, own, [{ repos: ['octocat/Hello-World'] }, { repos: ['octocat/Spoon-Knife', 'octocat/Hello-World'] }, {}, { kind: 'memory-repo' }, { kind: 'opencomputer' }, { kind: 'thread-mirror', repos: ['octocat/Spoon-Knife'] }, { repos: ['octocat/Spoon-Knife'], sessionId: 'cs_other000000000000' }]);
     const asked = tokenAsks(from);
     check(h.answers.length === 7 && h.answers.slice(0, 6).every((a) => /"error"/.test(a) && !/"token"/.test(a)), `the bot's helper refuses a repository off the list, alone or with one on it, no repository, and every other credential: ${h.answers.slice(0, 6).join(' ')}`);
-    check(/"token":"ghs_fake/.test(h.answers[6] ?? '') && asked.length === 1 && asked[0]?.session === b.sessionId && asked[0].repos === 'octocat/Spoon-Knife', `it gets a token for the one on the list, asked of the gateway once, for the bot's session, whichever the helper names: ${JSON.stringify(asked)}`);
+    check(/"token":"ghs_fake/.test(h.answers[6] ?? '') && asked.length === 1 && asked[0]?.session === b.sessionId && asked[0].repos === 'octocat/spoon-knife', `it gets a token for the one on the list, asked of the gateway once, for the bot's session, whichever the helper names: ${JSON.stringify(asked)}`);
     check(h.clones === 'spoon' && h.runs === own, `it sees the bot's clones and the bot's socket, not the people's: ${h.clones}, ${h.runs}`);
     from = k.events.length;
     const hp = await helper(PAT.dir, shared, [{ repos: ['octocat/Hello-World'] }]);
     check(/"token":"ghs_fake/.test(hp.answers[0] ?? '') && hp.runs === shared && tokenAsks(from).every((a) => a.session === undefined), `a person's helper gets its token as before, in no session's name, and sees no bot's socket: ${hp.runs}, ${JSON.stringify(tokenAsks(from))}`);
+    const door = path.join(own, 'token.sock');
+    const knock = `ls -d ${k.run}/helper-bots 2>/dev/null; grep -c helper-bots /proc/self/mountinfo; node -e 'require("net").createConnection("${door}").on("connect",()=>console.log("reached")).on("error",e=>console.log(e.code))'`;
+    const [u, r] = [await p.inside(knock), await p.inside(knock, '0:0')];
+    check(existsSync(door) && u === '0\nENOENT' && r === '0\nENOENT', `a person's session cannot reach the bot's socket, as its user or as its container's root: ${JSON.stringify([u, r])}`);
 
     // ---- the list changes under the running thread
     said.bot = { ...said.bot, revision: listed + 1, repos: [HELLO] };
@@ -221,6 +240,15 @@ export async function botChecks(k: BotKit) {
 
     await batch('no spare, a person, 1 repository', personThread, 0);
     await batch('no spare, the bot', () => botThread(), 0);
+
+    // ---- no session of the bot is live any more: its folder and its records stay
+    await drop([b]);
+    from = k.events.length;
+    const late = await until(async () => {
+      const [a] = (await helper(owner.dir, own, [{ repos: ['octocat/Spoon-Knife'] }])).answers;
+      return /no session/.test(a ?? '') ? a : undefined;
+    }, 30_000);
+    check(!!late, `with no live session of the bot its helper gets no token: ${late}`);
     await halt();
 
     // ==== host B: two spares
