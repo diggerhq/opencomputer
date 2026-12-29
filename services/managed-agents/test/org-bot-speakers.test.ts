@@ -4,7 +4,7 @@ import type { BotAudience, BotProposal } from "../src/api-objects/bot.js";
 import { NOBODY, type Principal } from "../src/auth/principal.js";
 import { ComputerSessionsApi } from "../src/actors/computer/session-drain.js";
 import { accessOf } from "../src/actors/org/access.js";
-import { conversationId } from "../src/actors/org/conversations.js";
+import { conversationId, conversationOf } from "../src/actors/org/conversations.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { addNeed, readNeed } from "../src/actors/org/needs.js";
 import { mayMerge } from "../src/actors/org/pulls.js";
@@ -363,7 +363,7 @@ async function slackWorld(audience: BotAudience = "org") {
   const w = await world(audience);
   let n = 0;
   const from = (subject: string): Principal => ({ ...w.person(subject), kind: "member", via: "slack" });
-  const wrote = async (who: string, at: { channel?: string; thread?: string | null; id?: string } = {}): Promise<any> =>
+  const wrote = async (who: string, at: { channel?: string; thread?: string | null; id?: string; text?: string } = {}): Promise<any> =>
     w.stub.takeFromSlack(from(who), { bot: w.BOT, team: "T1", channel: "C1", thread: "100.1", text: `From ${who}`, id: `tn_${String(++n).padStart(12, "0")}`, ...at });
   const inLog = (sid: string) => runInDurableObject(bindings.SESSION_LOG.getByName(sid), (_i, state) => state.storage.sql.exec<{ writers: string; closed: string | null }>("SELECT writers, closed FROM access").one());
   const writers = (sid: string) => w.store((sql) => JSON.parse(readSession(sql, sid)!.writers) as string[]);
@@ -375,7 +375,7 @@ describe("a published bot's conversation in a Slack channel's thread", () => {
   const KEY = "slack:T1:C1:100.1";
 
   it("is spoken in and read by each member who wrote there, and the owner reads it; a third does not", async () => {
-    const { BOT, call, wrote, writers } = await slackWorld();
+    const { BOT, stub, person, call, wrote, writers } = await slackWorld();
     const first = await wrote(BEN!);
     expect(first).toMatchObject({ ok: true, made: true, sessionId: conversationId(BOT, KEY) });
     const sid = first.sessionId as string;
@@ -399,14 +399,33 @@ describe("a published bot's conversation in a Slack channel's thread", () => {
     expect((await call(ANA!, "POST", `/sessions/${sid}/turns`, { input: "x" })).status).toBe(404);
     await wrote(ANA!);
     expect(await writers(sid)).toEqual(["user:usr_b", "user:usr_c", "user:usr_a"]);
-    // The bots API writes in no conversation of Slack's.
+    // The bots API writes in no conversation of Slack's: the route takes no such key, nor does Org without it.
     expect((await call(BEN!, "POST", `/bots/${BOT}/conversations/${KEY}/messages`, { text: "x" })).status).toBe(400);
+    for (const key of [KEY, "slack:T1:D1"]) expect(await stub.writeBot(person(BEN!), { op: "message", bot: BOT, key, text: "x" }, {})).toMatchObject({ ok: false, code: "not_found" });
+  });
+
+  it("takes a message once by its id: another's under the same id is refused, and its author is no speaker", async () => {
+    const { BOT, store, wrote, writers, call } = await slackWorld();
+    const id = "tn_0123456789ab";
+    const sid = (await wrote(BEN!, { id })).sessionId as string;
+    expect(await wrote(BEN!, { id })).toEqual({ ok: true, sessionId: sid, made: false });
+    for (const other of [() => wrote(CAT!, { id }), () => wrote(CAT!, { id, text: `From ${BEN}` }), () => wrote(BEN!, { id, text: "Else" }), () => wrote(BEN!, { id, thread: "200.2" })])
+      expect(await other()).toMatchObject({ ok: false, code: "idempotency_conflict" });
+    expect(await writers(sid)).toEqual(["user:usr_b"]);
+    expect((await call(CAT!, "GET", `/sessions/${sid}`)).status).toBe(404);
+    expect(await store((sql) => readSession(sql, conversationId(BOT, "slack:T1:C1:200.2")))).toBeNull();
+    // One who may no longer talk to the bot is told so, also of a message it took.
+    await store((sql) => setAudience(sql, BOT, { people: [CAT!] }));
+    expect(await wrote(BEN!, { id })).toMatchObject({ ok: false, reason: "not_in_audience" });
   });
 
   it("one taken out of the audience writes and reads there no more, and it goes on for the others; back, their next message lets them in", async () => {
-    const { BOT, call, store, wrote, inLog, writers, need, state, stub } = await slackWorld();
+    const { BOT, call, store, wrote, inLog, writers, need, state, stub, person } = await slackWorld();
     const sid = (await wrote(BEN!)).sessionId as string;
     await wrote(CAT!);
+    const [sent, begun] = ["at_0000000000000001", "at_0000000000000002"];
+    for (const at of [sent, begun]) expect(await stub.attachmentCreate(person(BEN!), sid, at, { name: "a.txt", mimetype: "text/plain", bytes: 5 })).toMatchObject({ ok: true });
+    expect(await stub.attachmentReady(person(BEN!), sent, "etag")).toMatchObject({ ok: true });
     const [own, asked] = [(await call(BEN!, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Mine" })).body.sessionId, await need(sid)];
     await store((sql) => setAudience(sql, BOT, { people: [CAT!] }));
 
@@ -416,6 +435,17 @@ describe("a published bot's conversation in a Slack channel's thread", () => {
     for (const path of [`/sessions/${sid}`, `/sessions/${sid}/events`, `/bots/${BOT}/conversations/${KEY}`]) expect((await call(BEN!, "GET", path)).status).toBe(404);
     expect((await call(BEN!, "POST", `/sessions/${sid}/turns`, { input: "x" })).status).toBe(404);
     expect((await call(BEN!, "GET", `/bots/${BOT}/events`)).body.events.filter((e: any) => e.sessionId === sid)).toEqual([]);
+    // Nor is it in any list, or found by what is asked there; they answer nothing, stop nothing, and read what they uploaded without changing it.
+    expect(keys(await call(BEN!, "GET", `/bots/${BOT}/conversations`))).toEqual(["user:usr_b"]);
+    expect(((await stub.listSessions(person(BEN!), {})) as any).sessions.map((s: any) => s.id)).not.toContain(sid);
+    expect((await call(BEN!, "GET", `/bots/${BOT}/needs`)).body.needs).toEqual([]);
+    expect((await call(BEN!, "POST", `/bots/${BOT}/needs/${asked}/answer`, { option: 0 })).status).toBe(404);
+    expect((await call(BEN!, "POST", `/sessions/${sid}/interrupt`, {})).status).toBe(404);
+    expect(await stub.attachmentRead(person(BEN!), sid, sent)).toMatchObject({ ok: true });
+    expect(await stub.attachmentList(person(CAT!), sid)).toMatchObject({ ok: true });
+    for (const refused of [await stub.attachmentDelete(person(BEN!), sid, sent), await stub.attachmentReady(person(BEN!), begun, "etag"), await stub.attachmentCreate(person(BEN!), sid, "at_0000000000000003", { name: "a.txt", mimetype: "text/plain", bytes: 5 })])
+      expect(refused).toMatchObject({ ok: false });
+    expect(await store((sql) => sql.exec("SELECT id, state FROM attachment ORDER BY id"))).toEqual([{ id: sent, state: "ready" }, { id: begun, state: "uploading" }]);
     // Their own chat with the bot is still theirs to read.
     expect((await call(BEN!, "GET", `/sessions/${own}`)).status).toBe(200);
     expect([await state(asked), (await call(CAT!, "GET", `/sessions/${sid}`)).status, (await wrote(CAT!)).ok]).toEqual(["open", 200, true]);
@@ -432,7 +462,7 @@ describe("a published bot's conversation in a Slack channel's thread", () => {
     expect([await writers(sid), await wrote(BEN!)]).toEqual([["user:usr_b"], expect.objectContaining({ ok: false, reason: "bot_suspended" })]);
   });
 
-  it("asks nobody at home: any speaker answers, once; nobody names, keeps, arranges or puts away, and its owner may stop it", async () => {
+  it("asks nobody at home: any speaker answers, once; nobody names, keeps, arranges or puts away, and its owner or a speaker may stop it", async () => {
     const { BOT, stub, person, agent, call, wrote, mutate, state, store } = await slackWorld();
     const sid = (await wrote(BEN!)).sessionId as string;
     await wrote(CAT!);
@@ -450,16 +480,25 @@ describe("a published bot's conversation in a Slack channel's thread", () => {
       for (const [name, args] of [["thread.rename", { title: "Mine" }], ["thread.keep", { keep: true }], ["page.dismiss", { needId: asked }], ["page.set", { items: [{ id: res, visible: false }] }]] as const)
         expect([who, name, (await mutate(person(who), name, { sid, ...args })).code]).toEqual([who, name, "not_found"]);
       expect(error(await call(who, "PATCH", `/sessions/${sid}`, { title: "Mine" }))).toEqual([403, "forbidden", "speaker_only"]);
-      expect((await mutate(person(who), "thread.done", { sid })).code).toBeDefined();
+      expect(await mutate(person(who), "thread.done", { sid })).toMatchObject({ code: "refused", reason: "is_conversation" });
     }
     expect((await call(ANA!, "POST", `/bots/${BOT}/needs/${asked}/answer`, { text: "3.1" })).status).toBe(404);
     expect((await call(CAT!, "POST", `/bots/${BOT}/needs/${asked}/answer`, { text: "3.2" })).status).toBe(200);
     expect([await state(asked), error(await call(BEN!, "POST", `/bots/${BOT}/needs/${asked}/answer`, { text: "3.3" }))]).toEqual(["answered", [409, "refused", "not_open"]]);
-    expect((await call(ANA!, "POST", `/sessions/${sid}/interrupt`, {})).status).toBe(202);
+    for (const who of [ANA!, BEN!]) expect((await call(who, "POST", `/sessions/${sid}/interrupt`, {})).status).toBe(202);
+  });
+
+  it("made for nobody asks the bot's owner, who alone reads it", async () => {
+    const { BOT, stub, person, need, store } = await slackWorld();
+    const { s } = await store((sql) => transact(sql, Date.now(), (tx) => conversationOf(tx, readSession(sql, BOT)!, "slack:T1:D9", {}, null)));
+    const asked = await need(s.id);
+    const asks = async (who: string) => ((await stub.feed(person(who), {})) as any).rows.filter((r: any) => r.kind === "need").map((r: any) => [r.id, r.asks]);
+    expect([await asks(ANA!), await asks(BEN!)]).toEqual([[[asked, ANA]], []]);
   });
 
   it("is refused to whom Slack knows and we do not, and to a key that speaks for nobody, whatever the audience, with nothing made", async () => {
     const { BOT, wrote, store } = await slackWorld();
+    for (const bad of [{ id: "" }, { id: "x".repeat(500) }, { text: " " }, { text: "x".repeat(100_001) }]) expect(await wrote(BEN!, bad)).toMatchObject({ ok: false, code: "invalid_request", field: Object.keys(bad)[0] });
     for (const who of ["slack:T1:U9", NOBODY]) expect(await wrote(who)).toMatchObject({ ok: false, reason: "not_in_audience" });
     expect(await wrote(BEN!, { thread: "1:2" })).toMatchObject({ ok: false, code: "invalid_request" });
     expect(await store((sql) => readSession(sql, conversationId(BOT, KEY)))).toBeNull();
@@ -476,6 +515,10 @@ describe("a published bot's conversation in a Slack channel's thread", () => {
     const asked = await need(sid);
     expect(((await stub.feed(person(BEN!), {})) as any).rows.filter((r: any) => r.kind === "need").map((r: any) => [r.id, r.asks])).toEqual([[asked, BEN]]);
     expect(await mutate(person(BEN!), "thread.rename", { sid, title: "Mine" })).not.toHaveProperty("code");
+    // Its row says whose it is, for the clients; a channel's thread says nobody's.
+    const thread = (await wrote(BEN!)).sessionId as string;
+    const rows = ((await stub.feed(person(ANA!), {})) as any).rows as any[];
+    expect([sid, thread, BOT].map((id) => rows.find((r) => r.kind === "session" && r.id === id).holder)).toEqual([BEN, null, ANA]);
 
     await store((sql) => setAudience(sql, BOT, { people: [CAT!] }));
     expect([await wrote(BEN!, { channel: "D1", thread: null }), await state(asked), (await call(BEN!, "GET", `/sessions/${sid}`)).status]).toEqual([expect.objectContaining({ reason: "not_in_audience" }), "withdrawn", 200]);

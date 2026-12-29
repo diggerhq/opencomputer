@@ -238,8 +238,16 @@ export function pageOf(rows: Rows, me: string, sid: string): string {
   return t?.parentSession && t.conversation === `user:${me}` && derive.isConversation(ix, sid) ? t.parentSession : sid
 }
 
-/** The teammate's published bot whose conversation with the caller this is, else null: they are never sent a row of the bot. */
+/**
+ * The teammate's published bot whose conversation with the caller this is, else null: they are never sent a row of the
+ * bot. Not a direct message in Slack: the bot's page shows their chat with it here, and that one is read on its own.
+ */
 export function theirBotOf(rows: Rows, me: string, sid: string): string | null {
+  return rows.session.get(sid)?.conversation?.startsWith('slack:') ? null : withTheirs(rows, me, sid)
+}
+
+/** The same, wherever they talk. */
+function withTheirs(rows: Rows, me: string, sid: string): string | null {
   const t = rows.session.get(sid)
   return t?.parentSession && t.owner.id !== me && !rows.session.has(t.parentSession) && derive.holderOf(ixOf(rows), t) === me ? t.parentSession : null
 }
@@ -320,7 +328,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     bot,
     standIn: session.wasTrack != null && session.machine === '',
     under,
-    shared: theirBotOf(rows, me, sid) !== null || visitorOf(rows, me, sid) !== null,
+    shared: withTheirs(rows, me, sid) !== null || visitorOf(rows, me, sid) !== null,
     done,
     outcome: done ? (session.outcome ?? 'done') : null,
     earlier: state === 'earlier',

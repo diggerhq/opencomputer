@@ -79,10 +79,10 @@ export const writersOf = (members: string[]): string => JSON.stringify(members.m
 
 /**
  * Whose a thread is to look after (design 031 2, guarantee 8): its owner's, but a published bot's conversation is its
- * person's. What it asks, they are asked; what is changed of it, they change and undo. Null for one of several, and for
- * one that has nobody.
+ * person's. What it asks, they are asked; what is changed of it, they change and undo. Null for one of
+ * several, whose thread has who answers. One made for nobody is its owner's, who reads it, so that what it asks is seen.
  */
-export const holderOf = (s: Spoken & Pick<SessionRec, "owner">): string | null => (!ofSpeaker(s) ? s.owner : ofSeveral(s) ? null : (speakersOf(s)[0] ?? null));
+export const holderOf = (s: Spoken & Pick<SessionRec, "owner">): string | null => (!ofSpeaker(s) ? s.owner : ofSeveral(s) ? null : (speakersOf(s)[0] ?? s.owner));
 
 /** The audience of what is no one member's: nobody is sent it, and whoever reads its thread finds it there. */
 const NO_ONES = "nobody";

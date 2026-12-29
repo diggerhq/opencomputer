@@ -19,7 +19,7 @@ export type { Attachment, AttachmentExternal, AttachmentFailure, AttachmentMeta,
 export { AGENT_FIELDS, completeRefused, notCreator, urlRefused } from "./attachments.js";
 // The object store the API handler signs URLs of (work 126, section 5): Org's, so the route reaches it here.
 export { ATTACHMENT_BYTES_MAX } from "./limits.js";
-export { USE_FRESH_MS } from "./limits.js";
+export { MESSAGE_TEXT_MAX, USE_FRESH_MS } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 
 /** Who a caller is and the keys conversations go by, which the bots routes check before they ask Org. */
@@ -54,6 +54,8 @@ export interface SessionRow extends Session {
   published: boolean;
   /** The key a conversation is addressed by beneath its bot (design 028 7.5); null for any other thread. */
   conversation: string | null;
+  /** The member it is to look after (conversations.ts `holderOf`): its owner, but of a published bot's conversation its person; null for one of several. */
+  holder: string | null;
   /** On a bot: the end of its own log when it became one; null for a bot from its start, and for any other thread. */
   botFromSeq: number | null;
   /** When a bot is next checked in on, if nothing else wakes it (check-in.ts); null for any other thread, and one that is Done. */

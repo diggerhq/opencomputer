@@ -739,7 +739,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async takeFromSlack(p: Principal, m: Parameters<OrgRpc["takeFromSlack"]>[1]): ReturnType<OrgRpc["takeFromSlack"]> {
     this.seen(p);
-    const taken = bots.takeFromSlack(this.sql, Date.now(), p, m);
+    const { trace: _trace, ...said } = m;
+    const hash = await hashOf({ by: p.subject, ...said });
+    const taken = bots.takeFromSlack(this.sql, Date.now(), p, m, hash);
     this.flush();
     return taken;
   }

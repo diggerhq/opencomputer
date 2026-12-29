@@ -32,6 +32,8 @@ export interface ThreadIn {
   bot?: boolean;
   /** The key a conversation is addressed by beneath its bot (design 028); null or absent for any other thread. */
   conversation?: string | null;
+  /** The member it is to look after, as the server says; null for nobody's. Absent from an older server. */
+  holder?: string | null;
 }
 
 export interface NeedIn {
@@ -222,13 +224,13 @@ export function conversationOf<T extends ThreadIn>(ix: Index<T>, bot: string, me
 /**
  * Whose a thread is on home (design 028 8.1): a conversation under the key `user:<member>` is that member's, though the
  * bot's owner owns it; any other thread is its owner's. A bot whose row is not here is another's, published: only its
- * owner is sent it (design 031 2). Null for one in Slack (`slack:…`): what it asks, it asks there, and it is on
- * nobody's home.
+ * owner is sent it (design 031 2). The row says whose it is (`holder`): a direct message in Slack is its person's, and
+ * a thread in a Slack channel, which several people have, is null and on nobody's home. One without it goes by its key.
  */
 export function holderOf(ix: Index, t: ThreadIn): string | null {
-  const key = t.conversation ?? "";
+  if (t.holder !== undefined) return t.holder;
   if (!isConversation(ix, t.id) && (t.parentSession == null || ix.threads.has(t.parentSession))) return t.owner.id;
-  return key.startsWith("slack:") ? null : (/^user:([^:]+)/.exec(key)?.[1] ?? t.owner.id);
+  return /^user:([^:]+)/.exec(t.conversation ?? "")?.[1] ?? t.owner.id;
 }
 
 /** The bot a thread is or is beneath, else null. Whatever is beneath a bot and is no conversation is its work. */
