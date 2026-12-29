@@ -43,7 +43,9 @@ export function subscriptionNotice(s: Subscription | null | undefined, now: Date
   if (known && until <= now) return null
   return {
     key: `${s.provider}:limited:${s.fallback}:${s.activePlan ?? ""}:${s.limitedUntil ?? ''}`,
-    text: known ? `Your ${name} plan is at its limit. ${meanwhile} until ${clock(until, now)}.` : `Your ${name} plan is at its limit. ${meanwhile} until it resets.`,
-    action: 'Change subscription',
+    text: s.activePlan
+      ? `Claude switched to “${s.activePlan}”.${known ? ` Next reset at ${clock(until, now)}.` : ''}`
+      : known ? `Your ${name} plan is at its limit. ${meanwhile} until ${clock(until, now)}.` : `Your ${name} plan is at its limit. ${meanwhile} until it resets.`,
+    action: s.activePlan ? 'Manage plans' : 'Change subscription',
   }
 }

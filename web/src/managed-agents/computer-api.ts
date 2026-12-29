@@ -271,19 +271,24 @@ export async function unlinkComputerSlack() {
  * (about 9 s at worst) and answers in every branch, so this is never aborted:
  * an abort could cancel the save and make "Saved" untrue.
  */
-export function connectClaudeSubscription(token: string, label?: string) {
+export function connectClaudeSubscription(
+  token: string,
+  label?: string,
+  replaceId?: string,
+) {
   return apiFetch(
     label !== undefined
       ? '/managed-agents/computer/agent/claude/plans'
       : '/managed-agents/computer/agent/claude',
-    { method: 'PUT', body: JSON.stringify({ token, label }) },
+    { method: 'PUT', body: JSON.stringify({ token, label, replaceId }) },
     computerAgentConnectSchema,
   )
 }
 
 export async function editClaudePlan(input: {
   id: string
-  action: 'up' | 'down' | 'rename' | 'remove'
+  action: 'move' | 'rename' | 'remove'
+  over?: string
   label?: string
 }) {
   return (

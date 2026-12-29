@@ -1697,7 +1697,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!agents.addClaudePlan || !agents.editClaudePlan) {
       return { ok: false, status: 404, code: "plans_unavailable", message: "Multiple Claude plans are unavailable." };
     }
-    return add ? agents.addClaudePlan(userId, input.token, input.label) : agents.editClaudePlan(userId, input);
+    return add ? agents.addClaudePlan(userId, input.token, input.label, input.replaceId) : agents.editClaudePlan(userId, input);
   }
 
   async agentConnect(accountId: string, userId: string, token: unknown): Promise<ConnectResult> {

@@ -216,22 +216,37 @@ function SlackYou() {
  * Disconnect, or how to connect one. Per person, unlike the rest of the page.
  */
 function ModelConnection() {
-  const status = useQuery({ queryKey: computerQueryKey, queryFn: getComputer })
+  const section = useRef<HTMLDivElement>(null)
+  const [params] = useSearchParams()
+  const status = useQuery({
+    queryKey: computerQueryKey,
+    queryFn: getComputer,
+    refetchInterval: 60_000,
+  })
   const agent = status.data?.agent
+  const ready = Boolean(agent)
+  useEffect(() => {
+    if (ready && params.get('section') === 'models') {
+      section.current?.focus({ preventScroll: true })
+      section.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [ready, params])
   if (!agent) return null
   return (
-    <ServiceCard
-      icon={<Cpu className="size-4" aria-hidden />}
-      title="Models"
-      summary="Choose your coding agent."
-    >
-      <div className="px-5 py-4 sm:pl-18">
-        <AgentManage
-          agent={agent}
-          slackInstalled={status.data?.slack.installed ?? false}
-        />
-      </div>
-      <OrgFallbacks />
-    </ServiceCard>
+    <div ref={section} tabIndex={-1} className="scroll-mt-5 outline-none">
+      <ServiceCard
+        icon={<Cpu className="size-4" aria-hidden />}
+        title="Models"
+        summary="Choose your coding agent."
+      >
+        <div className="px-5 py-4 sm:pl-18">
+          <AgentManage
+            agent={agent}
+            slackInstalled={status.data?.slack.installed ?? false}
+          />
+        </div>
+        <OrgFallbacks />
+      </ServiceCard>
+    </div>
   )
 }

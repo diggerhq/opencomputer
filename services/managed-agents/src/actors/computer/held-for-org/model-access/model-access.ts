@@ -343,7 +343,7 @@ export interface ModelAccessAgents {
   disconnectCodex(user: string): Promise<void>;
   disconnect(user: string): Promise<void>;
   connectCodex(user: string, authJson: unknown): Promise<CodexConnectResult>;
-  addClaudePlan?(user: string, token: unknown, label: unknown): Promise<ConnectResult>;
+  addClaudePlan?(user: string, token: unknown, label: unknown, replaceId?: unknown): Promise<ConnectResult>;
   editClaudePlan?(user: string, input: Record<string, unknown>): Promise<CodexConnectResult>;
   connect(user: string, rawToken: unknown): Promise<ConnectResult>;
 }
