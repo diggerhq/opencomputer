@@ -10,7 +10,7 @@ const data = mkdtempSync(path.join(os.tmpdir(), 'sp-bots-'));
 process.env.SP_DATA = data;
 const organization = path.join(data, 'acme.json');
 process.env.SP_DEFINITION = organization;
-const { definitionOf, definitionText } = await import('../../workspaces/bot-definition.js');
+const { botList, definitionOf, definitionText, stillNamed } = await import('../../workspaces/bot-definition.js');
 const { mounts } = await import('./mounts.js');
 const { sandboxRecords } = await import('./records.js');
 const { sandboxBots } = await import('./bots.js');
@@ -29,8 +29,11 @@ function rig(o: { fail?: boolean } = {}) {
   const as: AsRunner = {
     settled: async () => {}, run: async () => '',
     podman: async (args) => {
-      if (o.fail) throw new Error('rm: failed');
       expect(args.slice(0, 4)).toEqual(['unshare', 'rm', '-rf', '--']);
+      if (o.fail) { // killed midway: part of the clone is gone
+        rmSync(path.join(args[4], '.git'), { recursive: true, force: true });
+        throw new Error('rm: failed');
+      }
       for (const p of args.slice(4)) rmSync(p, { recursive: true, force: true });
       return '';
     },
@@ -40,8 +43,14 @@ function rig(o: { fail?: boolean } = {}) {
   records.write(record('00000000000000aa', BOT));
   records.write(record('00000000000000bb', 'slack-U1'));
   const changed: string[][] = [];
+  /** Its first list, then the clones its sessions made of it, each with a file only the clone has. */
+  const began = async (revision: number, names: string[]) => {
+    await bots.follow(BOT, list(revision, names.map((n) => repo(n))));
+    for (const n of names) make(BOT, 'ws', n, '.git'), make(BOT, 'wt', 'k', n), writeFileSync(at(BOT, 'ws', n, 'work'), '');
+    records.write(record('00000000000000aa', BOT));
+  };
   const bots = sandboxBots({ as, records, mounts: mounts({ as, root: '/opt/r1', dataDir: data }), running: () => true, definitionChanged: (ids) => void changed.push(ids) });
-  return { bots, records, changed, o };
+  return { bots, began, records, changed, o };
 }
 
 beforeEach(() => {
@@ -65,7 +74,7 @@ describe("a published bot's folder", () => {
 
   it('loses the clone, the registries and the record line of a repository that left the list; a person\'s stay', async () => {
     const t = rig();
-    await t.bots.follow(BOT, list(1, [repo('alpha'), repo('beta')]));
+    await t.began(1, ['alpha', 'beta']);
     expect(existsSync(at(BOT, 'ws', 'beta'))).toBe(true);
     await t.bots.follow(BOT, list(2, [repo('alpha')]));
     expect([existsSync(at(BOT, 'ws', 'beta')), existsSync(at(BOT, 'wt', 'k', 'beta')), existsSync(at(BOT, 'ws', 'alpha', '.git'))]).toEqual([false, false, true]);
@@ -78,17 +87,18 @@ describe("a published bot's folder", () => {
 
   it('loses a clone whose name now stands for another remote', async () => {
     const t = rig();
-    await t.bots.follow(BOT, list(1, [repo('alpha')]));
+    await t.began(1, ['alpha']);
     await t.bots.follow(BOT, list(2, [repo('alpha', 'other')]));
     expect(existsSync(at(BOT, 'ws', 'alpha'))).toBe(false);
   });
 
   it('keeps the old list while a clone could not be removed, and removes it at the next start', async () => {
     const t = rig();
-    await t.bots.follow(BOT, list(1, [repo('alpha'), repo('beta')]));
+    await t.began(1, ['alpha', 'beta']);
     t.o.fail = true;
     await expect(t.bots.follow(BOT, list(2, [repo('alpha', 'other')]))).rejects.toThrow('rm: failed');
-    expect(definitionOf({ dir: BOT }).repos).toHaveLength(2);
+    expect(botList(BOT)).toMatchObject({ revision: 1, next: { revision: 2 }, removing: ['alpha', 'beta'] });
+    expect(definitionOf({ dir: BOT }).repos).toEqual([]); // neither may be used: its clone may be half gone
     // The older list is not followed meanwhile: it would put back what the newer took away.
     await expect(t.bots.follow(BOT, list(1, [repo('alpha'), repo('beta')]))).rejects.toThrow('newer list');
     t.o.fail = false;
@@ -98,7 +108,7 @@ describe("a published bot's folder", () => {
 
   it('keeps the newer list when an older one arrives after it', async () => {
     const t = rig();
-    await t.bots.follow(BOT, list(2, [repo('alpha')]));
+    await t.began(2, ['alpha']);
     await t.bots.follow(BOT, list(1, [repo('alpha'), repo('beta')]));
     expect(definitionOf({ dir: BOT }).repos.map((r) => r.name)).toEqual(['alpha']);
     await expect(t.bots.follow(BOT, list(2, [repo('beta')]))).rejects.toThrow('both revision 2');
@@ -107,10 +117,67 @@ describe("a published bot's folder", () => {
 
   it('removes a clone on neither list, one left half made too, and is not stopped by a directory that is no clone', async () => {
     const t = rig();
-    await t.bots.follow(BOT, list(1, [repo('alpha')]));
-    make(BOT, 'ws', 'stray', '.git'), make(BOT, 'ws', 'half.cloning'), make(BOT, 'ws', '.cache'), make(BOT, 'ws', '.cloning');
+    await t.began(1, ['alpha']);
+    make(BOT, 'ws', 'stray', '.git'), make(BOT, 'ws', '.half.cloning'), make(BOT, 'ws', '.cache'), make(BOT, 'ws', '.cloning');
     await t.bots.follow(BOT, list(1, [repo('alpha')])); // at any start, not only when the list changes
     expect(readdirSync(at(BOT, 'ws')).sort()).toEqual(['.cache', '.cloning', 'alpha']);
+  });
+
+  it('finishes a removal that died midway before the repository, listed again, is used', async () => {
+    const t = rig();
+    await t.began(1, ['alpha', 'beta']);
+    t.o.fail = true;
+    await expect(t.bots.follow(BOT, list(2, [repo('alpha')]))).rejects.toThrow('rm: failed');
+    expect(existsSync(at(BOT, 'ws', 'beta', 'work'))).toBe(true); // half gone
+    t.o.fail = false;
+    await t.bots.follow(BOT, list(3, [repo('alpha'), repo('beta')]));
+    expect([existsSync(at(BOT, 'ws', 'beta')), existsSync(at(BOT, 'ws', 'alpha', 'work'))]).toEqual([false, true]);
+    expect(definitionOf({ dir: BOT }).repos.map((r) => r.name)).toEqual(['alpha', 'beta']);
+    expect(botList(BOT)!.removing).toEqual([]);
+  });
+
+  it('is one list whatever its order, and one list per revision, also while that one waits', async () => {
+    const t = rig();
+    await t.began(1, ['alpha', 'beta']);
+    await t.bots.follow(BOT, list(1, [repo('beta'), repo('alpha')]));
+    expect(existsSync(at(BOT, 'ws', 'beta', 'work'))).toBe(true);
+    t.o.fail = true;
+    await expect(t.bots.follow(BOT, list(2, [repo('alpha')]))).rejects.toThrow('rm: failed');
+    t.o.fail = false;
+    await expect(t.bots.follow(BOT, list(2, [repo('beta')]))).rejects.toThrow('both revision 2');
+  });
+
+  it('ends on the newest of frames that arrive together', async () => {
+    const t = rig();
+    await t.began(1, ['alpha', 'beta']);
+    await Promise.all([t.bots.follow(BOT, list(2, [repo('beta')])), t.bots.follow(BOT, list(4, [repo('alpha')])), t.bots.follow(BOT, list(3, [repo('alpha'), repo('beta')]))]);
+    expect(definitionOf({ dir: BOT }).repos.map((r) => r.name)).toEqual(['alpha']);
+    expect(existsSync(at(BOT, 'ws', 'beta'))).toBe(false);
+  });
+
+  it('has no repository while its list is damaged, and starts afresh from the next frame', async () => {
+    const t = rig();
+    await t.began(2, ['alpha']);
+    for (const text of ['', '{"repos":[]}']) {
+      writeFileSync(path.join(data, 'state', 'bots', `${BOT}.json`), text);
+      expect(definitionOf({ dir: BOT }).repos).toEqual([]);
+    }
+    await t.bots.follow(BOT, list(2, [repo('alpha')]));
+    expect(definitionOf({ dir: BOT }).repos.map((r) => r.name)).toEqual(['alpha']);
+    expect(existsSync(at(BOT, 'ws', 'alpha'))).toBe(false); // what it was a clone of is not known
+  });
+
+  it('keeps the clone of a repository whose name ends as a half-made clone once did', async () => {
+    const t = rig();
+    await t.began(1, ['web.cloning']);
+    await t.bots.follow(BOT, list(1, [repo('web.cloning')]));
+    expect(existsSync(at(BOT, 'ws', 'web.cloning', 'work'))).toBe(true);
+  });
+
+  it('knows what a name no longer stands for; a person\'s is never taken away', async () => {
+    await rig().began(1, ['alpha']);
+    expect([repo('alpha'), repo('alpha', 'other'), repo('beta')].map((r) => stillNamed(BOT, r))).toEqual([true, false, false]);
+    expect(stillNamed('slack-U1', repo('beta'))).toBe(true);
   });
 
   it("touches nothing in a folder that is not a bot's", async () => {
@@ -126,7 +193,7 @@ describe("a published bot's folder", () => {
     await expect(bots.follow(BOT, list(3, [repo('alpha'), repo('alpha', 'other')]))).rejects.toThrow('duplicate name');
     await expect(bots.follow(BOT, list(4, Array.from({ length: 501 }, (_, i) => repo(`r${i}`))))).rejects.toThrow('at most 500');
     await expect(bots.follow(BOT, list(5, undefined))).rejects.toThrow('not an array');
-    for (const revision of [undefined, '2', 1.5, -1, Number.NaN]) await expect(bots.follow(BOT, list(revision, [repo('alpha')]))).rejects.toThrow('without their revision');
+    for (const revision of [undefined, '2', 1.5, -1, Number.NaN, Number.MAX_SAFE_INTEGER]) await expect(bots.follow(BOT, list(revision, [repo('alpha')]))).rejects.toThrow('without their revision');
     expect(existsSync(at(BOT, 'ws', 'beta', '.git'))).toBe(true);
   });
 });

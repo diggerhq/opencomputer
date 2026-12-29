@@ -233,10 +233,11 @@ export interface PublishedBot9 {
   id: string;
   /**
    * Which `repos` this is: a whole number that grows each time the list changes, given with the change. Frames may arrive
-   * out of order: the host follows no list older than one it has seen, so a repository taken away does not come back.
+   * out of order: the host follows no list older than one it has seen, so a repository taken away does not come back. Less
+   * than `Number.MAX_SAFE_INTEGER`, as a list must be able to follow it.
    */
   revision: number;
-  /** Every repository it may have, whole each time: one no longer here is taken from its folder. */
+  /** Every repository it may have, whole each time: one no longer here is taken from its folder. Their order says nothing. */
   repos: BotRepo9[];
 }
 
