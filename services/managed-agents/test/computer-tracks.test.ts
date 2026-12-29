@@ -1263,6 +1263,9 @@ describe("what a published bot's session is handed", () => {
     const { stub, mints, token } = await joined("org_bot_none", () => answer());
     await stub.putBotRepository("bot_a", 101);
     for (const kind of ["github", "opencomputer", "memory-repo"]) expect(await token(BOTS, { kind })).toMatch(/has ended/);
+    // A helper's ask, in the name of the folder's last session, and one that names a session never here: not the host's own.
+    expect(await token(BOTS, { bot: "bot_a", repos: ["acme/api"] })).toMatch(/has ended/);
+    for (const more of [{}, { bot: "bot_a" }]) expect(await token("cs_keys00000000n0ne", { repos: ["acme/api"], ...more })).toMatch(/does not know that session/);
     answer = () => { throw new Error("Org is away"); };
     expect(await token(BOTS)).toMatch(/Org is away/);
     expect(mints).toEqual([]);
@@ -1283,7 +1286,7 @@ describe("what a published bot's session is handed", () => {
       await inside(stub, (instance) => (instance.env = { ...instance.env, OPENCOMPUTER_APP_URL: "https://app.test", OC_MANAGED_CRED_HMAC_SECRET: "s" }));
       const kind = "opencomputer";
       expect(await token(BOTS, { kind })).toBe("osb_s1_x");
-      expect(await token(BOTS, { kind, person: true, bot: null, subject: { kind: "owner" } })).toBe("osb_s1_x");
+      expect(await token(BOTS, { kind, person: true, subject: { kind: "owner" } })).toBe("osb_s1_x");
       expect(await token(PERSONS, { kind })).toBe("osb_s1_x");
       expect(asked).toEqual([
         { org_id: "org_bot_key", session_key: BOTS },
