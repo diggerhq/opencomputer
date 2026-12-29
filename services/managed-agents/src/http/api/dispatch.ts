@@ -38,8 +38,13 @@ const REQUEST_ID = /^req_[0-9A-Za-z_-]{4,60}$/;
 
 /** An API error for a refusal made before routing (routes.ts): the same shape, request id and header as the rest. */
 export function apiRefusal(request: Request, status: number, code: string, message: string, extra: Record<string, unknown> = {}): Response {
+  return replyTo(request).error(status, code, message, extra);
+}
+
+/** Replies in the API's shape, under the request's id when it came with one. */
+export function replyTo(request: Request): Reply {
   const incoming = request.headers.get("x-request-id");
-  return new Reply(incoming && REQUEST_ID.test(incoming) ? incoming : crockfordId("req", 12)).error(status, code, message, extra);
+  return new Reply(incoming && REQUEST_ID.test(incoming) ? incoming : crockfordId("req", 12));
 }
 
 /** The header the opencomputer edge sets on its computer mount's requests only, stripping a client's. */

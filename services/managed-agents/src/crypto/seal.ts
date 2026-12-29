@@ -20,7 +20,7 @@ function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-export type SealPurpose = "slack-bot-token" | "session-secret" | "managed-model-key" | "org-model-key" | "org-openai-key" | "org-model-fallback" | "tunnel-token" | "model-subscription" | "selfhost-setup" | "slack-file-pass";
+export type SealPurpose = "slack-bot-token" | "session-secret" | "managed-model-key" | "org-model-key" | "org-openai-key" | "org-model-fallback" | "tunnel-token" | "model-subscription" | "selfhost-setup" | "connector-form" | "slack-file-pass";
 
 /**
  * Derived keys, memoized per (master key, purpose) for the isolate's life

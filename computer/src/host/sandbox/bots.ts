@@ -4,6 +4,10 @@
 // Invariants:
 // - A clone goes when its repository leaves the list, or when its name now stands for another remote: before the list is
 //   replaced, so a pass that failed or was killed midway is made again, and no start goes on over an old clone.
+// - No list older than one already seen is followed, also when that one failed midway: its start fails until a frame brings
+//   the newer again. One older than the list in place starts its session on the list in place.
+// - It works in a published bot's folder only, and asks that first: in a person's it would delete their clones.
+// - What is in the clones' directory under a name no repository can have (`.cache`) is no clone: never mounted, and left.
 // - With the clone go each thread's registry of it and its line in the thread's record: the next start does not mount it,
 //   and the same repository listed again is a new clone, never one met by a worktree of the old.
 // - What a thread already has in its workspace stays there, as files without their git (031: a file already copied is not
@@ -14,9 +18,10 @@
 
 import { readdirSync } from 'node:fs';
 import { log } from '../../log.js';
+import { isBotDir } from '../../../contracts/host/subject.js';
 import { botList, botRepos, saveBotList } from '../../workspaces/bot-definition.js';
 import { fetchLane, forgetClone, serial } from '../../workspaces/clones.js';
-import type { Mounts } from './mounts.js';
+import { type Mounts, isRepoName } from './mounts.js';
 import type { AsRunner } from './podman.js';
 import { unshareRmArgs } from './podman-args.js';
 import type { Records } from './records.js';
@@ -57,26 +62,40 @@ export function sandboxBots(d: BotsDeps) {
   function present(dir: string): string[] {
     try {
       const found = readdirSync(m.clones(dir), { withFileTypes: true }).filter((e) => e.isDirectory());
-      return [...new Set(found.map((e) => (e.name.endsWith(CLONING) ? e.name.slice(0, -CLONING.length) : e.name)))];
+      return [...new Set(found.map((e) => (e.name.endsWith(CLONING) ? e.name.slice(0, -CLONING.length) : e.name)))].filter(isRepoName);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []; // a new bot
       throw e;
     }
   }
 
-  /** `sent`: the frame's list, whole. Rejects when it is not one a gateway may send, or a clone could not be removed: the session must not start. */
-  const follow = (dir: string, sent: unknown): Promise<void> =>
-    serial(`bot:${dir}`, async () => {
-      const repos = botRepos(sent);
-      const before = botList(dir);
+  /**
+   * `sent`: the frame's list, whole, and its revision. Rejects when they are not what a gateway may send, or a clone could not
+   * be removed: the session must not start.
+   */
+  async function follow(dir: string, sent: { revision: unknown; repos: unknown }): Promise<void> {
+    if (!isBotDir(dir)) throw new Error(`not a published bot's folder: ${dir}`);
+    const { revision } = sent;
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) throw new Error("a published bot's repositories without their revision");
+    const repos = botRepos(sent.repos);
+    await serial(`bot:${dir}`, async () => {
+      const before = botList(dir) ?? { repos: [], revision: -1, asked: -1 };
+      if (revision < before.asked) {
+        if (before.asked === before.revision) return; // a frame that was overtaken: the newer list is in place
+        throw new Error("a newer list of the published bot's repositories is not in place yet");
+      }
+      const same = JSON.stringify(before.repos) === JSON.stringify(repos);
+      if (revision === before.revision && !same) throw new Error(`two lists of a published bot's repositories are both revision ${revision}`);
       const remote = new Map(repos.map((r) => [r.name, r.remote]));
-      const moved = (before ?? []).filter((r) => remote.get(r.name) !== r.remote).map((r) => r.name);
-      const stray = present(dir).filter((name) => !remote.has(name));
-      await Promise.all([...new Set([...moved, ...stray])].map((name) => remove(dir, name)));
-      if (before && JSON.stringify(before) === JSON.stringify(repos)) return;
-      saveBotList(dir, repos);
-      d.definitionChanged(d.records.all().filter((r) => r.person === dir && d.running(r.id)).map((r) => r.id));
+      const moved = before.repos.filter((r) => remote.get(r.name) !== r.remote).map((r) => r.name);
+      const gone = [...new Set([...moved, ...present(dir).filter((name) => !remote.has(name))])];
+      if (gone.length && revision > before.asked) saveBotList(dir, { ...before, asked: revision });
+      await Promise.all(gone.map((name) => remove(dir, name)));
+      if (revision === before.revision) return;
+      saveBotList(dir, { repos, revision, asked: revision });
+      if (!same || before.revision < 0) d.definitionChanged(d.records.all().filter((r) => r.person === dir && d.running(r.id)).map((r) => r.id));
     });
+  }
 
   return { follow };
 }

@@ -534,6 +534,8 @@ describe("what a bot has used", () => {
     expect(told).toHaveBeenCalledTimes(1);
     told.mockRestore();
     expect((await w.call("GET", `/bots/${id}/uses`)).body.uses).toMatchObject([{ kind: "connection", id: "conn_9", operation: "call", label: "Linear as Dana" }]);
+    await connectionCallSucceeded(env, as, { service: "Test Tracker", connection: { id: "con_1", label: "Test Tracker" } });
+    expect((await w.call("GET", `/bots/${id}/uses`)).body.uses.map((u: any) => u.label).sort()).toEqual(["Linear as Dana", "Test Tracker"]);
   });
 
   it("is read in pages, whole when several were last used at once", async () => {

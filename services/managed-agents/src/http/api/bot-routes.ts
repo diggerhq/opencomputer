@@ -6,28 +6,15 @@ import { areFeedTypes, isClientKey, isMember, personKey, type BotWrite, type Cre
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { Principal } from "../../auth/principal.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
-import { asObject, bodyOf, intParam, oneString } from "./request-body.js";
+import { fieldsOf, intParam, invalid, oneString, type Invalid } from "./request-body.js";
 import { PATH_ID, type Route } from "./route-table.js";
 import { ARCHIVED, archivedOf, createInput } from "./session-input.js";
 import { validatePatch } from "./session-patch.js";
-
-type Invalid = { error: [status: number, code: string, message: string, extra: Record<string, unknown>] };
-const invalid = (field: string, message: string): Invalid => ({ error: [400, "invalid_request", message, { field }] });
 
 const TEXT_MAX = 100_000;
 const DOC_MAX = 200_000;
 const NAME = "name must be a string of 1 to 200 characters.";
 const SETTINGS = ["name", "model", "effort", "speed", "mode", "metadata"] as const;
-
-/** A request's body, an object of these fields only; `{}` when there is none. */
-async function fieldsOf(request: Request, fields: readonly string[]): Promise<{ body: Record<string, unknown> } | Invalid> {
-  const parsed = await bodyOf(request);
-  if ("error" in parsed) return parsed;
-  const body = asObject(parsed.value);
-  if (!body) return invalid("", "The body must be a JSON object.");
-  const other = Object.keys(body).find((k) => !fields.includes(k));
-  return other === undefined ? { body } : invalid(other, `${other} is not a field of this request.`);
-}
 
 const badName = (body: Record<string, unknown>): boolean => body.name !== undefined && !(typeof body.name === "string" && body.name.trim() !== "" && body.name.length <= 200);
 
