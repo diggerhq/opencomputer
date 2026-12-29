@@ -1039,7 +1039,7 @@ describe("what a session does with repositories", () => {
     const { stub } = await computer(org);
     await inside(stub, (instance) => {
       const had = instance.actors.org();
-      instance.actors.org = () => ({ ...had, recordUses, subjectOf: async () => ({ kind: "owner" }) });
+      instance.actors.org = () => ({ ...had, recordUses });
       instance.account = () => ({
         listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
         mintGitHubInstallationToken: async () => ({ outcome: "minted", token: "ghs_x", expiresAt: "2027-01-01T00:00:00Z", repositories: [{ id: 101, fullName: "acme/api" }] }),
@@ -1112,7 +1112,7 @@ describe("what a session does with repositories", () => {
 /** Design 031 3.2, at the host's socket: the only place these are refused, as the host takes what it is given. */
 describe("what a published bot's session is handed", () => {
   const [BOTS, PERSONS] = ["cs_handout00000bot", "cs_handout0000pers"] as const;
-  const joined = async (org: string, subjectOf: (id: string) => unknown = (id) => (id === BOTS ? { kind: "bot", bot: "bot_a" } : { kind: "owner" })) => {
+  const joined = async (org: string, subjectOf: (id: string) => unknown = () => ({ kind: "bot", bot: "bot_a" })) => {
     const { stub } = await computer(org);
     const mints: any[] = [];
     const listed = [{ id: 101, fullName: "acme/api", installationId: 1 }, { id: 102, fullName: "acme/web", installationId: 1 }];
@@ -1182,6 +1182,8 @@ describe("what a published bot's session is handed", () => {
     answer = () => { throw new Error("Org is away"); };
     expect(await token(BOTS)).toMatch(/Org is away/);
     expect(mints).toEqual([]);
+    // A person's thread asks Org nothing.
+    expect(await token(PERSONS)).toBe("ghs_x");
   });
 
   it("is the organization's own model route, whoever owns the bot, and no secrets", async () => {

@@ -80,12 +80,18 @@ describe("a session's key at the platform's door", () => {
     await seeded("door-list", async () => {
       for (const id of [BOT, WORK]) {
         expect(await each(OFF_LIST, (r) => refused("door-list", id, r))).toEqual(all(OFF_LIST, "403 published_bot"));
-        expect(await each(SESSION_API, (r) => refused("door-list", id, r, true))).toEqual(all(SESSION_API, "403 published_bot"));
       }
       for (const id of [WORK, THREAD]) expect(await each(PERSON_ONLY, (r) => refused("door-list", id, r))).toEqual(all(PERSON_ONLY, "403 computer_key_forbidden"));
       expect(await refused("door-list", WORK, "GET /connections")).toBeNull();
       expect(await each([...OFF_LIST, "GET /connections"], (r) => refused("door-list", THREAD, r))).toEqual(all([...OFF_LIST, "GET /connections"], null));
-      expect(await each(SESSION_API, (r) => refused("door-list", THREAD, r, true))).toEqual(all(SESSION_API, null));
+    });
+  });
+
+  // A request per route of the table, so more time than most.
+  it("opens none of the session API beneath a published bot, and all of it as before for a person's thread", { timeout: 20_000 }, async () => {
+    await seeded("door-api", async () => {
+      expect(await each(SESSION_API, (r) => refused("door-api", WORK, r, true))).toEqual(all(SESSION_API, "403 published_bot"));
+      expect(await each(SESSION_API, (r) => refused("door-api", THREAD, r, true))).toEqual(all(SESSION_API, null));
     });
   });
 

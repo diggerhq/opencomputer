@@ -3576,10 +3576,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return [...this.ctx.storage.sql.exec<{ bot: string | null }>("SELECT bot FROM sessions WHERE runner_key = ?", key)][0]?.bot ?? null;
   }
 
-  /** Whom the session a host names acts as now (auth/subject.ts), asked of Org at each use. No session here: no one. */
+  /**
+   * Whom the session a host names acts as now (auth/subject.ts). A bot's is asked of Org at each use, as the bot may
+   * have been closed; a person's is a person's for good, so nothing of theirs waits for Org. No session here: no one.
+   */
   private async runnerSubject(key: string): Promise<Subject> {
-    const row = [...this.ctx.storage.sql.exec<{ id: string | null }>("SELECT session_id AS id FROM sessions WHERE runner_key = ?", key)][0];
-    return row?.id ? this.actors.org().subjectOf(row.id) : { kind: "none" };
+    const row = [...this.ctx.storage.sql.exec<{ id: string | null; bot: string | null }>("SELECT session_id AS id, bot FROM sessions WHERE runner_key = ?", key)][0];
+    if (!row?.id) return { kind: "none" };
+    return row.bot === null ? { kind: "owner" } : this.actors.org().subjectOf(row.id);
   }
 
   /** Refuses what a host asks for a published bot's session and only a person's may have. */
