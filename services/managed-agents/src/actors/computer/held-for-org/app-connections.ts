@@ -19,7 +19,7 @@ import type { ApiReply, ApiRequest, ConnectionsApiOp, ConnectionToAsk } from "..
 
 export type { ConnectionsApiOp };
 import { CONNECTION_SERVICES, type GrantableConnection, type GrantScope, isService } from "./connections.js";
-import { plainName } from "../../../connections/plain-name.js";
+import { plainName } from "../../../../../../computer/contracts/plain-name.js";
 import { isConnectorId, serviceName } from "../../../connections/service-name.js";
 import { slackOwner } from "./connection-links.js";
 

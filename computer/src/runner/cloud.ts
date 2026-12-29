@@ -162,6 +162,8 @@ export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetc
         ...(c.key ? { 'idempotency-key': c.key } : {}),
       },
       ...(c.body !== undefined ? { body: JSON.stringify(c.body) } : {}),
+      // `fetch` takes the authorization off a redirect to another origin, but not this header.
+      ...(c.prefix === V1_PREFIX ? { redirect: 'manual' as const } : {}),
       signal: c.signal ?? AbortSignal.timeout(c.timeout ?? 30_000),
     });
   };
