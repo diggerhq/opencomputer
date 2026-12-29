@@ -28,7 +28,7 @@ import type { CheckoutResult } from '../../protocol.js';
 import {
   cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, serial, storageNames, workspacePrepared,
 } from '../../workspaces/clones.js';
-import { definitionOf } from '../../workspaces/bot-definition.js';
+import { definitionOf, stillNamed } from '../../workspaces/bot-definition.js';
 import { type Definition, isLazy, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
 import { FORK_FILE } from '../../workspaces/idle.js';
@@ -242,7 +242,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
         if (repo.unpublished) return fail(repo.name, `${repo.name} is not published yet`);
         try {
           const t0 = Date.now();
-          if (await cloneRepo(m.clone(r.person, repo.name), repo)) log.info(`workspaces: ${repo.name} cloned on demand for ${r.key} in ${Date.now() - t0} ms`);
+          if (await cloneRepo(m.clone(r.person, repo.name), repo, () => stillNamed(r.person, repo))) log.info(`workspaces: ${repo.name} cloned on demand for ${r.key} in ${Date.now() - t0} ms`);
           if (!names.includes(repo.name)) names.push(repo.name);
         } catch (e) {
           fail(repo.name, errText(e));
@@ -252,9 +252,17 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
     if (names.length)
       await serial(`sandbox:${id}`, async () => {
         try {
-          await dirs(r, names);
-          await mount(id, await d.pid(id), r.person, m.repoBinds(r, names));
-          const { added, failed } = await add(r, id, names, def);
+          // Taken away since its clone was there: it fails alone. No clone is removed between the question and the mount.
+          const still = await holding(names.map((name) => m.clone(r.person, name)), async () => {
+            const left = names.filter((name) => stillNamed(r.person, def.repos.find((x) => x.name === name)!) || fail(name, `${name} is no longer in this workspace`));
+            if (left.length) {
+              await dirs(r, left);
+              await mount(id, await d.pid(id), r.person, m.repoBinds(r, left));
+            }
+            return left;
+          });
+          if (!still.length) return;
+          const { added, failed } = await add(r, id, still, def);
           for (const [name, why] of failed) fail(name, why);
           if (!Object.keys(added).length) return;
           // The record first read may be older than a checkout that ran meanwhile.

@@ -296,7 +296,7 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       if (!workspacesEnabled()) return fail('this host has no workspace definition; there is nothing to check out');
       if (!r.sandbox && !forkPath) return fail('the session has not reported its fork yet');
       // A container's worktrees are added inside it, from its record (sandbox/workspace.ts); the reported path is never used.
-      return sayCheckedOut(link, r.sessionId, r.sandbox?.record.person, r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
+      return sayCheckedOut(link, r, r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
         (result) => send(r.sock, { t: 'checked-out', id: m.id, result } satisfies HostToRunner),
         (e) => fail(String(e?.message ?? e)),
       );
@@ -477,9 +477,7 @@ async function onGateway(m: GatewayToHost) {
 
 /** Work 084: a session's start for the API (start-session.ts). */
 const startSession = sessionStart({
-  sandbox: sandbox && { bots: sandbox.bots, touch: (id) => sandbox.touch(id),
-    ports: (id) => sandbox.previews.ports.all().flatMap((e) => (e.id === id && e.name ? [{ port: e.port, name: e.name }] : [])) },
-  credentials: (spec, model) => subs.delivered(spec, model, spec.harness), runner: (spec, first) => ensureRunner(spec, traceFields(spec), first),
+  sandbox, credentials: (spec, model) => subs.delivered(spec, model, spec.harness), runner: (spec, first) => ensureRunner(spec, traceFields(spec), first),
   leave: switchRunner, closed, ready: (r) => subs.ready(r), touchFork: (forkPath) => workspacesEnabled() && void touchFork(forkPath),
   status: (spec) => runners.find(spec)?.report?.status,
 });
