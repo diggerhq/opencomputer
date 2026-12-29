@@ -1,8 +1,9 @@
-import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotUse, Conversation, PublishBotBody, Row, SessionRow } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, Conversation, PublishBotBody, Row, SessionRow } from '@opencomputer/sdk/computer'
 
 // What the demo host answers about publishing a bot (`?fake=bot`), and about one that is published
 // (`?fake=published`; design 031 7). In the address: `uses=many` for a bot that has used forty things,
-// `publish=refused` for a Publish that is refused.
+// `publish=refused` for a Publish that is refused; `app=` and a state of a bot's Slack app, or why it failed
+// (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to.
 
 const ME = 'usr_igor'
 const PRIVATE = 'cs_demo0releases00'
@@ -16,7 +17,7 @@ const DAY = 24 * HOUR
 
 const NAMES = ['Igor Novak', 'Dana Okafor', 'Priya Nair', 'Tom Becker', 'Mei Tanaka', 'Luis Ortega', 'Anna Lindqvist', 'Samir Haddad', 'Julia Weiss', 'Owen Clarke', 'Fatima Zahra', 'Pavel Dvorak', 'Grace Kim', 'Noah Fischer', 'Ines Moreau', 'Kofi Mensah', 'Sara Rossi', 'Ben Whitaker', 'Yuki Mori', 'Elif Demir', 'Marcus Webb', 'Chloe Martin', 'Arjun Mehta', 'Hanna Virtanen', 'Diego Santos', 'Leila Farah', 'Peter Novotny', 'Amara Obi', 'Jonas Berg', 'Nina Petrova', 'Felix Braun', 'Rosa Delgado', 'Ethan Cole', 'Maja Kowalska', 'Omar Said', 'Lucy Hart', 'Viktor Horvat', 'Emma Dubois', 'Ravi Patel', 'Tessa Vos', 'Hugo Silva', 'Alice Moretti']
 const idOf = (name: string) => `usr_${name.split(' ')[0].toLowerCase()}`
-export const demoPeople = { org: 'Acme', members: NAMES.map((name) => ({ id: idOf(name), name })) }
+export const demoPeople = { org: 'Acme', admin: true, members: NAMES.map((name) => ({ id: idOf(name), name })) }
 
 export const DOC = `# Releases
 
@@ -43,6 +44,27 @@ Drafts the release notes each Thursday from what merged, and asks before it tags
 - 3.10 went out on 11 December.
 - 3.11 is drafted: 23 commits, two of them fixes people asked for.
 `
+
+const TEAM = { id: 'T0ACME', name: 'Acme' }
+const SAID: Partial<Record<NonNullable<BotSlack['failure']>['code'], string>> = {
+  app_limit_reached: "Acme's Slack already has ten apps, the most a free Slack allows. Remove one there, or upgrade Slack.",
+  token_expired: "That token has expired. Slack's last twelve hours: make a new one there and paste it.",
+  not_allowed: "Nobody clicked Allow for Releases. Open Slack's page again. If it says an admin has to approve the app, ask one of Acme's Slack, then click Allow.",
+  removed_from_slack: "Someone removed Releases from Acme's Slack. Its Slack chats stay readable here.",
+}
+/** A bot's Slack app by the name the address gives it: a state, or why it failed. */
+function slackOf(is: string): BotSlack {
+  const code = is as keyof typeof SAID
+  const state = (SAID[code] ? (code === 'not_allowed' ? 'awaiting_consent' : 'failed') : is) as BotSlack['state']
+  if (state === 'none') return { state }
+  const click = state === 'awaiting_consent' || state === 'awaiting_approval' || code === 'removed_from_slack'
+  return {
+    attempt: 'bsa_demo', state, team: TEAM,
+    ...(click ? { installUrl: 'https://slack.com/oauth/v2/authorize' } : {}),
+    ...(SAID[code] ? { failure: { code, message: SAID[code] } } : {}),
+    ...(click || state === 'active' ? { app: { id: 'A0DEMO', name: 'Releases', ...(state === 'active' ? { url: 'https://slack.com/app_redirect?app=A0DEMO' } : {}) } } : {}),
+  }
+}
 
 type Heard = { status: number; body: unknown; rows?: Row[]; gone?: { kind: Row['kind']; id: string }[] }
 
@@ -80,6 +102,7 @@ export function demoPublish(o: {
     [DANAS, card(DANAS, 'Releases', { state: 'published', audience: 'org', maker: 'usr_dana' })],
   ])
   let grants: BotGrant[] = []
+  let slack = slackOf(asked.get('app') ?? 'none')
   let rev = 1
   const chats: Conversation[] = []
   const rows: Row[] = []
@@ -182,6 +205,18 @@ export function demoPublish(o: {
       if (method === 'DELETE') grants = grants.filter((g) => g.id !== b)
       if (method !== 'GET') rev++
       return ok({ grants, rev, ...(method === 'DELETE' && a === 'repository' ? { notice: 'Commits the bot has not pushed to this repository will be lost.' } : {}) })
+    }
+    if (part === 'slack') {
+      if (method === 'POST') {
+        if (!/^xoxe\.xox[bp]-[\w-]+$/.test(String(body.configurationToken))) return refuse(400, 'invalid_request', 'configurationToken is not valid.', { field: 'configurationToken' })
+        slack = slackOf(asked.get('made') ?? 'awaiting_consent')
+        return { status: 201, body: slack }
+      }
+      if (method === 'DELETE') {
+        slack = { state: 'none' }
+        return { status: 204, body: null }
+      }
+      return ok(slack)
     }
     if (part === 'publish' && method === 'POST') {
       const to = body as unknown as PublishBotBody

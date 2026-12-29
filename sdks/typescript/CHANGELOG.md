@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: a published bot's own Slack app.
+  `client.bots.slack` reads, adds and removes it (`BotSlack`,
+  `BotSlackFailure`, `BotSlackLeft`).
 - `@opencomputer/sdk/computer`: what a published bot can use.
   `client.bots.grants` lists, gives and takes away connections and
   repositories (`BotGrant`, `BotGrants`); `client.bots.card` is the bot as

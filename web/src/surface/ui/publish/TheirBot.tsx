@@ -22,7 +22,9 @@ import { SidePane } from '../SidePane'
 import { replyTo } from '../thread-acts'
 import { Tray } from '../Tray'
 import { NoBox } from './NoBox'
-import { BotLine } from './PublishedSections'
+import { BotLine } from './BotLine'
+import { InSlack } from './InSlack'
+import { usePeople } from './people'
 import { sentence } from './publish-form'
 
 const firstOf = (name: string) => name.split(' ')[0]
@@ -330,6 +332,7 @@ function Closed({ card, why }: { card: BotCard; why: string }) {
 function About({ card }: { card: BotCard }) {
   const me = useS((s) => s.me)
   const maker = makerOf(card)
+  const people = usePeople()
   return (
     <div className="flex-1 overflow-y-auto pr-3 pb-4 pl-1.5">
       {card.summary ? (
@@ -366,6 +369,13 @@ function About({ card }: { card: BotCard }) {
           ))}
         </Section>
       ) : null}
+      <InSlack
+        bot={card.id}
+        name={nameOf(card)}
+        org={people?.org}
+        open={!card.endedAt && card.state === 'published'}
+        admin={people?.admin}
+      />
     </div>
   )
 }

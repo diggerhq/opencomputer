@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import type { BotAudience, BotGrant } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
@@ -15,6 +15,8 @@ import { Section } from '../SideSection'
 import { useConfirm } from '../use-confirm'
 import { AddAccount } from './AddAccount'
 import { AudienceDialog } from './AudienceDialog'
+import { BotLine, Note } from './BotLine'
+import { InSlack } from './InSlack'
 import { usePeople, type People } from './people'
 import { keyOf } from './publish-form'
 import { useAsks, useGrants } from './use-grants'
@@ -24,45 +26,6 @@ import { useAsks, useGrants } from './use-grants'
 const AT_LABEL = 'absolute right-1 bottom-0.5'
 const NAMED = 3
 const CHATS = 5
-
-/** One line of these sections: what it is, and a line under it. */
-export function BotLine({
-  icon,
-  title,
-  end,
-  asked = false,
-  children,
-}: {
-  icon: ReactNode
-  title: string
-  /** What can be done with it. */
-  end?: ReactNode
-  /** It waits for the reader. */
-  asked?: boolean
-  children?: ReactNode
-}) {
-  return (
-    <div
-      className={cn(
-        'group/line phone:min-h-11 flex min-h-8 min-w-0 items-center gap-2 rounded-md px-2 py-1 text-sm',
-        asked && 'bg-status-pending-bg dark:bg-status-pending/25',
-      )}
-    >
-      <span className="text-muted-foreground flex-none">{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate" title={title}>
-          {title}
-        </span>
-        {children ? (
-          <span className="text-muted-foreground block text-xs text-pretty">
-            {children}
-          </span>
-        ) : null}
-      </span>
-      {end}
-    </div>
-  )
-}
 
 const iconOf = (kind: BotGrant['kind']) =>
   kind === 'repository' ? I.repo : I.connection
@@ -222,6 +185,13 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
         ) : null}
         {notice ? <Note alert>{notice}</Note> : null}
       </Section>
+      <InSlack
+        bot={bot.id}
+        name={bot.title}
+        org={people?.org}
+        open={open}
+        owner
+      />
       <Chats bot={bot.id} people={people} />
       {from ? (
         <Section title="Made from">
@@ -322,25 +292,5 @@ function Chats({ bot, people }: { bot: string; people: People | null }) {
         </Note>
       ) : null}
     </Section>
-  )
-}
-
-function Note({
-  alert = false,
-  children,
-}: {
-  alert?: boolean
-  children: ReactNode
-}) {
-  return (
-    <p
-      role={alert ? 'alert' : undefined}
-      className={cn(
-        'px-2 py-1 text-xs text-pretty',
-        alert ? 'text-destructive' : 'text-muted-foreground',
-      )}
-    >
-      {children}
-    </p>
   )
 }

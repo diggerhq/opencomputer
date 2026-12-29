@@ -104,8 +104,8 @@ export interface Host {
   // Where the organization connects its own model keys and subscriptions (its
   // fallbacks, work 164), where the host has such a page.
   connections?: string
-  // The organization's name and members, where the host can read them; null when it could not.
-  people?(): Promise<{ org: string; members: { id: string; name: string }[] } | null>
+  // The organization's name and members, and whether the reader is an admin of it, where the host can read them; null when it could not.
+  people?(): Promise<{ org: string; admin: boolean; members: { id: string; name: string }[] } | null>
   onOpen(
     cb: (target: {
       threadId?: string
