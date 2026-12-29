@@ -14,7 +14,7 @@ import { openNeeds, readNeed, settle, type NeedAnswer } from "../needs.js";
 import { arrangementOf, madeOnPage } from "../page.js";
 import { parse } from "../parse-json.js";
 import { isConversation, readSession } from "../records.js";
-import { heldAudience } from "../conversations.js";
+import { heldAudience, ofSeveral } from "../conversations.js";
 import { isOwnSession, writesSession } from "../who-may.js";
 import { byFor, isSid, isStr } from "./args.js";
 import { answerAsk, NO } from "../asks.js";
@@ -65,7 +65,8 @@ const arrange: MutationFn = (tx, p: Principal, args) => {
   if (!isSid(sid)) return refuse("invalid_request", "sid");
   if (!Array.isArray(items) || items.length === 0 || items.length > PAGE_ITEMS_MAX || !items.every(isItem)) return refuse("invalid_request", "items");
   const s = readSession(tx.sql, sid);
-  if (!s || !(isOwnSession(p, sid) || writesSession(tx.sql, p, s))) return refuse("not_found");
+  // Of a conversation of several, what one of them put away would be gone for the others.
+  if (!s || !(isOwnSession(p, sid) || (writesSession(tx.sql, p, s) && !ofSeveral(s)))) return refuse("not_found");
 
   // The last word on a thing named twice.
   const asked = new Map((items as PageItem[]).map((i) => [i.id, i]));

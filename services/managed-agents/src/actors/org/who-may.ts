@@ -38,7 +38,8 @@ export const isMember = (p: Principal): boolean => p.kind === "member" || p.kind
 export const ownsSession = (p: Principal, s: Pick<SessionRec, "owner">): boolean => isMember(p) && s.owner === p.subject;
 /**
  * Whether a thread is this person's to name, to keep and to put its questions away: its owner, but of a published bot's
- * conversation its person, for as long as they may talk to the bot, and never the bot's owner (design 031 2).
+ * conversation its person, for as long as they may talk to the bot, and never the bot's owner (design 031 2). One of
+ * several is nobody's.
  */
 export const holdsSession = (sql: Sql, p: Principal, s: SessionRec): boolean =>
   isMember(p) && holderOf(s) === p.subject && !(ofSpeaker(s) && closedOf(sql, s) !== null);
@@ -131,7 +132,7 @@ const linkedTo = (sql: Sql, id: string | undefined, target: string): boolean =>
 
 /**
  * Whether a person may write to a thread (spec 36.2, as its SessionLog decides it): its owner, or one
- * who sees it and is among its writers. A published bot's conversation is its person's to write in, not the bot's
+ * who sees it and is among its writers. A published bot's conversation is its speakers' to write in, not the bot's
  * owner's (design 031 2), for as long as they may talk to the bot. The platform may; an agent is not asked here.
  */
 export const writesSession = (sql: Sql, p: Principal, s: SessionRec): boolean =>
