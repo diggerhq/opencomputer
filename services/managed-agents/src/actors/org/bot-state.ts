@@ -59,6 +59,13 @@ export function closedOf(sql: Sql, s: Pick<SessionRec, "subject" | "conversation
   return person !== null && mayTalk(bot, person) && !hasLeft(sql, person) ? null : "not_in_audience";
 }
 
+/** Why a published bot takes no message of `member`'s, wherever they say it; null where it does. Without one: of somebody who is no member we know. */
+export function closedTo(sql: Sql, id: string, member: string | null): Closed | null {
+  const bot = readSession(sql, id);
+  if (!bot || !isSelf(bot) || !isPublished(bot)) return "bot_ended";
+  return closedOf(sql, bot) ?? (member !== null && mayTalk(bot, member) && !hasLeft(sql, member) ? null : "not_in_audience");
+}
+
 /** Whom a session acts as, for what decides what it may use: a bot that takes no message may use nothing either. */
 export function subjectOf(sql: Sql, sessionId: string): Subject {
   const s = readSession(sql, sessionId);

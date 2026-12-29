@@ -30,14 +30,23 @@ const GRANT = {
 let asked: { method: string; auth: string | null; body: Record<string, string>; json?: any }[] = [];
 let create: () => Response | Promise<Response>;
 /** What it answers to the other methods. */
-let answers: Record<string, () => Response | Promise<Response>>;
+let answers: Record<string, (body: Record<string, string>) => Response | Promise<Response>>;
+/** The messages in it, by channel and time: what it says of one is its own, whatever a request to a bot's address said. */
+const inChannels = new Map<string, Record<string, unknown>>();
+const messageRead = ({ channel, ts }: Record<string, string>) => {
+  const message = inChannels.get(`${channel}:${ts}`);
+  return Response.json(message ? { ok: true, messages: [message] } : { ok: false, error: "thread_not_found" });
+};
+const PUBLIC = { is_channel: true, is_group: false, is_im: false, is_mpim: false, is_private: false, is_member: true, is_ext_shared: false };
+const channelRead = ({ channel }: Record<string, string>) => Response.json({ ok: true, channel: channel!.startsWith("D") ? { id: channel, is_im: true, user: "UASKS" } : { id: channel, ...PUBLIC } });
 const logged: string[] = [];
 
 beforeEach(() => {
   asked = [];
   logged.length = 0;
   create = () => Response.json(MADE);
-  answers = { "oauth.v2.access": () => Response.json(GRANT) };
+  inChannels.clear();
+  answers = { "oauth.v2.access": () => Response.json(GRANT), "conversations.replies": messageRead, "conversations.info": channelRead };
   const real = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
@@ -50,7 +59,7 @@ beforeEach(() => {
     const method = url.pathname.replace("/api/", "");
     const text = await request.text();
     asked.push({ method, auth: request.headers.get("authorization"), ...(text.startsWith("{") ? { body: {}, json: JSON.parse(text) } : { body: Object.fromEntries(new URLSearchParams(text)) }) });
-    return method === "apps.manifest.create" ? create() : (answers[method] ?? (() => Response.json({ ok: true })))();
+    return method === "apps.manifest.create" ? create() : (answers[method] ?? (() => Response.json({ ok: true })))(asked.at(-1)!.body);
   });
   for (const level of ["log", "info", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation((...a) => void logged.push(a.map(String).join(" ")));
 });
@@ -641,10 +650,17 @@ const sign = async (raw: string, secret: string, at: number): Promise<string> =>
   return `v0=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 };
 let events = 0;
-const mention = (o: { ts?: string; thread?: string; event?: object; envelope?: object } = {}) => ({
-  type: "event_callback", event_id: `Ev${++events}`, api_app_id: "A0BOT", team_id: "T1", ...o.envelope,
-  event: { type: "app_mention", user: "UASKS", text: "<@UBOT> what shipped?", channel: "C1", channel_type: "channel", ts: o.ts ?? "100.1", ...(o.thread ? { thread_ts: o.thread } : {}), ...o.event },
-});
+/** Slack's time of a message, of a short one that reads well here: `100.1`. Some minutes ago, as an old message is not taken. */
+const began = Math.floor(Date.now() / 1000) - 1_000;
+const at = (short: string): string => { const [s, n] = short.split("."); return `${began + Number(s)}.${n!.padStart(6, "0")}`; };
+const short = (ts?: string) => (ts === undefined ? undefined : `${Number(ts.split(".")[0]) - began}.${Number(ts.split(".")[1])}`);
+/** What Slack sends of a message that is there. `copy`: what is there, where that is something else; null for nothing. */
+const mention = (o: { ts?: string; thread?: string; event?: object; envelope?: object; copy?: object | null } = {}) => {
+  const event = { type: "app_mention", user: "UASKS", text: "<@UBOT> what shipped?", channel: "C1", channel_type: "channel", ts: at(o.ts ?? "100.1"), ...(o.thread ? { thread_ts: at(o.thread) } : {}), ...o.event };
+  const { channel_type: _, channel, ...message } = event;
+  if (o.copy !== null) inChannels.set(`${channel}:${event.ts}`, { ...message, type: "message", team: "T1", ...o.copy });
+  return { type: "event_callback", event_id: `Ev${++events}`, api_app_id: "A0BOT", team_id: "T1", ...o.envelope, event };
+};
 /** A bot whose app is in Slack; `hear` is Slack sending its address something, and all that follows from it. */
 async function installed(o: { at?: Awaited<ReturnType<typeof world>>; app?: string; signing?: string; user?: string; token?: string } = {}) {
   const { app = "A0BOT", signing = SECRETS.signing_secret, user = "UBOT", token = GRANT.access_token } = o;
@@ -655,6 +671,7 @@ async function installed(o: { at?: Awaited<ReturnType<typeof world>>; app?: stri
   const state = stateOf((await w.add()).body.installUrl);
   const address = JSON.parse(creations().at(-1)!.body.manifest!).settings.event_subscriptions.request_url as string;
   await back(state, session);
+  await w.inSlack((sql) => sql.exec("INSERT OR IGNORE INTO link (slack_user, member) VALUES ('UASKS', 'usr_asks')"));
   const send = async (raw: string, how: { secret?: string; to?: string; path?: "events" | "interactivity"; age?: number } = {}) => {
     const at = Math.floor(Date.now() / 1000) - (how.age ?? 0);
     const url = (how.to ?? address).replace(/^.*\/api\/managed-agents/, "https://blue.test/v1/webhooks").replace(/events$/, how.path ?? "events");
@@ -669,7 +686,10 @@ async function installed(o: { at?: Awaited<ReturnType<typeof world>>; app?: stri
   const again = async () => back(stateOf((await w.get()).body.installUrl), session);
   return { ...w, again, address, send, settled, hear: async (body: object, how?: Parameters<typeof send>[1]) => { const res = await send(JSON.stringify(body), how); await settled(); return res; } };
 }
-const posts = () => calls("chat.postMessage").map((a) => ({ auth: a.auth, ...a.json }));
+const posts = (method = "chat.postMessage") => calls(method).map((a) => ({ auth: a.auth, ...a.json, thread_ts: short(a.json.thread_ts) }));
+const whispers = () => posts("chat.postEphemeral");
+/** What was decided of each message Slack was asked about. */
+const decided = () => logged.filter((l) => l.includes('"slack.bot_message"')).map((l) => JSON.parse(l).result);
 
 describe("what a bot's own app hears", () => {
   beforeEach(() => {
@@ -721,6 +741,164 @@ describe("what a bot's own app hears", () => {
     expect(posts()).toHaveLength(2);
   });
 
+  it("takes the author, the text and the thread from Slack, whatever the request says", async () => {
+    const b = await installed();
+    // Signed with the app's secret, which its owner can read: someone else's name, and words nobody wrote.
+    await b.hear(mention({ copy: { user: "UOTHER" } }));
+    expect(posts()).toHaveLength(0);
+    expect(whispers()).toMatchObject([{ user: "UOTHER" }]);
+    await b.hear(mention({ ts: "200.1", copy: { text: "lunch?" } }));
+    await b.hear(mention({ ts: "300.1", copy: null }));
+    expect(posts()).toHaveLength(0);
+    await b.hear(mention({ ts: "400.2", thread: "999.9", copy: { thread_ts: at("400.1") } }));
+    expect(posts()).toMatchObject([{ thread_ts: "400.1" }]);
+    expect(decided()).toEqual(["not_linked", "not_spoken_to", "not_readable", "taken"]);
+  });
+
+  it("tells someone whose Slack is not linked how to link it, once in a thread, and them alone", async () => {
+    const b = await installed();
+    await b.inSlack((sql) => sql.exec("DELETE FROM link"));
+    await b.hear(mention());
+    await b.hear(mention({ ts: "100.2", thread: "100.1" }));
+    await b.hear(mention({ ts: "200.2", thread: "200.1" }));
+    const line = { auth: "Bearer xoxb-the-bots-token", channel: "C1", user: "UASKS", text: expect.stringContaining("/managed-agents/connections") };
+    expect(whispers()).toMatchObject([{ ...line, thread_ts: undefined }, { ...line, thread_ts: "200.1" }]);
+    await b.hear(mention({ ts: "300.1", event: { type: "message", channel: "D1", channel_type: "im", text: "hello" } }));
+    expect(posts()).toMatchObject([{ channel: "D1", text: expect.stringContaining("/managed-agents/connections") }]);
+    // Linked, they are answered in that thread; the line to them was not the thread's.
+    await b.inSlack((sql) => sql.exec("INSERT INTO link (slack_user, member) VALUES ('UASKS', 'usr_asks')"));
+    await b.hear(mention({ ts: "100.3", thread: "100.1" }));
+    expect(posts().slice(1)).toMatchObject([{ channel: "C1", thread_ts: "100.1", text: expect.stringContaining("can't reply in Slack yet") }]);
+  });
+
+  it.each<[string, string]>([
+    ["is not in its audience", `UPDATE session SET bot_audience = '{"people":["usr_b"]}' WHERE bot_audience IS NOT NULL`],
+    ["has left the organization", "INSERT INTO departed (member, at) VALUES ('usr_asks', 1)"],
+  ])("does not take a message of a member who %s, and says so to them", async (_why, sets) => {
+    const b = await installed();
+    await b.inOrg((sql) => sql.exec(sets));
+    await b.hear(mention());
+    expect(posts()).toHaveLength(0);
+    expect(whispers()).toMatchObject([{ user: "UASKS", text: expect.stringContaining("not on that list") }]);
+  });
+
+  it("takes a message once, though Slack sends it as two events, also at the same time", async () => {
+    const b = await installed();
+    const [one, two] = [mention(), mention({ event: { type: "message" } })];
+    await Promise.all([b.hear(one), b.hear(two)]);
+    await b.hear(one);
+    expect(calls("conversations.replies")).toHaveLength(1);
+    expect(decided()).toEqual(["taken"]);
+    expect(deliveries().map((d) => d.reason ?? d.result).sort()).toEqual(["accepted", "heard_already", "heard_already"]);
+  });
+
+  it.each<[string, object]>([
+    ["an app's", { bot_id: "B1" }],
+    ["one an app wrote as a person who let it", { app_id: "A0ELSE" }],
+    ["one with an app's profile", { bot_profile: { id: "B1" } }],
+    ["a bot's by its kind", { subtype: "bot_message" }],
+    ["a join", { subtype: "channel_join" }],
+    ["one of no author", { user: undefined }],
+    ["its own", { user: "UBOT" }],
+    ["one of someone in another workspace", { user_team: "T2" }],
+    ["one of another workspace", { team: "T2" }],
+    ["one with no text", { text: undefined }],
+    ["one of no kind", { type: undefined }],
+  ])("takes no message that Slack's copy shows to be %s", async (_what, copy) => {
+    const b = await installed();
+    await b.hear(mention({ copy }));
+    expect([...posts(), ...whispers()]).toHaveLength(0);
+    expect(calls("conversations.replies")).toHaveLength(1);
+    expect(decided()).not.toContain("taken");
+  });
+
+  it.each<[string, object | null]>([
+    ["private", { is_private: true }],
+    ["shared with another organization", { is_ext_shared: true }],
+    ["one the bot is not in", { is_member: false }],
+    ["a group", { is_channel: false, is_mpim: true }],
+    ["one Slack does not say is public", { is_private: undefined }],
+    ["one Slack does not say is not shared", { is_ext_shared: undefined }],
+    ["another one", { id: "C2" }],
+    ["one Slack does not show", null],
+  ])("takes no message in a channel that is %s", async (_what, channel) => {
+    const b = await installed();
+    answers["conversations.info"] = () => Response.json(channel ? { ok: true, channel: { id: "C1", ...PUBLIC, ...channel } } : { ok: false, error: "channel_not_found" });
+    await b.hear(mention());
+    expect([...posts(), ...whispers()]).toHaveLength(0);
+    expect(decided()).toEqual(["not_its_channel"]);
+  });
+
+  it("takes no direct message of someone it is not with", async () => {
+    const b = await installed();
+    await b.hear(mention({ event: { type: "message", channel: "D1", channel_type: "im", text: "hello" }, copy: { user: "UOWNER" } }));
+    expect([...posts(), ...whispers()]).toHaveLength(0);
+    expect(decided()).toEqual(["not_its_channel"]);
+  });
+
+  it.each<[string, string, () => Response | Promise<Response>]>([
+    ["the message", "conversations.replies", () => Response.json({ ok: false, error: "ratelimited" }, { status: 429 })],
+    ["the message", "conversations.replies", () => Promise.reject(new Error("Network connection lost."))],
+    ["the channel", "conversations.info", () => Response.json({ ok: false, error: "internal_error" })],
+  ])("waits while Slack does not answer about %s (%s), and asks again", async (_what, method, no) => {
+    const b = await installed();
+    const yes = answers[method]!;
+    answers[method] = (body) => {
+      answers[method] = yes;
+      expect(body.channel).toBe("C1");
+      return no();
+    };
+    await b.send(JSON.stringify(mention()));
+    await vi.waitFor(async () => expect(await b.inSlack((sql) => sql.exec("SELECT tries FROM _owed WHERE call = 'botHeard'"))).toEqual([{ tries: 1 }]));
+    expect([...posts(), ...whispers()]).toHaveLength(0);
+    await b.inSlack((sql) => sql.exec("UPDATE _owed SET at = 0"));
+    await runDurableObjectAlarm(bindings.SLACK.getByName(b.org));
+    await b.settled();
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("does not take a message that is too old to answer, nor one it waited for until it was", async () => {
+    const b = await installed();
+    await b.hear(mention({ ts: "-3000.1" }));
+    expect(deliveries()).toMatchObject([{ result: "ignored", reason: "too_old" }]);
+    expect(calls("conversations.replies")).toHaveLength(0);
+    answers["conversations.replies"] = () => Response.json({ ok: false, error: "internal_error" });
+    await b.send(JSON.stringify(mention()));
+    await vi.waitFor(async () => expect(await b.inSlack((sql) => sql.exec("SELECT tries FROM _owed WHERE call = 'botHeard'"))).toEqual([{ tries: 1 }]));
+    answers["conversations.replies"] = messageRead;
+    // An hour on, as far as it can tell.
+    await b.inSlack((sql) => sql.exec("UPDATE _owed SET at = 0, body = replace(body, ?, ?)", at("100.1"), at("-3000.1")));
+    await runDurableObjectAlarm(bindings.SLACK.getByName(b.org));
+    await b.settled();
+    expect(posts()).toHaveLength(0);
+    expect(decided()).toEqual(["too_old"]);
+  });
+
+  it("ignores an edit, also one that adds its name, and takes a message as Slack has it when it is first read", async () => {
+    const b = await installed();
+    const edited = { user: "UASKS", ts: at("150.1") };
+    await b.hear(mention({ event: { edited } }));
+    expect(deliveries()).toMatchObject([{ result: "ignored", reason: "edited" }]);
+    expect(calls("conversations.replies")).toHaveLength(0);
+    await b.hear(mention({ copy: { edited, text: "<@UBOT> what shipped today?" } }));
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("takes a reply that was also sent to the channel, in its thread", async () => {
+    const b = await installed();
+    await b.hear(mention({ ts: "100.2", thread: "100.1", copy: { subtype: "thread_broadcast" } }));
+    expect(posts()).toMatchObject([{ thread_ts: "100.1" }]);
+  });
+
+  it("asks Slack about no more than fifty messages of an app at a time", async () => {
+    const b = await installed();
+    answers["conversations.replies"] = () => Response.json({ ok: false, error: "ratelimited" }, { status: 429, headers: { "retry-after": "60" } });
+    for (let n = 1; n <= 52; n++) await b.send(JSON.stringify(mention({ ts: `100.${n}` })));
+    expect(deliveries().filter((d) => d.reason === "too_many_waiting")).toHaveLength(2);
+    // One at a time in a channel: the first that is told to wait holds the others.
+    expect(calls("conversations.replies")).toHaveLength(1);
+  });
+
   it.each<[string, object]>([
     ["another workspace's", { envelope: { team_id: "T2" } }],
     ["a bot's", { event: { bot_id: "B1" } }],
@@ -770,27 +948,17 @@ describe("what a bot's own app hears", () => {
 
   it("remembers nothing of a thread when the app is removed while Org is asked about the bot", async () => {
     const b = await installed();
-    const { subjectOf } = OrgDurableObject.prototype;
-    const asks = vi.spyOn(OrgDurableObject.prototype, "subjectOf").mockImplementationOnce(async function (this: OrgDurableObject, bot) {
+    const { closedTo } = OrgDurableObject.prototype;
+    const asks = vi.spyOn(OrgDurableObject.prototype, "closedTo").mockImplementationOnce(async function (this: OrgDurableObject, bot, member) {
       expect((await b.remove()).status).toBe(204);
-      return subjectOf.call(this, bot);
+      return closedTo.call(this, bot, member);
     });
     await b.hear(mention());
     expect(asks).toHaveBeenCalled();
     expect(posts()).toHaveLength(0);
     expect(deliveries()).toMatchObject([{ result: "accepted" }]);
     expect(await b.inSlack((sql) => sql.exec("SELECT * FROM bot_notices"))).toEqual([]);
-  });
-
-  it("asks Org nothing about a bot in a thread that was told", async () => {
-    const b = await installed();
-    await b.hear(mention());
-    const asks = vi.spyOn(OrgDurableObject.prototype, "subjectOf");
-    await b.hear(mention({ ts: "100.2", thread: "100.1" }));
-    expect(asks).not.toHaveBeenCalled();
-    await b.hear(mention({ ts: "300.1" }));
-    expect(asks).toHaveBeenCalledTimes(1);
-    expect(posts()).toHaveLength(2);
+    expect(decided()).toEqual([]);
   });
 
   it("says nothing for a bot that has ended and whose app is still in Slack", async () => {
@@ -798,7 +966,10 @@ describe("what a bot's own app hears", () => {
     await b.inOrg((sql) => sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", b.bot));
     expect((await b.hear(mention())).status).toBe(200);
     expect(posts()).toHaveLength(0);
-    expect(deliveries()).toMatchObject([{ result: "ignored", reason: "bot_closed" }]);
+    await b.inSlack((sql) => sql.exec("DELETE FROM link"));
+    await b.hear(mention({ ts: "300.1" }));
+    expect(whispers()).toHaveLength(0);
+    expect(decided()).toEqual(["bot_ended", "bot_ended"]);
   });
 
   it("tells a thread that was not told, once it is back in Slack", async () => {
@@ -811,7 +982,10 @@ describe("what a bot's own app hears", () => {
     expect(await b.inSlack((sql) => sql.exec("SELECT * FROM bot_notices"))).toEqual([]);
     delete answers["chat.postMessage"];
     expect(await b.again()).toContain("slack=connected");
+    // The message it took before is not taken again: the next one in that thread is.
     await b.hear(mention());
+    expect(posts()).toHaveLength(2);
+    await b.hear(mention({ ts: "100.2", thread: "100.1" }));
     expect(posts()).toHaveLength(3);
     await b.remove();
     expect(await b.inSlack((sql) => sql.exec("SELECT * FROM bot_notices"))).toEqual([]);

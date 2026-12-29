@@ -103,7 +103,7 @@ interface SlackEventUser {
 }
 
 /** Subtypes that are still a person's message: an upload, and a thread reply also sent to the channel. */
-const PERSON_SUBTYPES = new Set(["file_share", "thread_broadcast"]);
+export const PERSON_SUBTYPES = new Set(["file_share", "thread_broadcast"]);
 
 /**
  * Slack message text → what the user typed. Slack wraps links, mentions and
@@ -332,6 +332,14 @@ export function slackTokenDead(result: SlackResult): boolean {
 /** Slack refused the call for its rate limit (HTTP 429, or `ratelimited` in the body): worth trying again later. */
 export function slackRateLimited(result: SlackResult): boolean {
   return !result.ok && (result.error === "http_429" || result.error === "ratelimited" || result.error === "rate_limited");
+}
+
+/** Slack's own codes for a call it did not get to. */
+const NOT_NOW_ERRORS = new Set(["internal_error", "fatal_error", "service_unavailable", "request_timeout", "request_failed"]);
+
+/** No answer to what was asked, or that it is too soon to: the network's words, an HTTP status, or Slack's own trouble. Any other code of Slack's is an answer. */
+export function slackUnanswered(result: SlackResult): boolean {
+  return !result.ok && (slackRateLimited(result) || NOT_NOW_ERRORS.has(result.error ?? "") || !/^(?!http_)[a-z][a-z0-9_]*$/.test(result.error ?? ""));
 }
 
 export async function slackApi(
