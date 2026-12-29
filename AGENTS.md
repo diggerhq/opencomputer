@@ -65,8 +65,10 @@ Change both sides together, or keep the old shape readable:
   `services/managed-agents/src/host-protocol/`. A test holds its version
   numbers to the one in `computer/src/protocol.ts`; the
   frames' shapes it does not check. From protocol 9 there is one source,
-  `computer/contracts/host/`, which managed-agents imports; no host speaks it
-  yet. Editing any `computer/src/protocol*.ts`
+  `computer/contracts/host/`, which managed-agents imports. A host-only
+  capability belongs in `frames.ts` and must be advertised before use.
+  A journal refusal stops replay of that version and never advances the ACK.
+  Editing `computer/contracts/host/shapes.ts`, `computer/src/protocol*.ts`
   or `ipc.ts`, a comment included, stops every running turn at rollout
   (`runnerWire`, `computer/src/host/release.ts`). A host's websocket outlives a managed-agents deploy, so the
   backend must read what an older host sends.
