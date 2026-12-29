@@ -368,6 +368,51 @@ describe("a host at protocol 9", () => {
     expect(await heardBy("nine-bot", 9, { features: ["published-bots"] })).toEqual({ sent: [true, true], blocked: undefined, frames: [bot, bot] });
   });
 
+  it("runs a bot's session as the bot, in its own folder, with the repositories it has now", async () => {
+    const org = "nine-runs-bot";
+    const { stub, waiting } = await computer(org);
+    const { heard } = await host(org, 9, { features: ["published-bots"] });
+    await heard("welcome");
+    // A thread that ran as Ada's: her folder is on the row, and must not be the bot's.
+    await inside(stub, (instance, state) => {
+      state.storage.sql.exec("UPDATE sessions SET bot = 'cs_bot1' WHERE session_id = ?", ID);
+      instance.publishedBots.named("cs_bot1", "Triage");
+    });
+    const give = (id: number, name: string) => inside(stub, (instance) => instance.botRepos.put("cs_bot1", { id, fullName: name }));
+    await give(1, "acme/web");
+    await stub.drain(ID);
+    waiting("in_1");
+    await stub.drain(ID);
+    await give(2, "acme/api");
+    waiting("in_2");
+    await stub.drain(ID);
+    const [web, api] = ["web", "api"].map((name) => ({ name, remote: `https://github.com/acme/${name}` }));
+    const calls = await heard("api", 2);
+    expect(calls.map((frame) => frame.bot)).toEqual([{ id: "cs_bot1", revision: 1, repos: [web] }, { id: "cs_bot1", revision: 2, repos: [web, api] }]);
+    for (const { session } of calls) {
+      expect(session.owner).toMatchObject({ id: "bot:cs_bot1", dir: "bot-cs_bot1", gitName: "Triage", gitEmail: "bot-cs_bot1@users.noreply.opencomputer.dev" });
+      expect(JSON.stringify(session.owner)).not.toMatch(/Ada|U1/i);
+    }
+    // The start the row was made with: by its own path to the same frame, whose list has not changed.
+    await inside(stub, (instance) => instance.api.sendStart(ID, { entries: [], epoch: 3, lastSeq: 7 }));
+    expect((await heard("start")).at(-1)).toMatchObject({ bot: { id: "cs_bot1", revision: 2, repos: [web, api] }, session: { owner: { dir: "bot-cs_bot1" } } });
+  });
+
+  // The host drops a frame whose list is older than one it has seen, and refuses two lists under one revision.
+  it("gives each list of a bot's repositories a later revision than the one before, whatever changed it", async () => {
+    const { stub } = await computer("nine-revisions");
+    const revisions = await inside(stub, (instance) => {
+      const web = { name: "web", remote: "https://github.com/acme/web" };
+      const lists = [[web], [web], [{ ...web, branch: "main" }], [{ ...web, branch: "trunk" }], [{ ...web, name: "acme-web" }], [{ ...web, remote: "https://github.com/acme/site" }], [], [], [web]];
+      const said = lists.map((repos) => {
+        instance.publishedBots.named("cs_bot1", `Triage ${repos.length}`);
+        return instance.publishedBots.having("cs_bot1", repos).revision;
+      });
+      return [...said, instance.publishedBots.having("cs_bot2", []).revision];
+    });
+    expect(revisions).toEqual([1, 1, 2, 3, 4, 5, 6, 6, 7, 1]);
+  });
+
   it("keeps a message of a bot's session it cannot say, and wakes no machine for it", async () => {
     for (const protocol of [8, 9]) {
       const org = `bot-held-${protocol}`;

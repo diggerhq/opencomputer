@@ -51,7 +51,6 @@ type Carried = {
   secret: Same<Nine.SessionSecret9, SessionSecret>;
   secretRequest: Same<Nine.SecretRequest9, SecretRequest>;
   attachment: Same<Nine.Attachment9, CalvinApiAttachment>;
-  bot: Same<Nine.PublishedBot9, PublishedBot>;
   actor: Same<Nine.Actor9, CalvinApiActor>;
   journalReport: Same<Nine.JournalReport9, CalvinJournalReport>;
   profile: Same<Nine.ModelProfile9, ModelProfile>;

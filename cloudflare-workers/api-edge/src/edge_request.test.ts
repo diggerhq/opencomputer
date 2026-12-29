@@ -44,7 +44,8 @@ async function call(req: Request, blue: () => Response = () => Response.json({ o
   await Promise.all(pending);
   const posts = fetchMock.mock.calls.filter(([u]) => String(u).startsWith(TB));
   const events = posts.map(([, init]) => JSON.parse(String((init as RequestInit).body)));
-  const toBlue = fetchMock.mock.calls.filter(([u]) => String(u).startsWith(BLUE)).length;
+  // `/v1/me` is the edge asking whom a session's key acts as (session_door.ts), never the request passed on.
+  const toBlue = fetchMock.mock.calls.filter(([u]) => String(u).startsWith(BLUE) && String(u) !== `${BLUE}/v1/me`).length;
   return { res, events, data: events.map((e) => JSON.parse(e.data)), toBlue };
 }
 
