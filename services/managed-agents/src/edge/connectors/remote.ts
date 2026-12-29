@@ -8,7 +8,7 @@
  * been carried out.
  */
 
-import type { RemoteAccess, RemoteProtocol, RemoteTrouble, ToolDefinition } from "./contract.js";
+import type { HeaderCredential, RemoteAccess, RemoteProtocol, RemoteTrouble, ToolDefinition } from "./contract.js";
 import { HeadersTooLarge, hasValidMarks, headerValue, parameterHeaders } from "./mirrored-headers.js";
 import { AddressRefused, mayCarryKey, publicFetch } from "./network.js";
 
@@ -68,14 +68,19 @@ interface Exchange {
 
 export class RemoteServer {
   #protocol: RemoteProtocol | undefined;
+  #credential: HeaderCredential | undefined;
+  #renewed = false;
   #nextId = 1;
 
   constructor(
     private readonly access: RemoteAccess,
     /** Told once it is known how the server is spoken to, so the next caller need not ask. */
     private readonly remember: (protocol: RemoteProtocol) => Promise<void> | void,
+    /** Another credential in place of one the server no longer takes, where there can be one. */
+    private readonly renew?: (refused: HeaderCredential) => Promise<HeaderCredential | null>,
   ) {
     this.#protocol = access.protocol;
+    this.#credential = access.credential;
   }
 
   /** Every tool the server lists; one that breaks the protocol's rules for its parameters is left out. */
@@ -183,7 +188,7 @@ export class RemoteServer {
     const params = Object.keys(meta).length ? { ...(message.params as object | undefined), _meta: meta } : message.params;
     // Whether the server may have the request: from when it is sent until it refuses it.
     let sent = false;
-    const { credential } = this.access;
+    const credential = this.#credential;
     if (credential && !mayCarryKey(credential.name)) throw new RemoteFailure("sign_in_refused", "The connection's key is under a header that cannot carry one");
     try {
       const response = await publicFetch(this.access.url, {
@@ -202,6 +207,15 @@ export class RemoteServer {
       });
       if (response.status === 401 || response.status === 403) {
         await response.body?.cancel();
+        // Refused, so not carried out: it can be sent again. Once, or a server that takes no token has us ask for ever.
+        if (response.status === 401 && credential && this.renew && !this.#renewed) {
+          this.#renewed = true;
+          const another = await this.renew(credential);
+          if (another) {
+            this.#credential = another;
+            return await this.#send(protocol, message, options);
+          }
+        }
         throw new RemoteFailure("sign_in_refused", "The server did not accept the connection's sign-in", false, response.headers.get("www-authenticate") ?? "");
       }
       sent = response.ok;
@@ -286,7 +300,7 @@ function parse(text: string): RpcMessage | RpcMessage[] | null {
 const brief = (text: unknown) => String(text).replace(/\s+/g, " ").slice(0, 300);
 
 /** Reads until `take` has what it wants, the body ends, or it is larger than allowed. */
-async function readText(body: ReadableStream<Uint8Array>, maxBytes: number, take: (text: string) => boolean): Promise<void> {
+export async function readText(body: ReadableStream<Uint8Array>, maxBytes: number, take: (text: string) => boolean): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let bytes = 0;
