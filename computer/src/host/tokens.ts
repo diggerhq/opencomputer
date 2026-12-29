@@ -13,7 +13,7 @@
 // GitHub tokens for repositories of the workspace definition: a helper runs
 // git on clones a session can write. A published bot's helpers have a socket of
 // their own (sandbox/helper-runs.ts): GitHub tokens for that bot's repositories,
-// each asked for in the name of a session of the bot. Asked in nobody's name,
+// each asked for in the name of a live session of the bot. Asked in nobody's name,
 // the gateway would answer with a token of the organization's owner.
 //
 // Invariants: a request fails fast when the gateway is not connected and
@@ -60,7 +60,7 @@ export interface TokenRelay {
   serveHelper(socket: string, allowed: () => string[], memory?: () => boolean): net.Server;
   /**
    * The token socket of one published bot's helper containers: GitHub tokens only, only for repositories among `allowed()`
-   * (the bot's list now), and only in the name of `session()`, a session of that bot; refused while it has none.
+   * (the bot's list now), and only in the name of `session()`, a live session of that bot; refused while it has none.
    */
   serveBotHelper(socket: string, allowed: () => string[], session: () => string | undefined): net.Server;
 }
@@ -189,7 +189,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
     serveBotHelper: (socket, allowed, session) =>
       listen(socket, async (req) => {
         if (req.kind !== undefined && req.kind !== 'github') throw new Error("a published bot's helper gets GitHub tokens only");
-        const repos = granted(req.repos, allowed());
+        const repos = granted(req.repos, allowed()).map(slug); // one spelling, so one answer in the cache
         const own = session();
         if (!own) throw new Error('this published bot has no session to ask a token for');
         return request(own, repos);

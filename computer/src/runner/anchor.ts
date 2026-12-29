@@ -104,6 +104,7 @@ export function anchoredApi(api: CloudApi, anchors: () => Anchors | undefined): 
   return {
     origin: api.origin && (() => api.origin!()),
     ready: api.ready && (() => api.ready!()),
+    stream: api.stream && ((path, body, signal) => api.stream!(path, body, signal)),
     async call(method, path, o = {}) {
       const s = scope.getStore();
       if (!s) return api.call(method, path, o);

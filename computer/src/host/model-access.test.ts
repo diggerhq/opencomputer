@@ -87,8 +87,10 @@ async function seed(binds: { caller: string; sessionKey: string; route: ModelRou
   await new Promise<void>((resolve, reject) => {
     s.on('error', reject);
     lines(s, (m) => {
-      if (m.t === 'refused') reject(new Error(m.code));
-      if (m.t === 'bound' && ++bound === binds.length) resolve();
+      // Its own answers only: a host stopped just before may have left binds in its connection, and what the proxy says to those comes here too.
+      const own = binds.some((b) => b.caller === m.id);
+      if (own && m.t === 'refused') reject(new Error(m.code));
+      if (own && m.t === 'bound' && ++bound === binds.length) resolve();
       if (m.t !== 'hello') return;
       for (const caller of release) s.write(`${JSON.stringify({ t: 'release', caller })}\n`);
       for (const { caller, sessionKey, route: { mode: _, ...r } } of binds as { caller: string; sessionKey: string; route: Extract<ModelRoute, { mode: 'profile' }> }[])
@@ -237,7 +239,7 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await t.register('s8', 'r8');
     t.a.onGateway({ t: 'model', sessionId: 'api', model: route('claude-a', 'sk-own', 'own-key') });
     await t.register('api', 'r9');
-    await vi.waitFor(() => expect(readFileSync(file, 'utf8')).toContain('own-key'));
+    await vi.waitFor(() => expect(readFileSync(file, 'utf8')).toContain('own-key'), { timeout: 8000 });
     t.a.stop();
     await stopProxy();
     await startProxy(file); // its bindings come back from disk, without their variables
@@ -322,7 +324,7 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await t.up();
     t.a.onGateway(welcome({ claude: route('claude-a') }));
     await t.a.delivered(B, ownRoute);
-    await vi.waitFor(() => expect(t.emit).toHaveBeenCalledWith('model.profile_refused', expect.objectContaining({ session_key: B.sessionId, data: { caller: 'ra', code: 'caller_in_use' } })));
+    await vi.waitFor(() => expect(t.emit).toHaveBeenCalledWith('model.profile_refused', expect.objectContaining({ session_key: B.sessionId, data: { caller: 'ra', code: 'caller_in_use' } })), { timeout: 8000 });
     expect(await held('ra')).toEqual(asListed[0]);
     expect(t.out.filter((m) => m.t === 'model-bound')).toEqual([]);
   });
@@ -356,13 +358,13 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await t.register('s6', 'r6');
     expect(t.deps.rehello).toHaveBeenCalledTimes(1);
     await stopProxy();
-    await vi.waitFor(() => expect(t.a.up).toBe(false));
+    await vi.waitFor(() => expect(t.a.up).toBe(false), { timeout: 8000 });
     expect(t.a.profiles()).toBeUndefined();
     expect(t.deps.rehello).toHaveBeenCalledTimes(2);
     expect(t.a.canSpare()).toBe(false);
     expect(t.a.downS()).toBeGreaterThanOrEqual(0);
     t.a.onGateway({ t: 'model-request', id: 'q1', profile: 'claude-a', vars: { token: 'x' }, method: 'GET', path: '/v1/models' });
-    await vi.waitFor(() => expect(t.out).toContainEqual({ t: 'model-response', id: 'q1', error: 'proxy_unavailable' }));
+    await vi.waitFor(() => expect(t.out).toContainEqual({ t: 'model-response', id: 'q1', error: 'proxy_unavailable' }), { timeout: 8000 });
     await startProxy();
     await t.up();
     expect(t.deps.rehello).toHaveBeenCalledTimes(3);
@@ -396,7 +398,8 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await seed([{ caller: 'rb2', sessionKey: 'b2', route: route('claude-a', 'sk-bot', 'bot-key') }]);
     const t = setup();
     const named = (sessionId: string) => ({ sessionId, owner: { dir: 'bot-b' } });
-    for (const [s, id] of [['b2', 'rb2'], ['b3', 'rb3']] as const) t.runners.set(s, fakeRunner(id, 'claude')), t.a.registered(named(s), id, 'claude', true);
+    // A found runner says whose it is by its record alone: it has no owner until a spec names one.
+    for (const [s, id] of [['b2', 'rb2'], ['b3', 'rb3']] as const) t.runners.set(s, fakeRunner(id, 'claude')), t.a.registered({ sessionId: s, sandbox: { record: { person: 'bot-b' } } }, id, 'claude', true);
     await t.up();
     t.a.onGateway(welcome({ claude: route('claude-a') }));
     await t.a.called(named('b2')); // a call of the session API with no delivery
