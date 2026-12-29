@@ -135,6 +135,15 @@ describe('a new thread on a podman host with a spare', () => {
     expect(t.pool.size).toBe(1);
   });
 
+  // A spare was started with the organization's repository list and its Slack token.
+  it("a published bot's thread starts cold: the pool is not asked", async () => {
+    const t = await rig();
+    t.log.length = 0;
+    await t.starts.startRunner({ ...spec, owner: { ...owner, dir: 'bot-cs_abcdefgh12345678' } }, {}, creds);
+    expect(t.log).toEqual(['cold start', `tokens /run/sp/sandbox/${ID} ${ID}`, `registered ${S}`, 'fill']);
+    expect(t.pool.size).toBe(1);
+  });
+
   // A frame handled for the session '' would be asked of the gateway, the token broker and the previews under no thread's name.
   const asks: RunnerToHost[] = [
     { t: 'token', id: 'q1' },

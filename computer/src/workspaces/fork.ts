@@ -15,7 +15,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { log } from '../log.js';
 import type { CheckoutResult, Person } from '../protocol.js';
-import { isKnowledge, isLazy, loadDefinition, type RepoDef, repoSlug } from './definition.js';
+import { definitionOf } from './bot-definition.js';
+import { isKnowledge, isLazy, type RepoDef, repoSlug } from './definition.js';
 import { knowledgeSection } from './knowledge.js';
 import { memorySection } from './memory.js';
 import { repoIndex } from './repo-index.js';
@@ -47,7 +48,7 @@ export async function forkSession(person: Person, names: DiskKey): Promise<strin
   const fork = forkDir(person, key);
   if (existsSync(path.join(fork, FORK_FILE))) return fork;
   const t0 = Date.now();
-  const def = loadDefinition();
+  const def = definitionOf(person);
   const ws = workspaceDir(person);
   // Nothing here waits on a clone (work 056): the fork gets the clones that
   // exist. Eager repositories still missing (a first session, or ones the
@@ -157,7 +158,7 @@ export async function checkoutRepos(forkPath: string, wanted: string[]): Promise
   // The fork is named by its directory, not by the key its record holds (storageNames); the owner must still be the one it is under.
   const dir = path.basename(path.resolve(forkPath));
   if (path.join(personRoot(person), 'sessions', dir) !== path.resolve(forkPath)) throw new Error(`fork ${forkPath} is not where its record says`);
-  const def = loadDefinition();
+  const def = definitionOf(person);
   const ws = workspaceDir(person);
   const branch = `sp/${dir}`;
   const results = await Promise.all(

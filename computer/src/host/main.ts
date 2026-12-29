@@ -475,6 +475,7 @@ async function onGateway(m: GatewayToHost) {
 
 /** Work 084: start the session's runner for the API (`start`, an `api` call that needs the agent), or find it running; tell it the credentials, secrets and preview ports; its status. */
 async function startSession(spec: SessionSpec, o: StartOptions) {
+  if (o.bot) await sandbox!.bots.follow(spec.owner.dir, o.bot.repos); // only a `podman` host names `published-bots`
   const f = traceFields(spec);
   const credentials = await subs.delivered(spec, o.model, spec.harness);
   for (let attempt = 0; ; attempt++) {

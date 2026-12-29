@@ -15,9 +15,11 @@ const PREFIX = 'bot-';
 /** The folder of a published bot under /data/people. */
 export const botDir = (id: string): string => `${PREFIX}${id}`;
 
+export const isBotDir = (dir: string): boolean => dir.startsWith(PREFIX);
+
 /** Why a session of `dir` is not to run as `bot` (absent: as a person). Undefined: it may. */
 export function subjectRefusal(dir: string, bot: PublishedBot9 | undefined): string | undefined {
-  if (!bot) return dir.startsWith(PREFIX) ? "a published bot's folder, and no bot named" : undefined;
+  if (!bot) return isBotDir(dir) ? "a published bot's folder, and no bot named" : undefined;
   if (!/^[A-Za-z0-9_]+$/.test(bot.id)) return 'not the id of a bot';
   return dir === botDir(bot.id) ? undefined : "a published bot, and another's folder";
 }
