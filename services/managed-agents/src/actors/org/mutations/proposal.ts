@@ -12,9 +12,9 @@
 // that was deeper than the cap.
 
 import { parse } from "../parse-json.js";
-import { selfOf } from "../conversations.js";
-import { isConversation, threadOfTrack } from "../records.js";
+import { isConversation, threadOfTrack, topOf } from "../records.js";
 import type { Tx } from "../tx.js";
+import { plainLine } from "../../../text/plain-line.js";
 import { placeRefusal } from "../placement.js";
 import { isOwnSession, reach } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
@@ -29,6 +29,9 @@ import type { MutationName } from "./table.js";
 type ProposalRec = { id: string; kind: string; target: string; by: string; what: string | null; args: string | null; state: string; audience: string };
 /** The one check of a proposal's id: the one the routes that accept and dismiss it make (http/api/route-table.ts). */
 const isPid = (v: unknown): v is string => isId("prp", v);
+
+/** The most of an agent's own words that stand beside a choice of the owner's, as an ask's reason. */
+const SAID_MAX = 200;
 
 const proposalCreate: MutationFn = (tx, p, args) => {
   const { proposalId, kind, target, what } = args;
@@ -51,8 +54,9 @@ const proposalCreate: MutationFn = (tx, p, args) => {
   if (!shape) return refuse("invalid_request", "kind");
   const named = targetThread(tx, target);
   if (!named || !(p.kind === "platform" || reach(tx.sql, p, named) === "act")) return refuse("not_found");
-  // The Doc a conversation names is its bot's: a change to it is offered on the bot, to the bot's owner.
-  const s = (kind === "edit" && selfOf(tx.sql, named)) || named;
+  // The Doc of a thread is the one of the top-level thread above it, where `doc.save` writes: a change to it is offered
+  // there. So one from a conversation or a work thread of a bot is offered on the bot, to its owner (design 031 2, G8).
+  const s = kind === "edit" ? topOf(tx.sql, named) : named;
   // It ends with its bot (design 028 3.4), so nothing is ever offered in a conversation: a `move` is refused below.
   if (kind === "done" && isConversation(tx.sql, s)) return refuse("refused", "is_conversation");
   // A bot does not finish: its person says when it is done (design 028 5.7).
@@ -62,7 +66,17 @@ const proposalCreate: MutationFn = (tx, p, args) => {
     const no = placeRefusal(tx.sql, s.id, a.parent as string | null);
     if (no) return refuse("refused", no);
   }
-  openProposal(tx, { id: proposalId, kind: kind as string, target: s.id, by: byFor(p, args), what, args: a });
+  const by = byFor(p, args);
+  if (kind === "edit") {
+    // Says itself what it is, whatever its author calls it: a yes writes the Doc.
+    const said = plainLine(what, SAID_MAX);
+    const { baseRev, text, spans } = a;
+    openProposal(tx, { id: proposalId, kind, target: s.id, by, what: s.bot === 1 ? "Change this bot's instructions" : "Change this thread's Doc", args: { baseRev, text, spans, ...(said ? { said } : {}) } });
+    return applied();
+  }
+  // A published bot hears others than its owner, who presses the button beneath these words.
+  const words = s.subject === null ? what : plainLine(what, SAID_MAX) || (kind === "done" ? "Mark this thread done" : "Move this thread");
+  openProposal(tx, { id: proposalId, kind: kind as string, target: s.id, by, what: words, args: a });
   return applied();
 };
 

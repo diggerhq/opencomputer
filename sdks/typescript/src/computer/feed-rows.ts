@@ -246,7 +246,9 @@ export interface ProposalRow extends RowBase<"proposal"> {
   /** A session id or a track id. */
   target: string;
   by: By;
+  /** Of an `edit`, OpenComputer's words for what a yes changes; its author's own are `args.said`, one plain line. */
   what: string | null;
+  /** Of an `edit`: `{ baseRev, text, spans, said? }`, `text` being the whole Doc a yes writes. */
   args: Record<string, unknown> | null;
   state: "open" | "accepted" | "dismissed" | "void";
   /** The call that raised it, once the runner sends anchors; before that, the thread's last sequence number. */

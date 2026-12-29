@@ -185,7 +185,7 @@ const docSave: MutationFn = (tx, p, args) => {
     if (!moved.kept) {
       const proposalId = isId("prp", args.proposalId) ? args.proposalId : crockfordId("prp");
       return refuseKeeping("refused", "proposed", { proposalId }, (k) =>
-        openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
+        openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: top.bot === 1 ? "Change lines you wrote in this bot's instructions" : "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
       );
     }
     spans = moved.spans;

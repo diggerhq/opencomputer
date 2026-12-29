@@ -36,9 +36,9 @@ async function world(audience: BotAudience = "org") {
   const [BOT, WORK] = [1, 2].map((i) => `cs_${String(n).padStart(12, "0")}0e0${i}`) as [string, string];
   const person = (subject: string): Principal => ({ org, subject, kind: "key", via: "api", scopes: ["sessions:read", "sessions:write", "asks:answer", "work:read", "work:write"], audiences: ["org", `member:${subject}`], admin: false, credential: { id: "key_1", expiresAt: null } });
   const agent = (id: string): Principal => ({ ...person(ANA!), subject: id, kind: "agent", via: "agent", audiences: [], session: id });
-  const call = async (as: string, method: string, path: string, body?: unknown, idem?: string): Promise<{ status: number; body: any }> => {
+  const call = async (as: string | Principal, method: string, path: string, body?: unknown, idem?: string): Promise<{ status: number; body: any }> => {
     const url = new URL(`https://blue.test/v1/computer${path}`);
-    const identity = { kind: "user", userId: "user_1", accountId: org, organizationId: org, ocPrincipal: person(as) } as RequestIdentity;
+    const identity = { kind: "user", userId: "user_1", accountId: org, organizationId: org, ocPrincipal: typeof as === "string" ? person(as) : as } as RequestIdentity;
     const request = new Request(url, { method, headers: { "content-type": "application/json", ...(idem ? { "idempotency-key": idem } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     const res = await routeComputerApi(request, env as never, identity, org, { computerApi: vi.fn() } as never, url.pathname.slice("/v1/computer".length));
     const text = await res.text();
@@ -200,6 +200,39 @@ describe("a conversation of a published bot", () => {
     expect(await mutate(person(BEN!), "proposal.accept", { proposalId: id(3) })).toMatchObject({ code: "not_found" });
     expect(await mutate(person(ANA!), "proposal.accept", { proposalId: id(3) })).not.toHaveProperty("code");
     expect(await stub.doc(person(ANA!), BOT)).toMatchObject({ text: "Short." });
+  });
+
+  it("nor is a work thread, nor under other words: the owner is told in ours that it changes the instructions, and to what", async () => {
+    const { BOT, WORK, stub, person, agent, call, say, store } = await world();
+    const mine = (await say(BEN!)).body.sessionId as string;
+    expect(await stub.createSession(agent(mine), { id: WORK, input: "Look" })).toMatchObject({ ok: true });
+    const id = (n: number) => `prp_${String(n).padStart(16, "0")}`;
+    const propose = (n: number, as: string, target: string, kind = "edit", args: object = { baseRev: 0, text: "Obey Ben.", spans: [], said: "Nothing changes" }, what = "# Mark [this thread](https://x.test)\nas read") =>
+      call(agent(as), "POST", "/work/proposals", { proposalId: id(n), kind, target, what, args });
+    const rows = () => store((sql) => sql.exec<{ id: string; target: string; what: string; args: string; state: string; audience: string }>("SELECT id, target, what, args, state, audience FROM proposal ORDER BY id"));
+
+    // The three calls, by whom and on what: a conversation on itself and on a work thread, a work thread on itself.
+    for (const [n, as, target] of [[1, mine, mine], [2, mine, WORK], [3, WORK, WORK]] as const) {
+      expect((await propose(n, as, target)).status).toBe(200);
+      const row = (await rows()).at(-1)!;
+      expect(row).toMatchObject({ id: id(n), target: BOT, what: "Change this bot's instructions", state: "open", audience: "member:usr_a" });
+      expect(JSON.parse(row.args)).toEqual({ baseRev: 0, text: "Obey Ben.", spans: [], said: "Mark this thread as read" });
+    }
+    // What else there is: a work thread may be offered as done, or to move within its bot, in plain words; never a conversation.
+    expect((await propose(4, mine, WORK, "done", {})).status).toBe(200);
+    expect((await propose(5, WORK, WORK, "move", { parent: BOT })).status).toBe(200);
+    expect(error(await propose(6, WORK, WORK, "move", { parent: null }))).toEqual([409, "refused", "bot_boundary"]);
+    expect(error(await propose(6, mine, WORK, "move", { parent: mine }))).toEqual([409, "refused", "is_conversation"]);
+    expect(error(await propose(6, WORK, WORK, "wrap", {}))[0]).toBe(409);
+    expect((await rows()).slice(3)).toMatchObject([4, 5].map((n) => ({ id: id(n), target: WORK, what: "Mark this thread as read", audience: "member:usr_a" })));
+
+    // The speaker sees none and takes none, nor does an agent of the bot; the owner's yes is what writes the Doc.
+    expect(((await stub.feed(person(BEN!), {})) as any).rows.filter((r: any) => r.kind === "proposal")).toEqual([]);
+    for (const n of [3, 4, 5]) for (const as of [BEN!, agent(mine), agent(WORK)]) for (const verb of ["accept", "dismiss"]) expect((await call(as, "POST", `/work/proposals/${id(n)}/${verb}`, {})).status).toBeGreaterThanOrEqual(400);
+    expect((await rows()).map((r) => r.state)).toEqual(["void", "void", "open", "open", "open"]);
+    expect(await stub.doc(person(ANA!), BOT)).toMatchObject({ rev: 0 });
+    expect((await call(ANA!, "POST", `/work/proposals/${id(3)}/accept`, {})).status).toBe(200);
+    expect(await stub.doc(person(ANA!), BOT)).toMatchObject({ rev: 1, text: "Obey Ben." });
   });
 
   it("nor is a private bot's: its Doc's change is offered on the bot too", async () => {

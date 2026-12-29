@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: a proposed change to a Doc is on the thread
+  whose Doc it is, and `ProposalRow.what` says that it changes the Doc or the
+  bot's instructions. Its author's own words are `args.said`, as plain text.
 - `@opencomputer/sdk/computer`: what a published bot can use.
   `client.bots.grants` lists, gives and takes away connections and
   repositories (`BotGrant`, `BotGrants`); `client.bots.card` is the bot as
