@@ -352,7 +352,7 @@ import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboa
 import { routeAttachmentObject } from "../http/api/attachment-objects.js";
 import { API_SURFACE_HEADER, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
-import { routeComputerServiceConnections, threadNames } from "./computer-service-connections.js";
+import { noteGrantor, routeComputerServiceConnections, threadNames } from "./computer-service-connections.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
 import { isComputerGrantRoute } from "./computer-principal.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../http/slack/webhooks.js";
@@ -11509,6 +11509,7 @@ export default {
           disconnect: (connectionId) => account.disconnectConnection(connectionId),
           threadAudience: (sessionId) => grantAudience(env, { ...identity, sessionKey: sessionId }),
           threadNames: (sessionId) => threadNames(env, identity.accountId, sessionId),
+          noteGrantor: (userId) => noteGrantor(env, identity.accountId, userId),
         });
         if (response) return withCors(response);
       }

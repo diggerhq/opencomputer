@@ -163,6 +163,11 @@ const pageOf = <T>(rows: Row[], limit: number, item: (row: Row) => T): Page<T> =
   items: rows.slice(0, limit).map(item),
   after: rows.length > limit ? Number(rows[limit - 1]!.at) : null,
 });
+/** An address with and without its last slash is one server's. */
+const sameAddress = (href: string) => {
+  const url = new URL(href);
+  return `${url.host}${url.pathname.replace(/\/+$/, "")}${url.search}`;
+};
 const opaque = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
 
 export class ConnectorStore extends RpcTarget {
@@ -177,10 +182,15 @@ export class ConnectorStore extends RpcTarget {
 
   // ── Connectors ─────────────────────────────────────────────────────────────
 
-  createConnector(input: { name: string; url: string; auth: ConnectorAuth; issuer?: string; addedBy: string; retry?: RetryKey }): Connector {
+  /** Adds a server, or answers with the one already at its address: a second account there is a second connection. */
+  createConnector(
+    input: { name: string; url: string; auth: ConnectorAuth; issuer?: string; addedBy: string; retry?: RetryKey },
+  ): { connector: Connector; made: boolean } {
     return this.#deps.storage().transactionSync(() => {
       const before = input.retry && this.madeBefore(input.retry);
-      if (before && "id" in before) return this.connector(before.id)!;
+      if (before && "id" in before) return { connector: this.connector(before.id)!, made: true };
+      const there = this.connectorAt(input.url);
+      if (there) return { connector: there, made: false };
       const id = opaque("cn");
       const now = new Date().toISOString();
       this.#sql.exec(
@@ -189,8 +199,15 @@ export class ConnectorStore extends RpcTarget {
         id, input.name, this.#freeMachineName(input.name), input.url, input.auth, input.issuer ?? null, input.addedBy, now, now,
       );
       if (input.retry) this.#remember(input.retry, id);
-      return this.connector(id)!;
+      return { connector: this.connector(id)!, made: true };
     });
+  }
+
+  /** The connector at an address that `publicHttpsUrl` wrote down; the oldest, where there were two before this was so. */
+  connectorAt(url: string): Connector | null {
+    const same = sameAddress(url);
+    const row = this.#rows("SELECT id, url FROM connectors ORDER BY rowid").find((each) => sameAddress(String(each.url)) === same);
+    return row ? this.connector(String(row.id)) : null;
   }
 
   connector(id: string): Connector | null {

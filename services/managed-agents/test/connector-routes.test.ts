@@ -38,6 +38,7 @@ async function api(who: RequestIdentity, method: string, path: string, body?: un
     disconnect: (id) => env.ACCOUNTS.getByName(who.accountId).disconnectConnection(id) as Promise<unknown>,
     threadAudience: async (id) => (THREADS[id] ? { sessionKey: id, sessionId: id, ownerId: THREADS[id]! } : null),
     threadNames: async (id) => [id],
+    noteGrantor: async () => {},
   });
   if (!response) throw new Error(`${method} ${path} is not a connector's`);
   const text = await response.text();
@@ -70,6 +71,22 @@ beforeEach(async () => {
     });
   }
   await set({ tools: [echo, wipe] });
+});
+
+describe("a connector", () => {
+  it("is one per address, whoever adds it and however they write it", async () => {
+    const url = `https://${host}/mcp`;
+    const first = await api(ALICE, "POST", "/connectors", { name: "Test Tracker", url });
+    expect(first.status).toBe(201);
+    for (const same of [url, `${url}/`, `HTTPS://${host.toUpperCase()}:443/mcp`]) {
+      expect(await api(BOB, "POST", "/connectors", { name: "Mine", url: same }), same).toEqual({ status: 200, body: first.body });
+    }
+    const other = await api(BOB, "POST", "/connectors", { name: "Mine", url: `${url}?team=2` });
+    expect([other.status, other.body.id === first.body.id]).toEqual([201, false]);
+    const atOnce = await Promise.all([ALICE, BOB].map((who) => api(who, "POST", "/connectors", { name: "Both", url: `${url}/both` })));
+    expect(atOnce.map((answer) => answer.status).sort()).toEqual([200, 201]);
+    expect(atOnce[0]!.body.id).toBe(atOnce[1]!.body.id);
+  });
 });
 
 describe("a connection", () => {

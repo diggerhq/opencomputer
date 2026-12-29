@@ -1860,6 +1860,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return row ? { sessionKey: row.key, ...names, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
   }
 
+  /**
+   * A person grants a connection by their user id, and their sessions name them by the member id made from it. Who only
+   * ever used an API key is in no dashboard call, so the grant itself says who they are.
+   */
+  async noteGrantor(accountId: string, userId: string): Promise<void> {
+    this.bind(accountId);
+    await this.noteDashboardUser(userId);
+  }
+
   async grantSubjects(subject: string): Promise<string[]> {
     return this.threadNames(subject);
   }
