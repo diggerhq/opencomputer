@@ -7,6 +7,7 @@
 
 import { actorOwner, correction, nameOf } from "../actor.js";
 import { isPerson } from "../audience.js";
+import { endedForGood, privateRows } from "../bot-state.js";
 import { conversationFree, follow, isSelf, personKey } from "../conversations.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
@@ -98,6 +99,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
 
   // A run cannot be taken back.
   if (op.name === "schedule.fire") return refuse("refused", "no_inverse");
+  // Bots made private when they got a state (bot-state.ts `privateBots`): a bot is not shared again.
+  if (op.name === "thread.writers" && op.inverse === null) return refuse("refused", "no_inverse");
   // Where a message went is corrected by `route.correct`: what was delivered has no inverse over the rows.
   if (op.name === "route") return refuse("refused", "no_inverse");
 
@@ -138,6 +141,12 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   const inverse = Object.entries(plan.inverse.rows).filter(([rk]) => !theirs.has(rk));
   if (changed.length > 0 && resolution !== "force" && !(resolution === "rest" && inverse.length > 0)) return refuse("refused", "changed", { would: changed });
   if (taken.length > 0 && inverse.length === 0) return refuse("refused", "changed", { would: changed });
+
+  // A published bot that was ended is not opened again, nor anything beneath it (design 031 1).
+  for (const [rk, values] of inverse) {
+    const s = split(rk)[0] === "session" && values.done_at === null ? readSession(tx.sql, split(rk)[1]) : null;
+    if (s && s.done_at !== null && endedForGood(tx.sql, s)) return refuse("refused", "bot_ended");
+  }
 
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
@@ -181,7 +190,12 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     if (s && isSelf(s)) bots.add(s.id);
     else if (s && isConversation(tx.sql, s)) bots.add(s.parent_session!);
   }
-  for (const id of bots) follow(tx, readSession(tx.sql, id)!);
+  for (const id of bots) {
+    // An op from when it was a thread that could be shared does not share the bot it now is (bot-state.ts).
+    const alone = privateRows(readSession(tx.sql, id)!);
+    if (alone) ch.set("session", id, alone);
+    follow(tx, readSession(tx.sql, id)!);
+  }
 
   tx.sql.exec("UPDATE op SET undone_by = ? WHERE id = ?", by, op.id);
   tx.stamp("op", op.id);

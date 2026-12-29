@@ -178,11 +178,15 @@ jobs:
               --project computer
               --project computer-pool
               --project platform-admission
+          - name: Computer model keys
+            projects: --project computer-org-model-key
           - name: Computer API
             projects: >-
               --project session-log
               --project wire
               --project computer-api
+          - name: Connectors
+            projects: --project connectors
           # Its own process: it shares fakeComputerOutbound's recorded Tinybird
           # posts with the computer project, whose routes test expects none.
           - name: Computer telemetry

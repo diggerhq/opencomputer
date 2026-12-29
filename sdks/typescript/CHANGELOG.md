@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Breaking, `@opencomputer/sdk/computer`: a bot has no `access`, and
+  `BotSettings.access` is gone: a bot is its owner's alone. `Bot` says its
+  `state`, `audience`, `maker`, `publishedFrom` and `publishedAs`.
 - `@opencomputer/sdk/computer`: `client.bots`, the bots API (`/bots`): make
   one, open a conversation with it by a key of yours or `me`, send messages,
   read its feed from a cursor, answer what it asks and read or write its Doc.

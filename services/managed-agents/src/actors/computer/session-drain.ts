@@ -45,6 +45,7 @@ import type { SessionSecret } from "../../host-protocol/secrets.js";
 import type { CalvinSlackFile } from "../../host-protocol/slack-file.js";
 import { parseSessionKey, sessionKey } from "../../host-protocol/session-key.js";
 import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
+import type { PublishedBot } from "../../host-protocol/workspace.js";
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
 import { isId, isMemberId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackSessionIdNow } from "../../ids/slack-ids.js";
@@ -228,8 +229,11 @@ export interface SessionsApiDeps {
   wakeAhead: () => Promise<Ahead>;
   /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
   planRefusal?: () => Promise<string | undefined>;
-  /** Why the connected host cannot be told of this session truthfully (host-bridge.ts `deliveryRefusal`); undefined: it can. */
-  blocked?: (spec: CalvinSessionSpec) => string | undefined;
+  /**
+   * Why the connected host cannot be told of this session truthfully (host-bridge.ts `deliveryRefusal`, `subjectBlocked`);
+   * undefined: it can. `bot`: what its frame will name.
+   */
+  blocked?: (spec: CalvinSessionSpec, bot?: PublishedBot) => string | undefined;
   /** A message waits in a session that is `blocked`: its people are told, once. */
   tellHeld?: (sessionId: string) => void;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */

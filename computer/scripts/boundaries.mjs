@@ -50,6 +50,8 @@ const CODEX_ENTRY = { from: 'runner/main.ts', target: 'runner/harness/codex/inde
 const APP_SERVER_METHOD =
   /['"`](?:initialize|(?:thread|turn|item|account|model|serverRequest|mcpServer|config|review|fuzzyFileSearch|command|feedback)\/[A-Za-z/]+)['"`]/;
 const TOKEN_DOWNLOAD = 'slack-download.js';
+/** `initialize` is MCP's too, which this file serves (design 032). */
+const SPEAKS_MCP = new Set(['runner/connectors.ts']);
 const DYNAMIC_IMPORT = /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
 
 function* walk(dir) {
@@ -70,7 +72,7 @@ for (const file of walk(SRC)) {
   const text = readFileSync(file, 'utf8');
   const test = from.endsWith('.test.ts');
   if (!test && !from.startsWith(CODEX_HOME)) {
-    const line = text.split('\n').findIndex((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l) && APP_SERVER_METHOD.test(l));
+    const line = text.split('\n').findIndex((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l) && APP_SERVER_METHOD.test(SPEAKS_MCP.has(from) ? l.replaceAll("'initialize'", '') : l));
     if (line >= 0) {
       console.error(`FAIL src/${from}:${line + 1} names a Codex app-server method: only the Codex harness (src/${CODEX_HOME}) speaks its protocol`);
       failed = true;

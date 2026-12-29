@@ -13,9 +13,11 @@
 import { UNCHANGED_TO_GATEWAY, UNCHANGED_TO_HOST, type GatewayToHost9, type HostToGateway9, type ModelRoute9, type ModelRoutes9 } from "../../../../../computer/contracts/host/frames.js";
 import { requestHash } from "../../../../../computer/contracts/host/request.js";
 import type { ApiInput9 } from "../../../../../computer/contracts/host/input.js";
+import { subjectRefusal } from "../../../../../computer/contracts/host/subject.js";
 import type { Home9, HostCredentials9, SessionReport9, SessionSpec9 } from "../../../../../computer/contracts/host/shapes.js";
 import type { CalvinGatewayToHost, CalvinHostToGateway, CalvinApiSurface } from "../../host-protocol/frames.js";
 import type { ModelRoute } from "../../host-protocol/model.js";
+import type { PublishedBot } from "../../host-protocol/workspace.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
 import type { CalvinHarness, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
 import { parseSessionKey } from "../../host-protocol/session-key.js";
@@ -82,6 +84,22 @@ function start(frame: ToHost<"start">, rows: BridgeRows): Encoded {
   const spec = session9(session, rows.byKey(session.key));
   if ("refused" in spec) return spec;
   return { frame: { ...rest, session: spec, ...(model ? { model: route(model) } : {}) } };
+}
+
+/**
+ * Why a frame's session cannot go to a host with these features (none below 9): it runs as a published bot, and an older
+ * host would ignore that and run it as a person. Undefined: it can. Asked of every frame, whichever protocol it goes in.
+ */
+export function botRefusal(frame: CalvinGatewayToHost, hostFeatures: readonly string[]): string | undefined {
+  if (frame.t !== "start" && frame.t !== "api") return undefined;
+  const { session, bot } = frame;
+  if (!session) return bot && "a bot named without its session";
+  return subjectBlocked(session, bot, hostFeatures);
+}
+
+/** The same, asked by the drain before it makes a frame: refused there, the message waits and no machine is woken for it. */
+export function subjectBlocked({ owner }: Pick<CalvinSessionSpec, "owner">, bot: PublishedBot | undefined, hostFeatures: readonly string[]): string | undefined {
+  return subjectRefusal({ id: owner.userId, dir: owner.dir }, bot) ?? (bot && !hostFeatures.includes("published-bots") ? "this host runs no published bot" : undefined);
 }
 
 /** A frame for a host below 9: a Slack message or press without what its runner does not know, and would refuse the message for. */
@@ -264,6 +282,8 @@ export function decode(raw: { t: string }, rows: BridgeRows): Decoded {
       const row = rows.byId(sessionId);
       return row ? { frame: { ...rest, sessionKey: row.key } } : { refused: UNKNOWN_SESSION, answer: { t: "token", id: frame.id, error: UNKNOWN_SESSION } };
     }
+    case "checked-out":
+      return rows.byId(frame.sessionId) ? { frame } : { refused: UNKNOWN_SESSION };
     case "preview":
     case "unpreview":
     case "secret-request":

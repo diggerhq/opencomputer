@@ -81,6 +81,7 @@ import { blindness, CHECK_MS, memoryRelief, readCgroupMemory, runnersSlice, slic
 import { unitName } from './sandbox/podman-args.js';
 import { runnerGone, traceFields } from './trace.js';
 import { startGate } from './start-gate.js';
+import { sendCredentials } from './runner-credentials.js';
 import { type SessionNames, sessionIndex } from './session-index.js';
 import type { Dimensions } from '../telemetry/envelope.js';
 import { assignedIdentity, codeVersion, identityFile, loadIdentity, saveIdentity } from './identity.js';
@@ -91,6 +92,7 @@ import { runnerUser } from './runner-user.js';
 import { gatewayLink } from './gateway-link.js';
 import { OLD_RELEASE_IDLE_MS, OLD_RELEASE_JITTER_MS, Fenced, ofAnotherRelease, runnerWire, updateOnClose, updateOnWelcome } from './release.js';
 import { gatewayUpdates } from './gateway-updates.js';
+import { sayCheckedOut } from './repository-use.js';
 import { callRunner as call } from './runner-call.js';
 import { relayed } from './spare-frames.js';
 import { apiHost, type StartOptions } from './api-host.js';
@@ -294,7 +296,7 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       if (!workspacesEnabled()) return fail('this host has no workspace definition; there is nothing to check out');
       if (!r.sandbox && !forkPath) return fail('the session has not reported its fork yet');
       // A container's worktrees are added inside it, from its record (sandbox/workspace.ts); the reported path is never used.
-      return (r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
+      return sayCheckedOut(link, r.sessionId, r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
         (result) => send(r.sock, { t: 'checked-out', id: m.id, result } satisfies HostToRunner),
         (e) => fail(String(e?.message ?? e)),
       );
@@ -475,6 +477,7 @@ async function onGateway(m: GatewayToHost) {
 
 /** Work 084: start the session's runner for the API (`start`, an `api` call that needs the agent), or find it running; tell it the credentials, secrets and preview ports; its status. */
 async function startSession(spec: SessionSpec, o: StartOptions) {
+  if (o.bot) await sandbox!.bots.follow(spec.owner.dir, o.bot.repos); // only a `podman` host names `published-bots`
   const f = traceFields(spec);
   const credentials = await subs.delivered(spec, o.model, spec.harness);
   for (let attempt = 0; ; attempt++) {
@@ -494,7 +497,7 @@ async function startSession(spec: SessionSpec, o: StartOptions) {
     await subs.ready(r); // its bind answered: its first model request finds it
     const cold = r.cold;
     r.cold = undefined;
-    if (credentials) send(r.sock, { t: 'credentials', credentials } satisfies HostToRunner);
+    sendCredentials(r, credentials);
     // Ahead of its calls on the same socket, so the turn starts with them.
     if (o.secrets) send(r.sock, { t: 'secrets', secrets: o.secrets } satisfies HostToRunner);
     // A container that started for this call serves no preview yet: its runner is told the ports its thread had (work 103, "Previews").
@@ -503,9 +506,8 @@ async function startSession(spec: SessionSpec, o: StartOptions) {
     r.lastDelivery = Date.now();
     r.owner = spec.owner;
     // Retention counts from the latest use; never awaited, so the start doesn't wait on the disk.
-    const { forkPath } = r.report ?? {};
     if (r.sandbox) sandbox!.touch(r.id); // its record is its fork record
-    else if (forkPath && workspacesEnabled()) void touchFork(forkPath);
+    else if (r.report?.forkPath && workspacesEnabled()) void touchFork(r.report.forkPath);
     r.exiting = false;
     return runners.find(spec)?.report?.status; // its turns come through the session's writer (`api`)
   }

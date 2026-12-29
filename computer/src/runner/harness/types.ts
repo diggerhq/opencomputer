@@ -17,6 +17,7 @@
 
 import { Data, Effect, Exit, Scope, type Stream } from 'effect';
 import type { Attachment } from '../attachments.js';
+import type { ConnectorsLink } from '../connectors.js';
 import type { CardSender } from '../post-card.js';
 import type { FileSender } from '../send-file.js';
 import type { SessionHooks } from '../session.js';
@@ -192,6 +193,11 @@ export interface Harness {
   withdraw?(id: string): Effect.Effect<boolean>;
   /** Work it started in the background still runs, and ends with it. Absent where the harness cannot tell. */
   readonly background?: boolean;
+  /**
+   * Brings the connectors' tools it holds up to date, between turns: false when only a fresh harness, resuming the
+   * conversation, can. Never fails. Absent where the harness was given none.
+   */
+  refreshTools?(): Promise<boolean>;
   /** Stops the open turn; never fails (a dead harness is already interrupted). */
   readonly interrupt: Effect.Effect<void>;
   setModel(model: string): Effect.Effect<void, Error>;
@@ -286,6 +292,8 @@ export interface StartSpec {
   /** May this call run: the person's answer, or the mode's. */
   gate: Gate;
   tools: CalvinTools;
+  /** An address for this harness at the connectors' endpoint (../connectors.ts): the one MCP server it is given besides Calvin's. */
+  connectors?(): ConnectorsLink;
 }
 
 /** Compacting between turns, where a harness can (Claude's fork compaction). */

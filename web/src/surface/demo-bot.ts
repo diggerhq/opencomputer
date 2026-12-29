@@ -1,4 +1,4 @@
-import type { ApiEvent, Row, SessionRow } from '@opencomputer/sdk/computer'
+import type { ApiEvent, BotUse, Row, SessionRow } from '@opencomputer/sdk/computer'
 
 // A bot for the demo host (`?fake=bot`, design 028): a thread that was talked in for a while and then made a
 // bot, so its page reads two logs: the reader's conversation with it, and above the line the thread it was.
@@ -83,8 +83,18 @@ export function demoBot(o: { like: SessionRow; version: number }) {
     read(NEW_TALK, fresh.length),
   ]
 
-  /** The reply to a read of one of these threads' events, a page of them as the server cuts it; undefined for another path. */
+  const seen = (kind: BotUse['kind'], id: string, label: string, operation: BotUse['operation'], last: number): BotUse =>
+    ({ kind, id, label, operation, first: iso(now - 9 * DAY), last: iso(last), suggested: operation === 'checkout' })
+  const uses = [
+    seen('repository', '101', 'acme/api', 'mint', now - 2 * 3_600_000),
+    seen('connection', 'conn_linear', 'Linear as Igor', 'call', now - 3 * 3_600_000),
+    seen('repository', '101', 'acme/api', 'checkout', now - 4 * DAY),
+    seen('repository', '102', 'acme/website', 'mint', now - 5 * DAY),
+  ]
+
+  /** The reply to a read of one of these threads' events, a page of them as the server cuts it, or of what the bot has used; undefined for another path. */
   const readEvents = (url: URL): unknown => {
+    if (url.pathname === `/bots/${BOT}/uses`) return { uses, nextCursor: null, observedSince: iso(now - 10 * DAY) }
     const m = /^\/sessions\/([^/]+)\/events$/.exec(url.pathname)
     const all = m ? logs[m[1]] : undefined
     if (!all) return undefined

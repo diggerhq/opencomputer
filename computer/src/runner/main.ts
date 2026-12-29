@@ -61,7 +61,8 @@ import type {
   PreviewToolResult,
 } from '../protocol.js';
 import { log } from '../log.js';
-import { askKey, cloudApi } from './cloud.js';
+import { askKey, cloudApi, heldKey } from './cloud.js';
+import { serveConnectors } from './connectors.js';
 import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
 import { byPass, copyPersonFiles as copySlackFiles } from './slack-files.js';
@@ -239,8 +240,11 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
 });
 // The public API as this session's agent (section 41): the key is the token socket's, bound to the session. What a
 // tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
+const sessionKey = heldKey((refused) => askKey(env.SP_TOKEN_SOCKET!, refused));
+// The one MCP server either harness is given besides Calvin's own (design 032): up before the first starts.
+const connectors = await serveConnectors({ key: (refused) => (ss ? sessionKey(refused) : undefined), peerCheck: env.SP_CODEX_PEER_CHECK !== 'off' });
 const work: Work = {
-  api: anchoredApi(cloudApi({ key: (refused) => askKey(env.SP_TOKEN_SOCKET!, refused) }), () => api?.api.tap.anchors),
+  api: anchoredApi(cloudApi({ key: sessionKey }), () => api?.api.tap.anchors),
   role: () => ss?.role,
   session: () => workSession(ss),
 };
@@ -258,7 +262,7 @@ const hooks: SessionHooks = {
     out({ t: 'report', report: report(), writes });
     if (exiting && !working() && !s?.isBusy) setImmediate(quit);
   },
-  work, start, page: start.page, previews,
+  work, start, page: start.page, previews, connectors: connectors.link,
   ...(workspacesEnabled() && { checkout: (repos: string[]) => checkouts.ask(repos) }),
   ...(depsAvailable() && { depsAdd: (p: string[]) => deps.add(p) }),
   restart: () => {
@@ -362,6 +366,7 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
 const parked = ss
   ? undefined
   : claudeSpare({
+      connectors: connectors.link,
       gate: (name, input, ask) => s!.gate(name, input, ask),
       tools: { cwd: () => ss!.forkPath, hooks, sendFile: (...a) => s!.sendFile(...a), postCard: (...a) => s!.postCard(...a), remind: (last) => s!.remind(last) },
     });
@@ -535,6 +540,7 @@ function quit() {
   const said = s?.end().catch(() => {}); // what its turn withheld from Slack
   void api?.close();
   spare?.close();
+  connectors.close();
   server.close();
   files?.close();
   rmSync(spec.socket, { force: true });
