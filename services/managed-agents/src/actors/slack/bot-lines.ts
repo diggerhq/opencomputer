@@ -7,6 +7,7 @@ import type { MachineState } from "../org/contract.js";
 import type { MessageProgress } from "../session-log/contract.js";
 import { oweEyes, oweNotice } from "./bot-events.js";
 import { placeOf } from "./bot-heard.js";
+import { answered } from "./bot-readers.js";
 import { marks } from "./marks.js";
 
 const why = (code: string, billing: string): string =>
@@ -43,6 +44,7 @@ export function became(tx: Sql, session: string, ids: ReadonlyMap<string, string
       const ran = tx.exec<{ under: string | null }>("SELECT under FROM bot_place WHERE session_id = ? AND turn = ?", session, one.turnId)[0];
       if (ran && one.refused) say(one.turnId, one.refused, ran.under);
       if (ran) tx.exec("UPDATE bot_place SET turn = NULL WHERE session_id = ?", session);
+      if (ran && !one.refused) answered(tx, session);
     }
     const { on, off } = marks.apply(tx, session, ids, one);
     for (const ts of on) oweEyes(tx, { ...place, ts, on: true });

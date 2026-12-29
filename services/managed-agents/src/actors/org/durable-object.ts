@@ -54,6 +54,7 @@ import { convertBots, slackPlaceOf } from "./conversations.js";
 import { runMutation } from "./mutations/run.js";
 import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, dismissOf, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
+import { readNeed } from "./needs.js";
 import { readSession, type SessionRec } from "./records.js";
 import { HELD_DUE, releaseHeld } from "./unattended.js";
 import { transact, wokenBy, type PublishOwed, type Tx, type WakeOwed } from "./tx.js";
@@ -208,6 +209,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         // minutes at the most (bot-apps.ts, rowOf), then `unknown`, which is forgotten here at the next try.
         if (!gone.ok) throw new Error(gone.code);
         return;
+      }
+      case "Slack.askOwner": {
+        const need = readNeed(sql, body.needId as string);
+        const bot = readSession(sql, sessionId);
+        // Answered in the app meanwhile, or out of date: nothing is asked any more.
+        if (!bot || need?.state !== "open") return;
+        return this.out.slack().askOwner(platformPrincipal(this.org), { bot: bot.id, owner: bot.owner, needId: need.id, what: need.what });
       }
       case "Slack.announce": {
         // A bot is not a thread in Slack (design 028 4.5).

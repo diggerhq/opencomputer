@@ -41,6 +41,7 @@ type World = {
   /** What each session was told since the last look. */
   told(): Promise<[string, string][]>;
   gave: object[];
+  calls: Fakes["calls"];
   /** `held`: whether the bot has the entry already, for a removal to take. `taking`: what a removal waits for. */
   store: { answer: boolean | "down"; held?: boolean; taking?: Promise<void> };
 };
@@ -82,7 +83,7 @@ async function world(audience: BotAudience, fn: (w: World) => Promise<void>, fou
     fakes.calls.length = 0;
     const ask: World["ask"] = (sid, body = {}, as = sid) => call(agent(as), `/work/threads/${sid}/asks`, { kind: "connection", id: "linear", reason: "to see the ticket", ...body });
     await fn({
-      org, sql, BOT, gave, store, mutate,
+      org, sql, BOT, gave, store, mutate, calls: fakes.calls,
       ben: conversationId(BOT, `user:${BEN}`),
       cat: conversationId(BOT, `user:${CAT}`),
       ask,
@@ -121,6 +122,21 @@ describe("a published bot asks its owner", () => {
       expect(w.sql.exec("SELECT grants_rev AS rev FROM session WHERE id = ?", w.BOT)).toEqual([{ rev: 1 }]);
       expect(w.sql.exec("SELECT json_extract(data, '$.change') AS change FROM bot_event WHERE type = 'bot.grants.changed'")).toEqual([{ change: "added" }]);
       expect(await w.answer(ana(), id, { option: 0 })).toMatchObject({ reason: "not_open" });
+    });
+  });
+
+  it("tells its owner in Slack of each need once, while it is open", async () => {
+    await world(TWO, async (w) => {
+      const slack = () => w.calls.filter((c) => c[0] === "Slack.askOwner").map((c) => c[1]);
+      const id = await w.raised(w.ben);
+      await w.ask(w.cat);
+      await w.org.drain();
+      expect(slack()).toEqual([expect.objectContaining({ bot: w.BOT, owner: ANA, needId: id, what: w.need(id).what })]);
+      // Answered before it was told.
+      const other = await w.raised(w.ben, { kind: "repository", id: "acme/billing" }).then(() => w.sql.exec<{ id: string }>("SELECT id FROM need WHERE state = 'open' AND id != ?", id)[0]!.id);
+      await w.answer(ana(), other, { option: "No" });
+      await w.org.drain();
+      expect(slack()).toHaveLength(1);
     });
   });
 

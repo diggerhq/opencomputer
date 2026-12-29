@@ -27,7 +27,7 @@ import { cardOf, changeAudience, listed } from "./bot-grants.js";
 import { admitted, audienceOfBot, closedOf, isPublished, mayTalk, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage, type Sees } from "./bot-feed.js";
 import { observedSince, usesOf } from "./bot-uses.js";
-import type { BotEventsQuery, BotSlackAct, BotWrite, BotWritten, CreateSession, SlackMessage } from "./contract.js";
+import type { BotEventsQuery, BotSlackAct, BotWrite, BotWritten, CreateSession, SlackMessage, TakenFromSlack } from "./contract.js";
 import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf, keyFor, personOf, slackConversation, slackKey, storedKey, writersOf } from "./conversations.js";
 import { idemKey } from "./feed.js";
 import { iso, isoOrNull } from "./iso.js";
@@ -37,7 +37,7 @@ import { runMutation } from "./mutations/run.js";
 import { deleteThread, makeBot } from "./mutations/thread.js";
 import { hearing, needsFor, readNeed } from "./needs.js";
 import { parse } from "./parse-json.js";
-import { descendantsOf, isConversation, readSession, topOf, type SessionRec } from "./records.js";
+import { descendantsOf, isConversation, nameOfMember, readSession, topOf, type SessionRec } from "./records.js";
 import { createSession, NOT_DELETED, patchSession, refusal } from "./sessions.js";
 import { emptySummary, statusOf, summaryOf } from "./summary.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
@@ -365,7 +365,7 @@ export function forSlack(sql: Sql, p: Principal, id: string, act: BotSlackAct): 
  * speaker who said nothing. `hash`: of who wrote what, and where. Someone Slack knows and we do not is no member,
  * whatever the audience.
  */
-export function takeFromSlack(sql: Sql, now: number, p: Principal, m: SlackMessage, hash: string): Reply<{ sessionId: string; made: boolean }> {
+export function takeFromSlack(sql: Sql, now: number, p: Principal, m: SlackMessage, hash: string): Reply<TakenFromSlack> {
   for (const field of ["team", "channel", "thread"] as const)
     if (!(field === "thread" && m.thread === null) && !/^[A-Za-z0-9.]+$/.test(m[field] ?? "")) return refusal("invalid_request", 400, `${field} is not Slack's.`, { field });
   // A channel's conversation is a thread there already, and answers in it.
@@ -380,7 +380,8 @@ export function takeFromSlack(sql: Sql, now: number, p: Principal, m: SlackMessa
   if (!conversationFree(sql, bot, slackKey(m))) return taken();
   const stored = `slack-message:${bot.id}:${m.id}`;
   const before = idem.get(sql, stored, hash);
-  if (before) return "conflict" in before ? refusal("idempotency_conflict", 409, "This id was used for another message.") : { ok: true, sessionId: before.result as string, made: false };
+  const readBy = { bot: nameOf(bot), owner: bot.owner, name: bot.owner_name ?? nameOfMember(sql, bot.owner) };
+  if (before) return "conflict" in before ? refusal("idempotency_conflict", 409, "This id was used for another message.") : { ok: true, sessionId: before.result as string, made: false, readBy };
   // Who wrote it, as Slack knows them: the status and the streamed answer in the thread are shown to them.
   const person = p.via === "slack" ? /^slack:[^:]+:([A-Z0-9]+)$/.exec(p.credential.id)?.[1] : undefined;
   const asked = { ...(m.root === undefined ? {} : { root: m.root }), ...(person ? { person } : {}) };
@@ -388,7 +389,7 @@ export function takeFromSlack(sql: Sql, now: number, p: Principal, m: SlackMessa
     const at = slackConversation(tx, bot, m, p.subject, { firstInput: m.text, turnId: m.id, as: p, asked, ...(m.trace ? { trace: m.trace } : {}) });
     if (!at) return noConversation();
     idem.put(sql, stored, hash, at.s.id, IDEM_TTL_MS);
-    return { ok: true, sessionId: at.s.id, made: at.made };
+    return { ok: true, sessionId: at.s.id, made: at.made, readBy };
   });
 }
 

@@ -22,8 +22,8 @@ const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObje
 const ONE = { bot: "cs_00000000000b0e01", attempt: "bsa_one", app: "A0ONE", user: "UBOTONE01", token: "xoxb-the-first-bots-token", signing: "the-first-signing-secret" };
 const TWO = { bot: "cs_00000000000b0e02", attempt: "bsa_two", app: "A0TWO", user: "UBOTTWO02", token: "xoxb-the-second-bots-token", signing: "the-second-signing-secret" };
 type Bot = typeof ONE;
-/** Linked to usr_a; and someone whose Slack is not. */
-const [ANA, STRANGER] = ["UANAPERS1", "USTRANGE1"];
+/** Linked to usr_a, whose bots they are, and to usr_b; and someone whose Slack is not. */
+const [ANA, BEN, STRANGER] = ["UANAPERS1", "UBENPERS1", "USTRANGE1"];
 
 /** Slack's time, `n` after the test's first. */
 const began = Math.floor(Date.now() / 1_000) - 900;
@@ -43,7 +43,9 @@ function land(method: string, auth: string | null, args: any): object {
   const at = messages.find((m) => m.ts === args.ts);
   switch (method) {
     case "conversations.info":
-      return { ok: true, channel: args.channel.startsWith("D") ? { id: args.channel, is_im: true, user: ANA } : { id: args.channel, name: "releases", is_channel: true, is_member: true, is_private: false, is_ext_shared: false, is_org_shared: false } };
+      return { ok: true, channel: args.channel.startsWith("D") ? { id: args.channel, is_im: true, user: args.channel === "D2" ? BEN : ANA } : { id: args.channel, name: "releases", is_channel: true, is_member: true, is_private: false, is_ext_shared: false, is_org_shared: false } };
+    case "conversations.open":
+      return { ok: true, channel: { id: args.users === BEN ? "D2" : "D1" } };
     case "conversations.replies": {
       const byBots = messages.map((m) => ({ ts: m.ts, channel: m.channel, thread_ts: m.root, user: auth === m.auth ? botOf(auth).user : "UOTHERBOT", bot_id: "B1", bot_profile: { name: "Other bot" }, text: m.text }));
       const all = [...written, ...byBots].filter((m) => m.channel === args.channel && (m.ts === args.ts || m.thread_ts === args.ts)).sort((a, b) => (a.ts < b.ts ? -1 : 1));
@@ -157,6 +159,9 @@ async function host(org: string): Promise<{ frames: string[]; inputs: string[]; 
   return { frames: frames!, inputs: inputs!, finish: () => [...running.values()].forEach((t) => t.finish()) };
 }
 
+/** The line that says who can read a conversation. */
+const readable = (m: { text: string }) => m.text.includes("can read this");
+
 let orgs = 0;
 /** An organization of its own, with two published bots in its Slack, and its computer. `say`: someone writes in Slack, and it tells each bot's address of it. */
 async function world() {
@@ -184,7 +189,7 @@ async function world() {
   const inSlack = <T>(fn: (sql: ReturnType<typeof sqlOf>) => T) => runInDurableObject(slack, (_i, { storage }) => fn(sqlOf(storage)));
   await inSlack((sql) => {
     sql.exec("INSERT INTO settings (key, value) VALUES ('slackTeamId', 'T1'), ('slackTeamName', 'Acme')");
-    sql.exec("INSERT INTO link (slack_user, member) VALUES (?, 'usr_a')", ANA);
+    sql.exec("INSERT INTO link (slack_user, member) VALUES (?, 'usr_a'), (?, 'usr_b')", ANA, BEN);
     for (const row of rows) sql.exec("INSERT INTO bot_apps (bot, attempt, name, state, since, started_by, app_id, team_id, bot_user, bot_token, secrets) VALUES (?, ?, 'Docs', 'active', ?, 'usr_a', ?, 'T1', ?, ?, ?)", ...row);
   });
   // biome-ignore lint/suspicious/noExplicitAny: the object's private parts that ask outside of it
@@ -215,9 +220,9 @@ async function world() {
       await waitOnExecutionContext(context);
     }
   };
-  /** Every message the bots wrote, once each is finished. */
+  /** Every message the bots wrote, once each is finished, but for who can read it: `readable`'s. */
   const shown = async (...expected: { by: Bot; channel: string; under?: number; text: string; to?: string }[]) => {
-    const now = () => messages.map((m) => ({ by: botOf(m.auth).app, channel: m.channel, under: m.root, text: m.text, open: m.open, to: m.to }));
+    const now = () => messages.filter((m) => !readable(m)).map((m) => ({ by: botOf(m.auth).app, channel: m.channel, under: m.root, text: m.text, open: m.open, to: m.to }));
     const want = expected.map(({ by, channel, under, text, to }) => ({ by: by.app, channel, under: under === undefined ? undefined : at(under), text: expect.stringContaining(text), open: false, to }));
     await vi.waitFor(() => expect(now(), logged.slice(-12).join("\n")).toEqual(want), { timeout: 8_000, interval: 50 });
   };
@@ -227,7 +232,9 @@ async function world() {
     computer.admission = async () => (what.credits ? { deliver: false, reason: "no_credits" } : { deliver: true });
     computer.api.deps.planRefusal = async () => (what.model ? "No model." : undefined);
   }) as never);
-  return { ...machine, say, shown, inSlack, refuse, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
+  /** The bot asks its owner for something, as Org tells it. */
+  const asks = (needId: string, what = "Let Docs use <Linear>?") => slack.askOwner({ ...ana, kind: "platform" } as never, { bot: ONE.bot, owner: "usr_a", needId, what });
+  return { ...machine, say, shown, asks, inSlack, refuse, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
 }
 
 it("answers a mention in its thread, and a direct message at top level or under the message it replies to", async () => {
@@ -369,4 +376,61 @@ it("says once that its computer is starting to those who wait for it, and to nob
   await w.machineIs(session, "ready");
   await w.machineIs(session, "waking");
   await w.shown(answered, starting, { ...starting, text: "could not start" }, starting);
+}, 40_000);
+
+it("says once in each conversation who else can read it, under its first answer, and not to its owner alone", async () => {
+  const w = await world();
+  const lines = () => messages.filter(readable).map((m) => ({ channel: m.channel, under: m.root, text: m.text }));
+  const answered = [{ by: ONE, channel: "C1", under: 1, text: "Re: in a channel" }, { by: ONE, channel: "D2", text: "Re: directly" }, { by: ONE, channel: "D1", text: "Re: as its owner" }];
+  await w.say(1, `<@${ONE.user}> in a channel`);
+  await w.shown(answered[0]!);
+  await w.say(2, "directly", { channel: "D2", user: BEN });
+  await w.shown(...answered.slice(0, 2));
+  await w.say(3, "as its owner", { channel: "D1" });
+  await w.shown(...answered);
+  const said = [
+    { channel: "C1", under: at(1), text: expect.stringMatching(/"context".*Anyone in <#C1> can read this thread, and so can /) },
+    { channel: "D2", under: undefined, text: expect.stringMatching(/"context".* can read this chat\. /) },
+  ];
+  await vi.waitFor(() => expect(lines()).toEqual(said), { timeout: 8_000, interval: 50 });
+  // Below the answer it is about.
+  for (const { channel } of said) expect(messages.findIndex((m) => m.channel === channel && readable(m))).toBeGreaterThan(messages.findIndex((m) => m.channel === channel && m.text.includes("Re: ")));
+  await w.say(4, "and then?", { thread: 1 });
+  await w.say(5, "again", { channel: "D2", user: BEN });
+  await w.shown(...answered, { by: ONE, channel: "C1", under: 1, text: "Re: and then?" }, { by: ONE, channel: "D2", text: "Re: again" });
+  expect(await w.inSlack((sql) => sql.exec("SELECT DISTINCT readers, answered FROM bot_place"))).toEqual([{ readers: "", answered: 1 }]);
+  expect(lines()).toEqual(said);
+}, 40_000);
+
+it("says who can read it once it answers, not under a refusal", async () => {
+  const w = await world();
+  await w.say(1, "no credits now", { channel: "D2", user: BEN });
+  await w.shown({ by: ONE, channel: "D2", text: "no OpenComputer credits left" });
+  expect(await w.inSlack((sql) => sql.exec("SELECT answered FROM bot_place"))).toEqual([{ answered: 0 }]);
+  await w.say(2, "hello", { channel: "D2", user: BEN });
+  await vi.waitFor(() => expect(messages.map((m) => (readable(m) ? "readers" : m.text.slice(0, 9))).slice(1)).toEqual(["Re: hello", "readers"]), { timeout: 8_000, interval: 50 });
+}, 40_000);
+
+it("asks its owner in their direct message, once, with a link and nothing to press that Slack would tell us of", async () => {
+  const w = await world();
+  await w.asks("need_1");
+  await w.asks("need_1");
+  const ask = { by: ONE, channel: "D1", text: "Let Docs use &lt;Linear&gt;?" };
+  await w.shown(ask);
+  const [, , actions] = [null, ...JSON.parse(messages[0]!.text)];
+  expect(actions.elements).toEqual([{ type: "button", text: { type: "plain_text", text: "Open in OpenComputer" }, url: expect.stringMatching(new RegExp(`^https?://[^/]+/computer/work/t/${ONE.bot}$`)) }]);
+  // Where they talk to it already, by its writer.
+  await w.say(1, "directly", { channel: "D1" });
+  await w.shown(ask, { by: ONE, channel: "D1", text: "Re: directly" });
+  const byWriters = vi.spyOn(ThreadWriterDurableObject.prototype, "post");
+  await w.asks("need_2");
+  await w.shown(ask, { by: ONE, channel: "D1", text: "Re: directly" }, ask);
+  expect(byWriters).toHaveBeenCalledOnce();
+  // Its owner is not linked, then the bot is out of Slack: the ask is in the app alone.
+  await w.inSlack((sql) => sql.exec("DELETE FROM link WHERE member = 'usr_a'"));
+  await w.asks("need_3");
+  await w.inSlack((sql) => sql.exec("INSERT INTO link (slack_user, member) VALUES (?, 'usr_a')", ANA));
+  await w.inSlack((sql) => sql.exec("UPDATE bot_apps SET bot_token = NULL WHERE attempt = ?", ONE.attempt));
+  await w.asks("need_4");
+  expect(await w.inSlack((sql) => sql.exec<{ place: string }>("SELECT place FROM bot_notices ORDER BY place").map((r) => r.place))).toEqual(["ask:need_1", "ask:need_2"]);
 }, 40_000);
