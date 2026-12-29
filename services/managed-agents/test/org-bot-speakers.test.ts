@@ -381,8 +381,8 @@ describe("what a message from Slack is answered under", () => {
     const sid = (await wrote(BEN!, { ...dm, text: "one", root: "10.1" })).sessionId as string;
     expect((await wrote(BEN!, { ...dm, text: "two" })).sessionId, "one conversation, whatever thread of it is written in").toBe(sid);
     await vi.waitFor(async () => expect(await turns(sid)).toEqual([
-      { input: "one", ifBusy: "queue", asked: { root: "10.1", person: "UBEN" } },
-      { input: "two", ifBusy: "queue", asked: { person: "UBEN" } },
+      { input: "one", ifBusy: "steer", asked: { root: "10.1", person: "UBEN" } },
+      { input: "two", ifBusy: "steer", asked: { person: "UBEN" } },
     ]));
   });
 

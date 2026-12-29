@@ -93,8 +93,12 @@ export interface StartInput {
   idle?: true;
 }
 
-/** A turn's body as the edge's own `accept` of it sends it (http/api/session-routes.ts), so a duplicate's hash matches. `asked` is of a message from Slack, which the edge sends none of. */
-export const firstTurn = ({ firstInput, attachments, asked }: StartInput) => ({ input: firstInput, ifBusy: "queue", ...(attachments?.length ? { attachments } : {}), ...(asked ? { asked } : {}) });
+/**
+ * A turn's body as the edge's own `accept` of it sends it (http/api/session-routes.ts), so a duplicate's hash matches.
+ * `asked` is of a message to a bot in Slack, which the edge sends none of: while a turn runs it joins that one, as in
+ * the main app's threads, and is answered there.
+ */
+export const firstTurn = ({ firstInput, attachments, asked }: StartInput) => ({ input: firstInput, ifBusy: asked ? "steer" : "queue", ...(attachments?.length ? { attachments } : {}), ...(asked ? { asked } : {}) });
 
 export interface NewSession {
   id: string;

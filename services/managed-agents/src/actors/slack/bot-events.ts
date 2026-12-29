@@ -9,11 +9,11 @@ import { unseal } from "../../crypto/seal.js";
 import { owed, RetryAfter } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
 import { sessionKey } from "../../host-protocol/session-key.js";
-import { parseInteraction, parseSlackEnvelope, type ParsedSlackEvent, slackApi, slackRateLimited, slackTokenDead } from "../../slack-api/web-api.js";
+import { parseInteraction, parseSlackEnvelope, type ParsedSlackEvent, slackApi, slackRateLimited, slackTokenDead, slackUnanswered } from "../../slack-api/web-api.js";
 import { appSecrets, beingMade, type BotAppsAt, forgetNotices, secretContext } from "./bot-apps.js";
 import { POST_SCHEDULE } from "./outbox.js";
 import { settings } from "./tables.js";
-import { mayHave } from "./whom.js";
+import { has } from "./whom.js";
 
 /** One request Slack sent to an app's address: the untouched body and what signs it. */
 export interface BotDelivery {
@@ -52,15 +52,15 @@ interface Installed {
   secrets: string | null;
 }
 
-/** Who is told what, in which thread. */
+/** Who is told why the bot does not answer them, and where. They alone see it. */
 export interface Notice {
   attempt: string;
-  /** Said to one person, who alone sees it. Without it: that the bot cannot reply yet, to the thread. */
+  /** Missing in one owed before bots replied in Slack, which said that they cannot: it is dropped. */
   to?: { user: string; why: "not_linked" | "not_in_audience" };
   /** What `bot_notices` remembers it by. */
   place: string;
   channel: string;
-  /** None for a line to one person at a channel's top level, where they wrote. */
+  /** None at the top level of a channel or a direct message, where they wrote. */
   thread?: string;
   /** Not said after this (ms): it is no answer any more. */
   until: number;
@@ -85,6 +85,16 @@ export interface Hint {
   ts: string;
   /** When we were first told of it (ms). */
   told: number;
+  /** 👀 was put on it when we were told of it. */
+  signed?: true;
+}
+
+/** 👀 on a message, or off it. */
+export interface Eyes {
+  attempt: string;
+  channel: string;
+  ts: string;
+  on: boolean;
 }
 
 /** Why a message is not of a time the app answers for: nobody spoke to it before it was in Slack, nor later than now. Null: it is. */
@@ -94,7 +104,8 @@ export const outOfTime = (ts: string, installedAt: number): "not_yet" | "too_old
   return said > now + CLOCKS_MS ? "not_yet" : said + HEARD_MS < now ? "too_old" : said < installedAt ? "before_install" : null;
 };
 
-export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery): Promise<BotDelivered> {
+/** `sign`: puts 👀 on the message, beside the question what it is and not after it. For one that is this bot's or nobody's. */
+export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery, sign: (eyes: Eyes) => void): Promise<BotDelivered> {
   const row = at.sql.exec<Installed & Record<string, string | number | null>>("SELECT bot, state, since, app_id, team_id, bot_user, secrets FROM bot_apps WHERE attempt = ?", attempt)[0];
   if (!row) return { result: "unknown" };
   const said = d.route === "events" ? event(d.raw) : interaction(d.raw);
@@ -131,10 +142,14 @@ export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery)
   if (said.edited) return { result: "ignored", reason: "edited", ...about };
   const { job } = parsed;
   // Without its name, a message may still be the bot's: a reply where it was the one last named (whom.ts).
-  const reply = job.threadTs !== job.messageTs && mayHave(at.sql, bot, sessionKey(job.teamId, job.channelId, job.threadTs), job.messageTs);
-  if (!job.mentioned && job.channelType !== "im" && !job.text.includes(`<@${row.bot_user}>`) && !reply) return { result: "ignored", reason: "not_spoken_to", ...about };
-  const not = oweHeard(at.sql, { attempt, channel: job.channelId, ts: job.messageTs, told: Date.now() }, row.since);
-  return not ? { result: "ignored", reason: not, ...about } : { result: "accepted", ...about };
+  const named = job.mentioned || job.channelType === "im" || job.text.includes(`<@${row.bot_user}>`);
+  const its = named ? "yes" : job.threadTs === job.messageTs ? "no" : has(at.sql, bot, sessionKey(job.teamId, job.channelId, job.threadTs), job.messageTs);
+  if (its === "no") return { result: "ignored", reason: "not_spoken_to", ...about };
+  const message = { attempt, channel: job.channelId, ts: job.messageTs };
+  const not = oweHeard(at.sql, { ...message, told: Date.now(), ...(its === "yes" ? { signed: true as const } : {}) }, row.since);
+  if (not) return { result: "ignored", reason: not, ...about };
+  if (its === "yes") sign({ ...message, on: true });
+  return { result: "accepted", ...about };
 }
 
 /** Owes the question what the message is (bot-heard.ts), or says why not. */
@@ -175,7 +190,7 @@ function event(raw: string): Said | null {
   return { kind: parsed.kind, app: payload.api_app_id, ...(typeof payload.team_id === "string" ? { team: payload.team_id } : {}), parsed, edited: Boolean(payload.event?.edited) };
 }
 
-/** Matched and no more: a bot's app has posted no card yet that could be answered. */
+/** Matched and no more: a bot's app posts no card that could be answered. */
 function interaction(raw: string): Said | null {
   const i = parseInteraction(raw) as (ReturnType<typeof parseInteraction> & { api_app_id?: unknown }) | null;
   return i && { kind: i.type ?? "interaction", app: i.api_app_id, ...(i.team?.id ? { team: i.team.id } : {}) };
@@ -220,27 +235,47 @@ function unreadable(bot: string, attempt: string): void {
   console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_unreadable", bot, attempt }));
 }
 
-/** Owed: the bot's app says that it cannot answer in Slack yet, or one person why it does not answer them (6.3). */
-export async function tellNotice(at: BotAppsAt, { attempt, place, channel, thread, to, until }: Notice): Promise<void> {
+/**
+ * Owed: the bot's app says to one person why it does not answer them (6.3). `byWriter`: has the writer of that place
+ * post it, in its order (6.4), and says whether it took it; it does not where there is none.
+ */
+export async function tellNotice(at: BotAppsAt, { attempt, place, channel, thread, to, until }: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key: string }) => Promise<boolean>): Promise<void> {
   /** Not said, so the place is not one that was told. */
   const unsaid = () => at.sql.exec("DELETE FROM bot_notices WHERE attempt = ? AND place = ?", attempt, place);
   const app = await tokenOf(at, attempt);
-  // It went after the bot was spoken to.
-  if (!app) return void unsaid();
+  // It went after the bot was spoken to; or this is the line that it cannot reply, which is not so any more; or it is no answer by now.
+  if (!app || !to || Date.now() > until) return void unsaid();
   // A direct message is theirs alone to see as it is.
-  const alone = to && !channel.startsWith("D");
+  const alone = !channel.startsWith("D");
   const method = alone ? "chat.postEphemeral" : "chat.postMessage";
-  const text = !to
-    ? `I can't reply in Slack yet. You can talk to me in OpenComputer: ${at.origin}/computer/work/t/${app.bot}`
-    : to.why === "not_linked"
+  const text =
+    to.why === "not_linked"
       ? `I can't answer you yet. I answer people whose Slack is linked to OpenComputer, and yours isn't. Link it here: ${at.origin}/managed-agents/connections`
       : "I can't answer you. My owner chose whom I answer, and you are not on that list.";
-  const answer = await slackApi(app.token, method, { channel, ...(thread ? { thread_ts: thread } : {}), ...(alone ? { user: to.user } : {}), text, unfurl_links: false });
+  const args = { channel, ...(thread ? { thread_ts: thread } : {}), ...(alone ? { user: to.user } : {}), text, unfurl_links: false };
+  if ((thread || !alone) && (await byWriter({ bot: app.bot, team: app.team, channel, thread: alone ? thread! : null }, { method, args, key: `notice:${place}:${until}` }))) return;
+  const answer = await slackApi(app.token, method, args);
   if (slackRateLimited(answer) && Date.now() < until) throw new RetryAfter(`${method}: ${answer.error}`, answer.retryAfterMs ?? 0);
   if (answer.ok) return;
   unsaid();
   if (slackTokenDead(answer)) return gone(at, attempt, app);
   console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_notice_dropped", bot: app.bot, attempt, error: answer.error ?? "unknown_error" }));
+}
+
+/** 👀 on a message or off it, owed in the caller's transaction, in the order of that message's. */
+export const oweEyes = (tx: Sql, eyes: Eyes): void => owed.add(tx, { group: `bot-eyes:${eyesOf(eyes)}`, call: "botEyes", body: eyes, schedule: POST_SCHEDULE });
+
+/** What tells one message's from another's. */
+export const eyesOf = ({ attempt, channel, ts }: Eyes): string => `${attempt}:${channel}:${ts}`;
+
+/** Asked again while Slack does not answer. A refusal is final: it is there, or gone, or the message is. */
+export async function putEyes(at: BotAppsAt, { attempt, channel, ts, on }: Eyes): Promise<void> {
+  const app = await tokenOf(at, attempt);
+  if (!app) return;
+  const method = on ? "reactions.add" : "reactions.remove";
+  const answer = await slackApi(app.token, method, { channel, timestamp: ts, name: "eyes" });
+  if (slackUnanswered(answer)) throw new RetryAfter(`${method}: ${answer.error}`, answer.retryAfterMs ?? 0);
+  if (slackTokenDead(answer)) gone(at, attempt, app);
 }
 
 /** The app may be out of Slack: owed the question whether it is. */

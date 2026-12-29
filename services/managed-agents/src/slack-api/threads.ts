@@ -539,7 +539,7 @@ interface SlackMessage {
 
 type Replies = SlackResult & Paged & { messages?: SlackMessage[] };
 
-const cap = (s: string) => (s.length > MAX_MESSAGE_CHARS ? `${s.slice(0, MAX_MESSAGE_CHARS)} …[cut]` : s);
+export const cap = (s: string) => (s.length > MAX_MESSAGE_CHARS ? `${s.slice(0, MAX_MESSAGE_CHARS)} …[cut]` : s);
 
 /** Refuses once the caller's deadline has passed, so a long page walk stops instead of running on after the answer. */
 function past(deadline: number | undefined): void {
