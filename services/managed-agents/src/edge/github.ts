@@ -527,7 +527,11 @@ export async function mintGitHubInstallationToken(input: {
   permissions?: GitHubPermissions;
   /** Bare repository names within the installation's account; omitted: all it grants. */
   repositories?: string[];
+  /** The same by GitHub's ids, which stay when a repository is renamed and are never another's. */
+  repositoryIds?: number[];
 }): Promise<MintedInstallationToken> {
+  // GitHub reads an empty list as every repository the installation grants.
+  if (input.repositoryIds?.length === 0) throw new GitHubMintError("mint_failed", "A token for named repositories needs at least one");
   let response: Response;
   try {
     response = await fetch(
@@ -544,6 +548,7 @@ export async function mintGitHubInstallationToken(input: {
         body: JSON.stringify({
           ...(input.permissions ? { permissions: input.permissions } : {}),
           ...(input.repositories?.length ? { repositories: input.repositories } : {}),
+          ...(input.repositoryIds ? { repository_ids: input.repositoryIds } : {}),
         }),
       },
     );
@@ -564,7 +569,7 @@ export async function mintGitHubInstallationToken(input: {
         "GitHub returned an invalid installation token response",
       );
     }
-    const repositories = input.repositories?.length ? mintedRepositories(body.repositories) : [];
+    const repositories = input.repositories?.length || input.repositoryIds ? mintedRepositories(body.repositories) : [];
     return { token: body.token, expiresAt: body.expires_at, ...(repositories.length ? { repositories } : {}) };
   }
   if (response.status === 401) {

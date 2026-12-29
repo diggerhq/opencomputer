@@ -20,7 +20,7 @@ import { accessRows, audienceOf } from "./audience.js";
 import { closedOf, ownerMoved } from "./bot-state.js";
 import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
-import { agentsOf, conversationsOf, isSelf, selfOf } from "./conversations.js";
+import { agentsOf, conversationsOf, isSelf, ofSpeaker, selfOf } from "./conversations.js";
 import { parse } from "./parse-json.js";
 import { startRefusal } from "./placement.js";
 import { isConversation, readSession, threadOfTrack, type SessionRec } from "./records.js";
@@ -31,7 +31,7 @@ import { transact, type NewSession, type Tx } from "./tx.js";
 import { startThread } from "./start-thread.js";
 import { connect, surfacesOf } from "./surfaces.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
-import { isMember, memberSees, ownsSession, reach, seesSession, visible } from "./who-may.js";
+import { holdsSession, isMember, memberSees, ownsSession, reach, seesSession, visible } from "./who-may.js";
 
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
 const notFound = (): Refusal => refusal("session_not_found", 404, "No such session.");
@@ -71,10 +71,11 @@ const MODES: SessionAccess["mode"][] = ["owner", "org", "people"];
 
 /**
  * Whether `p` may change a session's access (`canManageAccess`): its owner only, owner first (spec 36.1). Not a
- * person it is shared with, not an admin; never a Slack session's, nor a bot's or its conversation's (bot-state.ts).
+ * person it is shared with, not an admin; never a Slack session's, nor a bot's, its conversation's or a
+ * thread's beneath a published one (bot-state.ts).
  */
 export function managesAccess(sql: Sql, p: Principal, s: SessionRec): boolean {
-  if (isSelf(s) || isConversation(sql, s)) return false;
+  if (isSelf(s) || isConversation(sql, s) || s.subject !== null) return false;
   if (parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
   return ownsSession(p, s);
 }
@@ -338,6 +339,9 @@ export function getSession(sql: Sql, p: Principal, id: string): Reply<{ session:
   return { ok: true, session: apiSession(sql, s, p) };
 }
 
+/** What is said to who would delete a published bot (design 031 1): those it talked to keep what was said. */
+export const NOT_DELETED = "A published bot is not deleted: those who talked to it keep what was said. Mark it Done, which closes it to everyone.";
+
 const STATUS_OF: Record<string, number> = { not_found: 404, invalid_request: 400, forbidden: 403 };
 
 const WORDS: Record<string, string> = {
@@ -346,6 +350,7 @@ const WORDS: Record<string, string> = {
   slack_thread: "A thread in Slack cannot be a bot yet.",
   is_conversation: "A bot's conversation ends with its bot, stays where it is, and is not a bot itself.",
   bot_access: "Who reads a bot, its conversations and what a published one works on is not set on them.",
+  published: NOT_DELETED,
   bot_ended: CLOSED_WORDS.bot_ended,
   bot_boundary: "Only a published bot starts threads beneath it, and nothing moves in or out of there.",
 };
@@ -370,7 +375,9 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     if (!s || !seesSession(sql, p, s)) return notFound();
     // A person it is shared with uses it but changes nothing of it: its title, archive, metadata and settings are its owner's.
     const fields = patch.title !== undefined || patch.archived !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
-    if (fields && isMember(p) && !ownsSession(p, s)) return ownerOnly("Only the session's owner can rename, archive or change its settings.");
+    // Of a published bot's conversation they are its person's, and not the bot's owner's (design 031 2).
+    if (fields && isMember(p) && !holdsSession(sql, p, s))
+      return ofSpeaker(s) ? refusal("forbidden", 403, "Only the person whose conversation it is changes it, while they may talk to the bot.", { reason: "speaker_only" }) : ownerOnly("Only the session's owner can rename, archive or change its settings.");
     // An agent changes only what it acts on, and its parent, as `reach` has it; one that merely reads a thread changes nothing of it.
     if (fields && p.kind === "agent" && !["act", "tell"].includes(reach(sql, p, s) ?? "")) return notFound();
     const done = s.done_at;

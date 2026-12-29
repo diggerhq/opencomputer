@@ -118,7 +118,7 @@ export const CATALOG = {
   // One per Slack message the actor accepted, once it is settled (work 216; actors/slack/durable-object.ts): `result`
   // turn (SessionLog took it: started or queued; with session_key) | command | ignored | refused | failed (the queue gave
   // up). `reason`: ignored other_team|not_addressed|empty|duplicate; refused not_member|forbidden|inbox_full|
-  // use_conversation|bot_closed|bot_ended|bot_suspended|not_found|idempotency_conflict|session_<code>; command the command; failed gave_up. Codes outside
+  // use_conversation|bot_closed|bot_ended|bot_suspended|not_in_audience|not_found|idempotency_conflict|session_<code>; command the command; failed gave_up. Codes outside
   // [a-z0-9_] are `other`. `addressed` dm|mention|thread (a reply in a thread the app runs)|none. `surface_event_id`
   // joins it to `slack.delivery`. Never text, channel or person.
   'message.handled': gateway('result', 'reason', 'addressed', 'surface_event_id'),
