@@ -21,7 +21,8 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null,
   const shown = below.filter((t) => !derive.isConversation(ix, t.id) || derive.holderOf(ix, t) === me)
   const needs = [thread.id, ...shown.map((t) => t.id)].flatMap(
     (id) => derive.needsYouRows(ix, id),
-  )
+    // What a published bot asks to be let use is marked in what it can use, and asked above the box.
+  ).filter((n) => !rows.need.get(n.id)?.proposal)
   // The thread the page's chat is: on a bot's page, the reader's conversation.
   const chat = derive.conversationOf(ix, thread.id, me)?.id ?? thread.id
   const visible = (r: ResultRow) => rows.arrangement.get(`${thread.id}:${r.id}`)?.visible ?? true

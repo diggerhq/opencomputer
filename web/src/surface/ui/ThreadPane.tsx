@@ -8,7 +8,7 @@ import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useChat, useConversation, useRefused, useS, useSurface, useThread } from '../hooks'
 import { takesBack } from '../store/transcript'
-import { ixOf, nameOf, type ThreadView } from '../store/views'
+import { ixOf, nameOf, theirBotOf, visitorOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
 import { editsFor } from '../store/doc-change'
@@ -37,9 +37,16 @@ import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
 import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
-import { botItem, deleteAsk, keepItem, markDone, mayBeBot, replyTo } from './thread-acts'
+import { BotAsks } from './publish/BotAsks'
+import { NoBox } from './publish/NoBox'
+import { usePeople } from './publish/people'
+import { TheirBot } from './publish/TheirBot'
+import { Unfinished } from './publish/Unfinished'
+import { isUnfinished } from '../store/bot-calls'
+import { botItem, deleteAsk, doneLabel, forLife, keepItem, markDone, mayBeBot, replyTo } from './thread-acts'
 import { InspectLink } from './InspectLink'
 import { SettingsPickers } from './SettingsPickers'
+import { agoInWords } from './bot-uses'
 import { deviceOf } from './device-meta'
 import { sideOf } from './side-of'
 import { tellPlaceholder } from './start-thread'
@@ -190,6 +197,17 @@ export function Results({
   )
 }
 
+// On a published bot's page before its owner has said anything to it.
+function PublishedLine({ bot, at }: { bot: string; at: string }) {
+  const from = useS((s) => nameOf(s.rows.session.get(s.bots[bot]?.publishedFrom ?? '')))
+  const when = agoInWords(at)
+  return (
+    <p className="text-muted-foreground text-meta mx-[max(1rem,calc(50%-22.5rem))] mb-2 px-1 text-pretty phone:mx-1">
+      Published {when}{from && ` from ${from} · private`}. This is your own chat with it; it starts empty.
+    </p>
+  )
+}
+
 export function ThreadPane({ sid, sheet = false }: {
   sid: string
   // On a phone, whether what is in the thread is slid in over the conversation.
@@ -197,7 +215,12 @@ export function ThreadPane({ sid, sheet = false }: {
 }) {
   const surface = useSurface()
   const phone = useIsPhone()
-  const seen = useThread(sid)
+  const seenHere = useThread(sid)
+  // Another person's chat with the reader's bot: read, not written, and called by their name.
+  const visitor = useS((s) => visitorOf(s.rows, s.me, sid))
+  const people = usePeople(visitor !== null)
+  const visitorName = visitor ? (people ? (people.members.find((m) => m.id === visitor)?.name ?? 'Someone who left') : 'A teammate') : null
+  const seen = useMemo(() => (seenHere && visitorName ? { ...seenHere, title: visitorName } : seenHere), [seenHere, visitorName])
   // A bot's page is two sessions (design 028 8.3): the bot, which the page is of (its name, what it made,
   // what is under it), and the reader's conversation with it, which is what is read and written here.
   // Any other thread is both. `cid` is the one talked in: the bot itself until its conversation is known.
@@ -223,6 +246,7 @@ export function ThreadPane({ sid, sheet = false }: {
   // A bot the reader has no conversation with yet: there is nothing to act on, only a box, whose first message
   // makes the conversation. Nothing here reads or changes the bot's own thread (design 028 3.1).
   const lone = chat === null
+  const half = useS((s) => isUnfinished(s.bots[sid]))
   const answerNeed = useAnswerNeed()
   const refused = useRefused(cid)
   // Whose name is being edited, so moving to another thread ends the edit.
@@ -269,8 +293,10 @@ export function ThreadPane({ sid, sheet = false }: {
     trackShareOpened(sid)
   }, [finished, ownerId, me, sid])
 
-  if (!thread && missing)
-    return (
+  // The reader's own chat with a teammate's bot, by its own link: the page is the bot's.
+  const theirs = theirBotOf(rows, me, sid)
+  if ((!thread && missing) || theirs) {
+    const none = (
       <div
         className={cn(IN, 'items-center justify-center')}
         data-pane="thread"
@@ -281,6 +307,9 @@ export function ThreadPane({ sid, sheet = false }: {
         </p>
       </div>
     )
+    // A teammate's bot has no row in the feed: it is asked for by name.
+    return <TheirBot key={theirs ?? sid} bot={theirs ?? sid} sheet={sheet} otherwise={none} />
+  }
   if (!thread && unopened)
     return (
       <div
@@ -326,15 +355,19 @@ export function ThreadPane({ sid, sheet = false }: {
   const side = sideInfo
   const proposed = !thread.done && !working && thread.proposals.some((p) => p.type === 'done')
 
+  const final = forLife(thread)
+  const closed = final && thread.done
+  const fixed = closed || half || !!visitor
+
   const onDone = () => markDone(surface, thread, confirm)
 
   // The rest of the thread's actions; Done, Bring back and Stop are on the line (ThreadLine).
   const menu = (): MenuItem[] => {
     const items: MenuItem[] = [
       { label: 'Find in thread', onSelect: () => (phone ? atOnce(() => surface.openFind()) : surface.openFind()) },
-      { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
-    const targets = thread.bot ? [] : surface.targets(sid)
+    if (!visitor) items.push({ label: 'Rename', onSelect: () => setRenaming(sid) })
+    const targets = thread.bot || visitor ? [] : surface.targets(sid)
     if (targets.length)
       items.push({
         label: 'Move under',
@@ -345,18 +378,18 @@ export function ThreadPane({ sid, sheet = false }: {
           onSelect: () => surface.place(sid, t.id),
         })),
       })
-    if (thread.parent)
+    if (thread.parent && !visitor)
       items.push({
         label: 'Move out',
         onSelect: () => surface.place(sid, null),
       })
     // While it works, Stop is on the line and this stops it too.
-    if (!thread.done && working)
-      items.push({ label: 'Mark done', onSelect: onDone })
+    if (!thread.done && (working || half) && !visitor)
+      items.push({ label: doneLabel(surface, thread), onSelect: onDone })
     if (!thread.done && thread.earlier)
       items.push({ label: 'Bring back', onSelect: () => surface.reopen(sid) })
     if (mayBeBot(surface, thread)) items.push(botItem(surface, thread))
-    const keep = keepItem(surface, thread)
+    const keep = visitor ? null : keepItem(surface, thread)
     if (keep) items.push({ ...keep, className: NARROW })
     if (surface.canLink)
       items.push({
@@ -369,7 +402,7 @@ export function ThreadPane({ sid, sheet = false }: {
         label: 'Open in Inspect',
         onSelect: () => surface.host.inspect?.(sid, { call: arrived?.call, seq: arrived?.at }),
       })
-    items.push('sep', {
+    if (!final && !visitor) items.push('sep', {
       label: 'Delete',
       danger: true,
       onSelect: () => confirm(deleteAsk(surface, thread)),
@@ -379,6 +412,8 @@ export function ThreadPane({ sid, sheet = false }: {
 
   const foot = (
     <>
+      {final && !closed && !own && <BotAsks bot={thread} />}
+      {final && !closed && !half && !own && !lone && !shown.length && <PublishedLine bot={sid} at={thread.session.createdAt} />}
       {(own || !lone) && <LiveStatus sid={own ? sid : cid} />}
       {!own && !lone && <Receipts sid={cid} {...(phone && { className: 'mb-2' })} />}
       {own ? (
@@ -389,6 +424,23 @@ export function ThreadPane({ sid, sheet = false }: {
             Back
           </Button>
         </div>
+      ) : closed ? (
+        <NoBox title={`${thread.title} is closed.`}>Nobody can talk to it any more. Everyone keeps their chats to read.</NoBox>
+      ) : half ? (
+        <Unfinished bot={thread} onRemove={onDone} />
+      ) : visitor ? (
+        <NoBox
+          title={`${thread.title}’s chat with ${path[path.length - 1]?.title ?? 'your bot'}.`}
+          end={
+            phone && working ? (
+              <Button variant="outline" size="choice" onClick={() => surface.stop(cid)}>
+                Stop
+              </Button>
+            ) : null
+          }
+        >
+          You can read it, not write in it.
+        </NoBox>
       ) : thread.standIn ? (
         // Nothing runs it: a message here would have no one to read it. What waits on the person still shows.
         <div className={cn(!phone && COMPOSER, 'mb-0 rounded-xl border p-1.5')} data-slot="stand-in">
@@ -450,7 +502,7 @@ export function ThreadPane({ sid, sheet = false }: {
         />
       )}
       {/* A phone has these at its head. */}
-      {!phone && <ThreadLine thread={thread} working={working} menu={menu} onDone={onDone} onStop={() => surface.stop(cid)} />}
+      {!phone && <ThreadLine thread={thread} working={working} menu={menu} onDone={onDone} onStop={() => surface.stop(cid)} fixed={fixed} />}
     </>
   )
 
@@ -467,6 +519,7 @@ export function ThreadPane({ sid, sheet = false }: {
           onSide={() => surface.openPane('side')}
           menu={menu}
           onDone={onDone}
+          fixed={fixed}
         />
       ) : (
       <div
@@ -498,7 +551,7 @@ export function ThreadPane({ sid, sheet = false }: {
         <Name
           thread={thread}
           editing={renaming === sid}
-          setEditing={(on) => setRenaming(on ? sid : null)}
+          setEditing={(on) => setRenaming(on && !visitor ? sid : null)}
         />
         <span className="text-muted-foreground text-meta truncate select-text phone:hidden">
           {thread.done ? (
@@ -567,8 +620,8 @@ export function ThreadPane({ sid, sheet = false }: {
       ) : (
         <Conversation sid={cid} above={cid !== sid ? sid : undefined} />
       )}
-      {/* Not on a bot's page: most of what a bot looks after needs no GitHub. A thread under it asks. */}
-      {!thread.bot && <ConnectCard />}
+      {/* Not on a bot's page: most of what a bot looks after needs no GitHub. A thread under it asks. Nor in a chat only read here. */}
+      {!thread.bot && !visitor && <ConnectCard />}
       {phone ? <Foot>{foot}</Foot> : foot}
     </div>
   )

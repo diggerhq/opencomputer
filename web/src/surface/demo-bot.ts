@@ -1,4 +1,5 @@
 import type { ApiEvent, BotUse, Row, SessionRow } from '@opencomputer/sdk/computer'
+import { demoPublish } from './demo-publish'
 
 // A bot for the demo host (`?fake=bot`, design 028): a thread that was talked in for a while and then made a
 // bot, so its page reads two logs: the reader's conversation with it, and above the line the thread it was.
@@ -16,7 +17,7 @@ const system = { id: 'platform', name: null, via: 'platform', client: null } as 
 
 type Turn = { by: 'me' | 'run' | 'report'; input: string; steps?: string[]; answer: string; at: number; asks?: { service: string; reason: string } }
 
-export function demoBot(o: { like: SessionRow; version: number; edit: string | null }) {
+export function demoBot(o: { like: SessionRow; version: number; published: boolean; edit: string | null }) {
   const now = Date.now()
   const iso = (at: number) => new Date(at).toISOString()
   const base = { version: o.version }
@@ -105,11 +106,12 @@ export function demoBot(o: { like: SessionRow; version: number; edit: string | n
     seen('repository', '102', 'acme/website', 'mint', now - 5 * DAY),
   ]
 
-  /** The reply to a read of one of these threads' events, a page of them as the server cuts it, or of what the bot has used; undefined for another path. */
+  const publishing = demoPublish({ published: o.published, thread, log, logs, uses })
+
+  /** The reply to a read of one of these threads' events, a page of them as the server cuts it; undefined for another path. */
   const readEvents = (url: URL): unknown => {
-    if (url.pathname === `/sessions/${NEW_TALK}/connections/linear`)
+    if (/^\/sessions\/[^/]+\/connections\/linear$/.test(url.pathname))
       return { service: 'linear', name: 'Linear', scopes: ['session', 'user'], connections: [{ id: 'conn_linear', label: 'igor@acme.example', displayName: 'Igor at Acme' }] }
-    if (url.pathname === `/bots/${BOT}/uses`) return { uses, nextCursor: null, observedSince: iso(now - 10 * DAY) }
     const m = /^\/sessions\/([^/]+)\/events$/.exec(url.pathname)
     const all = m ? logs[m[1]] : undefined
     if (!all) return undefined
@@ -121,7 +123,7 @@ export function demoBot(o: { like: SessionRow; version: number; edit: string | n
     const events = all.filter((e) => e.seq < to)
     return { ...page(events), lastSeq: all.length, cursor: `e1.0.${events.length}` }
   }
-  return { rows, read: readEvents }
+  return { rows: [...rows, ...publishing.rows], read: readEvents, api: publishing.api }
 }
 
 export type DemoBot = ReturnType<typeof demoBot>

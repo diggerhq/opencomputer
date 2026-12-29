@@ -97,6 +97,8 @@ export function demoActor(o: {
   }
 
   return {
+    push,
+    next,
     // The reply to a write it knows; null for another.
     write(method: string, path: string, body: Record<string, unknown>): Record<string, unknown> | null {
       const scheduled = o.schedules()?.write(path, body, next)

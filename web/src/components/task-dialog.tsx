@@ -16,6 +16,8 @@ export function TaskDialog({
   open,
   onOpenChange,
   narrow = false,
+  onEscapeKeyDown,
+  onKeyDown,
   children,
 }: {
   open: boolean
@@ -23,20 +25,26 @@ export function TaskDialog({
   /** For a form of a field or two. */
   narrow?: boolean
   children: ReactNode
-}) {
+} & Pick<
+  ComponentProps<typeof DialogContent>,
+  'onEscapeKeyDown' | 'onKeyDown'
+>) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
+        onEscapeKeyDown={onEscapeKeyDown}
+        onKeyDown={onKeyDown}
         className={cn(
           'top-[8vh] flex max-h-[84vh] translate-y-0 flex-col gap-0 overflow-hidden rounded-xl p-0',
           'phone:inset-0 phone:top-0 phone:h-dvh phone:max-h-none phone:max-w-none phone:translate-x-0 phone:rounded-none phone:border-0',
           narrow ? 'sm:max-w-120' : 'sm:max-w-140',
         )}
         onOpenAutoFocus={(event) => {
-          // A field is for typing at once. A list of ticks is read first: a ring on the first says nothing.
+          // A field is for typing at once. A list of ticks, and what finds in it, is read first.
           const dialog = event.currentTarget as HTMLElement
-          if (dialog.querySelector('input:not([type=checkbox])')) return
+          if (dialog.querySelector('input:not([type=checkbox], [type=search])'))
+            return
           event.preventDefault()
           dialog.focus()
         }}

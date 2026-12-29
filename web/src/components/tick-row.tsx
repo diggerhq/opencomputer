@@ -10,6 +10,7 @@ export function TickRow({
   icon,
   title,
   mono = false,
+  error,
   children,
 }: {
   checked: boolean
@@ -19,6 +20,8 @@ export function TickRow({
   title: ReactNode
   /** The title is a name a machine gave. */
   mono?: boolean
+  /** Why it cannot be had, and what to do about it. */
+  error?: ReactNode
   children?: ReactNode
 }) {
   const about = useId()
@@ -27,14 +30,20 @@ export function TickRow({
       className={cn(
         'phone:min-h-12 relative flex min-h-9 items-start gap-3 rounded-md px-2 py-1.5',
         !disabled && 'hover:bg-hover',
+        error && 'bg-destructive/5 hover:bg-destructive/10',
       )}
     >
       <Checkbox
         id={`${about}-tick`}
         checked={checked}
         disabled={disabled}
+        aria-invalid={error ? true : undefined}
         onCheckedChange={(next) => onChange(next === true)}
-        aria-describedby={children ? about : undefined}
+        aria-describedby={
+          [children && about, error && `${about}-error`]
+            .filter(Boolean)
+            .join(' ') || undefined
+        }
         className="mt-0.5"
       />
       <div className="min-w-0 flex-1">
@@ -61,6 +70,14 @@ export function TickRow({
           >
             {children}
           </div>
+        ) : null}
+        {error ? (
+          <p
+            id={`${about}-error`}
+            className="text-destructive text-xs text-pretty"
+          >
+            {error}
+          </p>
         ) : null}
       </div>
     </div>

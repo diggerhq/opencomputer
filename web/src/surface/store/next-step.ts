@@ -27,7 +27,9 @@ export function onlyMergeable(results: ResultRow[]): ResultRow | null {
 /** `refused`: the person's refused messages still to act on (`refusedNow`). */
 /** `ofBot`: on a bot's page, what is proposed to the bot itself: its thread is not the one read there. */
 export function nextStep(thread: ThreadView, shown?: string | null, refused: Refused[] = [], ofBot: ProposalRow[] = []): NextStep | null {
-  const { needs, proposals, results, session } = thread
+  const { proposals, results, session } = thread
+  // What a published bot asks to use has its own card (BotAsks).
+  const needs = thread.needs.filter((n) => !n.proposal)
   // The turn stands still until it is answered, so it comes before anything else.
   if (thread.ask?.kind === 'approval') return { kind: 'approval', ask: thread.ask }
   if (refused.length) return { kind: 'unsent', refused }
