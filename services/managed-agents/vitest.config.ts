@@ -480,6 +480,8 @@ export default defineConfig({
             wrangler: {
               configPath: "./wrangler.jsonc",
             },
+            // What opencomputer's edge signs its assertions with (org-session-key-door.test.ts).
+            miniflare: { bindings: { OC_MANAGED_AGENTS_SECRET: "test-managed-agent-secret-at-least-32-bytes" } },
           }),
         ],
         test: {

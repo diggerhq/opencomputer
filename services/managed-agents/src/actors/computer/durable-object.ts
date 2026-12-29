@@ -619,6 +619,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       threadNames: (subject) => this.threadNames(subject),
       // Strict: a grant needs a known driver, so a session Org has no record of is its owner's alone.
       instructs: (key, userId) => this.instructs(key, userId, true),
+      publishedBot: async (key) => {
+        const sessionId = this.sessionIdOf(key);
+        return !!sessionId && (await this.actors.org().subjectOf(sessionId)).kind === "bot";
+      },
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
@@ -1840,8 +1844,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /**
    * Whom a computer key's connection grants are for: the live session it was
-   * minted for and the Slack user who owns it, as this gateway has them. Null
-   * when the session is not live here, so the key reaches only grants for everyone.
+   * minted for and the person who owns it, as this gateway has them (without one,
+   * the session reaches the grants for everyone). Null when the session is not live
+   * here, so the key reaches nothing.
    */
   async grantAudience(sessionKey: string): Promise<ComputerGrantAudience | null> {
     // A key of tracks and threads is minted for the session's `cs_…` id: its runner's key is the row's.
@@ -1857,7 +1862,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     // An app thread (work 080): its owner is a dashboard member, and their Slack user once `!link`ed.
     const row = runner ? this.apiGrantOwner(runner) : undefined;
-    return row ? { sessionKey: row.key, ...names, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
+    if (!row) return null;
+    return { sessionKey: row.key, ...names, ...(row.ownerIds.length ? { ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : {}) };
   }
 
   async grantSubjects(subject: string): Promise<string[]> {
@@ -1869,7 +1875,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return row ? [...new Set([row.key, row.sessionId])] : [subject];
   }
 
-  /** A live session started off Slack, and its owner's identities that user-scope grants name. */
+  /** A live session started off Slack, and its owner's identities that user-scope grants name: none when none is known. */
   private apiGrantOwner(key: string): { key: string; ownerIds: string[] } | undefined {
     const row = [...this.ctx.storage.sql.exec<{ status: string; ownerId: string | null; ownerUserId: string | null }>(
       "SELECT status, owner_id AS ownerId, owner_user_id AS ownerUserId FROM sessions WHERE runner_key = ?",
@@ -1877,7 +1883,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     )][0];
     if (!row || (row.status !== "starting" && row.status !== "idle" && row.status !== "busy")) return undefined;
     const ownerIds = grantOwnerIds(row, (member) => this.userOf(member), (member) => linkedSlackUser(this.access, member, this.userOf));
-    return ownerIds.length ? { key, ownerIds } : undefined;
+    return { key, ownerIds };
   }
 
   /** The computer as an operator sees it: why it is up or parked, and when it is looked at next. Null: none. */
