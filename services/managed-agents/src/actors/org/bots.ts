@@ -21,7 +21,7 @@ import { INBOX_MAX_WAITING } from "../session-log/contract.js";
 import { audienceOfBot, closedOf, isPublished, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage } from "./bot-feed.js";
 import { observedSince, usesOf } from "./bot-uses.js";
-import type { BotEventsQuery, BotWrite, BotWritten, CreateSession } from "./contract.js";
+import type { BotEventsQuery, BotSlackAct, BotWrite, BotWritten, CreateSession } from "./contract.js";
 import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf } from "./conversations.js";
 import { idemKey } from "./feed.js";
 import { iso, isoOrNull } from "./iso.js";
@@ -231,6 +231,17 @@ export function listUses(sql: Sql, p: Principal, id: string, q: PageQuery): Repl
   if (!ownsSession(p, bot)) return ownerOnly("Only the bot's owner sees what it has used.");
   const page = usesOf(sql, bot.id, q);
   return page ? { ok: true, ...page, observedSince: observedSince(sql, bot) } : INVALID_CURSOR;
+}
+
+/** The bot of this id, for one who asks about its own Slack app, or changes it. */
+export function forSlack(sql: Sql, p: Principal, id: string, act: BotSlackAct): Reply<{ name: string; owner: boolean }> {
+  const bot = botFor(sql, p, id);
+  if (isRefusal(bot)) return bot;
+  const owner = ownsSession(p, bot);
+  if (act !== "read" && !owner) return ownerOnly("Only the bot's owner changes its Slack app.");
+  if (!isPublished(bot)) return refusal("refused", 409, "Only a published bot has a Slack app of its own.", { reason: "not_published" });
+  const open = act === "add" ? admits(sql, bot) : bot;
+  return isRefusal(open) ? open : { ok: true, name: botView(sql, p, bot).name ?? "Bot", owner };
 }
 
 // ------------------------------------------------------------------ writes
