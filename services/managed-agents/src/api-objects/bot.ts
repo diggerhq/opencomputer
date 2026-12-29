@@ -35,6 +35,25 @@ export interface Bot {
 
 export type NeedState = "open" | "answered" | "withdrawn" | "void";
 
+/**
+ * What a published bot asks its owner to let it use: one entry, whole and fixed. A yes gives exactly this, for this
+ * audience, and is refused as `stale` when who can talk to the bot has changed since.
+ */
+export interface BotProposal {
+  kind: "connection" | "repository";
+  id: string;
+  /** "Linear": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", for its owner. */
+  label: string;
+  /** `use` for a connection, `read` for a repository. */
+  rights: string;
+  /** Who could talk to the bot when it asked: they get answers drawn from what it can use. */
+  audience: BotAudience;
+  /** The session that asked first, and what it said it needs this for. */
+  asked: { sessionId: string; reason: string; at: string };
+}
+
 /** Something the bot waits on a person for. */
 export interface BotNeed {
   id: string;
@@ -50,6 +69,8 @@ export interface BotNeed {
   state: NeedState;
   answer: { option?: number; text?: string } | null;
   createdAt: string;
+  /** Of a published bot that asks its owner for something it cannot reach; null for every other need. */
+  proposal: BotProposal | null;
 }
 
 export interface Conversation {

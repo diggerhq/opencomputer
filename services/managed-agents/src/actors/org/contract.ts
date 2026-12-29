@@ -276,15 +276,24 @@ export type MutateRequest = {
   /** What GitHub did, as the edge saw it, never a body's: `result.merge` and `result.revert` record it (http/api/result-merge.ts). */
   merge?: MergeFacts;
   revert?: RevertFacts;
+  /** The entry `grant.ask` is for, as the edge looked it up, never a body's (http/api/bot-ask.ts). */
+  ask?: AskFacts;
   /** Where the agent's tool call is in its log (design 026 5.1): the runner's `x-oc-turn`, `x-oc-call`, `x-oc-seq` headers, never a body's. Not part of the request's hash. */
   anchor?: AnchorFacts;
 };
 export type AnchorFacts = { turn?: string; call?: string; seq?: number };
 /** What the edge knows and a body cannot claim: a mutation's fourth argument. */
-export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "anchor"> & {
+export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "ask" | "anchor"> & {
   /** Set by `proposal.accept` alone, for a `move` the copy from tracks carried: the depth cap does not refuse it. */
   carried?: true;
 };
+/**
+ * What a bot asks for (design 031 5): `name`, as its sessions may say it, and the entry of what it can use that a yes adds;
+ * null where its owner has none to give. `ownerUserId`: the identity of the bot's owner that has the connection.
+ */
+export type AskFacts = { name: string; entry: { kind: "connection"; id: string; label: string; rights: string; ownerUserId: string } | null };
+/** What the edge looks that entry up with. `used`: the connections the bot it was made from has used, the latest first. */
+export type AskStart = { bot: string; machine: string; owner: string; ownerName: string | null; used: string[] };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
 export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
 /** A merge's revert: its pull request, and whether GitHub merged it (`why` not, in its words). */
@@ -461,6 +470,8 @@ export interface OrgRpc {
   search(p: Principal, q: { q: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[] }>;
   result(p: Principal, id: string): Promise<ResultRow | null>;
   /** Before the edge merges or reverts a result's pull request: whether `p` may, and the row. `replay`: the reply this request already got (its `Idempotency-Key`), to send again. */
+  /** Before `grant.ask`: whether the session may ask its bot's owner, and whose the entry would be. */
+  askStart(p: Principal, sessionId: string, kind: "connection" | "secret"): Promise<Reply<AskStart>>;
   mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>>;
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
