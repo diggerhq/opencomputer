@@ -1293,8 +1293,28 @@ describe("what a published bot's session is handed", () => {
       expect(asked).toEqual([null, null, "anthropic-value"]);
       expect(sent.map((f) => [f.t, f.sessionKey])).toEqual(Array(3).fill(["model", "api:bot"]));
 
+      // On a host that runs an OpenAI key, so the subscription is what is refused.
+      const host = instance.liveHost();
+      instance.liveHost = () => ({ ...host, profiles: [...(host?.profiles ?? []), { name: "openai-key", harness: "codex" }] });
+      const gpt = { ...session, model: "gpt-6.3-astra" };
+      const { harness } = instance.access.models;
+      instance.access.models.harness = () => "codex";
       kinds.openai = "subscription";
-      expect(await instance.routeBot({ ...session, model: "gpt-6.3-astra" })).toMatchObject({ refused: true, error: { status: 403, message: expect.stringMatching(/OpenAI API key/) } });
+      expect(await instance.routeBot(gpt)).toMatchObject({ refused: true, error: { status: 403, message: expect.stringMatching(/OpenAI API key/) } });
+      kinds.openai = "api_key";
+      expect(await instance.routeBot(gpt)).not.toHaveProperty("refused");
+      expect(sent.splice(3)).toHaveLength(1);
+      instance.access.models.harness = harness;
+
+      // Nor does one let a bot run where billing refuses the organization, as it does a person's thread.
+      instance.setting("accountId") ?? instance.set("accountId", "org_bot_model");
+      instance.admission = async () => ({ deliver: false });
+      const admitted = (bot: string | null) => instance.admitSpend({ sessionId: "cs_bot", originType: "api", bot });
+      kinds.openai = kinds.anthropic = "subscription";
+      expect([await admitted("cs_b"), await admitted(null)]).toEqual([{ refused: expect.any(String) }, true]);
+      kinds.openai = "api_key";
+      expect(await admitted("cs_b")).toBe(true);
+
       // The organization keeps off the platform's models, and has no key of its own: no start.
       delete kinds.anthropic;
       state.storage.sql.exec("CREATE TABLE IF NOT EXISTS model_policy (id INTEGER PRIMARY KEY, fallback TEXT)");
