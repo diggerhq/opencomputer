@@ -53,7 +53,7 @@ function answered(ask: Ask): string {
     return ask.status === 'interrupted'
       ? 'Stopped before it was answered'
       : 'Dismissed'
-  if (ask.kind === 'connection') return 'Granted'
+  if (ask.kind === 'connection') return 'Allowed'
   const a = (ask.answer ?? {}) as {
     decision?: string
     answers?: { choices?: string[]; text?: string | null }[]
