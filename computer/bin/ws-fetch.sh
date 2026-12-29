@@ -21,7 +21,7 @@ if ! ws_view "$clones/$repo" "$url"; then
   ws_failed "$repo" "$(ws_why "no clone at $repo")"
 elif [ -n "$ws_foreign" ]; then
   ws_failed "$repo" "$ws_foreign"
-elif ws_in "$clones/$repo" git fetch --quiet --no-tags --no-recurse-submodules --end-of-options origin "$@" >/dev/null; then
+elif ws_in "$clones/$repo" git fetch --quiet --no-prune --no-tags --no-recurse-submodules --end-of-options origin "$@" >/dev/null; then
   ws_ok "$repo"
 else
   ws_failed "$repo" "$(ws_why "Command failed: git fetch --quiet --no-tags origin $*")"

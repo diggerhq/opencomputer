@@ -120,6 +120,39 @@ describe('ws-snapshot.sh', () => {
     }
   });
 
+  it("saves which commit a submodule is at, and runs nothing its configuration names", async () => {
+    const ran = path.join(tmp, 'ran-sub');
+    const sub = path.join(wt, 'mod');
+    const head = git(wt, 'rev-parse', 'HEAD');
+    git(wt, 'init', '--quiet', sub);
+    const change = (text: string) => writeFileSync(path.join(sub, 'm.txt'), text);
+    const commit = () => (git(sub, 'add', '-A'), git(sub, 'commit', '--quiet', '-m', 'm'), git(sub, 'rev-parse', 'HEAD'));
+    change('one\n');
+    const one = commit();
+    git(wt, 'add', 'mod');
+    git(wt, 'commit', '--quiet', '-m', 'mod');
+    git(sub, 'config', 'filter.p.clean', `touch ${ran}; cat`);
+    writeFileSync(path.join(sub, '.git', 'info', 'attributes'), '* filter=p\n');
+    const saved = async () => {
+      expect(Object.values(parseSnapshot(await snapshot(), ['widgets']))[0]).toMatchObject({ ok: true });
+      expect(existsSync(ran)).toBe(false);
+      return inMirror('ls-tree', 'refs/threads/T1-C1-1-1', 'mod');
+    };
+    try {
+      change('two\n'); // the same size: git has to read it
+      expect(await saved()).toBe(`160000 commit ${one}\tmod`);
+      const two = commit();
+      rmSync(ran); // that commit's own
+      expect(two).not.toBe(one);
+      expect(await saved()).toBe(`160000 commit ${two}\tmod`);
+      rmSync(sub, { recursive: true });
+      expect(await saved()).toBe('');
+    } finally {
+      rmSync(sub, { recursive: true, force: true });
+      git(wt, 'reset', '--quiet', head);
+    }
+  });
+
   it("asks for the definition's repository, whatever the clone says its origin is", async () => {
     // A second line was a second command of the shell git runs a credential helper with.
     for (const origin of ['https://github.com/acme/secrets.git', 'https://github.com/a/b\nhttps://github.com/info/exclude']) {

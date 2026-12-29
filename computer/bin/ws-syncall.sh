@@ -54,11 +54,11 @@ refresh_one() {
   fi
   t0=$(ms)
   fetch=fetched why= rc=0
-  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --no-tags --no-recurse-submodules --end-of-options origin "refs/heads/$b" >/dev/null || rc=$?
+  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --no-prune --no-tags --no-recurse-submodules --end-of-options origin "refs/heads/$b" >/dev/null || rc=$?
   left=$((secs - ($(ms) - t0) / 1000))
   if [ "$rc" != 0 ] && [ "$rc" != 124 ] && [ "$rc" != 137 ] && [ "$left" -gt 0 ]; then
     rc=0
-    ws_in "$clone" timeout --kill-after=5 "$left" git fetch --quiet --no-tags --no-recurse-submodules --end-of-options origin "refs/heads/$b" >/dev/null || rc=$?
+    ws_in "$clone" timeout --kill-after=5 "$left" git fetch --quiet --no-prune --no-tags --no-recurse-submodules --end-of-options origin "refs/heads/$b" >/dev/null || rc=$?
   fi
   case $rc in
     0) ;;

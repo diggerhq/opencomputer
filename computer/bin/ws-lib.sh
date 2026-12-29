@@ -105,13 +105,21 @@ ws_failed() {
 # definition: never the clone's word for it. A clone whose own origin is
 # another repository is one a person set up (a fork): it gets no remote, and
 # ws_foreign says why, for the scripts that would fetch or move it. A partial
-# clone stays partial, a sparse checkout sparse, and ws_prune is `--prune`
-# unless the clone fetches more than origin's branches, which a prune would drop.
+# clone stays partial, a sparse checkout sparse, a clone of one branch fetches
+# that one, and ws_prune is `--prune` only when the clone fetches origin's
+# branches and nothing else, which a prune would drop; else `--no-prune`, since
+# the image's own configuration prunes.
+#
+# A git directory with a link or a pipe where git reads refs or writes is
+# refused: through a link git would change another clone, and a pipe never
+# answers. Its configuration is read once, into a copy, in bounded time and
+# without this script's input. What a session puts there after that check is
+# held only by what the helper's container sees: one person's clones.
 # Sets ws_common, the clone's git directory. When it fails (ws_why), git has
 # no repository at all, rather than the clone's.
 ws_view() {
   export GIT_DIR="$ws_tmp/none" GIT_WORK_TREE="$1"
-  ws_common= ws_foreign= ws_prune=
+  ws_common= ws_foreign= ws_prune=--no-prune
   ws_g=$1/.git
   ws_c=
   if [ -f "$ws_g" ] && [ ! -L "$ws_g" ]; then
@@ -124,8 +132,23 @@ ws_view() {
     echo "fatal: no git directory at $1" >"$ws_tmp/err"
     return 1
   fi
+  ws_m=$({
+    find "$ws_g/HEAD" "$ws_g/index" "$ws_g/MERGE_HEAD" "$ws_g"/sharedindex.* "$ws_g/config.worktree" "$ws_c/config" "$ws_c/packed-refs" "$ws_c/shallow" -prune ! -type f -print || :
+    find "$ws_c/info" "$ws_c/worktrees" -prune ! -type d -print || :
+    find "$ws_c/objects" -maxdepth 1 ! -type d ! -type f -print || :
+    find "$ws_c/refs" "$ws_c/logs" ! -type d ! -type f -print || :
+  } 2>/dev/null </dev/null | head -n 1)
+  if [ -n "$ws_m" ]; then
+    echo "fatal: $ws_m is a link or no plain file; clone left alone" >"$ws_tmp/err"
+    return 1
+  fi
   ws_v=$(mktemp -d "$ws_tmp/view.XXXXXX") || return 1
-  cp -- "$ws_g/HEAD" "$ws_v/HEAD" 2>"$ws_tmp/err" || return 1
+  timeout 10 cp -- "$ws_g/HEAD" "$ws_v/HEAD" 2>"$ws_tmp/err" </dev/null || return 1
+  # The clone's own configuration, as data: `git config --file` follows no include and runs nothing.
+  for ws_f in "$ws_c/config" "$ws_g/config.worktree"; do
+    : >"$ws_v/its.${ws_f##*/}"
+    [ ! -f "$ws_f" ] || timeout 10 cp -- "$ws_f" "$ws_v/its.${ws_f##*/}" 2>"$ws_tmp/err" </dev/null || return 1
+  done
   for ws_f in objects refs packed-refs shallow; do ln -s "$ws_c/$ws_f" "$ws_v/$ws_f"; done
   for ws_f in logs info worktrees; do [ ! -d "$ws_c/$ws_f" ] || ln -s "$ws_c/$ws_f" "$ws_v/$ws_f"; done
   ln -s "$ws_g/index" "$ws_v/index"
@@ -137,18 +160,25 @@ ws_view() {
   if [ "$ws_g" = "$1/.git" ]; then
     for ws_f in core.sparseCheckout core.sparseCheckoutCone; do
       for ws_k in config config.worktree; do
-        ws_m=$(git config --file "$ws_g/$ws_k" --type=bool --get "$ws_f" 2>/dev/null) || continue
+        ws_m=$(git config --file "$ws_v/its.$ws_k" --type=bool --get "$ws_f" 2>/dev/null) || continue
         git config --file "$ws_v/config" "$ws_f" "$ws_m"
       done
     done
   fi
-  if [ -n "${2:-}" ] && [ "$(ws_same "$(git config --file "$ws_c/config" --get-all remote.origin.url 2>/dev/null | head -n 1)")" != "$(ws_same "$2")" ]; then
-    ws_foreign="origin is not the definition's remote; clone left alone"
+  if [ -n "${2:-}" ] && [ "$(ws_same "$(git config --file "$ws_v/its.config" --get-all remote.origin.url 2>/dev/null | head -n 1)")" != "$(ws_same "$2")" ]; then
+    ws_foreign="origin is not the definition's remote; clone left alone. If it is the same repository, renamed: git remote set-url origin $2"
   elif [ -n "${2:-}" ]; then
     git config --file "$ws_v/config" remote.origin.url "$2"
-    [ "$(git config --file "$ws_c/config" --get-all remote.origin.fetch 2>/dev/null)" != '+refs/heads/*:refs/remotes/origin/*' ] || ws_prune=--prune
-    git config --file "$ws_v/config" remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-    if [ "$(git config --file "$ws_c/config" --type=bool --get remote.origin.promisor 2>/dev/null)" = true ]; then
+    ws_m=$(git config --file "$ws_v/its.config" --get-all remote.origin.fetch 2>/dev/null) || :
+    ws_f=${ws_m#+refs/heads/}
+    ws_f=${ws_f%%:*}
+    if [ "$ws_m" = '+refs/heads/*:refs/remotes/origin/*' ]; then
+      ws_prune=--prune
+    elif [ "$ws_m" != "+refs/heads/$ws_f:refs/remotes/origin/$ws_f" ] || ! git check-ref-format "refs/heads/$ws_f"; then
+      ws_m='+refs/heads/*:refs/remotes/origin/*'
+    fi
+    git config --file "$ws_v/config" remote.origin.fetch "$ws_m"
+    if [ "$(git config --file "$ws_v/its.config" --type=bool --get remote.origin.promisor 2>/dev/null)" = true ]; then
       printf '[remote "origin"]\n\tpromisor = true\n\tpartialclonefilter = blob:none\n[extensions]\n\tpartialClone = origin\n' >>"$ws_v/config"
     fi
   fi
@@ -156,10 +186,11 @@ ws_view() {
   GIT_DIR=$ws_v
 }
 
-# ws_same <url>: the remote in one spelling, to compare two.
+# ws_same <url>: the remote in one spelling, to compare two. Only to compare:
+# what is fetched is the definition's.
 ws_same() {
   printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' |
-    sed -e 's#^git@github\.com:#https://github.com/#' -e 's#^ssh://git@github\.com/#https://github.com/#' -e 's#//*$##' -e 's#\.git$##'
+    sed -E -e 's#^((https?|git|ssh)://)?([^/@]*@)?(www\.)?github\.com[:/]/*#https://github.com/#' -e 's#/+$##' -e 's#\.git$##'
 }
 
 # ws_github <url>: `owner/repo` when it is a repository on GitHub, else nothing.
@@ -182,8 +213,8 @@ ws_branch() {
 # Written only when it differs: a session's git may hold the configuration's lock.
 ws_keep() {
   for ws_k in gc.pruneExpire gc.worktreePruneExpire; do
-    [ "$(git config --file "$1/.git/config" --get "$ws_k" 2>/dev/null)" = never ] ||
-      git config --file "$1/.git/config" "$ws_k" never 2>/dev/null || :
+    [ "$(timeout 10 git config --file "$1/.git/config" --get "$ws_k" 2>/dev/null </dev/null)" = never ] ||
+      timeout 10 git config --file "$1/.git/config" "$ws_k" never 2>/dev/null </dev/null || :
   done
   mkdir -p -- "$1/.git/worktrees" 2>/dev/null || :
 }

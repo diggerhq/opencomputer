@@ -78,7 +78,16 @@ for arg in "$@"; do
   g="git --git-dir=$bare --work-tree=$wt -c core.hooksPath=/dev/null -c core.fsmonitor=false"
   export GIT_INDEX_FILE=$bare/snap-index
 
-  if ! { ws_q "$wt" $g read-tree "$head" && ws_q "$wt" $g add --update -- . ; }; then
+  # Submodules apart: `add` runs git inside each, with the configuration a session wrote there. `update-index` only
+  # reads which commit its HEAD names.
+  if ! {
+    ws_q "$wt" $g read-tree "$head" &&
+      ws_q "$wt" $g ls-files -z --stage >"$ws_tmp/stage" &&
+      sed -z -n "s/^160000 [^$ws_tab]*$ws_tab//p" "$ws_tmp/stage" >"$ws_tmp/subs" &&
+      { printf '.\0' && sed -z 's/^/:(top,exclude,literal)/' "$ws_tmp/subs"; } >"$ws_tmp/paths" &&
+      ws_q "$wt" $g add --update --pathspec-from-file="$ws_tmp/paths" --pathspec-file-nul &&
+      (cd "$wt" && exec $g update-index -z --remove --stdin) <"$ws_tmp/subs" 2>"$ws_tmp/err"
+  }; then
     ws_failed "$n" "$(ws_why 'could not read the worktree')"; unset GIT_INDEX_FILE; continue
   fi
   # New files git does not ignore, under the size limit; symbolic links are kept as links.
