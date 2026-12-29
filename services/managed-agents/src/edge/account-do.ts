@@ -36,6 +36,7 @@ import {
 } from "./linear-service.js";
 import { linearConnectionPrincipal } from "./linear-contract.js";
 import { googleServiceForScopes } from "../connections/selection.js";
+import { ConnectorStore, ensureConnectorSchema } from "./connectors/store.js";
 import {
   LinearConnections,
   ensureLinearConnectionSchema,
@@ -1309,6 +1310,18 @@ export class AccountDurableObject extends DurableObject<Env> {
     decrypt: (ciphertext, iv) => this.decryptSecret(ciphertext, iv),
   });
 
+  /** Connectors, their connections, reviewed tools and grants (design 032). */
+  private readonly connectorStore = new ConnectorStore({
+    storage: () => this.ctx.storage,
+    encrypt: (value) => this.encryptSecret(value),
+    decrypt: (ciphertext, iv) => this.decryptSecret(ciphertext, iv),
+  });
+
+  /** The connector store, over RPC: `account.connectors().offered(…)` is one round trip. */
+  connectors(): ConnectorStore {
+    return this.connectorStore;
+  }
+
   /**
    * What each installation grants the App, by GitHub installation id, for
    * `permissionsUpTo` mints. Memory only: it changes when an admin approves
@@ -2228,6 +2241,7 @@ export class AccountDurableObject extends DurableObject<Env> {
       }
       ensureMemoryActivationSchema(this.ctx.storage.sql);
       ensureLinearConnectionSchema(this.ctx.storage.sql);
+      ensureConnectorSchema(this.ctx.storage.sql);
     });
   }
 
@@ -6948,7 +6962,7 @@ export class AccountDurableObject extends DurableObject<Env> {
                 credential_ciphertext, credential_iv, oauth_state_hash,
                 status, created_at, updated_at
          FROM connections
-         WHERE (? IS NULL OR owner_user_id = ?)
+         WHERE (? IS NULL OR owner_user_id = ?) AND kind != 'connector'
          ORDER BY updated_at DESC`,
         ownerUserId ?? null,
         ownerUserId ?? null,
@@ -7376,6 +7390,7 @@ export class AccountDurableObject extends DurableObject<Env> {
         "DELETE FROM computer_service_attachments WHERE connection_id = ?",
         id,
       );
+      this.connectorStore.forget(id, true);
       this.ctx.storage.sql.exec("DELETE FROM connections WHERE id = ?", id);
     });
   }
@@ -7426,6 +7441,7 @@ export class AccountDurableObject extends DurableObject<Env> {
       new Date().toISOString(),
       id,
     );
+    this.connectorStore.forget(id, false);
     const connection = this.getConnection(id);
     if (!connection) throw new Error("Connection was not found");
     return connection;
