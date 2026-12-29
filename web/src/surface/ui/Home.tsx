@@ -17,6 +17,7 @@ import { ASK, accepts, LIST, meta, readFirst, since, usePath, useSuggests } from
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
+import { NeedAsk } from './NeedAsk'
 import { COMPOSER, IN, MEASURE } from './pane-classes'
 import { SettingsPickers } from './SettingsPickers'
 import { StartAs } from './StartAs'
@@ -340,7 +341,8 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
   const [reply, setReply] = useState('')
   const options = need.options ?? []
   // Short options sit in the row; longer ones, or more than three, in its detail.
-  const inRow = options.length <= 3 && options.reduce((n, o) => n + o.label.length, 0) <= 32
+  // A connector's are under the tools they give, which a row cuts off.
+  const inRow = !need.proposal?.tools && options.length <= 3 && options.reduce((n, o) => n + o.label.length, 0) <= 32
   const buttons = options.map((o, i) => (
     <Button
       key={i}
@@ -366,6 +368,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
       buttons={inRow && options.length ? buttons : undefined}
       detail={
         <>
+          {need.proposal?.tools && <div><NeedAsk need={need} /></div>}
           {!inRow && <span className="flex flex-wrap items-center gap-1">{buttons}</span>}
           {need.holds && (
             <p className="text-muted-foreground">Waiting on this: {need.holds}</p>

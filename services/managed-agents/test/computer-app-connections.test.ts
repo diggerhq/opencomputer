@@ -36,11 +36,11 @@ function setup(slack?: string, given: { connectionId: string; bot: string }[] = 
       service === TRACKER ? [{ id: `con_${owner}`, label: "Tracker" }].filter(() => owner.startsWith("user_")) : service !== "gmail" ? [] : owner === "user_owner" ? [{ id: "conn_mine", label: "me@x.com" }] : owner === `slack:${slack}` ? [{ id: "conn_slack", label: "slack@x.com" }] : [],
     owned: async (owners) => given.map((g) => ({ connectionId: g.connectionId, service: "gmail", label: "x", ownerUserId: owners[0]!, grants: [{ scope: "bot" as const, subject: g.bot }] })),
     // As two connectors of that name: the owner's connection says which is meant.
-    connectorToAsk: async (q) => (q.wanted !== "tracker" ? null : { name: "Tracker", given: given.some((g) => g.bot === q.bot), own: q.owners.includes("user_owner") ? [{ id: "con_1", label: "a", tools: [] }, { id: "con_2", label: "b", tools: [{ name: "read", digest: "d" }] }] : [] }),
+    connectorToAsk: async (q) => (q.wanted !== "tracker" ? null : { name: "Tracker", given: given.some((g) => g.bot === q.bot), own: q.owners.includes("user_owner") ? [{ id: "con_1", name: "Tracker", label: "a", tools: [] }, { id: "con_2", name: "TRACKER", label: "b", tools: [{ name: "read", digest: "d" }] }] : [] }),
     grant: async (input) => void grants.push(input),
     granted: (key, service) => void told.push(`${key}:${service}`),
   };
-  return { app: new AppConnections(deps), grants, told };
+  return { app: new AppConnections(deps), grants, told, deps };
 }
 
 describe("connection asks in the app (work 080)", () => {
@@ -135,10 +135,18 @@ describe("what a published bot asks its owner for (design 031 5)", () => {
   it("is a connector where no built-in service has the name, chosen among the owner's connections the same way", async () => {
     const { app } = setup();
     expect(await app.toAsk(ask({ service: "tracker" }))).toMatchObject({ name: "Tracker", connector: true, found: { id: "con_1" } });
-    expect(await app.toAsk(ask({ service: "tracker", used: ["con_2"] }))).toMatchObject({ found: { id: "con_2", tools: [{ name: "read", digest: "d" }] } });
+    expect(await app.toAsk(ask({ service: "tracker", used: ["con_2"] }))).toMatchObject({ name: "TRACKER", found: { id: "con_2", tools: [{ name: "read", digest: "d" }] } });
     expect(await app.toAsk(ask({ service: "tracker", member: "usr_other" }))).toEqual({ name: "Tracker", connector: true, found: "none" });
     expect(await setup("U1", [{ connectionId: "con_2", bot: "cs_bot" }]).app.toAsk(ask({ service: "tracker" }))).toMatchObject({ found: "given" });
-    expect(await app.toAsk(ask({ service: "Gmail" }))).toMatchObject({ connector: false });
+  });
+
+  it("is the built-in service by either of its names, however written, whatever a connector is called", async () => {
+    const { app, deps } = setup();
+    deps.connectorToAsk = async () => ({ name: "Theirs", given: false, own: [{ id: "con_1", name: "Theirs", label: "a", tools: [] }] });
+    for (const service of ["Gmail", " gmail", "gmail ", "gmail\u200b", "calendar", "Google Calendar", "google  calendar", "Google Drive", "google sheets", "LINEAR"]) {
+      expect(await app.toAsk(ask({ service })), JSON.stringify(service)).toMatchObject({ connector: false });
+    }
+    expect(await app.toAsk(ask({ service: "Google Calendars" }))).toMatchObject({ connector: true });
   });
 
   it("is nothing when this bot has one already, whatever another bot has", async () => {

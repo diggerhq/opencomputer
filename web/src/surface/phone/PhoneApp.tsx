@@ -9,7 +9,7 @@ import { Composer } from '../ui/Composer'
 import { usePath } from '../ui/home-row'
 import { I } from '../ui/icons'
 import { TRAY } from '../ui/pane-classes'
-import { Rich } from '../ui/Rich'
+import { NeedAsk } from '../ui/NeedAsk'
 import { Scheduled } from '../ui/Scheduled'
 import { SettingsPickers } from '../ui/SettingsPickers'
 import { StartAs } from '../ui/StartAs'
@@ -129,7 +129,7 @@ function AnswerBox({ need, from }: { need: NeedRow; from: string }) {
         <section aria-label="Answering" data-tray="asks" className={cn(TRAY, 'max-h-[40dvh] overflow-y-auto overscroll-contain rounded-t-[calc(var(--radius-2xl)-1px)] py-2.5 pr-12 pl-3.5')}>
           <p className="text-muted-foreground text-meta truncate">{from}</p>
           <div className="text-pretty break-words font-medium">
-            <Rich text={need.what} />
+            <NeedAsk need={need} />
           </div>
           <Button variant="ghost" size="icon-touch" className="absolute top-0 right-0" aria-label="Not now" onClick={leave}>
             <X />

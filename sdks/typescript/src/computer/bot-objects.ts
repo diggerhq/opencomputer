@@ -52,6 +52,8 @@ export interface BotProposal {
   rights: string;
   /** A connector's: the tools the bot could call, each as its owner had approved it when the bot asked. */
   tools?: { name: string; digest: string }[];
+  /** How many more its owner had approved, too many to name in one question: a yes gives none of these. */
+  toolsLeftOut?: number;
   /** Who could talk to the bot when it asked: they get answers drawn from what it can use. */
   audience: BotAudience;
   /** The session that asked first, and what it said it needs this for. */

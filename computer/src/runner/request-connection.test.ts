@@ -41,6 +41,8 @@ describe('request_connection', () => {
   it.each([
     ['linear', 'linear'],
     ['Gmail', 'gmail'],
+    ['Google Calendar', 'calendar'],
+    ['gmail\u200b', 'gmail'],
     [D, D],
     [A, A],
     ['tracker', A],

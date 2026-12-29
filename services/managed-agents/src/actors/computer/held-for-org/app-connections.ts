@@ -20,6 +20,7 @@ import type { ApiReply, ApiRequest, AskableConnection, ConnectionsApiOp, Connect
 
 export type { ConnectionsApiOp };
 import { CONNECTION_SERVICES, type GrantableConnection, type GrantScope, isService } from "./connections.js";
+import { serviceCalled } from "../../../../../../computer/contracts/service-called.js";
 import { plainName } from "../../../../../../computer/contracts/plain-name.js";
 import { isConnectorId, serviceName } from "../../../connections/service-name.js";
 import { slackOwner } from "./connection-links.js";
@@ -116,16 +117,18 @@ export class AppConnections {
   /**
    * What a published bot would ask its owner for (design 031 5), of the owner's own connections: the one the bot it was
    * made from used last (`used`, the latest first), else their first. An account is never the agent's to name. A built-in
-   * service's name is never read as a connector's.
+   * service's name is never read as a connector's (`serviceCalled`).
    */
   async toAsk(q: { member: string; service: string; bot: string; used: string[] }): Promise<ConnectionToAsk> {
     const pick = <C extends { id: string }>(own: C[]) => q.used.map((id) => own.find((c) => c.id === id)).find((c) => c !== undefined) ?? own[0]!;
-    const service = q.service.toLowerCase();
-    if (!isService(service)) {
+    const service = serviceCalled(q.service);
+    if (!service) {
       const connector = await this.deps.connectorToAsk({ wanted: q.service, owners: this.ownersOf(q.member), bot: q.bot });
       if (!connector) return "no_service";
-      const { name, given, own } = connector;
-      return { name, connector: true, found: given ? "given" : own.length ? pick(own) : "none" };
+      if (connector.given || !connector.own.length) return { name: connector.name, connector: true, found: connector.given ? "given" : "none" };
+      // Of several with one name, however each is written, what the owner reads is the one picked.
+      const { name, ...found } = pick(connector.own);
+      return { name, connector: true, found };
     }
     const answer = (found: AskableConnection | "given" | "none"): ConnectionToAsk => ({ name: serviceName(service), connector: false, found });
     const own = await this.own(q.member, service);
