@@ -1321,6 +1321,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     storage: () => this.ctx.storage,
     encrypt: (value) => this.encryptSecret(value),
     decrypt: (ciphertext, iv) => this.decryptSecret(ciphertext, iv),
+    disconnect: (id) => void this.disconnectConnection(id),
   });
 
   /** The connector store, over RPC: `account.connectors().offered(…)` is one round trip. */

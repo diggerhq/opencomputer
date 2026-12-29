@@ -3,7 +3,7 @@ title: "Connectors"
 description: "Give sessions the tools of any MCP server: add the server, connect to it, approve its tools, and say which sessions may use them"
 ---
 
-A **connector** is an MCP server your organization has added. A **connection** is one person's access to it. A **grant** says which sessions may use a connection. A session then has the server's tools, and never the key.
+A **connector** is an MCP server your organization has added. A **connection** is one person's access to it. A **grant** says which sessions may use a connection. A session then has the server's tools, and never the key or token.
 
 ## Start
 
@@ -51,9 +51,10 @@ Adding a server asks it how people connect:
 | `auth` | Meaning |
 | --- | --- |
 | `none` | Anyone may use it |
+| `oauth` | You sign in at the service it names, its `issuer`, which never changes |
 | `header` | It takes a key in a request header |
 
-Servers that sign people in with OAuth are not supported yet: `422 sign_in_not_supported`. If such a server also takes a key, add it with `"auth": "header"`.
+If a server that signs people in also takes a key, add it with `"auth": "header"` to use the key instead.
 
 ## Connections
 
@@ -62,11 +63,11 @@ Servers that sign people in with OAuth are not supported yet: `422 sign_in_not_s
 | `POST /connections` | Connects you: `connector`, and a `label` if you want one. `201` |
 | `GET /connections?connector={connector}` | Lists yours at a connector. An admin's list has everybody's |
 | `GET /connections/{connection}` | Reads one |
-| `DELETE /connections/{connection}` | Disconnects it: its key is deleted and its grants end. Returns it, `disconnected` |
+| `DELETE /connections/{connection}` | Disconnects it: its key or token is deleted and its grants end. Returns it, `disconnected` |
 
 | `state` | Meaning |
 | --- | --- |
-| `pending` | It waits for its key |
+| `pending` | It waits for you to sign in or enter the key |
 | `review` | None of its tools is approved yet |
 | `connected` | Its approved tools can be used |
 | `disconnected` | It has ended. Make a new one to connect again |
@@ -75,8 +76,12 @@ Servers that sign people in with OAuth are not supported yet: `422 sign_in_not_s
 
 | `next.action` | Do this |
 | --- | --- |
+| `sign_in` | Open `next.url` in a browser, before `next.expiresAt`, and sign in there. Read the connection again for a new address. The service may first want an OAuth app of your own: the page then asks for its client ID and secret, and shows the redirect address to give it, which is the connector's own. Everyone who connects then signs in with that app, so only the person who added the connector or an admin can set it |
 | `enter_header` | Open `next.url` in a browser and enter the key there, before `next.expiresAt`. Read the connection again for a new address. The key is kept once the server has accepted it, and no route returns it |
 | `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool has changed or is new |
+| `connect_again` | The service ended your sign-in, and the connection is `disconnected`. Connect again, and approve and grant the new connection's tools |
+
+`next.url` is for the connection's owner, who has to be signed in to the dashboard in that browser. Nobody else can finish the connection with it, and an admin who reads the connection gets `null`. Sign-ins are renewed for you. When a call needs more access than you gave, the session is told so: connect again, and the service asks you for it.
 
 ## Tools
 
@@ -131,9 +136,9 @@ People and their API keys use these routes. An API key acts as the person who cr
 | `403 forbidden` | You may not do this |
 | `404 not_found` | No such thing, or one you cannot see |
 | `409 connection_not_connected` | None of its tools is approved, or it is disconnected |
-| `409 sign_in_refused` | The server no longer accepts the key |
+| `409 sign_in_refused` | The server no longer accepts the key or sign-in |
 | `409 tool_not_approved` | A grant names a definition that is not approved |
-| `422 server_not_supported` | The address does not answer as an MCP server |
+| `422 server_not_supported` | The address does not answer as an MCP server, or its sign-in cannot be used: it must support PKCE. The message says which |
 | `502 server_unreachable` | The server did not answer. Try again |
 
-{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,header-form,known-names,probe,network,mcp-route}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}
+{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,connect-page,header-form,sign-in,oauth,known-names,probe,network,mcp-route}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}
