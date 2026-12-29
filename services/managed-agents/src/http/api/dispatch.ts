@@ -179,9 +179,6 @@ async function routeApi(
       return out.error(403, "forbidden", "A published bot has no secrets.", { reason: "published_bot" });
     }
     if (route.op === "secrets.session.list") return call({ op: "secrets.session.list", sessionId });
-    if (route.op === "secrets.session.put" && (await orgOf(env, p.org).subjectOf(sessionId)).kind !== "owner") {
-      return out.error(403, "forbidden", "A published bot cannot be given secrets.", { reason: "published_bot" });
-    }
   }
   if (route.op.startsWith("secrets.")) {
     const name = route.sub!;

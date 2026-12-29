@@ -287,8 +287,11 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "ask
   /** Set by `proposal.accept` alone, for a `move` the copy from tracks carried: the depth cap does not refuse it. */
   carried?: true;
 };
-/** One entry of what a bot can use, to be asked for (design 031 5). `ownerUserId`: the identity of the bot's owner that has the connection. */
-export type AskFacts = { kind: "connection"; id: string; label: string; rights: string; ownerUserId: string };
+/**
+ * What a bot asks for (design 031 5): `name`, as its sessions may say it, and the entry of what it can use that a yes adds;
+ * null where its owner has none to give. `ownerUserId`: the identity of the bot's owner that has the connection.
+ */
+export type AskFacts = { name: string; entry: { kind: "connection"; id: string; label: string; rights: string; ownerUserId: string } | null };
 /** What the edge looks that entry up with. `used`: the connections the bot it was made from has used, the latest first. */
 export type AskStart = { bot: string; machine: string; owner: string; ownerName: string | null; used: string[] };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */

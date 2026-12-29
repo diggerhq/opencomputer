@@ -1,7 +1,8 @@
 // `POST /work/threads/{sid}/asks` (design 031 5): what a session beneath a published bot lacks, asked of the bot's owner.
 // A mutation by name and reply (`grant.ask`); the entry it asks for is looked up here first, among the owner's own, so
 // an agent names only a service and never an account. Org judges the session before the lookup and again when it records
-// the need (actors/org/asks.ts).
+// the need (actors/org/asks.ts). Whoever talks to the bot can have its session ask, so the answer is the same whether or
+// not the owner has such a connection, and never says which.
 
 import { computerOf, type ActorEnv } from "../../actors/addresses.js";
 import type { MutateRequest, OrgRpc } from "../../actors/org/contract.js";
@@ -25,9 +26,10 @@ export async function botAsk(c: { request: Request; env: ActorEnv; p: Principal;
   if (!start.ok) return refusalOf(out, start);
   const found = await computerOf(c.env, start.machine).connectionToAsk({ member: start.owner, service: id, bot: start.bot, used: start.used });
   if (found === "no_service") return out.error(400, "invalid_request", "No such service.", { field: "id" });
-  const refused = (reason: string, message: string) => out.error(409, "refused", message, { reason, owner: start.ownerName });
-  if (found === "given") return refused("already_given", `The bot can already use ${serviceName(id)}.`);
-  if (found === "none") return refused("owner_has_none", `The bot's owner has no ${serviceName(id)} connection to give it.`);
-  const ask = { kind: "connection", id: found.id, label: `${serviceName(id)} as ${found.displayName ?? found.label}`, rights: "use", ownerUserId: found.ownerUserId } as const;
+  const name = serviceName(id);
+  // Its own list says as much (`GET /connections`).
+  if (found === "given") return out.error(409, "refused", `The bot can already use ${name}.`, { reason: "already_given" });
+  const entry = found === "none" ? null : ({ kind: "connection", id: found.id, label: `${name} as ${found.displayName ?? found.label}`, rights: "use", ownerUserId: found.ownerUserId } as const);
+  const ask = { name, entry };
   return mutateReplyOf(out, await c.org().mutate(p, { name: "grant.ask", args: { sid, kind, id, reason }, ask, ...c.from }));
 }

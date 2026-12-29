@@ -6257,9 +6257,6 @@
                 "value": {
                   "type": "object",
                   "properties": {
-                    "needId": {
-                      "type": "string"
-                    },
                     "label": {
                       "type": "string"
                     },
@@ -6271,7 +6268,6 @@
                     }
                   },
                   "required": [
-                    "needId",
                     "label",
                     "owner"
                   ],

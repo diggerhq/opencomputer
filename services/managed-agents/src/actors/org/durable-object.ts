@@ -247,10 +247,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const needId = body.needId as string;
         const give = toGive(sql, needId);
         if (!give) return;
+        const { not, ...grant } = give;
+        if (not) return this.settle((tx) => gave(tx, needId, not));
         const account = this.out.account();
         if (!account) throw new Error("the Account object is not bound");
-        const given = await account.giveConnectionToBot(give);
-        return this.settle((tx) => gave(tx, needId, given));
+        const given = await account.giveConnectionToBot(grant);
+        return this.settle((tx) => gave(tx, needId, given ? null : "gone"));
       }
       case "Attachments.removeAll":
         return this.out.attachments()?.removeAll(attachmentPrefix(this.org, sessionId));
