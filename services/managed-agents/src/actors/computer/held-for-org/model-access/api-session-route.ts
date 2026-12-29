@@ -3,7 +3,7 @@
 // host never falls back to the organization's Claude route for a Codex model.
 
 import { harnessOnProfile } from "./harnesses.js";
-import type { ModelAccess, RouteReason } from "./model-access.js";
+import type { AgentHealth, ModelAccess, RouteReason } from "./model-access.js";
 import { webOwner } from "./model-access.js";
 import type { CalvinApiError } from "../../../../host-protocol/api-shapes.js";
 import type { CalvinGatewayToHost } from "../../../../host-protocol/frames.js";
@@ -60,6 +60,36 @@ export async function routeBotSession(
   if (route.mode === "refuse") return { session, refused: true, error: { code: "model_unavailable", status: 403, message: route.reason } };
   if (!deps.send({ t: "model", sessionKey: session.key, model: route })) return { session, error: DISCONNECTED };
   return { session: { ...session, harness }, model: route };
+}
+
+/**
+ * The subscription a member's threads run on, as `GET /me` gives it to every client. `fallback`: what runs their
+ * threads while it cannot: the organization's own key or subscription, our credits, or nothing (they are refused).
+ */
+export type MemberSubscription = {
+  provider: "claude" | "codex";
+  health: AgentHealth;
+  limitedUntil: string | null;
+  fallback: "backup" | "organization" | "credits" | "none";
+};
+
+/** Null: they have none connected, or chose to run on credits. `orgServes`: whether the organization's own credential for that provider is usable. */
+export async function memberSubscription(
+  access: ModelAccess,
+  user: string,
+  orgServes: (provider: "anthropic" | "openai") => Promise<boolean>,
+): Promise<MemberSubscription | null> {
+  const { choice, subscription } = access.agents.view(user);
+  if (!subscription || choice === "credits") return null;
+  const { provider, health, limitedUntil } = subscription;
+  const codex = provider === "codex";
+  if (!codex && health === "limited" && (subscription.backupHealth === "ok" || subscription.backupHealth === "unchecked")) {
+    return { provider, health, limitedUntil: limitedUntil ?? null, fallback: "backup" };
+  }
+  // As the seat's route decides it: a Codex thread leaves its seat for our models only at a usage limit.
+  const managed = access.models.policy?.().fallback !== "none" && (!codex || health === "limited");
+  const own = (await orgServes(codex ? "openai" : "anthropic")) || (codex && managed && (await orgServes("anthropic")));
+  return { provider, health, limitedUntil: limitedUntil ?? null, fallback: own ? "organization" : managed ? "credits" : "none" };
 }
 
 export async function routeApiSession(

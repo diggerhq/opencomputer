@@ -284,6 +284,8 @@ export interface ModelAccessModels {
   /** A session's harness from its next turn: Codex (on the owner's ChatGPT seat) or null, back to the default. */
   setHarness(sessionKey: string, harness: CalvinHarness | null): void;
   harness(sessionKey: string): CalvinHarness;
+  /** What runs a member's threads when their seat cannot: the platform's models, or nothing but the organization's own. Absent: managed. */
+  policy?(): { fallback: ModelFallback };
   /** Ask the host's proxy whether Anthropic takes `token`; null when no host with the proxy is connected. */
   probe(token: string, timeoutMs?: number): Promise<ProbeOutcome> | null;
   /** `probed` from the host. */

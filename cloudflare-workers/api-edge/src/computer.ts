@@ -39,6 +39,7 @@ export const COMPUTER_ERROR_MESSAGES: Record<string, string> = {
     "That's not a setup token. It starts with sk-ant-oat01-.",
   computer_agent_token_rejected:
     "That token didn't work. Run claude setup-token again and paste the new one.",
+  computer_agent_backup_conflict: "Connect a primary Claude plan first and use a different token for the backup.",
   computer_agent_rate_limited: "Too many tries. Wait a few minutes.",
   computer_agent_already_connected:
     "Someone else already connected a subscription for this organization.",
@@ -198,12 +199,17 @@ export function publicComputerAgent(
   if (typeof agent.managedModel !== "string" || !agent.managedModel) {
     return null;
   }
+  // Connections manages both plans even when the other harness is selected.
+  const plans = record(agent.subscriptions);
+  const claude = publicSubscription(plans?.claude);
+  const codex = publicSubscription(plans?.codex);
   const linkedSlackUser = publicSlackUser(agent.linkedSlackUser);
   return {
     choice,
     linked: agent.linked === true,
     ...(linkedSlackUser ? { linkedSlackUser } : {}),
     subscription,
+    ...(claude !== undefined && codex !== undefined ? { subscriptions: { claude, codex } } : {}),
     managedModel: agent.managedModel,
     // The harnesses this computer can run (work 082): the rollout gate and
     // kill switch. Absent from an older blue, so absent here too, and the
