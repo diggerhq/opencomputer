@@ -116,6 +116,16 @@ describe("GitHub App credentials", () => {
     ).resolves.toMatchObject({ repositories: [{ id: 101, fullName: "acme/api" }] });
   });
 
+  it("narrows by id, and never asks with an empty list, which GitHub reads as every repository", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ token: "t", expires_at: "2026-09-11T20:00:00Z", repositories: [{ id: 101, full_name: "acme/api" }] }, { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const mint = (repositoryIds: number[]) => mintGitHubInstallationToken({ appJwt: "app-jwt", installationId: 123, permissions: { contents: "read" }, repositoryIds });
+    await expect(mint([])).rejects.toThrow(/at least one/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(mint([101])).resolves.toMatchObject({ repositories: [{ id: 101, fullName: "acme/api" }] });
+    expect(JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({ permissions: { contents: "read" }, repository_ids: [101] });
+  });
+
   it("reads the repository selection owned by a GitHub installation", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       Response.json({

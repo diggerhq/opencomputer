@@ -11,6 +11,7 @@ import { orgOf, type ActorEnv } from "../actors/addresses.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
 import { publishedMayCall } from "../auth/published-routes.js";
 import type { RequestIdentity } from "./auth.js";
+import { aheadOfDoor } from "./computer-grants.js";
 import { API_SURFACE_HEADER, apiRefusal } from "../http/api/dispatch.js";
 import { problem } from "./http.js";
 
@@ -19,11 +20,19 @@ export async function sessionKeyDoor(request: Request, env: ActorEnv, identity: 
   const agent = identity.ocPrincipal?.kind === "agent" ? identity.ocPrincipal.session : undefined;
   if (identity.principal !== COMPUTER_PRINCIPAL && !agent) return null;
   const session = agent ?? identity.sessionKey;
+  // api-edge writes both from one key. Two sessions in one assertion would be judged as one and served as the other.
+  if (agent && identity.sessionKey && agent !== identity.sessionKey) {
+    return refuse(request, "session_mismatch", "This request names two sessions.");
+  }
+  const listed = publishedMayCall(request.method, url.pathname);
+  // The routes on the list, but for asking the owner, ask the Computer next whom the session's grants are for: asked
+  // beside Org, not after it, as each is a trip of its own. Read only past the door (computer-grants.ts `grantAudience`).
+  if (session && listed) aheadOfDoor(env as unknown as Env, identity);
   identity.subject = session ? await orgOf(env, identity.accountId).subjectOf(session) : { kind: "none" };
   if (identity.subject.kind === "none") {
     return refuse(request, "session_ended", "This key's session does not exist, or acts as a bot that is not running.");
   }
-  if (identity.subject.kind === "bot" && !publishedMayCall(request.method, url.pathname)) {
+  if (identity.subject.kind === "bot" && !listed) {
     return refuse(request, "published_bot", "A published bot cannot use this route.");
   }
   return null;
