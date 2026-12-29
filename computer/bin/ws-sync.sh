@@ -80,10 +80,12 @@ forward() {
     *) why="fast-forward: $(ws_why 'Command failed: git merge-base --is-ancestor')"; return 0 ;;
   esac
   # The view has a copy of HEAD: a branch switched to since would get this one's files.
-  if ! timeout 10 cmp -s "$ws_common/HEAD" "$GIT_DIR/HEAD" </dev/null; then
-    why='checkout changed branch meanwhile; not fast-forwarded'
-    return 0
-  fi
+  timeout 10 cmp -s "$ws_common/HEAD" "$GIT_DIR/HEAD" </dev/null 2>/dev/null || rc=$?
+  case $rc in
+    0) ;;
+    1) why='checkout changed branch meanwhile; not fast-forwarded'; return 0 ;;
+    *) why='fast-forward: HEAD could not be read again'; return 0 ;;
+  esac
   # Downloads file contents on a partial clone, so it can take as long as a fetch.
   ws_in "$clone" git merge --ff-only --quiet "$remote" >/dev/null || {
     why="fast-forward: $(ws_why "Command failed: git merge --ff-only --quiet origin/$b")"

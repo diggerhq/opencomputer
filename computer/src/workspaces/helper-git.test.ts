@@ -39,21 +39,21 @@ let clone: string;
 // Many script runs in a case: the default five seconds depend on the machine's load.
 vi.setConfig({ testTimeout: 30_000 });
 const run = (script: string, args: string[], stdin?: string) => hostScripts(clones).run(script, args, { stdin, timeoutMs: 20_000 });
-/** The scripts with a limit of three seconds on each quick git: enough for one that answers, on a loaded machine too. */
+/** The scripts with a limit of three seconds on each quick git and each read: enough for one that answers, on a loaded machine too. */
 const quickScripts = () => {
   const dir = path.join(root, 'bin');
   execFileSync('cp', ['-a', path.resolve('bin'), dir]);
-  for (const f of readdirSync(dir).filter((x) => /^ws-.*\.sh$/.test(x))) writeFileSync(path.join(dir, f), readFileSync(path.join(dir, f), 'utf8').replace(/\bws_quick=[1-9]\d*/g, 'ws_quick=3'));
+  for (const f of readdirSync(dir).filter((x) => /^ws-.*\.sh$/.test(x))) writeFileSync(path.join(dir, f), readFileSync(path.join(dir, f), 'utf8').replace(/\bws_quick=[1-9]\d*/g, 'ws_quick=3').replace(/\btimeout [12]0 (sed|head|cmp|find)\b/g, 'timeout 3 $1').replace('-le 20 ] || ws_max=20', '-le 3 ] || ws_max=3'));
   return dir;
 };
-/** A script with those limits, where git never answers one command in the clone (`*`: any), as at a pipe it reads. */
-const quickly = (command: string, script: string, args: string[], input?: string) => {
-  const slow = path.join(root, `slow-${command === '*' ? 'any' : command}`);
-  mkdirSync(slow);
-  writeFileSync(path.join(slow, 'git'), `#!/bin/sh\nfor a in "$@"; do case $PWD:$a in ${clone}:${command}) exec sleep 30 ;; esac; done\nPATH=${env.PATH} exec git "$@"\n`, { mode: 0o755 });
+/** A script with those limits, where a program never answers when an argument matches, as at a pipe it reads; `git` in `at` only. */
+const hanging = (program: string, arg: string, script: string, args: string[], input?: string, at = program === 'git' ? clone : '*') => {
+  const slow = mkdtempSync(path.join(root, 'slow-'));
+  writeFileSync(path.join(slow, program), `#!/bin/sh\nfor a in "$@"; do case $PWD:$a in ${at}:${arg}) exec sleep 30 ;; esac; done\nPATH=${env.PATH} exec ${program} "$@"\n`, { mode: 0o755 });
   rmSync(path.join(root, 'bin'), { recursive: true, force: true });
   return execFileSync('sh', [path.join(quickScripts(), script), ...args], { env: { ...env, PATH: `${slow}:${env.PATH}` }, encoding: 'utf8', input, timeout: 20_000 });
 };
+const quickly = (command: string, script: string, args: string[], input?: string) => hanging('git', command, script, args, input);
 const commit = (dir: string, file: string, text: string) => {
   writeFileSync(path.join(dir, file), text);
   git(dir, 'add', '-A');
@@ -386,6 +386,29 @@ describe("the scripts still do their work without the clone's configuration", ()
     git(clone, 'fetch', '--quiet', 'origin');
     for (const asked of ['symbolic-ref', 'merge-base'])
       expect(quickly(asked, 'ws-sync.sh', ['--only=forward', clones, 'alpha', 'main', remote]), asked).toMatch(/^alpha\tok\tkept\t[0-9a-f]+\tfast-forward: fatal: git gave no answer in 3 s\n$/);
+  });
+
+  it('no read of what a session writes is waited for without a limit', async () => {
+    git(clone, 'fetch', '--quiet', 'origin');
+    git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', path.join(root, 'wt'));
+    const forward = ['--only=forward', clones, 'alpha', 'main', remote];
+    expect(hanging('find', '*/objects', 'ws-sync.sh', forward)).toMatch(/^alpha\tfailed\tfatal: .* could not be looked through/);
+    expect(hanging('cmp', '*/HEAD', 'ws-sync.sh', forward)).toMatch(/^alpha\tok\tkept\t[0-9a-f]+\tfast-forward: HEAD could not be read again\n$/);
+    for (const [program, arg] of [['sed', '*gitdir*'], ['head', '*/commondir']] as const)
+      expect(hanging(program, arg, 'ws-inspect.sh', ['--only=state', clones, root, 'wt']), program).toMatch(/^1\tok\tdirty\t/);
+  });
+
+  it('ws-snapshot.sh waits for no git on the clone without a limit', async () => {
+    rmSync(path.join(clone, 'a.txt')); // something deleted, so every step runs
+    const why = { '*^{tree}': 'fatal: git gave no answer in 3 s', 'hash-object': 'fatal: git gave no answer in 3 s', '--index-info': 'could not write what changed', show: 'fatal: git gave no answer in 3 s', 'commit-tree': 'could not commit the snapshot' };
+    for (const [arg, said] of Object.entries(why))
+      expect(hanging('git', arg, 'ws-snapshot.sh', [clones, 'T1', 'alpha=https://github.com/acme/alpha'], undefined, '*'), arg).toBe(`1\tfailed\t${said}\n`);
+  }, 60_000);
+
+  it("the question for a clone's base has its own limit, not a fetch's", async () => {
+    git(clone, 'remote', 'set-head', 'origin', '--delete');
+    execFileSync('cp', ['-a', template, path.join(clones, 'beta')]);
+    expect(quickly('set-head', 'ws-syncall.sh', ['fetch', clones, '60'], `alpha\t${remote}\t\nbeta\t${remote}\t\n`)).toMatch(/^alpha\tfailed\t.*\nbeta\tok\tmain\tfetched\t/);
   });
 
   it('ws-forget.sh does not call a branch gone when git gives no answer', async () => {
