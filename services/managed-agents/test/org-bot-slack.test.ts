@@ -13,7 +13,7 @@ import { routeComputerApi } from "../src/http/api/dispatch.js";
 const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; SLACK: DurableObjectNamespace<SlackDurableObject> };
 vi.setConfig({ testTimeout: 30_000 });
 
-const TOKEN = "xoxe.xoxp-1-PastedByTheOwner";
+const TOKEN = "xoxe.xoxp-1-pasted-pasted";
 const SECRETS = { client_id: "1.2", client_secret: "the-client-secret", signing_secret: "the-signing-secret" };
 const MADE = { ok: true, app_id: "A0BOT", credentials: SECRETS };
 
@@ -99,7 +99,7 @@ describe("a published bot's own Slack app", () => {
       JSON.stringify(sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\'").map((t) => sql.exec(`SELECT * FROM "${t.name}"`)));
     const kept = (await w.inSlack(all)) + (await w.inOrg(all)) + logged.join("\n");
     expect(kept).toContain("A0BOT");
-    for (const secret of ["PastedByTheOwner", SECRETS.client_secret, SECRETS.signing_secret]) expect(kept).not.toContain(secret);
+    for (const secret of ["pasted-pasted", SECRETS.client_secret, SECRETS.signing_secret]) expect(kept).not.toContain(secret);
   });
 
   it("is made once: another request, at the same time or later, answers with the attempt that is there", async () => {
