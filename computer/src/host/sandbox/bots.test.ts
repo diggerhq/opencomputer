@@ -237,7 +237,8 @@ describe("a published bot's folder", () => {
     expect(names()).toEqual(['alpha', 'beta']);
     for (const text of ['1\n', '', '99999999999999999999\n']) {
       writeFileSync(file('seen'), text);
-      await t.bots.follow(BOT, list(3, [repo('alpha'), repo('beta')]));
+      await t.bots.follow(BOT, list(2, [repo('alpha')])); // overtaken by the list itself
+      expect(names()).toEqual(['alpha', 'beta']);
       expect(readFileSync(file('seen'), 'utf8')).toBe('3\n');
     }
   });
