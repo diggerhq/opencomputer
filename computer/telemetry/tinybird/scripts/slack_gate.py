@@ -26,6 +26,15 @@ rises above the larger of zero and its A/A percentile. A positive delay inside t
 independent run confirms it. Supply --aa twice for the same name. The lower allowance applies. A mismatch
 in turn counts, turn sequence, block counts or call shape holds the cohort.
 
+Two things are not a rise or a mismatch by 4.8's own rule (2026-12-29). Up to 15 ms more at p50 and p95 on first
+text, the stream and the close (`first_text`; `text`, `worst_character`; `last_text`, `stream`) needs no A/A run to
+allow it, and where the A/A percentile is larger that is the bar, not the two added. The working status, a card and
+an edit have no such allowance. And one write fewer in a turn is the same shape where the text it would have carried
+is in the write beside it or in the stop: the comparison is of where each block of text ends and in what order the
+blocks and the other calls come, not of how many appends cut it. Text that no call carries is still a hold. Beside
+the writer the same holds: a `calls` row of `chat.appendStream with text` with a write missing or extra is no parity
+difference where every `text` row is clean and neither `stream` nor `last_text` rises; an append with no text is.
+
   python -I slack_gate.py … warm=run1.ndjson --aa warm=run2.ndjson --aa warm=run3.ndjson
 
 A cohort passes, fails or holds, and only all passing with no evidence gap exits zero. `hold` is said with its reason
@@ -73,10 +82,10 @@ FELT = [
 # The kinds of writer call that end a felt moment. Until a message is acknowledged and the model has it, neither writer has a part.
 WRITER = {
     "send_to_first_text": ("first_text",),
-    "send_to_final": ("stream", "edit", "last_text"),
+    "send_to_final": ("stream", "edit", "text_edit", "last_text"),
     "start_to_first_text": ("first_text",),
     "text_lag": ("text",),
-    "end_to_final": ("stream", "edit", "last_text"),
+    "end_to_final": ("stream", "edit", "text_edit", "last_text"),
     "file_shown": ("file",),
     "card_shown": ("edit",),
 }
@@ -89,7 +98,8 @@ ENDS = {
     "last_text": "last text",
     "worst_character": "worst single-character wait",
     "stream": "reply final",
-    "edit": "reply final, card",
+    "edit": "card",
+    "text_edit": "reply text edit",
     "file": "file shown",
     "status": "working status",
     "other": "",
@@ -97,6 +107,12 @@ ENDS = {
 PARITY = ("turns", "calls", "appends", "order", "text")
 # Not compared: the writer uploads nothing in shadow and outbound files stay on the runner's path (029 4.8).
 APART = {"file": "not compared: the runner uploads, the shadow does not"}
+# What the writer may add to first text, the stream and the close without it being a rise (029 4.8, 2026-12-29), in ms.
+# The working status has none, nor a card-only edit: nothing was allowed there.
+# The pipe's row for appends that carry text, and the kinds of writer call that close a reply.
+CUT = "chat.appendStream with text"
+CLOSE = ("stream", "text_edit", "last_text")
+ALLOWED = dict.fromkeys(("first_text", "text", "worst_character", "last_text", "stream", "text_edit"), 15)
 
 
 def cte(name: str, params: dict) -> str:
@@ -218,14 +234,18 @@ def against_itself(first: tuple[str, str, str], second: tuple[str, str, str], pa
         return list(dict.fromkeys(item for c in of for item in (c["_data"].get("first_item"), c["_data"].get("last_item")) if item))
 
     def shape(of, names):
+        """The calls in order, with text apart from the call that carries it: which of a stream's calls takes a piece of
+        text (the start, an append or the stop) is the clock's doing, so one write fewer is the same shape where its
+        neighbour has the text. Text that no call has leaves the block's end short, which the pairing below holds on."""
         rank = {name: i for i, name in enumerate(names)}
         result = []
         for call in of:
             d = call["_data"]
-            part = (d["method"], rank.get(d.get("last_item")))
-            if part[0] == "chat.appendStream" and result and result[-1] == part:
-                continue
-            result.append(part)
+            text = ("text", rank[d["last_item"]]) if d.get("last_item") else None
+            mark = None if d["method"] == "chat.appendStream" and text else (d["method"], None)
+            for part in (mark, text) if d["method"] == "chat.startStream" else (text, mark):
+                if part and not (part[0] == "text" and result and result[-1] == part):
+                    result.append(part)
         return result
 
     def public(t):
@@ -241,6 +261,9 @@ def against_itself(first: tuple[str, str, str], second: tuple[str, str, str], pa
         left, right = blocks(a), blocks(b)
         if len(left) != len(right):
             raise ValueError(f"turn {index} block counts {len(left)} vs {len(right)}")
+        shared = set(left) & set(right)
+        if any(x != y and (x in shared or y in shared) for x, y in zip(left, right, strict=True)):
+            raise ValueError(f"turn {index} shared blocks reordered")
         if shape(a, left) != shape(b, right):
             raise ValueError(f"turn {index} call or block order differs ({len(a)} vs {len(b)} calls)")
         same = dict(zip(right, left, strict=True))
@@ -258,13 +281,13 @@ def against_itself(first: tuple[str, str, str], second: tuple[str, str, str], pa
     return g.name, len(turns), tuple(t["event_id"] for t in others)
 
 
-def lag(shadow: list[dict], baselines: list[list[dict]]) -> tuple[list[str], int, bool]:
-    """The writer's `ready_lag` rows, each over its A/A row where there is one, and how many rise."""
+def lag(shadow: list[dict], baselines: list[list[dict]]) -> tuple[list[str], list[str], bool]:
+    """The writer's `ready_lag` rows, each over its A/A row where there is one, and the split of each that rises."""
     def of(rows):
         return sorted((r for r in rows if r["measure"] == "ready_lag"), key=lambda r: (r["split"], r["start"]))
 
     floors = [{(r["split"], r["start"]): r for r in of(noise)} for noise in baselines]
-    rows, rises, pending = [], 0, False
+    rows, rises, pending = [], [], False
     for r in of(shadow):
         aa = [f.get((r["split"], r["start"])) for f in floors]
         rise = []
@@ -272,12 +295,15 @@ def lag(shadow: list[dict], baselines: list[list[dict]]) -> tuple[list[str], int
             if r["split"] in APART or r[k] is None or r[k] <= 0:
                 continue
             # Every independent replay must justify the allowance. A missing row gives no allowance.
-            bar = min((max(0, a[k]) if a and a[k] is not None else 0 for a in aa), default=0)
+            # Where 4.8 allows a wait, the bar is the larger of that and the noise, never their sum.
+            noise = min((max(0, a[k]) if a and a[k] is not None else 0 for a in aa), default=0)
+            allowed = ALLOWED.get(r["split"], 0)
+            bar = max(noise, allowed)
             if r[k] > bar:
-                rise.append(f"{k} {signed(r[k])}" + (f" over {signed(bar)}" if aa else ""))
-            elif len(aa) < 2:
+                rise.append(f"{k} {signed(r[k])}" + (f" over {signed(bar)}" if aa or allowed else ""))
+            elif r[k] > allowed and len(aa) < 2:
                 pending = True
-        rises += bool(rise)
+        rises += [r["split"]] * bool(rise)
         figures = ", ".join(f"{signed(a['p50'])} / {signed(a['p95'])} (n {a['n']})" if a else "missing" for a in aa)
         rows.append([f"`{r['split']}`", ENDS.get(r["split"], ""), r["start"], str(r["n"]), signed(r["p50"]), signed(r["p95"]), signed(r["max"]), str(r["missing"] or ""), figures, APART.get(r["split"]) or ", ".join(rise)])
     if not rows:
@@ -286,11 +312,19 @@ def lag(shadow: list[dict], baselines: list[list[dict]]) -> tuple[list[str], int
     return lines, rises, pending
 
 
-def parity(shadow: list[dict]) -> tuple[list[str], int]:
-    """What the two writers did not do alike, and in how many rows."""
+def unalike(rows: list[dict], later: bool = False) -> list[dict]:
+    """The rows in which the two sides differ. An append with text that one side did not make is a cut at another
+    place, not a difference, where every block of text ends alike and the close is not later (4.8, 2026-12-29)."""
+    text = [r for r in rows if r["measure"] == "text"]
+    whole = bool(text) and not later and not any(r["missing"] or r["extra"] or r["differ"] or r["split"] != "" for r in text)
+    return [r for r in rows if (r["missing"] or r["extra"] or r["differ"]) and not (whole and (r["measure"], r["split"]) == ("calls", CUT) and not r["differ"])]
+
+
+def parity(shadow: list[dict], later: bool = False) -> tuple[list[str], int]:
+    """What the two writers did not do alike, and in how many rows. `later`: the writer's close rises."""
     got = sorted((r for r in shadow if r["measure"] in PARITY), key=lambda r: (PARITY.index(r["measure"]), r["start"], r["split"]))
     rows = [[f"`{r['measure']}`", r["start"], r["split"], str(r["n"]), *(str(r[k] or "") for k in ("missing", "extra", "differ"))] for r in got]
-    off = sum(1 for r in got if r["missing"] or r["extra"] or r["differ"])
+    off = len(unalike(got, later))
     if not rows:
         rows = [["`turns`", "", "", "0", "", "", ""]]
     lines = table(["Measure (`slack_shadow`)", "Start", "Split", "n", "Missing", "Extra", "Differ"], rows, 3)
@@ -306,7 +340,7 @@ def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, s
     read = reader(source)
     chain, shadow = read("slack_chain", params), read("slack_shadow", params)
     holds, baselines, runs = [], [], set()
-    said = "no A/A run: a rise is above zero"
+    said = "no A/A run: only the fixed 15 ms allowance applies"
     for second in seconds or []:
         if source == "production" or second[0] == "production":
             sys.exit(f"{name}: A/A needs two events files")
@@ -320,17 +354,18 @@ def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, s
             continue
         runs.update(identity)
         noise = reader(both)("slack_shadow", {k: v for k, v in params.items() if k != "writer_since"})
-        if any(r["missing"] or r["extra"] or r["differ"] or r["measure"] == "writer_start_unknown" or r["split"] == "unknown end" for r in noise):
+        if unalike(noise) or any(r["measure"] == "writer_start_unknown" or r["split"] in ("unknown end", "not compared") for r in noise):
             holds.append("A/A calls did not pair completely")
         baselines.append(noise)
         said = f"A/A over {paired} turns, {len(baselines)} replay(s), in argument order"
-    lags, rises, pending = lag(shadow, baselines)
+    lags, risen, pending = lag(shadow, baselines)
+    rises = len(risen)
     if pending:
         holds.append("positive lag within one A/A bar needs an independent repeat")
-    par, off = parity(shadow)
+    par, off = parity(shadow, later=any(split in CLOSE for split in risen))
     compared = sum(r["n"] - r["missing"] - r["extra"] for r in shadow if r["measure"] == "turns" and r["start"] != "unknown")
     if ambiguous := sum(r["n"] for r in shadow if r["measure"] == "text" and r["split"] == "unknown end"):
-        holds.append(f"{ambiguous} turns have no unambiguous final text block")
+        holds.append(f"{ambiguous} blocks have no unambiguous end")
     if legacy := sum(r["n"] for r in shadow if r["measure"] == "unmarked_text"):
         holds.append(f"{legacy} turns lack shown offsets and cannot be compared")
     if unknown := sum(r["n"] for r in shadow if r["measure"] == "writer_start_unknown"):

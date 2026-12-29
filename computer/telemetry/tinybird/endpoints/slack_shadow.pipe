@@ -1,5 +1,5 @@
 DESCRIPTION >
-    Design 029 S4, "What shadow compares": the Slack calls the platform's thread writer would have made (`shadow.call`) beside the calls the runner made (`surface.call`), for turns that started in `[since, until)`. One row per `measure`, `start` and `split`; no text is in either fact, only where it lies. `turns`: `n` turns with a call on either side, `missing` the writer made none, `extra` the runner made none. A runner-only turn is missing from the first writer fact or the explicit `writer_since`. With neither, `writer_start_unknown` counts runner-only turns in `n` without a missing or extra verdict. Re-read recent windows after calls arrive. The pipe allows six hours beyond the window for calls of turns in it. The other measures read turns with calls on both sides. `calls` (`split`: the method): `n` runner calls (adjacent appends to the same block count once, with raw totals by side in `appends`), `missing` the writer made fewer in the turn, `extra` it made more; `agents.sessions.rename` counts turns with runner renames and has no writer obligation or timing comparison, and a rename the writer makes is never paired with the runner's: each is `extra`; a writer call that names no turn is `extra` under `start = unknown`, kept to the window by its own time (the writer is fed nothing outside a turn, so such a call is a fault and is counted, not dropped). `order`: `n` calls on both sides (the k-th of a method in a turn is one call), `differ` those the writer asked for before a call the runner asked for after. `text`: `n` blocks named by either side. Only a common final block has comparable end offsets (`differ` when unequal). Only text marked `offset_unit = shown` on both sides is comparable. Older turns count once under `unmarked_text` instead of text lag. Other blocks have `split = not compared` because one write can span blocks. `ready_lag`, in ms and signed (the writer is ahead of the runner where the runner held text back): the writer's `requested_at` minus the runner's; `split = text` is the mean added wait per shared UTF-16 unit per turn. `first_text` and `last_text` compare the first and last text writes. `worst_character` reports the largest individual wait against its own A/A bar. Other splits compare the k-th call of a method. Two machines, two clocks: the lag carries their error. `start` is the turn's: `cold` (`dispatch.parked`), `new` (the runner's first), `warm`, `unknown` (no `turn.started` names it: every writer-only turn). Runner rows use a session id or a legacy thread key. Writer rows use the session id where known and otherwise the thread key. The turn is `public_turn_id` on `shadow.call` and on the runner's `turn.started`, whose `turn_id` its calls carry. Left out: runner calls outside a turn (a command's answer is not the session's), runner calls Slack refused (the retry counts) and runner-only turns before a known writer start. An explicit surface takes precedence over the legacy Slack thread key. Placement is not a column: an object does not know its colo, and every writer is made beside the hosts. A mismatch is a row here, read per release like `slack_chain`; nothing pages. Synthetic traffic is excluded unless `include_synthetic`.
+    Design 029 S4, "What shadow compares": the Slack calls the platform's thread writer would have made (`shadow.call`) beside the calls the runner made (`surface.call`), for turns that started in `[since, until)`. One row per `measure`, `start` and `split`; no text is in either fact, only where it lies. `turns`: `n` turns with a call on either side, `missing` the writer made none, `extra` the runner made none. A runner-only turn is missing from the first writer fact or the explicit `writer_since`. With neither, `writer_start_unknown` counts runner-only turns in `n` without a missing or extra verdict. Re-read recent windows after calls arrive. The pipe allows six hours beyond the window for calls of turns in it. The other measures read turns with calls on both sides. `calls` (`split`: the method, and `chat.appendStream with text` for an append that carries text, apart from one that carries none: the first is a cut of a block's text, which the start, another append or the stop can carry as well, so its count is for the reader of `text` to weigh): `n` runner calls (adjacent appends to the same block count once, with raw totals by side in `appends`), `missing` the writer made fewer in the turn, `extra` it made more; `agents.sessions.rename` counts turns with runner renames and has no writer obligation or timing comparison, and a rename the writer makes is never paired with the runner's: each is `extra`; a writer call that names no turn is `extra` under `start = unknown`, kept to the window by its own time (the writer is fed nothing outside a turn, so such a call is a fault and is counted, not dropped). `order`: `n` calls on both sides (the k-th of a method in a turn is one call), `differ` those the writer asked for before a call the runner asked for after. `text`: `n` blocks named by either side. Every block with an observable end has comparable end offsets (`differ` when unequal). Only text marked `offset_unit = shown` on both sides is comparable. Older turns count once under `unmarked_text` instead of text lag. Spanning writes and tied timestamps leave unknown ends. Text-bearing edits use text_edit. `ready_lag`, in ms and signed (the writer is ahead of the runner where the runner held text back): the writer's `requested_at` minus the runner's; `split = text` is the mean added wait per shared UTF-16 unit per turn. `first_text` and `last_text` compare the first and last text writes. `worst_character` reports the largest individual wait against its own A/A bar. Other splits compare the k-th call of a method. Two machines, two clocks: the lag carries their error. `start` is the turn's: `cold` (`dispatch.parked`), `new` (the runner's first), `warm`, `unknown` (no `turn.started` names it: every writer-only turn). Runner rows use a session id or a legacy thread key. Writer rows use the session id where known and otherwise the thread key. The turn is `public_turn_id` on `shadow.call` and on the runner's `turn.started`, whose `turn_id` its calls carry. Left out: runner calls outside a turn (a command's answer is not the session's), runner calls Slack refused (the retry counts) and runner-only turns before a known writer start. An explicit surface takes precedence over the legacy Slack thread key. Placement is not a column: an object does not know its colo, and every writer is made beside the hosts. A mismatch is a row here, read per release like `slack_chain`; nothing pages. Synthetic traffic is excluded unless `include_synthetic`.
 
 TOKEN "calvin_read" READ
 
@@ -108,7 +108,7 @@ SQL >
         JSONExtractInt(e.data, 'last_offset') AS offset,
         JSONExtractString(e.data, 'first_item') AS first_item,
         JSONExtractString(e.data, 'offset_unit') = 'shown' AS shown,
-        toInt64(0) AS carried
+        toInt64(0) AS carried, JSONExtractInt(e.data, 'first_offset') AS begins
     FROM ss_events AS e
     INNER JOIN ss_turns AS t ON t.session_key = e.session_key AND t.turn_id = e.turn_id
     WHERE e.event_name = 'surface.call' AND JSONExtractString(e.data, 'status') = 'ok'
@@ -123,7 +123,7 @@ SQL >
         JSONExtractInt(data, 'last_offset'),
         JSONExtractString(data, 'first_item'),
         JSONExtractString(data, 'offset_unit') = 'shown',
-        if(JSONExtractString(data, 'first_item') = JSONExtractString(data, 'last_item'), JSONExtractInt(data, 'text_chars'), 0)
+        if(JSONExtractString(data, 'first_item') = JSONExtractString(data, 'last_item'), JSONExtractInt(data, 'text_chars'), 0), JSONExtractInt(data, 'first_offset')
     FROM ss_shadow
 
 NODE ss_scope
@@ -143,7 +143,7 @@ SQL >
             multiIf(t.id = '', 'unknown', t.id IN (SELECT dispatch_id FROM ss_events WHERE event_name = 'dispatch.parked' AND JSONExtractString(data, 'method') = 'turns.send' AND dispatch_id != ''), 'cold', t.first, 'new', 'warm') AS start
         FROM (
             SELECT session_key, turn, countIf(side = 'runner' AND method != 'agents.sessions.rename') AS r, countIf(side = 'shadow') AS s, minIf(requested, side = 'shadow') AS first_shadow,
-                groupArray((side, method, requested, item, offset, first_item, shown, carried)) AS calls
+                groupArray((side, method, requested, item, offset, first_item, shown, carried, if(first_item = item, begins, 0))) AS calls
             FROM ss_raw
             GROUP BY session_key, turn
         ) AS c
@@ -168,10 +168,10 @@ NODE ss_shape
 DESCRIPTION >
     The clock can cut one block into more writes without changing order. Keep every write for text timing and raw counts. Compare only the first of each consecutive run of appends to the same block.
 SQL >
-    SELECT session_key, turn, start, both, side, method, requested, item,
-        row_number() OVER (PARTITION BY session_key, turn, side, method ORDER BY requested, item, offset) AS k
+    SELECT session_key, turn, start, both, side, method, requested, item, shown,
+        row_number() OVER (PARTITION BY session_key, turn, side, method, method = 'chat.appendStream' AND item != '' ORDER BY requested, item, offset) AS k
     FROM ss_k
-    WHERE method != 'chat.appendStream' OR previous != tuple(method, item)
+    WHERE method != 'chat.appendStream' OR item = '' OR previous != tuple(method, item)
 
 NODE ss_pairs
 SQL >
@@ -181,12 +181,13 @@ SQL >
         method,
         k,
         any(start) AS start,
-        multiIf(method IN ('chat.startStream', 'chat.appendStream', 'chat.stopStream'), 'stream', method IN ('chat.postMessage', 'chat.update'), 'edit', startsWith(method, 'files.'), 'file', method IN ('agents.sessions.setStatus', 'reactions.add'), 'status', 'other') AS kind,
+        multiIf(method IN ('chat.startStream', 'chat.appendStream', 'chat.stopStream'), 'stream', method IN ('chat.postMessage', 'chat.update') AND countIf(item != '' AND shown) = 2, 'text_edit', method IN ('chat.postMessage', 'chat.update'), 'edit', startsWith(method, 'files.'), 'file', method IN ('agents.sessions.setStatus', 'reactions.add'), 'status', 'other') AS kind,
         countIf(side = 'runner') > 0 AS in_r,
         countIf(side = 'shadow') > 0 AS in_s,
         minIf(requested, side = 'runner') AS r_at,
         minIf(requested, side = 'shadow') AS s_at,
-        countIf(side = 'runner' AND item != '') > 0 AS r_text
+        countIf(side = 'runner' AND item != '') > 0 AS r_text,
+        method = 'chat.appendStream' AND countIf(item != '') > 0 AS cut
     FROM ss_shape
     WHERE (both AND (method != 'agents.sessions.rename' OR side = 'shadow'))
         OR (method = 'agents.sessions.rename' AND side = 'runner' AND k = 1)
@@ -220,37 +221,49 @@ SQL >
 
 NODE ss_blocks
 DESCRIPTION >
-    A spanning call names the earlier block but does not give its end. Compare the two final identities and lengths once, on the runner's final block. An ambiguous end holds the turn. The fold can hold back a suffix. Only a total above the block's last offset is impossible. Exclude writes explicitly spanning blocks from that total.
+    Compare each block separately. A spanning write omits the earlier block's end. Do not infer it from a prefix.
 SQL >
     SELECT start, block,
-        marked AND length(r_items) = 1 AND length(s_items) = 1 AS known_end,
-        known_end AND block = r_items[1] AS comparable,
-        marked AND NOT known_end AND block = blocks[1] AS ambiguous,
-        (comparable AND (r_items != s_items OR r_end != s_end)) OR
-            (marked AND arraySum(c -> if(c.4 = block, c.8, 0), writes) >
-                arrayMax(c -> if(c.1 = 'shadow' AND c.4 = block, c.5, 0), writes)) AS unequal
+        arrayAll(c -> c.7, writes) AS marked,
+        arrayExists(c -> c.6 = block AND c.4 != block, writes) AS spans,
+        arrayFilter(c -> c.4 = block, writes) AS pieces,
+        arrayFilter(c -> c.1 = 'runner', pieces) AS runner,
+        arrayFilter(c -> c.1 = 'shadow', pieces) AS writer,
+        marked AND NOT spans AND NOT tied AS comparable,
+        marked AND (spans OR tied) AS ambiguous,
+        comparable AND (empty(runner) OR empty(writer) OR runner[-1].5 != writer[-1].5 OR
+            (arraySum(c -> c.8, writer) > 0 AND arraySum(c -> c.8, writer) != writer[-1].5) OR
+            arrayExists(side -> arrayExists((c, i) -> c.5 <= c.9 OR c.9 != if(i = 1, 0, side[i - 1].5),
+                side, arrayEnumerate(side)), [runner, writer])) AS unequal
     FROM (
-        SELECT start, writes,
-            arrayAll(c -> c.7, writes) AS marked,
+        SELECT start, arraySort(c -> (c.3, c.5), arrayFilter(c -> c.4 != '', calls)) AS writes,
             arrayDistinct(arrayFilter(x -> x != '', arrayConcat(arrayMap(c -> c.4, writes), arrayMap(c -> c.6, writes)))) AS blocks,
-            arrayDistinct(arrayMap(c -> c.4, r_last)) AS r_items,
-            arrayDistinct(arrayMap(c -> c.4, s_last)) AS s_items,
-            arrayMax(arrayMap(c -> c.5, r_last)) AS r_end,
-            arrayMax(arrayMap(c -> c.5, s_last)) AS s_end
-        FROM (
-            SELECT start, writes,
-                arrayFilter(c -> c.1 = 'runner' AND c.3 = r_latest, writes) AS r_last,
-                arrayFilter(c -> c.1 = 'shadow' AND c.3 = s_latest, writes) AS s_last
-            FROM (
-                SELECT start, arrayFilter(c -> c.4 != '', calls) AS writes,
-                    arrayMax(arrayMap(c -> if(c.1 = 'runner', c.3, 0), writes)) AS r_latest,
-                    arrayMax(arrayMap(c -> if(c.1 = 'shadow', c.3, 0), writes)) AS s_latest
-                FROM ss_scope
-                WHERE r > 0 AND s > 0
-            )
-        )
+            length(arrayDistinct(arrayMap(c -> (c.1, c.3), writes))) != length(writes) AS tied
+        FROM ss_scope
+        WHERE r > 0 AND s > 0
     )
     ARRAY JOIN blocks AS block
+
+NODE ss_sequence
+DESCRIPTION >
+    One difference in text append count per turn is allowed. Preserve the position of text relative to every other call.
+SQL >
+    SELECT start,
+        arrayMap(side -> arrayFilter(c -> c.1 = side, ordered), ['runner', 'shadow']) AS sides,
+        arrayMap(cs -> arrayFlatten(arrayMap(c -> multiIf(
+            c.4 = '', [tuple(c.2, '', 0)],
+            c.2 = 'chat.appendStream', [tuple('text', c.4, 1)],
+            c.2 = 'chat.startStream', [tuple(c.2, '', 0), tuple('text', c.4, 0)],
+            [tuple('text', c.4, 0), tuple(c.2, '', 0)]), cs)), sides) AS tokens,
+        arrayMap(ts -> arraySplit((t, i) -> t.1 != 'text' OR ts[i - 1].1 != 'text' OR t.2 != ts[i - 1].2,
+            ts, arrayEnumerate(ts)), tokens) AS runs,
+        arrayMap(rs -> arrayMap(run -> (run[1].1, run[1].2), rs), runs) AS shapes,
+        arrayMap(rs -> arrayMap(run -> toInt64(arraySum(t -> t.3, run)), rs), runs) AS cuts,
+        shapes[1] != shapes[2] OR arraySum((n, i) -> abs(n - cuts[2][i]), cuts[1], arrayEnumerate(cuts[1])) > 1 AS mismatch
+    FROM (
+        SELECT start, arraySort(c -> (c.3, c.2, c.4, c.5), arrayFilter(c -> c.2 != 'agents.sessions.rename', calls)) AS ordered
+        FROM ss_scope WHERE r > 0 AND s > 0
+    )
 
 NODE ss_turnless
 DESCRIPTION >
@@ -273,12 +286,16 @@ SQL >
     FROM ss_scope CROSS JOIN ss_writer
     WHERE s > 0 OR (r > 0 AND (NOT known OR anchor >= began))
     UNION ALL
-    SELECT 'calls', start, method, in_r, in_s, false, NULL
+    SELECT 'calls', start, if(cut, 'chat.appendStream with text', method), in_r, in_s, false, NULL
     FROM ss_pairs
     UNION ALL
     SELECT 'appends', start, if(side = 'shadow', 'writer', 'runner'), true, true, false, NULL
     FROM ss_k
     WHERE both AND method = 'chat.appendStream'
+    UNION ALL
+    SELECT 'unmarked_text', start, 'missing position', true, true, false, NULL
+    FROM ss_scope
+    WHERE r > 0 AND s > 0 AND arrayExists(c -> c.4 = '' AND (c.8 > 0 OR c.6 != ''), calls)
     UNION ALL
     SELECT 'calls', 'unknown', method, false, true, false, NULL
     FROM ss_turnless
@@ -295,6 +312,9 @@ SQL >
     )
     ARRAY JOIN lates AS late
     UNION ALL
+    SELECT 'order', start, 'text cuts', true, true, true, NULL
+    FROM ss_sequence WHERE mismatch AND (arraySum(cuts[1]) + arraySum(cuts[2]) > 0 OR length(sides[1]) = length(sides[2]))
+    UNION ALL
     SELECT 'text', start, multiIf(ambiguous, 'unknown end', comparable, '', 'not compared'), true, true, unequal, NULL
     FROM ss_blocks
     UNION ALL
@@ -307,7 +327,7 @@ SQL >
     UNION ALL
     SELECT 'ready_lag', start, kind, true, in_s, false, if(in_s, toNullable(toFloat64(s_at - r_at)), NULL)
     FROM ss_pairs
-    WHERE in_r AND NOT r_text AND method != 'agents.sessions.rename'
+    WHERE in_r AND NOT cut AND (NOT r_text OR method != 'chat.startStream') AND method != 'agents.sessions.rename'
 
 NODE endpoint
 SQL >
