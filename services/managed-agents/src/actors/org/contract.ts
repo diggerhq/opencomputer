@@ -153,9 +153,9 @@ export interface BotEventsQuery {
 }
 
 export type BotWrite =
-  | { op: "create"; body: Pick<CreateSessionBody, "title" | "model" | "effort" | "mode" | "speed" | "metadata" | "access">; doc?: string }
+  | { op: "create"; body: Pick<CreateSessionBody, "title" | "model" | "effort" | "mode" | "speed" | "metadata">; doc?: string }
   | { op: "from"; from: string }
-  | { op: "update"; bot: string; patch: Pick<SessionPatch, "title" | "metadata" | "access"> & { settings?: SettingsEntry["body"] } }
+  | { op: "update"; bot: string; patch: Pick<SessionPatch, "title" | "metadata"> & { settings?: SettingsEntry["body"] } }
   | { op: "delete"; bot: string }
   | { op: "conversation"; bot: string; key: string }
   | { op: "message"; bot: string; key: string; text: string }

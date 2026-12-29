@@ -88,11 +88,12 @@ describe("a bot's conversations", () => {
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
       const mine = conversationId(BOT, personKey("usr_a"));
       const theirs = transact(sql, Date.now(), (tx) => conversationOf(tx, row(sql, BOT), "user:usr_b")).s.id;
-      // A conversation made later starts with the bot's access; a change to it reaches all, asked of the bot or of one.
-      expect(await org.patchSession(a, BOT, { access: { mode: "owner" } })).toMatchObject({ ok: true });
-      expect([BOT, mine, theirs].map((id) => row(sql, id).audience)).toEqual(Array(3).fill("member:usr_a"));
-      expect(await org.patchSession(a, mine, { access: { mode: "org" } })).toMatchObject({ ok: true });
-      expect([BOT, mine, theirs].map((id) => row(sql, id).audience)).toEqual(Array(3).fill("org"));
+      // The bot is its owner's alone (design 031 1), and so is each conversation: nothing shares one, asked of the bot or of one.
+      for (const id of [BOT, mine]) {
+        expect(await org.patchSession(a, id, { access: { mode: "org" } })).toMatchObject({ ok: false, code: "refused", reason: "bot_access" });
+        expect(await org.mutate(a, { name: "thread.writers", args: { sid: id, writers: "members" }, idem: `w${id}` })).toMatchObject({ error: { code: "refused", reason: "bot_access" } });
+      }
+      expect([BOT, mine, theirs].map((id) => [row(sql, id).audience, row(sql, id).writers])).toEqual(Array(3).fill(["member:usr_a", '["user:usr_a"]']));
       // The self's access says it is one; a conversation's does not.
       expect([accessOf(sql, BOT)?.bot, accessOf(sql, mine)?.bot]).toEqual([true, undefined]);
 
@@ -278,7 +279,7 @@ describe("a bot's conversations", () => {
     });
   });
 
-  it("opens a bot that was Done before it had conversations with its owner's, deletes keyed threads with whatever they are beneath, and undoes a change of writers on every conversation", async () => {
+  it("opens a bot that was Done before it had conversations with its owner's, and deletes keyed threads with whatever they are beneath", async () => {
     await withActor("conv-late", async (org, _fakes, sql) => {
       const a = member("usr_a", "conv-late");
       // A bot from before the change, Done: no conversation. Reopened, it has its owner's at once.
@@ -288,23 +289,18 @@ describe("a bot's conversations", () => {
       expect(await org.mutate(a, { name: "thread.reopen", args: { sid: BOT }, idem: "o1" })).not.toHaveProperty("error");
       expect(row(sql, mine)).toMatchObject({ parent_session: BOT, done_at: null });
 
-      // Writers granted, a conversation made meanwhile, the grant undone: no conversation keeps the writer.
-      const granted = await org.mutate(a, { name: "thread.writers", args: { sid: BOT, writers: ["user:usr_a", "user:usr_b"] }, idem: "w1" });
       const later = transact(sql, Date.now(), (tx) => conversationOf(tx, row(sql, BOT), "user:usr_b")).s.id;
-      expect(row(sql, later).writers).toBe(row(sql, BOT).writers);
-      expect(await org.mutate(a, { name: "undo", args: { opId: (granted as { opId: string }).opId }, idem: "u1" })).not.toHaveProperty("error");
-      expect([mine, later].map((id) => row(sql, id).writers)).toEqual(Array(2).fill(row(sql, BOT).writers));
-      expect(row(sql, BOT).writers).not.toContain("usr_b");
 
-      // Un-made with a restricted writer on an org audience, a conversation set otherwise meanwhile: made a bot again, it is as its bot is, exactly.
+      // Un-made and shared, a conversation ended meanwhile: made a bot again, both are its owner's alone and open.
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: false }, idem: "b2" });
       sql.exec("UPDATE session SET audience = 'org', writers = '[\"user:usr_a\",\"user:usr_c\"]' WHERE id = ?", BOT);
       await org.mutate(a, { name: "thread.done", args: { sid: mine }, idem: "d1" });
       const remade = await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b3" });
-      expect(row(sql, mine)).toMatchObject({ audience: "org", writers: '["user:usr_a","user:usr_c"]', done_at: null });
-      // Undo of re-making gives the keyed thread back as it was: ended.
+      for (const id of [BOT, mine]) expect(row(sql, id)).toMatchObject({ audience: "member:usr_a", writers: '["user:usr_a"]', done_at: null });
+      // Undo of re-making gives the thread back as it was shared, and the keyed one ended.
       expect(await org.mutate(a, { name: "undo", args: { opId: (remade as { opId: string }).opId }, idem: "u2" })).not.toHaveProperty("error");
       expect([row(sql, BOT).bot, row(sql, mine).done_at !== null]).toEqual([0, true]);
+      expect(row(sql, BOT)).toMatchObject({ audience: "org", writers: '["user:usr_a","user:usr_c"]' });
 
       // The former bot, with its keyed threads, placed under another thread that is then deleted with what is beneath it.
       await org.createSession(a, { id: PLAIN });
@@ -314,24 +310,21 @@ describe("a bot's conversations", () => {
     });
   });
 
-  const parse = (j: string) => JSON.parse(j) as unknown;
-
   it("gives a keyed thread back to who read and wrote it when making its bot again is undone", async () => {
     await withActor("conv-share", async (org, _fakes, sql) => {
       const a = member("usr_a", "conv-share");
       await org.createSession(a, { id: BOT });
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "made" });
       const mine = conversationId(BOT, personKey("usr_a"));
-      expect(await org.patchSession(a, BOT, { access: { mode: "org", people: [] } })).not.toHaveProperty("error");
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: false }, idem: "b1" });
-      // The former conversation is made its owner's alone; made a bot again, it is shared as the bot is; undone, it is theirs alone again.
-      expect(await org.patchSession(a, mine, { access: { mode: "owner", people: [] } })).not.toHaveProperty("error");
-      const alone = [row(sql, mine).audience, row(sql, mine).writers];
-      expect(alone[0]).not.toBe(row(sql, BOT).audience);
+      // The former conversation is shared with everyone; made a bot again, it is its owner's alone as the bot is; undone, it is shared again.
+      expect(await org.patchSession(a, mine, { access: { mode: "org", people: [] } })).toMatchObject({ ok: true });
+      const shared = [row(sql, mine).audience, row(sql, mine).writers];
+      expect(shared[0]).toBe("org");
       const remade = await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b2" });
       expect([row(sql, mine).audience, row(sql, mine).writers]).toEqual([row(sql, BOT).audience, row(sql, BOT).writers]);
       expect(await org.mutate(a, { name: "undo", args: { opId: (remade as { opId: string }).opId }, idem: "u1" })).not.toHaveProperty("error");
-      expect([row(sql, BOT).bot, row(sql, mine).audience, row(sql, mine).writers]).toEqual([0, ...alone]);
+      expect([row(sql, BOT).bot, row(sql, mine).audience, row(sql, mine).writers]).toEqual([0, ...shared]);
     });
   });
 
@@ -432,7 +425,7 @@ describe("a bot's conversations", () => {
     });
   });
 
-  it("puts back at Undo a conversation's writers and Done only by its bot's op, and by a bot's op only what is its conversation now", async () => {
+  it("does not put back a conversation's writers by the Undo of an op from when it was a thread of its own", async () => {
     await withActor("conv-undo", async (org, _fakes, sql) => {
       const a = member("usr_a", "conv-undo");
       const run = async (name: string, args: Record<string, unknown>) => {
@@ -444,8 +437,6 @@ describe("a bot's conversations", () => {
       await org.createSession(a, { id: BOT });
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "made" });
       const mine = conversationId(BOT, personKey("usr_a"));
-      const [open, wide] = ['["user:usr_a"]', '["user:usr_a","user:usr_b"]'];
-      await run("thread.writers", { sid: BOT, writers: ["user:usr_a"] });
 
       // Un-made, its keyed thread is an ordinary one: another is let write there, then not. Made a bot again, that
       // thread is its conversation, and the Undo of its own op would let the other in beside a bot that does not.
@@ -454,19 +445,7 @@ describe("a bot's conversations", () => {
       const revoked = await run("thread.writers", { sid: mine, writers: ["user:usr_a"] });
       await run("thread.bot", { sid: BOT, bot: true });
       for (const resolution of [undefined, "force", "rest"]) expect(await undo(revoked, resolution)).toMatchObject({ error: { code: "refused", reason: "changed" } });
-      expect([BOT, mine].map((id) => row(sql, id).writers)).toEqual([open, open]);
-
-      // The bot's own op: a writer added and taken away. The bot is un-made, the keyed thread deleted, and a thread of
-      // nobody's conversation has its id. Undo of the bot's op puts the bot's row back and leaves that thread alone.
-      await run("thread.writers", { sid: BOT, writers: ["user:usr_a", "user:usr_b"] });
-      const taken = await run("thread.writers", { sid: BOT, writers: ["user:usr_a"] });
-      expect(parse(sql.exec<{ fields: string }>("SELECT fields FROM op WHERE id = ?", taken)[0]!.fields)).toMatchObject({ conversations: [mine] });
-      await run("thread.bot", { sid: BOT, bot: false });
-      await run("thread.delete", { sid: mine });
-      await org.createSession(a, { id: mine });
-      await run("thread.writers", { sid: mine, writers: ["user:usr_a"] });
-      expect(await undo(taken)).not.toHaveProperty("error");
-      expect([BOT, mine].map((id) => row(sql, id).writers)).toEqual([wide, open]);
+      expect([BOT, mine].map((id) => row(sql, id).writers)).toEqual(Array(2).fill('["user:usr_a"]'));
     });
   });
 
