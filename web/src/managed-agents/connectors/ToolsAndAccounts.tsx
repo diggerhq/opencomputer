@@ -56,6 +56,7 @@ import {
   type Connector,
   type Grant,
 } from './api'
+import { CatalogueLogo } from './CatalogueLogo'
 import { SERVICES, serviceOf, type Service } from './services'
 import { ServiceWhere } from './ServiceWhere'
 import { SignIn } from './SignIn'
@@ -524,6 +525,14 @@ const PLUG = (
   </span>
 )
 
+/** A catalogue service shows its logo; one added by its address, the plug. */
+const iconOf = (connector: Connector) =>
+  connector.catalogue ? (
+    <CatalogueLogo service={connector.catalogue} className="size-6" />
+  ) : (
+    PLUG
+  )
+
 function ConnectorRows({
   group: { connector, accounts, others },
   viewer,
@@ -545,7 +554,7 @@ function ConnectorRows({
   if (!accounts.length)
     return (
       <AccountRow
-        icon={PLUG}
+        icon={iconOf(connector)}
         title={name}
         detail={[whereOf(connector), 'Not connected']
           .filter(Boolean)
@@ -663,7 +672,7 @@ function ConnectorAccountRow({
   )
   return (
     <AccountRow
-      icon={PLUG}
+      icon={iconOf(connector)}
       title={name}
       detail={[whereOf(connector), called, toolsSay]
         .filter(Boolean)
