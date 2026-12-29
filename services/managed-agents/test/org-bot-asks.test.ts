@@ -8,9 +8,10 @@ import { readSession } from "../src/actors/org/records.js";
 import { transact } from "../src/actors/org/tx.js";
 import type { NeedRec } from "../src/actors/org/needs.js";
 import type { Sql } from "../src/durable/sql.js";
+import { plainLine } from "../src/text/plain-line.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
-import { member, withActor, type Fakes } from "./org.test.js";
+import { member, noGrants, withActor, type Fakes } from "./org.test.js";
 import { open, publish, setAudience } from "./published-bot.js";
 
 /**
@@ -20,7 +21,7 @@ import { open, publish, setAudience } from "./published-bot.js";
  */
 
 const [ANA, BEN, CAT] = ["usr_a", "usr_b", "usr_c"];
-const LINEAR = { id: "conn_1", label: "linear", displayName: "Ana", ownerUserId: "user_ana" };
+const LINEAR = { id: "conn_1", label: "linear", displayName: "Ana" };
 const TWO: BotAudience = { people: [ANA!, BEN!, CAT!] };
 let worlds = 0;
 
@@ -40,7 +41,8 @@ type World = {
   /** What each session was told since the last look. */
   told(): Promise<[string, string][]>;
   gave: object[];
-  store: { answer: boolean | "down" };
+  /** `held`: whether the bot has the entry already, for a removal to take. `taking`: what a removal waits for. */
+  store: { answer: boolean | "down"; held?: boolean; taking?: Promise<void> };
 };
 
 /** A published bot of Ana's with a conversation of Ben's and one of Cat's. */
@@ -50,18 +52,20 @@ async function world(audience: BotAudience, fn: (w: World) => Promise<void>, fou
   const BOT = `cs_${n.toString(16).padStart(12, "0")}0a01`;
   const gave: object[] = [];
   const store: World["store"] = { answer: true };
-  const fakes: Fakes = { calls: [], account: { mintGitHubInstallationToken: vi.fn(), getGitHubInstallation: () => null, listGitHubInstallations: () => [], giveConnectionToBot: (g) => {
-        gave.push(g);
-        if (store.answer === "down") throw new Error("the store is down");
-        return store.answer;
-      } } };
+  const putBotGrant = async (g: object) => {
+    gave.push(g);
+    if (store.answer === "down") throw new Error("the store is down");
+    return store.answer ? { grants: [], changes: [{ change: "added" as const, kind: "connection" as const, id: "conn_1", label: "Linear as Ana" }] } : { refused: "not_connected" as const };
+  };
+  const removeBotGrant = async () => (await store.taking, { grants: [], changes: store.held ? [{ change: "removed" as const, kind: "connection" as const, id: "conn_1", label: "Linear as Ana" }] : [] });
+  const fakes: Fakes = { calls: [], canUse: { ...noGrants, putBotGrant, removeBotGrant } };
   await withActor(name, async (org, _f, sql) => {
     await org.listBots(member(ANA!, name), {});
     publish(sql, BOT, name, null, audience);
     open(sql, BOT);
     const agent = (sid: string): Principal => ({ ...member(ANA!, name), subject: sid, kind: "agent", via: "agent", audiences: [], session: sid });
     const objects = (o: unknown) => ({ getByName: () => o, idFromName: () => "id", get: () => o });
-    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => found }) };
+    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => found, repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
     const call = async (p: Principal, path: string, body: object) => {
       const url = new URL(`https://blue.test/v1/computer${path}`);
       const identity = { kind: "user", userId: "user_1", accountId: name, organizationId: name, ocPrincipal: p } as unknown as RequestIdentity;
@@ -110,11 +114,12 @@ describe("a published bot asks its owner", () => {
       const need = w.need(id);
       expect([need.session_id, need.audience, need.state]).toEqual([w.BOT, `member:${ANA}`, "open"]);
       expect(JSON.parse(need.proposal!)).toMatchObject({ kind: "connection", id: "conn_1", name: "Linear", label: "Linear as Ana", rights: "use", audience: TWO, asked: { sessionId: w.ben, reason: "to see the ticket" } });
-      expect(need.proposal).not.toContain("user_ana");
 
       expect(await w.answer(ana(), id, { option: 0 })).not.toHaveProperty("code");
       expect(await texts(w)).toEqual([expect.stringContaining("can now use Linear:"), expect.stringContaining("can now use Linear:")]);
-      expect(w.gave).toEqual([{ connectionId: "conn_1", ownerUserId: "user_ana", bot: w.BOT, grantedBy: ANA }]);
+      expect(w.gave).toEqual([{ bot: w.BOT, owner: ANA, kind: "connection", id: "conn_1" }]);
+      expect(w.sql.exec("SELECT grants_rev AS rev FROM session WHERE id = ?", w.BOT)).toEqual([{ rev: 1 }]);
+      expect(w.sql.exec("SELECT json_extract(data, '$.change') AS change FROM bot_event WHERE type = 'bot.grants.changed'")).toEqual([{ change: "added" }]);
       expect(await w.answer(ana(), id, { option: 0 })).toMatchObject({ reason: "not_open" });
     });
   });
@@ -122,7 +127,7 @@ describe("a published bot asks its owner", () => {
   it("is answered by its owner alone, signed in, by a choice; nothing else closes it", async () => {
     await world(TWO, async (w) => {
       const id = await w.raised(w.ben);
-      const others: Principal[] = [ana({ kind: "key", via: "api" }), ana({ kind: "agent", via: "agent", subject: w.BOT, session: w.BOT, audiences: [] }), { ...ana(), subject: BEN!, audiences: ["org", `member:${BEN}`] }];
+      const others: Principal[] = [ana({ kind: "key", via: "api" }), ana({ kind: "agent", via: "agent", subject: w.BOT, session: w.BOT, audiences: [] }), { ...ana({ admin: true }), subject: BEN!, audiences: ["org", `member:${BEN}`] }];
       for (const p of others) expect(await w.answer(p, id, { option: 0 })).toHaveProperty("code");
       expect(await w.answer(ana(), id, { text: "Yes, go ahead" })).toMatchObject({ reason: "press_a_choice" });
       expect(await w.answer(ana(), id, { option: 0, text: "Only today" })).toMatchObject({ reason: "press_a_choice" });
@@ -140,7 +145,8 @@ describe("a published bot asks its owner", () => {
       setAudience(w.sql, w.BOT, { people: [ANA!, BEN!, CAT!, "usr_d"] });
       expect(await w.answer(ana(), id, { option: 0 })).toMatchObject({ reason: "stale" });
       expect(w.need(id).state).toBe("void");
-      expect(await texts(w)).toEqual([expect.stringContaining("nothing was added")]);
+      const told = await texts(w);
+      expect(told).toEqual([expect.stringMatching(/asked for Linear\..*nothing was added/)]);
       expect(w.gave).toEqual([]);
       const again = await w.raised(w.ben);
       expect(again).not.toBe(id);
@@ -215,6 +221,22 @@ describe("a published bot asks its owner", () => {
     }
   });
 
+  it("a yes on its way when the owner takes the entry away gives nothing", async () => {
+    await world(TWO, async (w) => {
+      const id = await w.raised(w.ben);
+      let taken = () => {};
+      w.store.taking = new Promise((r) => (taken = r));
+      const removal = w.org.writeGrant(ana(), { bot: w.BOT, kind: "connection", id: "conn_1", op: "delete" }, {});
+      await w.answer(ana(), id, { option: 0 });
+      // The yes is sent now, and waits for the removal, which holds the bot's turn.
+      const sent = w.org.drain();
+      await new Promise((r) => setTimeout(r, 20));
+      taken();
+      await Promise.all([removal, sent]);
+      expect(w.gave).toEqual([]);
+    });
+  });
+
   it("gives to a bot whose asking thread was deleted, and to none that has ended", async () => {
     await world(TWO, async (w) => {
       const id = await w.raised(w.ben);
@@ -232,6 +254,33 @@ describe("a published bot asks its owner", () => {
       w.sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", w.BOT);
       w.sql.exec("UPDATE _owed SET at = 0");
       await w.org.drain();
+      expect(w.gave).toEqual([]);
+      expect(w.sql.exec("SELECT id FROM note WHERE session_id = ?", w.BOT)).toEqual([]);
+    });
+  });
+
+  it("the owner's own change of the entry is their latest word: it ends a no, and a yes not written yet", async () => {
+    await world(TWO, async (w) => {
+      const entry = { bot: w.BOT, kind: "connection", id: "conn_1" } as const;
+      const rev = () => w.sql.exec<{ r: number }>("SELECT grants_rev AS r FROM session WHERE id = ?", w.BOT)[0]!.r;
+      await w.answer(ana(), await w.raised(w.ben), { option: 1 });
+      // Taking away what the bot never had changes nothing.
+      expect(await w.org.writeGrant(ana(), { ...entry, op: "delete" }, {})).toMatchObject({ ok: true });
+      expect(why(await w.ask(w.cat))).toEqual([409, "declined"]);
+      expect(await w.org.writeGrant(ana(), { ...entry, op: "put", rev: rev() }, {})).toMatchObject({ ok: true });
+      w.store.held = true;
+      expect(await w.org.writeGrant(ana(), { ...entry, op: "delete" }, {})).toMatchObject({ ok: true });
+
+      const id = await w.raised(w.cat);
+      w.store.answer = "down";
+      await w.answer(ana(), id, { option: 0 });
+      await w.org.drain();
+      await w.told();
+      expect(await w.org.writeGrant(ana(), { ...entry, op: "delete" }, {})).toMatchObject({ ok: true });
+      w.gave.length = 0;
+      w.store.answer = true;
+      w.sql.exec("UPDATE _owed SET at = 0");
+      expect(await texts(w)).toEqual([expect.stringContaining("Linear could not be given")]);
       expect(w.gave).toEqual([]);
     });
   });
@@ -252,6 +301,18 @@ describe("a published bot asks its owner", () => {
       expect(JSON.parse(w.need(id).proposal!).asked.reason).toBe("To see the ticket at (link) now");
       expect((await w.ask(w.cat, { reason: " \n " })).status).toBe(400);
     });
+    for (const [reason, line] of [
+      ["[click]*(//evil.test/x)", "click"],
+      ["see //evil.test/x", "see (link)"],
+      ["_*_b_*_", "b"],
+      ["# # x", "x"],
+      ["# One\n- two", "One two"],
+      ["www.evil.test or mailto:a@evil.test", "(link) or (link)"],
+      ["ht*tps://evil.test", "ht(link)"],
+      ["reads 3 - 1, a_b and 24/7", "reads 3 - 1, a_b and 24/7"],
+    ] as const)
+      expect(plainLine(reason, 200), reason).toBe(line);
+    expect(plainLine("www.a ".repeat(33), 200).length).toBeLessThanOrEqual(200);
   });
 
   it("says so when the connection is gone by the time of the yes", async () => {
@@ -275,6 +336,24 @@ describe("a published bot asks its owner", () => {
     });
     await world(TWO, async (w) => expect(why(await w.ask(w.ben))).toEqual([409, "already_given"]), "given");
     await world(TWO, async (w) => expect(why(await w.ask(w.ben, { id: `cn_${"a".repeat(32)}` }))).toEqual([400, "not_a_service"]), "no_service");
+  });
+
+  it("asks for a repository the organization's GitHub App reaches, by name, to read; a yes gives that one", async () => {
+    await world(TWO, async (w) => {
+      const id = await w.raised(w.ben, { kind: "repository", id: "acme/billing" });
+      expect(JSON.parse(w.need(id).proposal!)).toMatchObject({ kind: "repository", id: "77", rights: "read" });
+      expect(why(await w.ask(w.ben, { kind: "repository", id: "acme/web" }))).toEqual([409, "already_given"]);
+      // One it does not reach is answered the same, and the owner is told, of a few a day.
+      expect(await w.ask(w.ben, { kind: "repository", id: "other/secret" })).toMatchObject({ status: 200, body: { value: { label: "other/secret" } } });
+      for (let i = 0; i < 8; i++) await w.ask(w.ben, { kind: "repository", id: `other/r${i}` });
+      const notes = w.sql.exec<{ what: string }>("SELECT what FROM note WHERE session_id = ? ORDER BY created_at, at_seq", w.BOT).map((n) => n.what);
+      expect(notes).toHaveLength(5);
+      expect(notes.join()).toContain("asked to read other/secret, and the organization's GitHub App does not reach it");
+      expect(w.sql.exec("SELECT id FROM need")).toHaveLength(1);
+      expect((await w.ask(w.ben, { kind: "repository", id: "acme" })).status).toBe(400);
+      await w.answer(ana(), id, { option: 0 });
+      expect(w.gave).toEqual([{ bot: w.BOT, owner: ANA, kind: "repository", id: "77" }]);
+    });
   });
 
   it("for a bot everyone talks to needs an owner who is an admin, when asked and when answered", async () => {

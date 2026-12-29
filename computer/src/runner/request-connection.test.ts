@@ -6,11 +6,11 @@ import { cloudApi } from './cloud.js';
 import { requestConnectionTool } from './request-connection.js';
 import type { Work } from './work.js';
 
-const [A, B, C, D, E] = ['a', 'b', 'c', 'd', 'e'].map((x) => `cn_${x.repeat(32)}`) as [string, string, string, string, string];
+const [A, B, C, D, E, F] = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => `cn_${x.repeat(32)}`) as [string, string, string, string, string, string];
 const PAGES: Record<string, object> = {
   '': { connectors: [{ id: A, name: 'Tracker' }, { id: B, name: 'Wiki' }], nextCursor: 'next' },
   // One named as a built-in service is, and one named with another's id.
-  next: { connectors: [{ id: C, name: 'wiki' }, { id: D, name: 'gmail' }, { id: E, name: A }], nextCursor: null },
+  next: { connectors: [{ id: C, name: 'wiki' }, { id: D, name: 'gmail' }, { id: E, name: A }, { id: F, name: 'GitHub' }], nextCursor: null },
 };
 
 /** The edge: its general mount reads a key from `x-api-key` alone, the public API's from the authorization. */
@@ -24,13 +24,14 @@ function setup(beneathBot = false) {
     }
     if (init.headers.authorization !== 'Bearer k') return Response.json({ error: { code: 'unauthorized' } }, { status: 401 });
     if (!beneathBot) return Response.json({ error: { code: 'refused', message: 'not a bot', reason: 'not_published' } }, { status: 409 });
-    owner(JSON.parse(init.body!).id);
+    const { kind, id } = JSON.parse(init.body!);
+    owner(kind, id);
     return Response.json({ value: { label: 'Gmail', owner: 'Dana Okafor' } });
   };
   const api = cloudApi({ key: async () => ({ token: 'k', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), apiUrl: 'https://api.test' }), fetch: edge as never });
   const tool = requestConnectionTool(ask, { api, session: () => ({ id: 'cs_0000000000000001' }), role: () => null } as unknown as Work);
-  const run = async (service: string) => {
-    const r = await tool.handler({ service, reason: 'to file the bug' }, { id: 'toolu_1' } as never);
+  const run = async (service: string, repository?: string) => {
+    const r = await tool.handler({ service, repository, reason: 'to file the bug' }, { id: 'toolu_1' } as never);
     return { isError: !!r.isError, text: JSON.stringify(r.content) };
   };
   return { ask, owner, run };
@@ -44,6 +45,7 @@ describe('request_connection', () => {
     [A, A],
     ['tracker', A],
     [C, C],
+    ['github', F],
   ])('asks for %s', async (wanted, service) => {
     const { ask, run } = setup();
     expect((await run(wanted)).isError).toBe(false);
@@ -62,10 +64,12 @@ describe('request_connection', () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
-  it("asks a published bot's owner for a service however it is capitalized", async () => {
+  it("asks a published bot's owner for a service or a repository, however it is capitalized", async () => {
     const { ask, owner, run } = setup(true);
     expect((await run('Gmail')).isError).toBe(false);
-    expect(owner).toHaveBeenCalledWith('gmail');
+    expect(owner).toHaveBeenLastCalledWith('connection', 'gmail');
+    await run('GitHub', 'acme/api');
+    expect(owner).toHaveBeenLastCalledWith('repository', 'acme/api');
     expect(ask).not.toHaveBeenCalled();
   });
 });

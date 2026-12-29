@@ -1,6 +1,9 @@
 // Computer's contract (spec 36.3): the RPC methods the other actors call on a machine's Computer, and
 // their values. Implemented in durable-object.ts. Types only; nothing here runs.
 
+import type { BotConnection, GiveConnection, GiveRefusal } from "../../edge/bot-grants.js";
+import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
+import type { GrantableConnection } from "./held-for-org/connections.js";
 import type { SessionSettings, SessionSurface } from "../../api-objects/objects.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { RoleSpec, SessionRow } from "../org/contract.js";
@@ -47,10 +50,41 @@ export interface BotRepository {
   fullName: string;
 }
 
-/** Every RPC method of Computer, grouped by its caller. */
-/** One of the owner's own connections, for a published bot to ask for; `given`: the bot can use one of theirs already. */
-export type ConnectionToAsk = { id: string; label: string; displayName?: string; ownerUserId: string } | "given" | "none" | "no_service";
+/** One thing a published bot can use (design 031 3.1), as the store that holds it says it. */
+export interface BotGrant {
+  kind: "connection" | "repository";
+  /** The connection's id, or the repository's id at GitHub. */
+  id: string;
+  /** "Linear", "acme/api": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", "acme/api", for its owner. */
+  label: string;
+  rights: "use" | "read";
+  /** A connector's: the tools the bot may call, each as it was approved. */
+  tools?: { name: string; digest: string }[];
+  /** False while the connection is disconnected, or the repository is not one the organization's GitHub App reaches. */
+  available: boolean;
+  addedAt: string;
+}
+export interface PutBotGrant {
+  bot: string;
+  /** The member whose bot it is: a connection is given only from their own. */
+  owner: string;
+  kind: BotGrant["kind"];
+  id: string;
+  tools?: { name: string; digest: string }[];
+}
+export type BotGrantChange = { change: "added" | "removed" | "changed" } & Pick<BotGrant, "kind" | "id" | "label">;
+/** A bot's list after a write, and what the write did to it: nothing, for one that was made before. */
+export interface GrantsAfter {
+  grants: BotGrant[];
+  changes: BotGrantChange[];
+}
 
+/** One of the owner's own connections, for a published bot to ask for; `given`: the bot can use one of theirs already. */
+export type ConnectionToAsk = { id: string; label: string; displayName?: string } | "given" | "none" | "no_service";
+
+/** Every RPC method of Computer, grouped by its caller. */
 export interface ComputerRpc {
   // ---------------------------------------------------------------- Org
   start(spec: StartSpec): Promise<void>;
@@ -72,6 +106,13 @@ export interface ComputerRpc {
   /** Taken back; without `id`, all the bot has. */
   removeBotRepository(bot: string, id?: number): Promise<void>;
 
+  // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
+  // The Org decides who may call, and sends one change to a bot at a time.
+  botGrants(bot: string): Promise<BotGrant[]>;
+  putBotGrant(put: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }>;
+  /** Removing what is not there is the same. */
+  removeBotGrant(q: Pick<PutBotGrant, "bot" | "kind" | "id">): Promise<GrantsAfter>;
+
   // ---------------------------------------------------------------- SessionLog
   /** Its owed `drain` only: the session's drain is owed here; resolves once delivered, or waiting for the host. */
   drain(sessionId: string): Promise<void>;
@@ -83,6 +124,8 @@ export interface ComputerRpc {
   // ---------------------------------------------------------------- the API's `/work/threads/{sid}/asks`
   /** The connection to `service` that the published bot of `member` would ask them for (app-connections.ts). */
   connectionToAsk(q: { member: string; service: string; bot: string; used: string[] }): Promise<ConnectionToAsk>;
+  /** The repository of this name that a published bot would ask its owner to read. */
+  repositoryToAsk(bot: string, fullName: string): Promise<{ id: string; label: string } | "given" | "none">;
 
   // ---------------------------------------------------------------- Live
   watch(sessionId: string, until: number): Promise<void>;
@@ -226,3 +269,31 @@ export interface ApiReply {
 
 /** What the dashboard shows of a machine's state; Org's `MachineState`. */
 export type PublicComputerState = "provisioning" | "ready" | "parked" | "waking" | "failed" | "deleting";
+
+/** What the edge's AccountDurableObject offers the computer. The self-hosted gateway's stand-in (selfhost/account.ts) implements it. */
+export interface AccountStub {
+  listGitHubInstallations(): Promise<GitHubInstallation[]>;
+  mintGitHubInstallationToken(input: {
+    installationId: string;
+    permissions?: Record<string, "read" | "write">;
+    permissionsUpTo?: Record<string, "read" | "write">;
+    repositories?: string[];
+    repositoryIds?: number[];
+  }): Promise<GitHubTokenMint>;
+  resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
+  connectorName(id: string): Promise<string | null>;
+  grantableComputerConnections(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
+  grantOwnComputerServiceConnection(input: {
+    connectionId: string;
+    ownerUserId: string;
+    scope: "session" | "user";
+    subject: string;
+    grantedBy: string;
+  }): Promise<void>;
+  ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
+  revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
+  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
+  botConnections(bot: string): Promise<BotConnection[]>;
+  giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
+  takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
+}

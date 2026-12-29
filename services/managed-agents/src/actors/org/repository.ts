@@ -38,8 +38,6 @@ export interface TokenMinter {
   mintGitHubInstallationToken(input: { installationId: string; permissions?: Record<string, "read" | "write">; repositories?: string[] }): Promise<GitHubTokenMint>;
   getGitHubInstallation(installationId: string): Promise<GitHubInstallation | null> | GitHubInstallation | null;
   listGitHubInstallations(): Promise<AccountInstallation[]> | AccountInstallation[];
-  /** Let a published bot use a connection; false when it is no longer its owner's, or not one that can be given. Again is the same. */
-  giveConnectionToBot(input: { connectionId: string; ownerUserId: string; bot: string; grantedBy: string }): Promise<boolean> | boolean;
 }
 
 /** What the Account says of one installation: its GitHub account, and GitHub's id for it (`github_installation_orgs`). */

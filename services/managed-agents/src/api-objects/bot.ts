@@ -40,7 +40,7 @@ export type NeedState = "open" | "answered" | "withdrawn" | "void";
  * audience, and is refused as `stale` when who can talk to the bot has changed since.
  */
 export interface BotProposal {
-  kind: "connection" | "repository";
+  kind: GrantKind;
   id: string;
   /** "Linear": all that whoever talks to the bot is told of it. */
   name: string;
@@ -52,6 +52,49 @@ export interface BotProposal {
   audience: BotAudience;
   /** The session that asked first, and what it said it needs this for. */
   asked: { sessionId: string; reason: string; at: string };
+}
+
+export type GrantKind = "connection" | "repository";
+
+/** One thing a published bot can use. */
+export interface BotGrant {
+  kind: GrantKind;
+  /** The connection's id, or the repository's id at GitHub. */
+  id: string;
+  /** "Linear", "acme/api": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", "acme/api", for its owner. */
+  label: string;
+  rights: "use" | "read";
+  /** A connector's: the tools the bot may call, each as it was approved. One that changes is not called until approved again. */
+  tools?: { name: string; digest: string }[];
+  /** False while the connection is disconnected, or the organization's GitHub App does not reach the repository. */
+  available: boolean;
+  addedBy: string;
+  addedAt: string;
+}
+
+export interface BotGrants {
+  grants: BotGrant[];
+  /** Moves with each change of the list, or of who can talk to the bot. A write sends the one it read. */
+  rev: number;
+  /** What the change does beyond the list. */
+  notice?: string;
+}
+
+/** A published bot as anyone it talks to sees it. */
+export interface BotCard {
+  id: string;
+  name: string | null;
+  summary: string | null;
+  state: BotState;
+  maker: { id: string; name: string | null };
+  /** One line for each service and repository. `label` is its name alone: "Linear", never whose account it is. */
+  canUse: Pick<BotGrant, "kind" | "label" | "rights" | "available">[];
+  /** Who reads what they say, and where it may be used: shown where they write. */
+  notice: string;
+  createdAt: string;
+  endedAt: string | null;
 }
 
 /** Something the bot waits on a person for. */
