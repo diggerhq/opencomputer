@@ -22,14 +22,12 @@
 // - every string in config.toml is a TOML basic string written as JSON,
 //   which TOML reads the same, except DEL (escaped here).
 
-import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { CONNECTORS } from '../../connectors.js';
 
 /** The variable Codex reads its provider key (the placeholder) from. */
 export const KEY_VAR = 'CALVIN_MODEL_KEY';
 export const PROVIDER = 'calvin';
-const TOOL_TIMEOUT_S = 300;
 
 /**
  * The runner's variables a Codex child inherits. The first line is host/launch.ts's
@@ -53,10 +51,8 @@ export interface CodexConfig {
   model: string;
   /** The loopback's port. */
   port: number;
-  /** The session's fork. */
+  /** The session's fork, trusted as a project. */
   cwd: string;
-  /** The connectors' endpoint (../../connectors.ts): its address for this app-server. */
-  connectors?: string;
 }
 
 /**
@@ -70,11 +66,6 @@ export interface CodexConfig {
  * warms it at thread start and sends each request as only its new input;
  * oc-modelproxy tunnels it (modelproxy/websocket.go), and when it answers 426
  * Codex goes on over HTTP.
- * The project is `untrusted`, said outright: in a trusted one Codex starts the
- * MCP servers of the repository's `.codex/config.toml` (tried on 0.179.0;
- * design 032, section 4), and runs its hooks. What else that takes away, its
- * AGENTS.md, `linkInstructions` gives back; its skills load either way, but
- * may not have Codex install the MCP servers they name.
  */
 export function configToml(c: CodexConfig) {
   return `# Written by Calvin for one session; rewritten at every start.
@@ -91,10 +82,7 @@ wire_api = "responses"
 supports_websockets = true
 
 [projects.${str(c.cwd)}]
-trust_level = "untrusted"
-${c.connectors ? connectorsToml(c.connectors) : ''}
-[features]
-skill_mcp_dependency_install = false
+trust_level = "trusted"
 
 [shell_environment_policy]
 inherit = "all"
@@ -104,24 +92,6 @@ exclude = [${str(KEY_VAR)}]
 [history]
 persistence = "none"
 `;
-}
-
-/** Codex's one MCP server. A call may take as long as the platform lets it (Codex's own limit is a minute). */
-const connectorsToml = (url: string) => `
-[mcp_servers.${CONNECTORS}]
-url = ${str(url)}
-tool_timeout_sec = ${TOOL_TIMEOUT_S}
-`;
-
-/**
- * The fork's instructions as the home's own, which Codex reads whatever the project's trust: a link, so an edit is
- * read at the next start. One to a file that is not there reads as none.
- */
-export function linkInstructions(home: string, cwd: string) {
-  const own = path.join(home, 'AGENTS.md');
-  rmSync(own, { force: true });
-  const override = path.join(cwd, 'AGENTS.override.md');
-  symlinkSync(existsSync(override) ? override : path.join(cwd, 'AGENTS.md'), own);
 }
 
 /** Make `home` (0700) with `toml` as its config.toml (0600), and no auth.json. */

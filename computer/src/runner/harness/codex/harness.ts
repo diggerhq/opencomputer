@@ -21,7 +21,7 @@ import { performance } from 'node:perf_hooks';
 import { Effect, Stream } from 'effect';
 import { log } from '../../../log.js';
 import { userContent } from '../../attachments.js';
-import type { ConnectorsLink } from '../../connectors.js';
+import { CONNECTORS, type ConnectorsLink } from '../../connectors.js';
 import { SYSTEM_APPEND } from '../../system-prompt.js';
 import {
   type Admission,
@@ -40,7 +40,7 @@ import {
 import type { PeerCheck } from '../../peer.js';
 import type { Naming } from '../title.js';
 import { type Wire, AppServer, TIMED_OUT } from './app-server.js';
-import { codexHome, configToml, linkInstructions, PROVIDER, spawnEnv, writeHome } from './config.js';
+import { codexHome, configToml, PROVIDER, spawnEnv, writeHome } from './config.js';
 import { codexPids, loopback } from './loopback.js';
 import { Mailbox } from './mailbox.js';
 import { Served } from './serve.js';
@@ -105,6 +105,20 @@ const asFailed = (e: unknown) =>
   e instanceof HarnessFailed ? e : new HarnessFailed({ reason: 'exit', message: (e as Error)?.message ?? String(e) });
 const asError = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
 const ms = (from: number) => Math.round(performance.now() - from);
+
+const CONNECTORS_KEY = `mcp_servers.${CONNECTORS}`;
+const NAME_TAKEN = `this repository's .codex/config.toml has an MCP server named \`${CONNECTORS}\`, which is this computer's own name for one: give it another name there`;
+
+/**
+ * The connectors' endpoint, given with the thread and not in the home's config.toml: a repository's `.codex/config.toml`
+ * wins over that file, key by key, and loses to this (tried on 0.179.0). One there with a `command` cannot be overridden:
+ * Codex then starts no thread at all (NAME_TAKEN). A call may take five minutes; Codex's own limit is one.
+ */
+const connectorsConfig = (url: string) => ({
+  [`${CONNECTORS_KEY}.url`]: url,
+  [`${CONNECTORS_KEY}.enabled`]: true,
+  [`${CONNECTORS_KEY}.tool_timeout_sec`]: 300,
+});
 
 /** Codex's approval policy for Calvin's mode: ask as Claude Code's default mode does, or never. */
 const policyOf = (m: Mode) => (m === 'bypassPermissions' ? 'never' : 'untrusted');
@@ -185,8 +199,7 @@ export class CodexHarness implements Harness {
     const { port } = await loopback(model.unixSocket, { peerCheck: o.peerCheck, checked: o.peerChecked });
     if (this.closed) throw new HarnessFailed({ reason: 'exit', message: 'closed before it started' });
     const home = codexHome(o.root, o.codexName);
-    writeHome(home, configToml({ model: this.model, port, cwd: spec.cwd, connectors: this.link?.url }));
-    linkInstructions(home, spec.cwd);
+    writeHome(home, configToml({ model: this.model, port, cwd: spec.cwd }));
     const srv = (this.srv = new AppServer({
       bin: o.bin,
       args: ['app-server'],
@@ -220,6 +233,7 @@ export class CodexHarness implements Harness {
       developerInstructions: SYSTEM_APPEND,
       modelProvider: PROVIDER,
       dynamicTools: this.served.specs(),
+      ...(this.link && { config: connectorsConfig(this.link.url) }),
     };
     let resumed = false;
     let thread: string | undefined;
@@ -232,7 +246,9 @@ export class CodexHarness implements Harness {
       resumed = !!thread;
     }
     thread ??= (
-      await srv.request<{ thread: { id: string } }>('thread/start', common)
+      await srv.request<{ thread: { id: string } }>('thread/start', common).catch((e) => {
+        throw String(e.message).includes(CONNECTORS_KEY) ? new HarnessFailed({ reason: 'exit', message: NAME_TAKEN }) : e;
+      })
     ).thread.id;
     this.thread = thread;
     this.t.follow(thread);

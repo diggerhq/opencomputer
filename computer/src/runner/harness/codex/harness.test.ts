@@ -216,6 +216,15 @@ describe('CodexHarness', () => {
     expect(Exit.isFailure(x) && JSON.stringify(x.cause)).toMatch(/HarnessFailed/);
   });
 
+  it("the connectors' endpoint goes with the thread, started or resumed, over what a repository's file says", async () => {
+    const connectors = () => ({ url: 'http://127.0.0.1:1/x', drift: async () => 'none' as const });
+    const s = start('ok', { resume: 'gone', connectors: connectors as Wire });
+    await ready(s);
+    const sent = s.received().filter((m) => /^thread\/(start|resume)$/.test(m.method));
+    expect(sent.map((m) => m.method)).toEqual(['thread/resume', 'thread/start']);
+    for (const m of sent) expect(m.params.config).toMatchObject({ 'mcp_servers.connectors.url': 'http://127.0.0.1:1/x', 'mcp_servers.connectors.enabled': true });
+  });
+
   it('resumes its thread when Codex has it, and starts a new one when not', async () => {
     const lost = start('ok', { resume: 'gone' });
     await ready(lost);

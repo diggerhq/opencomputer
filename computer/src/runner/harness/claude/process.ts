@@ -89,9 +89,8 @@ function shared(h: SpareSpec, fast = true): Options {
       autoMemoryEnabled: false,
     },
     hooks: h.hooks,
+    // Beside a repository's own (`.mcp.json`); of one there named `connectors` too, ours runs (tried on 2.1.356).
     mcpServers: { calvin: h.calvin, ...(h.connectors && { [CONNECTORS]: { type: 'http' as const, url: h.connectors } }) },
-    // Those two and no other: a repository's `.mcp.json` starts nothing (design 032, section 4).
-    strictMcpConfig: true,
     // Reading a thread or its links, which the gateway already checked, never asks (021 D9); posting does, outside bypass.
     allowedTools: [...READ_TOOLS],
     // Only a person changes a thread's mode. In plan mode Claude Code asks before nearly every command,
