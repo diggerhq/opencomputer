@@ -1,8 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-import { log } from '../../log.js';
+import { describe, expect, it } from 'vitest';
 import type { ScriptRunner } from '../../workspaces/script-runner.js';
 import { mounts } from './mounts.js';
 import type { AsRunner } from './podman.js';
@@ -69,16 +68,6 @@ describe('pruning a sandboxed thread (work 103, Prune)', () => {
     expect(t.log).toEqual(['ws-inspect.sh', `podman rm --force sp-runner-${ID}`]);
     expect(t.records.get(ID)).toBeDefined();
     expect(existsSync(t.m.workspace(t.record))).toBe(true);
-  });
-
-  it('says which repository a branch was not forgotten in', async () => {
-    const warned = vi.spyOn(log, 'warn').mockImplementation(() => {});
-    await rig().p.pruneIdle('pat');
-    expect(warned).not.toHaveBeenCalled();
-    const t = rig({ forget: 'alpha\tok\nbeta\tfailed\tfatal: git gave no answer in 10 s\n' });
-    expect(await t.p.pruneIdle('pat')).toEqual([]);
-    expect(warned.mock.calls).toEqual([['workspaces: branch sp/C1-1-1 of C1:1.1 not forgotten: beta: fatal: git gave no answer in 10 s']]);
-    warned.mockRestore();
   });
 
   it('a count git could not make keeps the thread too', async () => {

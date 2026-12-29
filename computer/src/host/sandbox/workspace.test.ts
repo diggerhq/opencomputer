@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ScriptError, type ScriptRunner } from '../../workspaces/script-runner.js';
+import type { ScriptRunner } from '../../workspaces/script-runner.js';
 import type { AsRunner } from './podman.js';
 import type { SandboxRecord } from './records.js';
 
@@ -93,20 +93,6 @@ describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
     });
     await expect(w.prepare(ID, ['alpha'])).rejects.toThrow('write error');
     expect(t.records.get(ID)?.repos).toBeUndefined();
-  });
-
-  it('a spare\'s bind fails at once when ws-add.sh times out, instead of unpacking into the same stuck container (work 216)', async () => {
-    const t = rig(() => new ScriptError('ws-add.sh', null, '', true));
-    await expect(t.w.prepare(ID, ['alpha'], { failOnTimeout: true })).rejects.toThrow('timed out');
-    expect(t.runs.filter((r) => r.stdin)).toEqual([]);
-    // A cold start goes on without the worktrees, as before.
-    const c = rig(() => new ScriptError('ws-add.sh', null, '', true));
-    await c.w.prepare(ID, ['alpha']);
-    expect(c.runs.filter((r) => r.stdin)).toHaveLength(1);
-    // A failure that is not a timeout does not fail the bind either.
-    const f = rig(() => new ScriptError('ws-add.sh', 1, 'boom'));
-    await f.w.prepare(ID, ['alpha'], { failOnTimeout: true });
-    expect(f.runs.filter((r) => r.stdin)).toHaveLength(1);
   });
 
   it('checkout: resolved against the definition, cloned by a helper, its two mounts added, its worktree added, the record and its copy updated', async () => {

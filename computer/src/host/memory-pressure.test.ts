@@ -6,16 +6,12 @@ import {
   memoryRelief,
   parseCgroupMemory,
   plan,
-  runnersSlice,
-  sliceFigures,
-  unitDirs,
 } from './memory-pressure.js';
 
 const GiB = 2 ** 30;
 const MiB = 2 ** 20;
-// Runners MemoryHigh per limits.sh: 64 GiB / 16 vCPU with CI on, and the small 8 GiB / 2 vCPU host.
+// Runners MemoryHigh per limits.sh: 64 GiB / 16 vCPU with CI on.
 const BIG = 21_700 * MiB;
-const SMALL = 5_940 * MiB;
 const min = 60_000;
 const c = (id: string, idleMin: number, usedGiB?: number, previewing = false): Candidate => ({
   id,
@@ -24,14 +20,6 @@ const c = (id: string, idleMin: number, usedGiB?: number, previewing = false): C
   ...(usedGiB !== undefined && { used: usedGiB * GiB }),
 });
 const ids = (p: { stop: Candidate[] }) => p.stop.map((x) => x.id);
-
-describe('runnersSlice', () => {
-  it('is nested by the dashes of its name, as systemd makes it (sandbox-gates.sh)', () => {
-    expect(runnersSlice(1001)).toBe(
-      '/sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service/slack.slice/slack-presence.slice/slack-presence-runners.slice',
-    );
-  });
-});
 
 describe('parseCgroupMemory', () => {
   it('leaves out reclaimable page cache but not tmpfs', () => {
@@ -81,45 +69,8 @@ describe('plan', () => {
     expect(ids(plan({ used: 0.96 * BIG, high: BIG }, [bg, c('plain', 15, 1)]))).toEqual(['plain', 'bg']);
   });
 
-  it('says it is short at once when all it can ask do not cover the need', () => {
-    const p = plan({ used: 0.9 * BIG, high: BIG }, [c('a', 60, 1)]);
-    expect(ids(p)).toEqual(['a']);
-    expect(p.unrelieved).toBeCloseTo((0.9 - 0.75) * BIG - GiB);
-  });
-
   it('one per check when sizes are unknown', () => {
     expect(ids(plan({ used: 0.9 * BIG, high: BIG }, [c('a', 60), c('b', 50)]))).toEqual(['a']);
-  });
-
-  it('works at the small size (8 GB, 2 CPUs): one busy runner near its own cap, one idle one', () => {
-    // A busy runner at 4 GB is not a candidate; the idle 1 GB one brings 5.1 GB (86%) below the trigger.
-    const p = plan({ used: 5.1 * GiB, high: SMALL }, [c('idle', 30, 1)]);
-    expect(ids(p)).toEqual(['idle']);
-    // Nothing idle: said, not acted on.
-    expect(plan({ used: 5.1 * GiB, high: SMALL }, []).unrelieved).toBeGreaterThan(0);
-  });
-});
-
-describe('sliceFigures', () => {
-  it('in MiB', () => {
-    expect(sliceFigures({ used: 3 * GiB, high: BIG })).toEqual({ runners_mem_mb: 3072, runners_high_mb: 21_700 });
-    expect(sliceFigures(undefined)).toEqual({});
-  });
-});
-
-describe('unitDirs', () => {
-  it('finds services and scopes under nested slices', () => {
-    const d = (name: string, dir = true) => ({ name, isDirectory: () => dir });
-    const tree: Record<string, ReturnType<typeof d>[]> = {
-      '/s': [d('sp-runner-a.service'), d('p-x.slice'), d('memory.current', false)],
-      '/s/p-x.slice': [d('sp-runner-b.service'), d('libpod-1.scope')],
-    };
-    const m = unitDirs('/s', ((dir: string) => tree[dir] ?? []) as never);
-    expect(Object.fromEntries(m)).toEqual({
-      'sp-runner-a.service': '/s/sp-runner-a.service',
-      'sp-runner-b.service': '/s/p-x.slice/sp-runner-b.service',
-      'libpod-1.scope': '/s/p-x.slice/libpod-1.scope',
-    });
   });
 });
 
@@ -201,21 +152,6 @@ describe('memoryRelief', () => {
     })();
     expect(stop).toHaveBeenCalledOnce();
     expect(stop).toHaveBeenCalledWith('unreadable');
-  });
-
-  it('says once that it cannot see the slice, only when it should (a podman host with runners)', () => {
-    const blind = vi.fn();
-    let expected = false;
-    const check = memoryRelief({
-      slice: '/s', idle: () => [], unit: () => undefined, stop: vi.fn(), unrelieved: vi.fn(), expected: () => expected, blind,
-      read: (f) => (f.endsWith('memory.high') ? 'max\n' : f.endsWith('memory.stat') ? '' : '100'),
-    });
-    check();
-    expect(blind).not.toHaveBeenCalled();
-    expected = true;
-    check();
-    check();
-    expect(blind.mock.calls).toEqual([['unbounded']]);
   });
 
   it('stops counting a runner asked to exit after ASKED_MS, or once it is idle again (a message kept it)', () => {

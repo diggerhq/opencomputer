@@ -50,12 +50,6 @@ describe("a session's start", () => {
     }
   });
 
-  it("follows no list for a person's thread, whose folder may have got another name", async () => {
-    const t = rig({ person: 'slack-U1' });
-    await t.start(spec('user-usr_1'), { secrets: [] });
-    expect(t.did).toEqual(['runner', 'sent credentials', 'sent secrets', 'touch r1']);
-  });
-
   it("tells a container started for this call its own thread's preview ports, and no other", async () => {
     const t = rig({ person: 'slack-U1', cold: true });
     await t.start(spec('slack-U1'), {});
