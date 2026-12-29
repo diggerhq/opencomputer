@@ -25,8 +25,8 @@ export async function sessionKeyDoor(request: Request, env: ActorEnv, identity: 
     return refuse(request, "session_mismatch", "This request names two sessions.");
   }
   const listed = publishedMayCall(request.method, url.pathname);
-  // The routes on the list all ask the Computer next whom the session's grants are for: asked beside Org, not after
-  // it, as each is a trip of its own. Read only past the door (computer-grants.ts `grantAudience`).
+  // The routes on the list, but for asking the owner, ask the Computer next whom the session's grants are for: asked
+  // beside Org, not after it, as each is a trip of its own. Read only past the door (computer-grants.ts `grantAudience`).
   if (session && listed) aheadOfDoor(env as unknown as Env, identity);
   identity.subject = session ? await orgOf(env, identity.accountId).subjectOf(session) : { kind: "none" };
   if (identity.subject.kind === "none") {
