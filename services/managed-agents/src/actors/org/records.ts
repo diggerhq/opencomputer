@@ -54,6 +54,8 @@ export interface SessionRec {
   published_from: string | null;
   /** On a published bot's row: when it first took a message; null while it is being published. */
   opened_at: number | null;
+  /** Of a published bot: how often what it can use, or who may talk to it, has changed (bot-grants.ts). */
+  grants_rev: number;
   /** When it was last checked in on, and how many times since anything else ran in it (check-in.ts). */
   checked_at: number | null;
   checks: number;

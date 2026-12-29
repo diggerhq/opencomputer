@@ -35,7 +35,8 @@ const CODES: Record<string, string> = {
   // What a published bot asked its owner for (design 031 8).
   stale: 'who can talk to the bot changed after it asked, so this no longer says what you would be agreeing to. It will ask again if it still needs it',
   owner_only: 'only the bot’s owner can answer this',
-  owner_cannot_give: 'you can no longer reach it yourself, so you cannot give it',
+  owner_cannot_give: 'only an admin of your organization can let a bot for everyone use an account',
+  same_account: 'another one ticked is the same account, and a bot uses one of them',
   press_a_choice: 'this one is answered with one of its buttons',
   not_open: 'it is already answered',
   conflict: 'it changed meanwhile',
@@ -68,8 +69,10 @@ const CODES: Record<string, string> = {
 }
 
 export const OUT_OF_CREDITS = new Set(['insufficient_credits', 'http_402'])
-export function sayFailure(f: Pick<Failure, 'code' | 'reason'>): string {
-  return CODES[f.reason] || f.reason || CODES[f.code] || f.code
+export function sayFailure(f: Pick<Failure, 'code' | 'reason' | 'detail'>): string {
+  // The API's error has a sentence beside a reason that is a code.
+  const { message } = (f.detail ?? {}) as { message?: unknown }
+  return CODES[f.reason] || (typeof message === 'string' && message) || f.reason || CODES[f.code] || f.code
 }
 
 // Why a pull request was not merged, or its merge not reverted (work 118).

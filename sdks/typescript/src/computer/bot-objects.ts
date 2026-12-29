@@ -39,7 +39,7 @@ export interface Bot {
  * audience, and is refused as `stale` when who can talk to the bot has changed since.
  */
 export interface BotProposal {
-  kind: "connection" | "repository";
+  kind: GrantKind;
   id: string;
   /** "Linear": all that whoever talks to the bot is told of it. */
   name: string;
@@ -55,23 +55,14 @@ export interface BotProposal {
 
 export type GrantKind = "connection" | "repository";
 
-/** One thing to let a published bot use: a connection to `use`, a repository to `read`. */
-export type BotGrantEntry = Pick<BotGrant, "kind" | "id" | "rights">;
-
-/** `POST /bots/{bot}/publish`. `doc` is what the new bot knows, whole; `docRev` the revision of the private bot's it was read at. */
-export interface PublishBotBody {
-  doc: string;
-  docRev: number;
-  audience: BotAudience;
-  grants: BotGrantEntry[];
-}
-
 /** One thing a published bot can use. */
 export interface BotGrant {
   kind: GrantKind;
   /** The connection's id, or the repository's id at GitHub. */
   id: string;
-  /** "Linear as Dana", "acme/api". */
+  /** "Linear", "acme/api": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", "acme/api", for its owner. */
   label: string;
   rights: "use" | "read";
   /** A connector's: the tools the bot may call, each as it was approved. One that changes is not called until approved again. */
@@ -90,6 +81,21 @@ export interface BotGrants {
   notice?: string;
 }
 
+/** An entry to publish a bot with. `tools`: of a connector, those it may call; absent, every approved one. */
+export type BotGrantEntry = Pick<BotGrant, "kind" | "id" | "rights" | "tools">;
+
+/** All that crosses from a private bot to the one published from it. */
+export interface PublishBotBody {
+  /** The text its Doc starts with. */
+  doc: string;
+  /** The `rev` of the private bot's Doc that `doc` was made from. */
+  docRev: number;
+  audience: BotAudience;
+  grants: BotGrantEntry[];
+  /** Absent: the private bot's. Another name publishes another bot from the same one. */
+  name?: string;
+}
+
 /** A published bot as anyone it talks to sees it. */
 export interface BotCard {
   id: string;
@@ -97,6 +103,7 @@ export interface BotCard {
   summary: string | null;
   state: BotState;
   maker: { id: string; name: string | null };
+  /** One line for each service and repository. `label` is its name alone: "Linear", never whose account it is. */
   canUse: Pick<BotGrant, "kind" | "label" | "rights" | "available">[];
   /** Who reads what they say, and where it may be used: shown where they write. */
   notice: string;
@@ -154,6 +161,8 @@ export interface BotEventData {
   /** `truncated`: the ask was too long to carry, so what it asks, and its answer, were left out. Read them in the session. */
   "ask.opened": { ask: Ask; truncated: boolean };
   "ask.closed": { ask: Ask; truncated: boolean };
+  /** To its owner, on the private bot's feed: the bot published from it. */
+  "bot.published": { bot: string; name: string | null };
   /** To its owner. `rev`: the list's, after the change. */
   "bot.grants.changed": { rev: number; change: "added" | "removed" | "changed"; grant: Pick<BotGrant, "kind" | "id" | "label"> };
 }
@@ -285,6 +294,12 @@ export interface BotsClient {
   get(bot: string): Promise<Bot>;
   /** `audience`: who may talk to a published bot. */
   update(bot: string, body: BotSettings & { audience?: BotAudience }, o?: WriteOptions): Promise<Bot>;
+  /**
+   * Makes a published bot from a private one of yours, which goes on as it was. The same again, with any
+   * `idempotencyKey`, gives the same bot, and finishes one that was refused part way. `Refused` over an entry says
+   * which in `grant`, and why in `reason`.
+   */
+  publish(bot: string, body: PublishBotBody, o?: WriteOptions): Promise<Bot>;
   /** Ends it and its conversations. They can still be read; `create({ from })` opens it again. */
   delete(bot: string, o?: WriteOptions): Promise<void>;
   /** Tells the bot something without a conversation: it owes no reply. One it could not be given within a day is dropped. */
@@ -307,8 +322,6 @@ export interface BotsClient {
     /** With one of its options (from 0), words or both. `turnId` is absent when the answer started no turn. */
     answer(bot: string, need: string, answer: { option?: number; text?: string }, o?: WriteOptions): Promise<{ state: BotNeedState; turnId?: string }>;
   };
-  /** Makes a new bot that others can talk to, from a private one, which stays as it is. All of it or nothing. */
-  publish(bot: string, body: PublishBotBody, o?: WriteOptions): Promise<Bot>;
   /** What a published bot can use. For its owner, with a key they made. */
   grants: {
     list(bot: string): Promise<BotGrants>;

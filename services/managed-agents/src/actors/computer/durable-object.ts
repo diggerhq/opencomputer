@@ -63,7 +63,7 @@
 
 import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
-import type { AccessCarry, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import type { AccessCarry, AccountStub, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, PutBotGrant, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
 import { SlackToken } from "./slack-token.js";
 import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode, subjectBlocked } from "./host-bridge.js";
@@ -82,7 +82,7 @@ import { claimThreadWriter } from "../thread-writer/contract.js";
 import { liveOf, logOf, orgOf, slackOf, threadWriterOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
-import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, MintedRepository, OwnComputerConnection } from "../../protocol.js";
+import type { GitHubTokenMint, MintedRepository } from "../../protocol.js";
 import type { ComputerGrantAudience } from "../../edge/computer-grants.js";
 import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories } from "../../edge/github.js";
 import { type BillingWarning, type DeliveryAdmission, admitDelivery, outOfCreditsReason, refusal } from "./admission.js";
@@ -110,6 +110,7 @@ import { type DiskReport, diskDecision } from "./machine/disk-growth.js";
 import { filePasses } from "../../slack-api/file-pass.js";
 import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.js";
 import { type ComputerInstallation, type ComputerRepository, botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
+import { BotGrants } from "./held-for-org/bot-grants.js";
 import { BotRepositories } from "./held-for-org/bot-repositories.js";
 import { PublishedBots } from "./held-for-org/published-bots.js";
 import { hostToken } from "./host-link/host-token.js";
@@ -175,7 +176,6 @@ import {
   REVOKE_PREFIX,
   ComputerConnections,
   type ConnectionRequest,
-  type GrantableConnection,
   type GrantScope,
   type LinkView,
   type SlackConnect,
@@ -213,30 +213,6 @@ import { TelemetryBatch } from "../../telemetry/batch.js";
 import { ComputerTelemetry, entryTag, type HostAttachment } from "./telemetry/computer.js";
 import type { GatewayTelemetry } from "../../telemetry/gateway.js";
 import { type SlackInteraction, type SlackMessageJob, type SlackResult, slackThreadUrl } from "../../slack-api/web-api.js";
-
-/** What the edge's AccountDurableObject offers the computer. */
-interface AccountStub {
-  listGitHubInstallations(): Promise<GitHubInstallation[]>;
-  mintGitHubInstallationToken(input: {
-    installationId: string;
-    permissions?: Record<string, "read" | "write">;
-    permissionsUpTo?: Record<string, "read" | "write">;
-    repositories?: string[];
-    repositoryIds?: number[];
-  }): Promise<GitHubTokenMint>;
-  resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
-  grantableComputerConnections(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
-  grantOwnComputerServiceConnection(input: {
-    connectionId: string;
-    ownerUserId: string;
-    scope: "session" | "user";
-    subject: string;
-    grantedBy: string;
-  }): Promise<void>;
-  ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
-  revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
-  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
-}
 
 export interface ComputerSession {
   key: string;
@@ -414,6 +390,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
   private readonly botRepos: BotRepositories;
+  private readonly grantsOfBots: BotGrants;
   private readonly publishedBots: PublishedBots;
   /**
    * Work 097, 6b: subscription routing behind one seam (model-access.ts).
@@ -660,6 +637,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       owned: (ownerUserIds) => this.account().ownComputerConnections(ownerUserIds),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       granted: (sessionKey, service) => this.send({ t: "connection-granted", sessionKey, service }),
+    });
+    this.grantsOfBots = new BotGrants({
+      account: () => this.account(),
+      ownersOf: (member) => this.appConnections.ownersOf(member),
+      rows: (bot) => this.botRepos.rows(bot),
+      put: (bot, id) => this.putBotRepository(bot, id),
+      remove: (bot, id) => this.botRepos.remove(bot, id),
+      listed: () => this.cachedRepositories(),
+      relist: () => this.relist(),
     });
     this.billing = new ComputerRuntimeBilling({
       sql,
@@ -2526,6 +2512,22 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   connectionToAsk(q: Parameters<AppConnections["toAsk"]>[0]): Promise<ConnectionToAsk> {
     return this.appConnections.toAsk(q);
+  }
+
+  repositoryToAsk(bot: string, fullName: string): ReturnType<ComputerRpc["repositoryToAsk"]> {
+    return this.grantsOfBots.repositoryToAsk(bot, fullName);
+  }
+
+  botGrants(bot: string): ReturnType<ComputerRpc["botGrants"]> {
+    return this.grantsOfBots.of(bot);
+  }
+
+  putBotGrant(put: PutBotGrant): ReturnType<ComputerRpc["putBotGrant"]> {
+    return this.grantsOfBots.put(put);
+  }
+
+  removeBotGrant(q: Parameters<ComputerRpc["removeBotGrant"]>[0]): ReturnType<ComputerRpc["removeBotGrant"]> {
+    return this.grantsOfBots.remove(q);
   }
 
   /** Whether the session is beneath a published bot. */

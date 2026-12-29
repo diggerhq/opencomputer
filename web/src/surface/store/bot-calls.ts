@@ -6,7 +6,7 @@ import type { State } from './surface-state'
 /** Why a call to the API failed, as the end of a sentence. */
 export const whyNot = (e: unknown): string => (e instanceof Refused ? sayFailure(e).replace(/\.$/, '') : 'the service is not reachable right now')
 
-// Bots as the API answers for them: what the feed's rows do not say (whether one is published, for whom, from
+// Bots as the API answers for them: what the feed's rows do not say (for whom one is published, from
 // which), kept by id in `state.bots`. These calls are answered at once and never queued: who gets access to what
 // is not to be sent later, when nobody is looking.
 export function botCalls({ client, store, addUnder }: { client: Client; store: StoreApi<State>; addUnder: (rows: Row[]) => void }) {
@@ -78,9 +78,6 @@ export function botCalls({ client, store, addUnder }: { client: Client; store: S
     },
   }
 }
-
-/** A bot others can talk to, or could until its owner left. False until it is known. */
-export const isPublished = (bot: Bot | undefined): boolean => bot?.state === 'published' || bot?.state === 'suspended'
 
 /** The open bot published from this one. */
 export const publishedAs = (bots: State['bots'], id: string): Bot | undefined => {

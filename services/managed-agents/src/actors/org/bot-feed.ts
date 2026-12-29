@@ -15,6 +15,7 @@ import type { BotProposal } from "../../api-objects/bot.js";
 import { cursor } from "../../durable/cursor.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
+import type { BotGrantChange } from "../computer/contract.js";
 import { isPerson } from "./audience.js";
 import type { SummaryOccurrence } from "./contract.js";
 import { iso } from "./iso.js";
@@ -192,6 +193,13 @@ export function refused(tx: Tx, feed: Feed, s: SessionRec, entry: { id: string; 
   write(tx, feed.bot.id, { key: `${s.id}:inbox:${entry.id}`, type: "message.refused", sessionId: s.id, messageId: entry.id, by: entry.by, data: { messageId: entry.id, reason: entry.error }, at: tx.now });
 }
 
+/** What a published bot can use has changed (bot-grants.ts): one event of its own thread, so its owner's alone, for each change. */
+export function grantsChanged(tx: Tx, bot: SessionRec, rev: number, changes: BotGrantChange[]): void {
+  changes.forEach(({ change, kind, id, label }, i) =>
+    write(tx, bot.id, { key: `${bot.id}:grants:${rev}:${i}`, type: "bot.grants.changed", sessionId: bot.id, by: `user:${bot.owner}`, data: { rev, change, grant: { kind, id, label } }, at: tx.now }),
+  );
+}
+
 /** A need as the bots API states it, as it stands in its row now. */
 export function needOf(sql: Sql, need: NeedRec): BotNeed {
   const s = readSession(sql, need.session_id);
@@ -243,17 +251,26 @@ const given = (sql: Sql): number => sql.exec<{ seq: number }>("SELECT seq FROM s
 /** A place in a bot's feed: after the event `n` and before the next. Opaque to a client; names its feed. */
 export const feedCursor = (bot: string, n: number): string => cursor.encode("p", ["bot", bot, n]);
 
-/** The end of a bot's feed as it is now (`Bot.cursor`, and a send's answer, 7.4). */
-export function feedEnd(sql: Sql, bot: string): string {
-  // The store's count, not this bot's newest row: that one drops when its newest rows go with their session.
-  return feedCursor(bot, given(sql));
-}
+/**
+ * The end of a bot's feed as it is now, for its reader (`Bot.cursor`, and a send's answer, 7.4): the store's count, not
+ * this bot's newest row, which drops when its newest rows go with their session.
+ */
+export const feedEnd = (sql: Sql, bot: string, sees?: Sees): string => cursorAt(sql, bot, given(sql), sees);
 
-/** The `n` a cursor of this bot's feed stands after, or null: not this feed's, or ahead of it. */
-function placeOf(sql: Sql, bot: string, text: string): number | null {
+/** The place after `n`, for its reader: to one who reads a part, the last event of theirs up to it, or none. */
+const cursorAt = (sql: Sql, bot: string, n: number, sees?: Sees): string =>
+  sees?.part ? cursor.encode("p", ["bot", bot, feedRows(sql, bot, { before: n, limit: 1, sees }).rows[0]?.key ?? ""]) : feedCursor(bot, n);
+
+/** The `n` a cursor of this bot's feed stands after, or null: not this feed's or not this reader's, or ahead of it. */
+function placeOf(sql: Sql, bot: string, text: string, sees: Sees): number | null {
   const parts = cursor.read("p", text);
   if (!parts || parts.length !== 3 || parts[0] !== "bot" || parts[1] !== bot) return null;
   const n = parts[2];
+  if (sees.part) {
+    if (n === "") return 0;
+    const row = typeof n === "string" ? sql.exec<{ n: number }>("SELECT n FROM bot_event WHERE key = ? AND bot = ?", n, bot)[0] : undefined;
+    return row && feedRows(sql, bot, { before: row.n, limit: 1, sees }).rows[0]?.n === row.n ? row.n : null;
+  }
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= given(sql) ? n : null;
 }
 
@@ -265,12 +282,17 @@ export const FEED_TYPES_MAX = 20;
 export const areFeedTypes = (types: readonly string[]): boolean => types.length <= FEED_TYPES_MAX && types.every((t) => t.length <= 64 && (TYPE.test(t) || TYPE_PREFIX.test(t)));
 
 /**
- * Which source sessions a reader may see: a condition over the table `session`, naming its columns as
+ * Which events a reader may see: a condition over the table `session`, their source, naming its columns as
  * `session.<column>` (who-may.ts builds it from the caller). A bot one may read can hold work one may not (7.2).
  */
 export interface Sees {
   sql: string;
   args: (string | number)[];
+  /**
+   * They read a part, and are not to learn how much there is beside it: `n` counts every event of the organization, so
+   * their cursors name an event of their own instead.
+   */
+  part?: boolean;
 }
 
 export interface FeedRange {
@@ -358,8 +380,8 @@ export function feedOf(sql: Sql, bot: string, q: FeedQuery, sees: Sees): FeedPag
   // Read once: the statement below sees no row past it that this count does not cover.
   const end = given(sql);
   const from = q.before ?? q.after;
-  const place = from === undefined ? 0 : from === "latest" && q.before !== undefined ? end : placeOf(sql, bot, from);
-  if (place === null) return { ok: false, code: "reset", cursor: feedEnd(sql, bot) };
+  const place = from === undefined ? 0 : from === "latest" && q.before !== undefined ? end : placeOf(sql, bot, from, sees);
+  if (place === null) return { ok: false, code: "reset", cursor: feedEnd(sql, bot, sees) };
   const back = q.before !== undefined;
   const { rows, more } = feedRows(sql, bot, {
     ...(back ? { before: place } : { after: place }),
@@ -373,5 +395,5 @@ export function feedOf(sql: Sql, bot: string, q: FeedQuery, sees: Sees): FeedPag
   // Backward: before the oldest read, which is after the event preceding it. Forward: after the last event read, or,
   // with no more, the end: nothing this read asks for lies between.
   const next = back ? (last === undefined ? place : last.n - 1) : more ? last!.n : Math.max(end, place);
-  return { ok: true, events: rows.map((row) => eventOf(sql, row, keys)), cursor: feedCursor(bot, next), hasMore: more };
+  return { ok: true, events: rows.map((row) => eventOf(sql, row, keys)), cursor: cursorAt(sql, bot, next, sees), hasMore: more };
 }

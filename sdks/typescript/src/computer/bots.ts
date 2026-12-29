@@ -15,6 +15,7 @@ export function createBots(ctx: Ctx): BotsClient {
     get: (bot) => read(one(bot)),
     update: (bot, body, o) => write("PATCH", one(bot), body, o),
     delete: async (bot, o) => void (await write("DELETE", one(bot), undefined, o)),
+    publish: (bot, body, o) => write("POST", `${one(bot)}/publish`, body, o),
     tell: (bot, text, o) => write("POST", `${one(bot)}/tell`, { text }, o),
     events: (bot, q) => read(`${one(bot)}/events`, { ...q }),
     conversations: {
@@ -27,7 +28,6 @@ export function createBots(ctx: Ctx): BotsClient {
       list: (bot, q) => read(`${one(bot)}/needs`, { ...q }),
       answer: (bot, need, answer, o) => write("POST", `${one(bot)}/needs/${encodeURIComponent(need)}/answer`, answer, o),
     },
-    publish: (bot, body, o) => write("POST", `${one(bot)}/publish`, body, o),
     grants: {
       list: (bot) => read(`${one(bot)}/grants`),
       put: (bot, { kind, id }, body, o) => write("PUT", `${one(bot)}/grants/${kind}/${encodeURIComponent(id)}`, body, o),

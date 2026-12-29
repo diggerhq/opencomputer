@@ -14,7 +14,7 @@ import { useAsks, useGrants, type BotAsk } from './use-grants'
 export function BotAsks({ bot }: { bot: ThreadView }) {
   const asks = useAsks(bot.id)
   const people = usePeople()
-  const { again } = useGrants(bot.id)
+  const { until } = useGrants(bot.id)
   // Answered here, until the feed says so; and what a refused answer said, whose need may be gone.
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
   const [refused, setRefused] = useState<{ ask: BotAsk; why: string } | null>(
@@ -32,10 +32,10 @@ export function BotAsks({ bot }: { bot: ThreadView }) {
       name={bot.title}
       people={people}
       why={refused?.ask.id === ask.id ? refused.why : null}
-      onAnswered={() => {
+      onAnswered={(yes) => {
         setRefused(null)
         setAnswered((was) => new Set(was).add(ask.id))
-        void again()
+        if (yes) void until(ask.proposal)
       }}
       onRefused={(why) => setRefused({ ask, why })}
       onDismiss={() => {
@@ -59,7 +59,7 @@ function AskCard({
   name: string
   people: People | null
   why: string | null
-  onAnswered: () => void
+  onAnswered: (yes: boolean) => void
   onRefused: (why: string) => void
   onDismiss: () => void
 }) {
@@ -74,7 +74,7 @@ function AskCard({
     setSending(true)
     try {
       await surface.bots.needs.answer(ask.sessionId, ask.id, { option })
-      onAnswered()
+      onAnswered(option === 0)
     } catch (e) {
       setSending(false)
       if (!(e instanceof Refused))

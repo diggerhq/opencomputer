@@ -28,7 +28,7 @@ export function PhoneRowMenu() {
 
   const items = (): MenuItem[] => {
     if (!thread) return []
-    const final = forLife(surface, thread)
+    const final = forLife(thread)
     const list: MenuItem[] = []
     if (!thread.done && !thread.earlier) list.push({ label: final ? 'Close for good' : 'Mark done', onSelect: () => markDone(surface, thread, confirm) })
     else if (!final) list.push({ label: 'Bring back', onSelect: () => surface.reopen(thread.id) })

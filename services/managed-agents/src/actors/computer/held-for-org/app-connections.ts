@@ -69,7 +69,7 @@ export class AppConnections {
     if (!user) return error(403, "forbidden", "Only a signed-in person grants connections.", { reason: "no_dashboard_user" });
     const owner = row.ownerUserId === member;
     const scopes: GrantScope[] = owner ? ["session", "user"] : ["session"];
-    const connections = await this.own(member, user, op.service);
+    const connections = await this.own(member, op.service);
     if (op.op === "connections.session.get") {
       return {
         status: 200,
@@ -103,19 +103,25 @@ export class AppConnections {
    */
   async toAsk(q: { member: string; service: string; bot: string; used: string[] }): Promise<ConnectionToAsk> {
     if (!isService(q.service)) return "no_service";
-    const own = await this.own(q.member, this.deps.userOf(q.member), q.service);
+    const own = await this.own(q.member, q.service);
     if (!own.length) return "none";
     const granted = await this.deps.owned([...new Set(own.map((c) => c.ownerUserId))]);
     const given = new Set(granted.filter((c) => c.grants.some((g) => g.scope === "bot" && g.subject === q.bot)).map((c) => c.connectionId));
     if (own.some((c) => given.has(c.id))) return "given";
-    return q.used.map((id) => own.find((c) => c.id === id)).find((c) => c !== undefined) ?? own[0]!;
+    const { ownerUserId: _, ...ask } = q.used.map((id) => own.find((c) => c.id === id)).find((c) => c !== undefined) ?? own[0]!;
+    return ask;
+  }
+
+  /** Every id `member` holds connections under: their dashboard user, and their linked Slack user, whose connections are not adopted yet. */
+  ownersOf(member: string): string[] {
+    const user = this.deps.userOf(member);
+    const slack = this.deps.slackOf(member);
+    return [...(user ? [user] : []), ...(slack ? [slackOwner(slack)] : [])];
   }
 
   /** The caller's connections for a service: their dashboard user's, and their linked Slack user's not yet adopted. */
-  private async own(member: string, user: string | null, service: string): Promise<Array<GrantableConnection & { ownerUserId: string }>> {
-    const slack = this.deps.slackOf(member);
-    const owners = [...(user ? [user] : []), ...(slack ? [slackOwner(slack)] : [])];
-    const lists = await Promise.all(owners.map(async (ownerUserId) => (await this.deps.grantable(ownerUserId, service)).map((c) => ({ ...c, ownerUserId }))));
+  private async own(member: string, service: string): Promise<Array<GrantableConnection & { ownerUserId: string }>> {
+    const lists = await Promise.all(this.ownersOf(member).map(async (ownerUserId) => (await this.deps.grantable(ownerUserId, service)).map((c) => ({ ...c, ownerUserId }))));
     return lists.flat();
   }
 }

@@ -21,6 +21,7 @@ import { usePeople } from './people'
 import {
   audienceOf,
   canUseLine,
+  docMoved,
   grantsOf,
   keyOf,
   refusedEntry,
@@ -95,6 +96,9 @@ export function PublishDialog({
     } catch (e) {
       // Answered, so the next press is another request.
       if (e instanceof Refused) attempt.current = null
+      // What they wrote stays, and is of the Doc as it is now once they press again.
+      const now = docMoved(e)
+      if (now !== null) setEdit((was) => was && { ...was, rev: now })
       setFailed({ e })
       setSending(false)
     }

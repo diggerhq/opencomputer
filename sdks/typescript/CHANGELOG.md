@@ -5,11 +5,16 @@
 - `@opencomputer/sdk/computer`: a published bot's own Slack app.
   `client.bots.slack` reads, adds and removes it (`BotSlack`,
   `BotSlackFailure`, `BotSlackLeft`).
+- `@opencomputer/sdk/computer`: `client.bots.publish` makes a published bot
+  from a private one, with the Doc's text, who can talk to it and what it can
+  use (`PublishBotBody`, `BotGrantEntry`). The private bot's feed has a new
+  event, `bot.published`.
 - `@opencomputer/sdk/computer`: what a published bot can use.
   `client.bots.grants` lists, gives and takes away connections and
   repositories (`BotGrant`, `BotGrants`); `client.bots.card` is the bot as
   those it talks to see it (`BotCard`); `update` takes `audience`. The feed
-  has a new event, `bot.grants.changed`.
+  has a new event, `bot.grants.changed`. `grant.ask` takes `repository`.
+  `SessionRow.published` says that a bot is a published one.
 - `@opencomputer/sdk/computer`: a published bot asks its owner for what it
   cannot reach. The need says what a yes gives (`BotNeed.proposal`,
   `NeedRow.proposal`: `BotProposal`), and is answered by a choice, never in

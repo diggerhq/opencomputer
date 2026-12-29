@@ -2,8 +2,9 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, C
 
 // What the demo host answers about publishing a bot (`?fake=bot`), and about one that is published
 // (`?fake=published`; design 031 7). In the address: `uses=many` for a bot that has used forty things,
-// `publish=refused` for a Publish that is refused; `app=` and a state of a bot's Slack app, or why it failed
-// (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to.
+// `publish=refused|admin|moved|already` for a Publish that is refused, as the publish route does; `app=` and a
+// state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the
+// paste of a token comes to.
 
 const ME = 'usr_igor'
 const PRIVATE = 'cs_demo0releases00'
@@ -107,7 +108,7 @@ export function demoPublish(o: {
   let rev = 1
   const chats: Conversation[] = []
   const rows: Row[] = []
-  const given = (g: Pick<BotGrant, 'kind' | 'id'>): BotGrant => ({ kind: g.kind, id: g.id, rights: g.kind === 'repository' ? 'read' : 'use', label: labels.get(`${g.kind}:${g.id}`) ?? g.id, available: true, addedBy: ME, addedAt: iso(Date.now()) })
+  const given = (g: Pick<BotGrant, 'kind' | 'id'>): BotGrant => ({ kind: g.kind, id: g.id, rights: g.kind === 'repository' ? 'read' : 'use', label: labels.get(`${g.kind}:${g.id}`) ?? g.id, name: (labels.get(`${g.kind}:${g.id}`) ?? g.id).split(/ as | · /)[0], available: true, addedBy: ME, addedAt: iso(Date.now()) })
   const chat = (bot: string, sessionId: string, who: string, last: number | null): Conversation => ({ key: `user:${who}`, botId: bot, sessionId, status: 'idle', needs: [], createdAt: iso(now - 2 * DAY), lastMessageAt: last === null ? null : iso(last) })
   const doc = (id: string, text: string, version: number): Row => ({ kind: 'doc', id, version, trackId: id, sessionId: id, rev: 4, text, spans: [] })
 
@@ -121,7 +122,7 @@ export function demoPublish(o: {
     chats.push(chat(PUBLISHED, OWN_CHAT, ME, null))
     const at = { version, createdAt: iso(Date.now()), lastActiveAt: iso(Date.now()) }
     return [
-      o.thread(PUBLISHED, 'Releases', [], { ...at, bot: true, botFromSeq: null, page: { summary: bot.summary!, at: iso(now), replies: [], hiddenAt: null } }),
+      o.thread(PUBLISHED, 'Releases', [], { ...at, bot: true, published: true, botFromSeq: null, page: { summary: bot.summary!, at: iso(now), replies: [], hiddenAt: null } }),
       o.thread(OWN_CHAT, 'Releases', [], { ...at, parentSession: PUBLISHED, conversation: `user:${ME}` }),
       doc(PUBLISHED, body.doc, version),
     ]
@@ -187,7 +188,7 @@ export function demoPublish(o: {
     }
     if (part === 'card') {
       const maker = demoPeople.members.find((p) => p.id === bot.maker)!
-      const canUse: BotCard['canUse'] = id === DANAS ? [{ kind: 'repository', label: 'acme/api', rights: 'read', available: true }, { kind: 'connection', label: 'Linear', rights: 'use', available: true }] : grants
+      const canUse: BotCard['canUse'] = id === DANAS ? [{ kind: 'repository', label: 'acme/api', rights: 'read', available: true }, { kind: 'connection', label: 'Linear', rights: 'use', available: true }] : grants.map(({ kind, name: label, rights, available }) => ({ kind, label, rights, available }))
       const { name, summary, state, createdAt, endedAt } = bot
       return ok({ id, name, summary, state, maker, canUse, notice: `${maker.name.split(' ')[0]} can read this chat. ${name} may use what you say with anyone it talks to.`, createdAt, endedAt } satisfies BotCard)
     }
@@ -222,7 +223,12 @@ export function demoPublish(o: {
     if (part === 'publish' && method === 'POST') {
       const to = body as unknown as PublishBotBody
       if (asked.get('publish') === 'refused' && to.grants.some((g) => g.id === '101'))
-        return refuse(422, 'not_available', 'The repository cannot be reached.', { grant: { kind: 'repository', id: '101' } })
+        return refuse(404, 'not_found', "You have no such connection, or the organization's GitHub App does not reach the repository.", { grant: { kind: 'repository', id: '101' } })
+      const account = to.grants.find((g) => g.kind === 'connection')
+      if (asked.get('publish') === 'admin' && account && to.audience === 'org')
+        return refuse(403, 'forbidden', 'Only an organization admin can let a bot for everyone use a connection.', { reason: 'owner_cannot_give', grant: { kind: account.kind, id: account.id } })
+      if (asked.get('publish') === 'moved' && to.docRev === 4) return refuse(409, 'conflict', "The bot's Doc has changed since docRev.", { reason: 'rev_moved', rev: 5 })
+      if (asked.get('publish') === 'already') return refuse(409, 'refused', 'This bot is published already. Change the published one, or send a name to publish a second.', { reason: 'already_published', bot: PUBLISHED })
       const version = next()
       const made = make(to, version)
       return { status: 201, body: bots.get(PUBLISHED), rows: made }

@@ -1,5 +1,4 @@
 import { derive } from '@opencomputer/sdk/computer'
-import { isPublished } from '../store/bot-calls'
 import type { Surface } from '../store/surface-store'
 import { whenInWords } from '../store/schedule-words'
 import { ixOf, nameOf, pinsOf, schedulesOf, type ThreadView } from '../store/views'
@@ -46,7 +45,7 @@ const listed = (titles: string[]) =>
     : `${titles.slice(0, 3).join(', ')} and ${titles.length - 3} more`
 
 /** A published bot is one for life (design 031 7): Done closes it for good, and it is neither deleted nor made a thread again. */
-export const forLife = (surface: Surface, t: ThreadView): boolean => t.bot && isPublished(surface.get().bots[t.id])
+export const forLife = (t: ThreadView): boolean => t.session.published === true
 
 const closeAsk = (surface: Surface, t: ThreadView): Ask => ({
   title: `Close ${t.title} for good?`,
@@ -96,7 +95,7 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
  * Not one that runs on a Slack thread: people write to a bot in their own conversations with it, and that thread's are Slack's.
  */
 export const mayBeBot = (surface: Surface, t: ThreadView): boolean =>
-  !forLife(surface, t) && !t.done && !t.parent && !t.standIn && t.session.owner.id === surface.get().me && (t.bot || !t.session.origin.slack)
+  !forLife(t) && !t.done && !t.parent && !t.standIn && t.session.owner.id === surface.get().me && (t.bot || !t.session.origin.slack)
 
 /** The switch, both ways. */
 export const botItem = (surface: Surface, t: ThreadView) => ({
@@ -106,7 +105,7 @@ export const botItem = (surface: Surface, t: ThreadView) => ({
 
 // Done, asked first where it must be. On a proposed Done this accepts it, as ⌘E does.
 export function markDone(surface: Surface, thread: ThreadView, confirm: (a: Ask) => void) {
-  if (forLife(surface, thread)) return confirm(closeAsk(surface, thread))
+  if (forLife(thread)) return confirm(closeAsk(surface, thread))
   const proposed = thread.proposals.find((p) => p.type === 'done')
   if (proposed) return surface.accept(proposed.id)
   const ask = doneAsk(surface, thread)
