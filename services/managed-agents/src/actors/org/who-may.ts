@@ -1,6 +1,6 @@
 // Who may see and change what (spec 19.2, 34.3).
 
-import { byOf, type Principal } from "../../auth/principal.js";
+import { byOf, isNobody, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { readSession, type SessionRec } from "./records.js";
 import type { Sees } from "./bot-feed.js";
@@ -96,13 +96,14 @@ function beneathBot(sql: Sql, bot: string, s: Pick<SessionRec, "id" | "parent_se
  */
 export function seesSession(sql: Sql, p: Principal, s: SessionRec): boolean {
   // An actor's audience is nobody's, which keeps it out of every list and feed: only its person reads it, by its id.
+  if (isNobody(p) && s.subject !== null) return false;
   if (p.kind !== "agent") return visible(p, s.audience) || (isMember(p) && (sharedWith(s).includes(byOf(p)) || (s.role === "actor" && s.owner === p.subject)));
   return reach(sql, p, s) !== null || sentFrom(sql, p.session, s.id) || linkedTo(sql, p.session, s.id);
 }
 
 /** `seesSession` for a member or their key, as SQL over the table `as` names. */
 export const memberSees = (p: Principal, as = "session"): Sees => ({
-  sql: `(${as}.audience = 'org' OR ${as}.owner = ? OR EXISTS (SELECT 1 FROM json_each(${as}.writers) WHERE value = ?))`,
+  sql: `(${isNobody(p) ? `${as}.subject IS NULL AND ` : ""}(${as}.audience = 'org' OR ${as}.owner = ? OR EXISTS (SELECT 1 FROM json_each(${as}.writers) WHERE value = ?)))`,
   args: [p.subject, byOf(p)],
 });
 

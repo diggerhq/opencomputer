@@ -15,7 +15,7 @@
 //   said to a bot another would read.
 
 import type { BotAudience, BotState } from "../../api-objects/bot.js";
-import type { Closed } from "../../auth/principal.js";
+import { NOBODY, type Closed } from "../../auth/principal.js";
 import type { Subject } from "../../auth/subject.js";
 import type { Sql } from "../../durable/sql.js";
 import { isSelf, ofSpeaker, personOf } from "./conversations.js";
@@ -30,9 +30,6 @@ import type { Tx } from "./tx.js";
 export const isPublished = (s: Pick<SessionRec, "bot_audience">): boolean => s.bot_audience !== null;
 
 export const audienceOfBot = (s: SessionRec): BotAudience | null => parse<BotAudience | null>(s.bot_audience, null);
-
-/** The member that every key with no maker on record counts as: `memberId("")` (ids/session-ids.ts). */
-export const NOBODY = "usr_xe3b0c44298fc1c149afbf4c899";
 
 /** Whether `member` may talk to a published bot: its owner, and whom its audience names. */
 export function mayTalk(bot: SessionRec, member: string): boolean {

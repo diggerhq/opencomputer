@@ -7,7 +7,7 @@ import type { NeedRec } from "../src/actors/org/needs.js";
 import type { Sql } from "../src/durable/sql.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
-import { member, withActor, type Fakes } from "./org.test.js";
+import { member, noGrants, withActor, type Fakes } from "./org.test.js";
 import { open, publish, setAudience } from "./published-bot.js";
 
 /**
@@ -17,7 +17,7 @@ import { open, publish, setAudience } from "./published-bot.js";
  */
 
 const [ANA, BEN, CAT] = ["usr_a", "usr_b", "usr_c"];
-const LINEAR = { id: "conn_1", label: "linear", displayName: "Ana", ownerUserId: "user_ana" };
+const LINEAR = { id: "conn_1", label: "linear", displayName: "Ana" };
 const TWO: BotAudience = { people: [ANA!, BEN!, CAT!] };
 let worlds = 0;
 
@@ -45,14 +45,15 @@ async function world(audience: BotAudience, fn: (w: World) => Promise<void>, fou
   const BOT = `cs_00000000000${n.toString(16)}0a01`;
   const gave: object[] = [];
   const store = { answer: true };
-  const fakes: Fakes = { calls: [], account: { mintGitHubInstallationToken: vi.fn(), getGitHubInstallation: () => null, listGitHubInstallations: () => [], giveConnectionToBot: (g) => (gave.push(g), store.answer) } };
+  const putBotGrant = async (g: object) => (gave.push(g), store.answer ? { grants: [], changes: [] } : { refused: "not_connected" as const });
+  const fakes: Fakes = { calls: [], canUse: { ...noGrants, putBotGrant } };
   await withActor(name, async (org, _f, sql) => {
     await org.listBots(member(ANA!, name), {});
     publish(sql, BOT, name, null, audience);
     open(sql, BOT);
     const agent = (sid: string): Principal => ({ ...member(ANA!, name), subject: sid, kind: "agent", via: "agent", audiences: [], session: sid });
     const objects = (o: unknown) => ({ getByName: () => o, idFromName: () => "id", get: () => o });
-    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => found }) };
+    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => found, repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
     const call = async (p: Principal, path: string, body: object) => {
       const url = new URL(`https://blue.test/v1/computer${path}`);
       const identity = { kind: "user", userId: "user_1", accountId: name, organizationId: name, ocPrincipal: p } as unknown as RequestIdentity;
@@ -98,11 +99,10 @@ describe("a published bot asks its owner", () => {
       const need = w.need(id);
       expect([need.session_id, need.audience, need.state]).toEqual([w.BOT, `member:${ANA}`, "open"]);
       expect(JSON.parse(need.proposal!)).toMatchObject({ kind: "connection", id: "conn_1", label: "Linear as Ana", rights: "use", audience: TWO, asked: { sessionId: w.ben, reason: "to see the ticket" } });
-      expect(need.proposal).not.toContain("user_ana");
 
       expect(await w.answer(ana(), id, { option: 0 })).not.toHaveProperty("code");
       expect(await texts(w)).toEqual([expect.stringContaining("can now use Linear as Ana"), expect.stringContaining("can now use Linear as Ana")]);
-      expect(w.gave).toEqual([{ connectionId: "conn_1", ownerUserId: "user_ana", bot: w.BOT, grantedBy: ANA }]);
+      expect(w.gave).toEqual([{ bot: w.BOT, owner: ANA, kind: "connection", id: "conn_1" }]);
       expect(await w.answer(ana(), id, { option: 0 })).toMatchObject({ reason: "not_open" });
     });
   });
@@ -177,6 +177,20 @@ describe("a published bot asks its owner", () => {
     });
     await world(TWO, async (w) => expect(why(await w.ask(w.ben))).toEqual([409, "owner_has_none"]), "none");
     await world(TWO, async (w) => expect(why(await w.ask(w.ben))).toEqual([409, "already_given"]), "given");
+  });
+
+  it("asks for a repository the organization's GitHub App reaches, by name, to read; a yes gives that one", async () => {
+    await world(TWO, async (w) => {
+      const asked = await w.ask(w.ben, { kind: "repository", id: "acme/billing" });
+      expect(asked).toMatchObject({ status: 200, body: { value: { label: "acme/billing" } } });
+      const id = asked.body.value.needId as string;
+      expect(JSON.parse(w.need(id).proposal!)).toMatchObject({ kind: "repository", id: "77", rights: "read" });
+      expect(why(await w.ask(w.ben, { kind: "repository", id: "acme/web" }))).toEqual([409, "already_given"]);
+      expect(why(await w.ask(w.ben, { kind: "repository", id: "other/secret" }))).toEqual([409, "not_reached"]);
+      expect((await w.ask(w.ben, { kind: "repository", id: "acme" })).status).toBe(400);
+      await w.answer(ana(), id, { option: 0 });
+      expect(w.gave).toEqual([{ bot: w.BOT, owner: ANA, kind: "repository", id: "77" }]);
+    });
   });
 
   it("for a bot everyone talks to needs an owner who is an admin, when asked and when answered", async () => {

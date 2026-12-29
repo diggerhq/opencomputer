@@ -134,7 +134,7 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
     const w = new World(org, sql);
     const nothing = async () => undefined as never;
     const out: OrgOut = {
-      computer: () => ({ start: nothing, stop: nothing, setAccess: nothing, setSurfaces: nothing, changed: nothing, accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }) }),
+      computer: () => ({ start: nothing, stop: nothing, setAccess: nothing, setSurfaces: nothing, changed: nothing, accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }), botGrants: async () => [], putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }) }),
       log: (id) => ({
         setAccess: nothing,
         destroy: nothing,

@@ -1,0 +1,227 @@
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
+import type { BotAudience } from "../src/api-objects/bot.js";
+import { mayRead, mayWrite, NOBODY, type Principal } from "../src/auth/principal.js";
+import { memberId } from "../src/ids/session-ids.js";
+import { accessOf } from "../src/actors/org/access.js";
+import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
+import { sqlOf, type Sql } from "../src/durable/sql.js";
+import type { AccountDurableObject } from "../src/edge/account-do.js";
+import type { RequestIdentity } from "../src/edge/auth.js";
+import { routeComputerApi } from "../src/http/api/dispatch.js";
+import { open, publish } from "./published-bot.js";
+
+/**
+ * What a published bot can use, over the API (design 031 3.1, 7). Permissions: an entry gives everyone who can talk to
+ * the bot answers drawn from the owner's account, so who may change the list, and to what, is what is checked. From the
+ * request to the rows, through the real route, Org, Computer and Account; GitHub's list of repositories is given.
+ */
+
+const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; COMPUTERS: DurableObjectNamespace; ACCOUNTS: DurableObjectNamespace<AccountDurableObject> };
+vi.setConfig({ testTimeout: 30_000 });
+
+const [ANA, BEN, CAT] = ["usr_a", "usr_b", "usr_c"] as [string, string, string];
+const PEOPLE: BotAudience = { people: [ANA, BEN] };
+let worlds = 0;
+
+async function world(audience: BotAudience = PEOPLE) {
+  const n = ++worlds;
+  const org = `org_grants${n}`;
+  const [BOT, PRIVATE] = [`cs_00000000000${n.toString(16)}0f01`, `cs_00000000000${n.toString(16)}0f02`];
+  const person = (subject: string): Principal => ({ org, subject, kind: "key", via: "api", scopes: ["sessions:read", "sessions:write", "work:read", "work:write"], audiences: ["org", `member:${subject}`], admin: false, credential: { id: "key_1", expiresAt: null } });
+  const agent = (id: string): Principal => ({ ...person(ANA), subject: id, kind: "agent", via: "agent", audiences: [], session: id });
+  const call = async (as: string | Principal, method: string, path: string, body?: unknown, idem?: string): Promise<{ status: number; body: any }> => {
+    const url = new URL(`https://blue.test/v1/computer${path}`);
+    const identity = { kind: "user", userId: "user_1", accountId: org, organizationId: org, ocPrincipal: typeof as === "string" ? person(as) : as } as RequestIdentity;
+    const request = new Request(url, { method, headers: { "content-type": "application/json", ...(idem ? { "idempotency-key": idem } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    const res = await routeComputerApi(request, env as never, identity, org, { computerApi: vi.fn() } as never, url.pathname.slice("/v1/computer".length));
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  };
+
+  const stub = bindings.ORGS.getByName(org);
+  await stub.listBots(person(ANA), {});
+  const store = <T>(fn: (sql: Sql) => T): Promise<T> => runInDurableObject(stub, (_i, state) => fn(sqlOf(state.storage)));
+  await store((sql) => {
+    publish(sql, BOT, org, null, audience);
+    open(sql, BOT);
+  });
+  await stub.createSession(person(ANA), { id: PRIVATE });
+  expect((await call(ANA, "POST", "/bots", { from: PRIVATE })).status).toBe(201);
+
+  // The organization's computer: whose dashboard user each member is, and what its GitHub App reaches.
+  const reached = [{ id: 77, fullName: "acme/billing" }];
+  await runInDurableObject(bindings.COMPUTERS.getByName(org), (instance, state) => {
+    state.storage.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('accountId', ?), ('repositories', ?)", org, JSON.stringify(reached));
+    for (const m of [ANA, BEN]) state.storage.sql.exec("INSERT INTO dashboard_members (member, user_id) VALUES (?, ?)", m, `user_${m}`);
+    Object.assign(instance, { refreshRepositories: async () => reached, relist: async () => reached });
+  });
+  /** A connected connector of `owner`'s, with two tools of which `read` is approved. */
+  const connection = (owner: string, name: string): Promise<string> =>
+    runInDurableObject(bindings.ACCOUNTS.getByName(org), (instance, state) => {
+      const connectors = instance.connectors();
+      const connector = connectors.createConnector({ name, url: `https://${name.toLowerCase()}.example/mcp`, auth: "none", addedBy: owner });
+      const { id } = connectors.createConnection({ connectorId: connector.id, ownerUserId: `user_${owner}`, label: owner })!;
+      const { sql } = state.storage;
+      sql.exec("UPDATE connections SET status = 'connected' WHERE id = ?", id);
+      ["read", "wipe"].forEach((tool, i) => {
+        sql.exec("INSERT INTO connector_tools (connection_id, name, position, digest, definition_json, approved_digest, approved_definition_json) VALUES (?, ?, ?, ?, '{}', ?, '{}')", id, tool, i, `d_${tool}`, tool === "read" ? "d_read" : null);
+        sql.exec("INSERT INTO connector_tool_aliases (alias, connection_id, tool, digest) VALUES (?, ?, ?, ?)", `${id}_${tool}`, id, tool, `d_${tool}`);
+      });
+      return id;
+    });
+  const at = `/bots/${BOT}/grants`;
+  const events = async () => (await call(ANA, "GET", `/bots/${BOT}/events?types=bot.grants.changed`)).body.events.map((e: any) => [e.data.change, e.data.grant.label]);
+  const admins = (list: string[]) => store((sql) => void sql.exec("UPDATE meta SET admins = ? WHERE k = 1", JSON.stringify(list)));
+  return { BOT, PRIVATE, at, stub, person, agent, call, store, connection, events, admins };
+}
+
+const error = (r: { status: number; body: any }) => [r.status, r.body?.error?.code, r.body?.error?.reason ?? r.body?.error?.field];
+
+describe("what a published bot can use", () => {
+  it("is put, listed and taken by its owner, each change once on the feed and in rev", async () => {
+    const { at, call, connection, events } = await world();
+    const linear = await connection(ANA, "Linear");
+    expect((await call(ANA, "GET", at)).body).toEqual({ grants: [], rev: 0 });
+
+    const put = await call(ANA, "PUT", `${at}/connection/${linear}`, { rev: 0 }, "put-1");
+    expect(put).toMatchObject({ status: 200, body: { rev: 1, grants: [{ kind: "connection", id: linear, label: `Linear as ${ANA}`, rights: "use", tools: [{ name: "read", digest: "d_read" }], available: true, addedBy: ANA }] } });
+    // The answer was lost: the same request again is the same answer, with the `rev` it was sent with.
+    expect(await call(ANA, "PUT", `${at}/connection/${linear}`, { rev: 0 }, "put-1")).toEqual(put);
+    // Once more as a new request changes nothing, and says nothing.
+    expect((await call(ANA, "PUT", `${at}/connection/${linear}`, { rev: 1 })).body.rev).toBe(1);
+
+    const both = await call(ANA, "PUT", `${at}/repository/77`, { rev: 1, rights: "read" });
+    expect(both.body.grants.map((g: any) => [g.kind, g.label, g.rights])).toEqual([["connection", `Linear as ${ANA}`, "use"], ["repository", "acme/billing", "read"]]);
+    expect((await call(ANA, "GET", at)).body).toEqual({ grants: both.body.grants, rev: 2 });
+
+    const gone = await call(ANA, "DELETE", `${at}/repository/77?rev=2`);
+    expect(gone.body).toMatchObject({ rev: 3, notice: "Commits the bot has not pushed to this repository will be lost." });
+    const none = await call(ANA, "DELETE", `${at}/connection/${linear}`);
+    expect(none.body).toEqual({ grants: [], rev: 4 });
+    expect(await events()).toEqual([["added", `Linear as ${ANA}`], ["added", "acme/billing"], ["removed", "acme/billing"], ["removed", `Linear as ${ANA}`]]);
+  });
+
+  it("a write made from an earlier list is refused, and so is one after who can talk to it changed", async () => {
+    const { BOT, at, call } = await world();
+    await call(ANA, "PUT", `${at}/repository/77`, { rev: 0 });
+    expect(error(await call(ANA, "PUT", `${at}/repository/77`, { rev: 0 }))).toEqual([409, "conflict", "rev_moved"]);
+    expect((await call(ANA, "PATCH", `/bots/${BOT}`, { audience: { people: [CAT, ANA, CAT] } })).body.audience).toEqual({ people: [ANA, CAT] });
+    expect(error(await call(ANA, "DELETE", `${at}/repository/77?rev=1`))).toEqual([409, "conflict", "rev_moved"]);
+    expect((await call(ANA, "GET", at)).body).toMatchObject({ rev: 2, grants: [{ id: "77" }] });
+  });
+
+  it("is only what its owner has to give: their own connection, tools as approved, a repository the organization reaches", async () => {
+    const { at, call, connection } = await world();
+    const [bens, anas] = [await connection(BEN, "Linear"), await connection(ANA, "Notion")];
+    const put = async (entry: string, body: object = {}) => error(await call(ANA, "PUT", `${at}/${entry}`, { rev: 0, ...body }));
+    expect(await put(`connection/${bens}`)).toEqual([404, "not_found", undefined]);
+    expect(await put("connection/con_none")).toEqual([404, "not_found", undefined]);
+    expect(await put(`connection/${anas}`, { tools: [{ name: "wipe", digest: "d_wipe" }] })).toEqual([409, "refused", "tool_not_approved"]);
+    expect(await put("repository/78")).toEqual([404, "not_found", undefined]);
+    expect(await put("repository/77", { rights: "write" })).toEqual([400, "invalid_request", "rights"]);
+    expect(await put("secret/API_KEY")).toEqual([404, "not_found", undefined]);
+    expect((await call(ANA, "GET", at)).body).toEqual({ grants: [], rev: 0 });
+  });
+
+  it("is its owner's: no one who talks to it, no agent, not even the bot's own", async () => {
+    const { BOT, PRIVATE, at, call, agent, connection } = await world();
+    const linear = await connection(BEN, "Linear");
+    for (const who of [BEN, CAT, agent(PRIVATE), agent(BOT)]) {
+      for (const [method, path, body] of [["GET", at], ["PUT", `${at}/connection/${linear}`, { rev: 0 }], ["DELETE", `${at}/repository/77`]] as const) {
+        const { status } = await call(who, method, path, body);
+        if (typeof who === "string") expect(status).toBe(404);
+        else expect([403, 404], `${who.subject} ${method}`).toContain(status);
+      }
+    }
+    expect((await call(ANA, "GET", at)).body).toEqual({ grants: [], rev: 0 });
+    // A private bot has no list: it uses what its owner does.
+    expect(error(await call(ANA, "GET", `/bots/${PRIVATE}/grants`))).toEqual([409, "refused", "not_published"]);
+    expect((await call(BEN, "GET", `/bots/${PRIVATE}/grants`)).status).toBe(404);
+  });
+
+  it("a connection for everyone needs an owner who is an admin, whichever of the two comes first", async () => {
+    const { BOT, at, call, connection, admins } = await world("org");
+    const linear = await connection(ANA, "Linear");
+    expect(error(await call(ANA, "PUT", `${at}/connection/${linear}`, { rev: 0 }))).toEqual([403, "forbidden", "owner_cannot_give"]);
+    expect((await call(ANA, "PUT", `${at}/repository/77`, { rev: 0 })).status).toBe(200);
+    expect((await call(ANA, "PATCH", `/bots/${BOT}`, { audience: PEOPLE })).status).toBe(200);
+    expect((await call(ANA, "PUT", `${at}/connection/${linear}`, { rev: 2 })).status).toBe(200);
+    expect(error(await call(ANA, "PATCH", `/bots/${BOT}`, { audience: "org" }))).toEqual([403, "forbidden", "owner_cannot_give"]);
+    await admins([ANA]);
+    expect((await call(ANA, "PATCH", `/bots/${BOT}`, { audience: "org" })).body.audience).toBe("org");
+  });
+
+  it("an ended bot is given nothing; what it had can be taken", async () => {
+    const { BOT, at, call, stub, person } = await world();
+    await call(ANA, "PUT", `${at}/repository/77`, { rev: 0 });
+    await stub.mutate({ ...person(ANA), kind: "member", via: "app" }, { name: "thread.done", args: { sid: BOT }, idem: "done" });
+    expect(error(await call(ANA, "PUT", `${at}/repository/77`, { rev: 1 }))).toEqual([409, "refused", "bot_ended"]);
+    expect((await call(ANA, "DELETE", `${at}/repository/77`)).body.grants).toEqual([]);
+  });
+});
+
+describe("who can talk to it", () => {
+  it("is its owner's to change, and only of a published bot", async () => {
+    const { BOT, PRIVATE, call } = await world();
+    expect((await call(BEN, "PATCH", `/bots/${BOT}`, { audience: "org" })).status).toBe(404);
+    expect(error(await call(ANA, "PATCH", `/bots/${PRIVATE}`, { audience: "org" }))).toEqual([409, "refused", "not_published"]);
+    for (const audience of ["everyone", { people: ["someone"] }, { people: [NOBODY] }, null]) expect(error(await call(ANA, "PATCH", `/bots/${BOT}`, { audience }))).toEqual([400, "invalid_request", "audience"]);
+    await call(ANA, "PATCH", `/bots/${BOT}`, { audience: { people: [CAT] } });
+    expect((await call(BEN, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" })).status).toBe(404);
+    expect((await call(CAT, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" })).status).toBe(202);
+  });
+
+  it("they read its card: what it can use by name, without an id or a tool; nobody else does", async () => {
+    const { BOT, PRIVATE, at, call, connection } = await world();
+    const linear = await connection(ANA, "Linear");
+    await call(ANA, "PUT", `${at}/connection/${linear}`, { rev: 0 });
+    const card = await call(BEN, "GET", `/bots/${BOT}/card`);
+    expect(card).toMatchObject({ status: 200, body: { id: BOT, state: "published", maker: { id: ANA }, canUse: [{ kind: "connection", label: `Linear as ${ANA}`, rights: "use", available: true }] } });
+    expect(card.body.notice).toContain("can read this chat");
+    expect(JSON.stringify(card.body)).not.toContain(linear);
+    expect((await call(CAT, "GET", `/bots/${BOT}/card`)).status).toBe(404);
+    expect((await call(BEN, "GET", `/bots/${PRIVATE}/card`)).status).toBe(404);
+  });
+});
+
+/** Every key without a recorded maker is one member, so it is never the owner, nor someone the bot talks to. */
+describe("a key that does not say who made it", () => {
+  it("is the member an empty name gives", async () => expect(await memberId("")).toBe(NOBODY));
+
+  // As if such a key had made the bot: the one case in which the rows alone would call it the owner.
+  const theirs = async () => {
+    const w = await world("org");
+    const ben = (await w.call(BEN, "POST", `/bots/${w.BOT}/conversations/me/messages`, { text: "Hello" })).body.sessionId as string;
+    await w.store((sql) => void sql.exec("UPDATE session SET owner = ?, audience = ? WHERE owner = ?", NOBODY, `member:${NOBODY}`, ANA));
+    return { ...w, ben };
+  };
+
+  it.each([
+    ["GET", "/bots/{bot}/grants", undefined],
+    ["PUT", "/bots/{bot}/grants/repository/77", { rev: 0 }],
+    ["DELETE", "/bots/{bot}/grants/repository/77", undefined],
+    ["GET", "/bots/{bot}/uses", undefined],
+    ["PATCH", "/bots/{bot}", { audience: "org" }],
+  ])("%s %s is refused, saying which key to use", async (method, path, body) => {
+    const { BOT, call } = await theirs();
+    const r = await call(NOBODY, method, path.replace("{bot}", BOT), body);
+    expect(error(r).slice(0, 2)).toEqual([403, "forbidden"]);
+    expect(r.body.error.message).toContain("does not say who made it");
+  });
+
+  it("reads no conversation and stops nothing", async () => {
+    const { BOT, ben, call, store, person } = await theirs();
+    for (const path of [`/sessions/${ben}`, `/sessions/${BOT}`, `/sessions/${ben}/events`]) expect((await call(NOBODY, "GET", path)).status, path).toBeGreaterThanOrEqual(403);
+    expect((await call(NOBODY, "GET", `/bots/${BOT}/conversations/user:usr_b`)).status).toBeGreaterThanOrEqual(403);
+    expect((await call(NOBODY, "POST", `/sessions/${ben}/interrupt`, {})).status).toBeGreaterThanOrEqual(403);
+    const access = (await store((sql) => accessOf(sql, ben)))!;
+    const key = { ...person(NOBODY), audiences: ["org", access.audience] };
+    expect([mayRead(key, access, ben), mayWrite(key, "interrupt", access, ben), mayWrite(key, "turn", access, ben)]).toEqual([false, false, false]);
+  });
+
+  it("does not talk to one", async () => {
+    const { BOT, call } = await world("org");
+    expect((await call(NOBODY, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" })).status).toBeGreaterThanOrEqual(403);
+  });
+});

@@ -14,7 +14,7 @@
 // - it is the same write as the app's: the mutations and `sessions.ts` do the work, and nothing is decided twice.
 
 import type { Bot, BotCard, BotDoc, BotEvent, BotNeed, BotUse, Conversation, NeedState } from "../../api-objects/bot.js";
-import { CLOSED_WORDS, type Closed, type Principal } from "../../auth/principal.js";
+import { CLOSED_WORDS, isNobody, NOBODY, type Closed, type Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { idem } from "../../durable/idempotency.js";
 import type { Refusal, Reply } from "../../durable/rpc-reply.js";
@@ -23,7 +23,7 @@ import { crockfordId } from "../../ids/crockford.js";
 import { INBOX_MAX_WAITING } from "../session-log/contract.js";
 import type { BotGrant } from "../computer/contract.js";
 import { cardOf, changeAudience, listed } from "./bot-grants.js";
-import { audienceOfBot, closedOf, isPublished, mayTalk, NOBODY, publishedAs, stateOf } from "./bot-state.js";
+import { audienceOfBot, closedOf, isPublished, mayTalk, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage } from "./bot-feed.js";
 import { observedSince, usesOf } from "./bot-uses.js";
 import type { BotEventsQuery, BotWrite, BotWritten, CreateSession } from "./contract.js";
@@ -48,6 +48,9 @@ import { isMember, memberSees, ownsSession, seesSession, seesSql, writesSession 
 const noBot = (): Refusal => refusal("not_found", 404, "No such bot.");
 const noConversation = (): Refusal => refusal("not_found", 404, "No such conversation.");
 const ownerOnly = (message: string): Refusal => refusal("forbidden", 403, message, { reason: "owner_only" });
+const NOBODYS_KEY = "This API key does not say who made it. Use a key the bot's owner made.";
+/** For what says or changes what a bot can use: `message`, unless it is the owner, or a key that says it is theirs. */
+const notItsOwner = (p: Principal, bot: SessionRec, message: string): Refusal | null => (isNobody(p) ? ownerOnly(NOBODYS_KEY) : ownsSession(p, bot) ? null : ownerOnly(message));
 const isRefusal = (v: object): v is Refusal => "ok" in v && v.ok === false;
 
 /** A session's id is its client's to choose, and one has the id the conversation would have: it is not touched. */
@@ -56,7 +59,8 @@ const taken = (): Refusal => refusal("refused", 409, "Another session has the id
 /** The bot of this id, for a reader: an ended one too. */
 function botFor(sql: Sql, p: Principal, id: string): SessionRec | Refusal {
   const s = readSession(sql, id);
-  return s && isSelf(s) && seesSession(sql, p, s) ? s : noBot();
+  if (!s || !isSelf(s)) return noBot();
+  return seesSession(sql, p, s) ? s : isNobody(p) && s.owner === NOBODY ? ownerOnly(NOBODYS_KEY) : noBot();
 }
 
 /** The bot of this id, for one who has to do with it: who reads it, or a member who may talk to a published one or has. */
@@ -106,7 +110,8 @@ function owned(sql: Sql, p: Principal, id: string, message: string): SessionRec 
 export function grantable(sql: Sql, p: Principal, id: string, giving: boolean): SessionRec | Refusal {
   const bot = botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
-  if (!isMember(p) || !ownsSession(p, bot)) return ownerOnly("Only the bot's owner sees or changes what it can use.");
+  const refused = notItsOwner(p, bot, "Only the bot's owner sees or changes what it can use.");
+  if (refused) return refused;
   const published = listed(bot);
   return isRefusal(published) || !giving ? published : unlessEnded(published);
 }
@@ -137,7 +142,7 @@ function writtenIn(sql: Sql, p: Principal, bot: SessionRec, key: string): Sessio
 /** The conversation a caller writes in, by the key they name it with: the bot, the key it is kept by, and its row if there is one. */
 function talkTo(sql: Sql, p: Principal, id: string, named: string): { bot: SessionRec; key: string; found: SessionRec | null } | Refusal {
   const party = partyTo(sql, p, id);
-  if (isRefusal(party)) return p.subject === NOBODY && isForAll(readSession(sql, id)) ? withoutPerson() : party;
+  if (isRefusal(party)) return isNobody(p) && isForAll(readSession(sql, id)) ? withoutPerson() : party;
   const speaker = isPublished(party) && isMember(p);
   const key = storedKey(party, p.subject, named);
   // One speaker a conversation: the owner too writes in theirs alone.
@@ -303,7 +308,8 @@ export function getDoc(sql: Sql, p: Principal, id: string): Reply<{ doc: BotDoc 
 export function listUses(sql: Sql, p: Principal, id: string, q: PageQuery): Reply<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }> {
   const bot = botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
-  if (!ownsSession(p, bot)) return ownerOnly("Only the bot's owner sees what it has used.");
+  const refused = notItsOwner(p, bot, "Only the bot's owner sees what it has used.");
+  if (refused) return refused;
   const page = usesOf(sql, bot.id, q);
   return page ? { ok: true, ...page, observedSince: observedSince(sql, bot) } : INVALID_CURSOR;
 }

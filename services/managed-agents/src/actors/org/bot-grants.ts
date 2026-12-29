@@ -12,14 +12,14 @@
 //   everyone is to get answers from needs an admin's yes, and that rule is of the two together.
 
 import type { BotAudience, BotCard, BotGrants } from "../../api-objects/bot.js";
-import type { Principal } from "../../auth/principal.js";
+import { NOBODY, type Principal } from "../../auth/principal.js";
 import { idem } from "../../durable/idempotency.js";
 import type { Refusal, Reply } from "../../durable/rpc-reply.js";
 import type { Sql } from "../../durable/sql.js";
 import type { BotGrant, BotGrantChange, GrantsAfter } from "../computer/contract.js";
 import type { GiveRefusal } from "../../edge/bot-grants.js";
 import { answeredByGrant } from "./asks.js";
-import { admissionChanged, audienceOfBot, isPublished, needsAdmin, NOBODY, stateOf } from "./bot-state.js";
+import { admissionChanged, audienceOfBot, isPublished, needsAdmin, stateOf } from "./bot-state.js";
 import { grantsChanged } from "./bot-feed.js";
 import type { GrantWrite } from "./contract.js";
 import { idemKey } from "./feed.js";
@@ -47,9 +47,13 @@ export const grantsView = (bot: SessionRec, grants: BotGrant[], rev = bot.grants
 /** Whether `bot`, which the caller owns, is one that has a list. */
 export const listed = (bot: SessionRec): SessionRec | Refusal => (isPublished(bot) ? bot : notPublished());
 
+/** Where the answer to a write is kept: beside those of the bot's other writes. */
+const storedAs = (p: Principal, key: string | undefined): string | null => (key === undefined ? null : idemKey(p, `bots:${key}`));
+
 /** Before a write reaches its store: the answer it had, or why it may not be made; null to go on. */
 export function beforeWrite(sql: Sql, p: Principal, bot: SessionRec, w: GrantWrite, key: string | undefined, hash: string): Reply<BotGrants & { replayed: boolean }> | null {
-  const first = key === undefined ? null : idem.get(sql, idemKey(p, `bots:${key}`), hash);
+  const stored = storedAs(p, key);
+  const first = stored === null ? null : idem.get(sql, stored, hash);
   if (first && "conflict" in first) return refusal("idempotency_conflict", 409, "This Idempotency-Key was used for another request.");
   if (first) return { ...(first.result as { ok: true } & BotGrants), replayed: true };
   if (w.rev !== undefined && w.rev !== bot.grants_rev) return refusal("conflict", 409, "What the bot can use, or who can talk to it, has changed since you read it.", { reason: "rev_moved", rev: bot.grants_rev });
@@ -64,7 +68,8 @@ export function afterWrite(tx: Tx, p: Principal, w: GrantWrite, out: GrantsAfter
   const rev = changed(tx, bot, out.changes);
   if (w.op === "put") answeredByGrant(tx, p, bot, w);
   const answer = { ok: true as const, ...grantsView(bot, out.grants, rev), ...(w.op === "delete" && w.kind === "repository" ? { notice: COMMITS_LOST } : {}) };
-  if (key !== undefined) idem.put(tx.sql, idemKey(p, `bots:${key}`), hash, answer, IDEM_TTL_MS);
+  const stored = storedAs(p, key);
+  if (stored !== null) idem.put(tx.sql, stored, hash, answer, IDEM_TTL_MS);
   return { ...answer, replayed: false };
 }
 
