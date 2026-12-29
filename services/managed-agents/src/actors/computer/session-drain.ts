@@ -854,12 +854,16 @@ export class ComputerSessionsApi {
 
   /** The `start` frame: the runner up before its first entry. A refused route starts nothing: the first turn reports it. */
   private async sendStart(sessionId: string, inbox: Inbox, token?: string): Promise<void> {
-    const row = this.row(sessionId)!;
+    // The same Slack row can have been adopted by a new session while inbox was pending.
+    const row = this.row(sessionId);
+    if (!row) return;
     const routed = await this.deps.routeSession?.(this.spec(row), row.ownerUserId ?? undefined);
     if (routed?.error) return;
     const as = this.runsAs(row);
     this.requireSayable(routed?.session ?? this.spec(row), as.bot);
     const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
+    // Routing and secrets can also yield. Only the current session may start this folder.
+    if (row.originType === "slack" && !this.hasRow(sessionId)) return;
     const id = crypto.randomUUID();
     this.startSent(row);
     const sent = this.deps.send({
