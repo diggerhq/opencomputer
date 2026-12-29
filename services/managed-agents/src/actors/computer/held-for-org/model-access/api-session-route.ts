@@ -70,7 +70,8 @@ export type MemberSubscription = {
   provider: "claude" | "codex";
   health: AgentHealth;
   limitedUntil: string | null;
-  fallback: "backup" | "organization" | "credits" | "none";
+  activePlan?: string;
+  fallback: "personal" | "organization" | "credits" | "none";
 };
 
 /** Null: they have none connected, or chose to run on credits. `orgServes`: whether the organization's own credential for that provider is usable. */
@@ -83,8 +84,9 @@ export async function memberSubscription(
   if (!subscription || choice === "credits") return null;
   const { provider, health, limitedUntil } = subscription;
   const codex = provider === "codex";
-  if (!codex && health === "limited" && (subscription.backupHealth === "ok" || subscription.backupHealth === "unchecked")) {
-    return { provider, health, limitedUntil: limitedUntil ?? null, fallback: "backup" };
+  const active = subscription.plans?.find(p => p.active);
+  if (!codex && active && (health === "limited" || health === "invalid")) {
+    return { provider, health, limitedUntil: limitedUntil ?? null, fallback: "personal", activePlan: active.label };
   }
   // As the seat's route decides it: a Codex thread leaves its seat for our models only at a usage limit.
   const managed = access.models.policy?.().fallback !== "none" && (!codex || health === "limited");

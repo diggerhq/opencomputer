@@ -5,7 +5,8 @@ export type Subscription = {
   health: 'ok' | 'unchecked' | 'paused' | 'limited' | 'invalid'
   limitedUntil: string | null
   // What runs their threads while it cannot.
-  fallback: 'backup' | 'organization' | 'credits' | 'none'
+  activePlan?: string
+  fallback: 'personal' | 'organization' | 'credits' | 'none'
 }
 
 export type SubscriptionNotice = {
@@ -17,7 +18,7 @@ export type SubscriptionNotice = {
 
 const NAME = { claude: 'Claude', codex: 'ChatGPT' }
 const MEANWHILE = {
-  backup: 'Your threads run on your backup Claude plan',
+  personal: 'Your threads run on another Claude plan',
   organization: 'Your threads run on your workspace’s own model access',
   credits: 'Your threads run on OpenComputer credits',
   none: 'Your threads can’t run',
@@ -32,16 +33,16 @@ function clock(at: Date, now: Date): string {
 export function subscriptionNotice(s: Subscription | null | undefined, now: Date): SubscriptionNotice | null {
   if (!s) return null
   const name = NAME[s.provider]
-  const meanwhile = MEANWHILE[s.fallback]
+  const meanwhile = s.activePlan ? `Your threads run on “${s.activePlan}”` : MEANWHILE[s.fallback]
   if (s.health === 'invalid')
-    return { key: `${s.provider}:invalid`, text: `Your ${name} login stopped working. ${meanwhile} until you reconnect it.`, action: 'Reconnect' }
+    return { key: `${s.provider}:invalid${s.activePlan ?? ""}`, text: `Your ${name} login stopped working. ${meanwhile} until you reconnect it.`, action: 'Reconnect' }
   if (s.health !== 'limited') return null
   const until = s.limitedUntil ? new Date(s.limitedUntil) : null
   const known = until && !Number.isNaN(until.getTime())
   // Read before it reset: over by now.
   if (known && until <= now) return null
   return {
-    key: `${s.provider}:limited:${s.fallback}:${s.limitedUntil ?? ''}`,
+    key: `${s.provider}:limited:${s.fallback}:${s.activePlan ?? ""}:${s.limitedUntil ?? ''}`,
     text: known ? `Your ${name} plan is at its limit. ${meanwhile} until ${clock(until, now)}.` : `Your ${name} plan is at its limit. ${meanwhile} until it resets.`,
     action: 'Change subscription',
   }

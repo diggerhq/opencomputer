@@ -1690,16 +1690,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   // ------------------------------------------------------------------ the person's agent (routes.ts, work 081)
 
-  async agentClaudeBackup(accountId: string, userId: string, action: "connect" | "disconnect", token?: unknown): Promise<ConnectResult | null> {
+  async agentClaudePlans(accountId: string, userId: string, add: boolean, input: Record<string, unknown>): Promise<ConnectResult | CodexConnectResult> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
     const { agents } = this.access;
-    if (!agents.connectBackup || !agents.disconnectBackup) {
-      return { ok: false, status: 404, code: "backup_unavailable", message: "Claude backups are unavailable." };
+    if (!agents.addClaudePlan || !agents.editClaudePlan) {
+      return { ok: false, status: 404, code: "plans_unavailable", message: "Multiple Claude plans are unavailable." };
     }
-    if (action === "connect") return agents.connectBackup(userId, token);
-    await agents.disconnectBackup(userId);
-    return null;
+    return add ? agents.addClaudePlan(userId, input.token, input.label) : agents.editClaudePlan(userId, input);
   }
 
   async agentConnect(accountId: string, userId: string, token: unknown): Promise<ConnectResult> {

@@ -13,7 +13,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Ellipsis, Mail } from 'lucide-react'
+import { ArrowUp, ArrowDown, Plus, Ellipsis, Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { sendDesktopLink } from '@/api/client'
 import { ApiError } from '@/api/errors'
@@ -65,7 +65,7 @@ import {
   isHarnessAvailable,
   orgFallbacksQueryKey,
   resumeClaudeSubscription,
-  removeClaudeBackup,
+  editClaudePlan,
   setAgentChoice,
   subscriptionProviderSchema,
   type AgentChoice,
@@ -995,15 +995,16 @@ export function LinkSlack() {
  */
 function ClaudeConnect({
   replacing = false,
-  backup = false,
+  adding = false,
   onDone,
 }: {
-  backup?: boolean
+  adding?: boolean
   replacing?: boolean
   /** The server has the token. */
   onDone?: () => void
 }) {
   const { setAgent, reread } = useAgentCache()
+  const [label, setLabel] = useState('')
   const fieldId = useId()
   const [token, setToken] = useState('')
   const [formatChecked, setFormatChecked] = useState(false)
@@ -1012,12 +1013,12 @@ function ClaudeConnect({
   const sending = useRef('')
   const connect = useMutation({
     mutationFn: () =>
-      backup
-        ? connectClaudeSubscription(sending.current, true)
+      adding
+        ? connectClaudeSubscription(sending.current, label.trim())
         : connectClaudeSubscription(sending.current),
     onSuccess: async (result) => {
       await setAgent(result.agent)
-      if (!backup) trackAgentChosen('claude')
+      if (!adding) trackAgentChosen('claude')
       trackAgentConnected({
         provider: 'claude',
         verified: result.verified,
@@ -1025,7 +1026,7 @@ function ClaudeConnect({
       })
       if (result.verified)
         notifySuccess(
-          backup ? 'Claude backup saved.' : 'Claude Code is connected.',
+          adding ? 'Claude plan added.' : 'Claude Code is connected.',
         )
       else notifySuccess("Saved. We'll check it when your computer starts.")
       onDone?.()
@@ -1078,6 +1079,18 @@ function ClaudeConnect({
         connect.mutate()
       }}
     >
+      {adding && (
+        <label className="block space-y-2">
+          Plan name
+          <Input
+            required
+            maxLength={48}
+            placeholder="e.g. Work"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </label>
+      )}
       <ol className="bg-muted/60 text-foreground space-y-3 rounded-lg p-4">
         <li className="flex gap-3">
           <span className="text-muted-foreground w-3 shrink-0">1</span>
@@ -1130,8 +1143,8 @@ function ClaudeConnect({
             ? slow
               ? 'Still checking…'
               : 'Checking…'
-            : backup
-              ? 'Save backup'
+            : adding
+              ? 'Add plan'
               : replacing
                 ? 'Replace token'
                 : 'Connect Claude Code'}
@@ -1156,14 +1169,11 @@ const HEALTH: Record<
 function healthLine(
   subscription: NonNullable<ComputerAgent['subscription']>,
 ): string {
-  if (subscription.backupHealth && subscription.health === 'limited') {
-    const active = ['ok', 'unchecked'].includes(subscription.backupHealth)
-    const reset = subscription.limitedUntil
-      ? new Date(subscription.limitedUntil).toLocaleString()
-      : null
+  if (subscription.plans?.length && subscription.health !== 'paused') {
+    const active = subscription.plans.find((p) => p.active)
     return active
-      ? `Using backup until the primary resets${reset ? ' at ' + reset : ''}.`
-      : `Primary at its limit. Backup ${subscription.backupHealth === 'limited' ? 'also at its limit' : 'needs reconnecting'}.`
+      ? `First available · ${active.label}`
+      : 'No personal plans available'
   }
   if (subscription.provider === 'codex' && subscription.health === 'invalid')
     return 'This ChatGPT login stopped working. Reconnect it.'
@@ -1270,6 +1280,199 @@ export function AgentManage({
   )
 }
 
+function PlanOrder({
+  subscription,
+  available,
+}: {
+  subscription: AgentSubscription
+  available: boolean
+}) {
+  const { setAgent, reread } = useAgentCache()
+  const plans = subscription.plans ?? [
+    {
+      id: 'initial',
+      label: 'Plan 1',
+      health: subscription.health,
+      limitedUntil: subscription.limitedUntil,
+      active:
+        subscription.health === 'ok' || subscription.health === 'unchecked',
+    },
+  ]
+  const [adding, setAdding] = useState(false)
+  const [rename, setRename] = useState<string | null>(null)
+  const [remove, setRemove] = useState<(typeof plans)[number] | null>(null)
+  const edit = useMutation({
+    mutationFn: editClaudePlan,
+    onSuccess: async (agent) => {
+      await setAgent(agent)
+      setRename(null)
+      setRemove(null)
+    },
+    onError: (error) => {
+      reread()
+      notifyError("Couldn't update Claude plans.", error)
+    },
+  })
+  return (
+    <div className="text-foreground space-y-3 border-t pt-3">
+      <p className="text-muted-foreground text-xs">
+        Claude uses the first available plan, then switches back when a higher
+        plan resets.
+      </p>
+      <ol className="bg-background divide-y rounded-lg border">
+        {plans.map((plan, index) => {
+          const state = plan.active
+            ? 'In use'
+            : plan.health === 'limited' && plan.limitedUntil
+              ? `Resets ${new Date(plan.limitedUntil).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`
+              : {
+                  ok: 'Available',
+                  unchecked: 'Unchecked',
+                  limited: 'At limit',
+                  paused: 'Paused',
+                  invalid: 'Login rejected',
+                }[plan.health]
+          return (
+            <li key={plan.id} className="flex items-center gap-2 px-3 py-2">
+              <span className="text-muted-foreground w-4 text-xs tabular-nums">
+                {index + 1}
+              </span>
+              {rename === plan.id ? (
+                <form
+                  className="flex min-w-0 flex-1 gap-1"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    edit.mutate({
+                      id: plan.id,
+                      action: 'rename',
+                      label: new FormData(e.currentTarget).get(
+                        'label',
+                      ) as string,
+                    })
+                  }}
+                >
+                  <Input
+                    required
+                    name="label"
+                    aria-label="Plan name"
+                    maxLength={48}
+                    defaultValue={plan.label}
+                  />
+                  <Button type="submit" size="sm" disabled={edit.isPending}>
+                    Save
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setRename(null)}
+                  >
+                    Cancel
+                  </Button>
+                </form>
+              ) : (
+                <>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{plan.label}</p>
+                    <p
+                      className={cn(
+                        'text-xs',
+                        plan.active
+                          ? 'text-status-running'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      {state}
+                    </p>
+                  </div>
+                  {plans.length > 1 && (
+                    <div className="flex">
+                      {(['up', 'down'] as const).map((action) => {
+                        const Icon = action === 'up' ? ArrowUp : ArrowDown
+                        return (
+                          <Button
+                            key={action}
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Move ${plan.label} ${action}`}
+                            disabled={
+                              edit.isPending ||
+                              (action === 'up'
+                                ? index === 0
+                                : index === plans.length - 1)
+                            }
+                            onClick={() => edit.mutate({ action, id: plan.id })}
+                          >
+                            <Icon />
+                          </Button>
+                        )
+                      })}
+                    </div>
+                  )}
+                  <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Manage ${plan.label}`}
+                        disabled={edit.isPending}
+                      >
+                        <Ellipsis />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => setRename(plan.id)}>
+                        Rename
+                      </DropdownMenuItem>
+                      {plans.length > 1 && (
+                        <DropdownMenuItem onSelect={() => setRemove(plan)}>
+                          Remove plan
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      {adding ? (
+        <>
+          <p className="text-xs">
+            Sign in with a different Claude account. New plans start at the end
+            of the list.
+          </p>
+          <ClaudeConnect adding onDone={() => setAdding(false)} />
+          <Button variant="ghost" size="sm" onClick={() => setAdding(false)}>
+            Cancel
+          </Button>
+        </>
+      ) : (
+        available && (
+          <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
+            <Plus />
+            Add Claude plan
+          </Button>
+        )
+      )}
+      <ConfirmDialog
+        open={!!remove}
+        onOpenChange={(open) => {
+          if (!open) setRemove(null)
+        }}
+        title={`Remove ${remove?.label}?`}
+        description="Threads will use the first available remaining plan."
+        confirmLabel="Remove"
+        pending={edit.isPending}
+        onConfirm={() => {
+          if (remove) edit.mutate({ id: remove.id, action: 'remove' })
+        }}
+      />
+    </div>
+  )
+}
+
 function ProviderRow({
   agent,
   provider,
@@ -1288,15 +1491,6 @@ function ProviderRow({
   selecting: boolean
 }) {
   const { setAgent, reread } = useAgentCache()
-  const [addingBackup, setAddingBackup] = useState(false)
-  const removeBackup = useMutation({
-    mutationFn: removeClaudeBackup,
-    onSuccess: () => {
-      reread()
-      notifySuccess('Backup removed.')
-    },
-    onError: (error) => notifyError("Couldn't remove the backup.", error),
-  })
   const [connecting, setConnecting] = useState(false)
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
   const available = isHarnessAvailable(agent, provider)
@@ -1382,7 +1576,7 @@ function ProviderRow({
             <span className="sr-only sm:not-sr-only">Switching…</span>
           </span>
         ) : null}
-        {locked || connecting || addingBackup ? null : (
+        {locked || connecting ? null : (
           <div className="flex shrink-0 items-center gap-1">
             {canResume ? (
               <Button
@@ -1422,22 +1616,11 @@ function ProviderRow({
                 <DropdownMenuContent align="end" className="min-w-40">
                   {available ? (
                     <DropdownMenuItem onSelect={() => setConnecting(true)}>
-                      {provider === 'codex' ? 'Reconnect' : 'Replace'}
-                    </DropdownMenuItem>
-                  ) : null}
-                  {provider === 'claude' && available ? (
-                    <DropdownMenuItem onSelect={() => setAddingBackup(true)}>
-                      {subscription.backupHealth
-                        ? 'Replace backup'
-                        : 'Add backup'}
-                    </DropdownMenuItem>
-                  ) : null}
-                  {subscription.backupHealth ? (
-                    <DropdownMenuItem
-                      disabled={removeBackup.isPending}
-                      onSelect={() => removeBackup.mutate()}
-                    >
-                      Remove backup
+                      {provider === 'codex'
+                        ? 'Reconnect'
+                        : subscription.plans?.length
+                          ? 'Replace first plan'
+                          : 'Replace'}
                     </DropdownMenuItem>
                   ) : null}
                   <DropdownMenuItem onSelect={() => setConfirmDisconnect(true)}>
@@ -1449,32 +1632,9 @@ function ProviderRow({
           </div>
         )}
       </div>
-      {subscription?.backupHealth && subscription.health !== 'limited' ? (
-        <p className="text-muted-foreground text-sm">
-          Backup ·{' '}
-          {
-            {
-              ok: 'Connected',
-              unchecked: 'Awaiting first use',
-              limited: 'At its limit',
-              invalid: 'Reconnect needed',
-              paused: 'Paused',
-            }[subscription.backupHealth]
-          }
-        </p>
-      ) : null}
-      {addingBackup ? (
-        <div className="space-y-3">
-          <p className="text-sm">
-            Sign in with a different Claude account. When your primary plan hits
-            its limit, threads use this backup until the primary resets.
-          </p>
-          <ClaudeConnect backup onDone={() => setAddingBackup(false)} />
-          <Button variant="ghost" onClick={() => setAddingBackup(false)}>
-            Cancel
-          </Button>
-        </div>
-      ) : null}
+      {provider === 'claude' && subscription && !locked && !connecting && (
+        <PlanOrder subscription={subscription} available={available} />
+      )}
       {connecting ? (
         <SubscriptionConnect
           provider={provider}
@@ -1487,8 +1647,8 @@ function ProviderRow({
         open={confirmDisconnect}
         onOpenChange={setConfirmDisconnect}
         title={
-          subscription?.backupHealth
-            ? 'Disconnect both Claude plans?'
+          (subscription?.plans?.length ?? 0) > 1
+            ? 'Disconnect all Claude plans?'
             : `Disconnect ${name}?`
         }
         description={

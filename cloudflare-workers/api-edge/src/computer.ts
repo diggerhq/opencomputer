@@ -39,7 +39,7 @@ export const COMPUTER_ERROR_MESSAGES: Record<string, string> = {
     "That's not a setup token. It starts with sk-ant-oat01-.",
   computer_agent_token_rejected:
     "That token didn't work. Run claude setup-token again and paste the new one.",
-  computer_agent_backup_conflict: "Connect a primary Claude plan first and use a different token for the backup.",
+  computer_agent_plan_conflict: "Use a different name and token for each Claude plan. Refresh if the list changed.",
   computer_agent_rate_limited: "Too many tries. Wait a few minutes.",
   computer_agent_already_connected:
     "Someone else already connected a subscription for this organization.",
@@ -150,8 +150,15 @@ function publicSubscription(
   return {
     provider: subscription.provider,
     health: subscription.health,
-    ...(subscription.provider === "claude" && typeof subscription.backupHealth === "string" && SUBSCRIPTION_HEALTH.has(subscription.backupHealth)
-      ? { backupHealth: subscription.backupHealth }
+    ...(subscription.provider === "claude" && Array.isArray(subscription.plans)
+      ? { plans: subscription.plans.flatMap((value) => {
+          const plan = record(value);
+          if (!plan || typeof plan.id !== "string" || !/^(initial|[a-f0-9-]{36})$/.test(plan.id) ||
+              typeof plan.label !== "string" || plan.label.length > 48 ||
+              typeof plan.health !== "string" || !SUBSCRIPTION_HEALTH.has(plan.health)) return [];
+          return [{ id: plan.id, label: plan.label, health: plan.health, active: plan.active === true,
+            ...(typeof plan.limitedUntil === "string" ? { limitedUntil: plan.limitedUntil } : {}) }];
+        }) }
       : {}),
     ...(typeof subscription.limitedUntil === "string"
       ? { limitedUntil: subscription.limitedUntil }
@@ -462,8 +469,8 @@ const COMPUTER_ROUTES: ReadonlyArray<ComputerRoute> = [
     suffix: "/computer/agent/claude",
     shape: publicAgentConnect,
   },
-  { method: "PUT", suffix: "/computer/agent/claude/backup", shape: publicAgentConnect },
-  { method: "DELETE", suffix: "/computer/agent/claude/backup", shape: null },
+  { method: "PUT", suffix: "/computer/agent/claude/plans", shape: publicAgentConnect },
+  { method: "POST", suffix: "/computer/agent/claude/plans", shape: publicAgentOnly },
   { method: "DELETE", suffix: "/computer/agent/claude", shape: null },
   {
     method: "POST",
