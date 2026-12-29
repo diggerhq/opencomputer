@@ -26,6 +26,7 @@ export function isComputerGrantRoute(method: string, pathname: string): boolean 
     /^\/v1\/projects\/[^/]+\/service-connections$/.test(pathname) ||
     pathname === "/v1/computer/service-connections" ||
     /^\/v1\/(?:projects\/[^/]+\/)?model-access(?:\/|$)/.test(pathname) ||
+    /^\/v1\/connectors(?:\/|$)/.test(pathname) ||
     pathname.startsWith("/v1/linear/") ||
     /^\/v1\/projects\/[^/]+\/linear(?:\/|$)/.test(pathname) ||
     /^\/v1\/channels(?:\/|$)/.test(pathname) ||

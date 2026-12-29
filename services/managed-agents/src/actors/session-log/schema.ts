@@ -129,4 +129,6 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
   },
   // Design 028 4.1: whether the thread is a bot's self, held with the rest of Org's access row. Null in a row from before it.
   (sql) => addColumn(sql, "access", "bot", "INTEGER"),
+  // Design 031 1: why a thread that acts as a published bot takes no message now; null where it does.
+  (sql) => addColumn(sql, "access", "closed", "TEXT"),
 ];

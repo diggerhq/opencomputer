@@ -17,7 +17,7 @@ const invalid = (field: string, message: string): Invalid => ({ error: [400, "in
 const TEXT_MAX = 100_000;
 const DOC_MAX = 200_000;
 const NAME = "name must be a string of 1 to 200 characters.";
-const SETTINGS = ["name", "model", "effort", "speed", "mode", "access", "metadata"] as const;
+const SETTINGS = ["name", "model", "effort", "speed", "mode", "metadata"] as const;
 
 /** A request's body, an object of these fields only; `{}` when there is none. */
 async function fieldsOf(request: Request, fields: readonly string[]): Promise<{ body: Record<string, unknown> } | Invalid> {
@@ -53,7 +53,7 @@ async function updateOf(request: Request, bot: string): Promise<BotWrite | Inval
   const { name, ...rest } = read.body;
   const patch = validatePatch({ ...rest, ...(name !== undefined ? { title: name } : {}) });
   if ("error" in patch) return patch;
-  const { title, metadata, access, archived: _archived, ...settings } = patch.value;
+  const { title, metadata, access: _access, archived: _archived, ...settings } = patch.value;
   const { speed: _speed, ...chosen } = settings;
   const checked = checkSettings(chosen);
   if (!checked.ok) return { error: [400, checked.code, checked.message, { field: checked.field }] };
@@ -63,7 +63,6 @@ async function updateOf(request: Request, bot: string): Promise<BotWrite | Inval
     patch: {
       ...(title !== undefined ? { title } : {}),
       ...(metadata !== undefined ? { metadata } : {}),
-      ...(access !== undefined ? { access: access as CreateSession["access"] } : {}),
       ...(Object.keys(settings).length > 0 ? { settings } : {}),
     },
   };

@@ -4,6 +4,7 @@ import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
 
 import { fakeWorkerdRuntime } from "./test/fixtures/fake-workerd-runtime.mjs";
+import { fakeMcpOutbound } from "./test/fixtures/mcp-fakes.mjs";
 import { fakeSlackOutbound } from "./test/fixtures/slack-fakes.mjs";
 import { fakeComputerOutbound, fakeComputerPlatform } from "./test/fixtures/computer-fakes.mjs";
 import { artifactBundle, mockModel } from "./test/fixtures/memory-integrated-fixture.mjs";
@@ -56,6 +57,16 @@ export default defineConfig({
           }),
         ],
         test: { name: "slack", include: ["test/slack-actor.test.ts"] },
+      },
+      {
+        // Connectors (design 032): the route and the Account object's store, with fake MCP servers.
+        plugins: [
+          cloudflareTest({
+            wrangler: { configPath: "./wrangler.jsonc" },
+            miniflare: { outboundService: fakeMcpOutbound },
+          }),
+        ],
+        test: { name: "connectors", include: ["test/connectors.test.ts"] },
       },
       {
         plugins: [
