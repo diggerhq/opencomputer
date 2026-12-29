@@ -314,6 +314,7 @@ function write(path: string, init?: RequestInit): Promise<Response> {
         ? json(200, {})
         : json(409, { error: { code: 'turn_not_cancellable', message: 'The agent has already read the message.' } }),
     )
+  if (/^\/sessions\/[^/]+\/connections\/[^/]+$/.test(path)) return Promise.resolve(json(200, {}))
   const file = attachment(path, init)
   if (file) return Promise.resolve(file)
   if (interrupt) playing.get(interrupt[1])?.stop()
