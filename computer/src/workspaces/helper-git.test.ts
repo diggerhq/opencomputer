@@ -85,6 +85,7 @@ beforeEach(() => {
   clone = path.join(clones, 'alpha');
   mkdirSync(clones, { recursive: true });
   execFileSync('cp', ['-a', template, clone]);
+  git(clone, 'branch', 'sp/old');
   rmSync(ran, { force: true });
 });
 
@@ -348,14 +349,16 @@ describe("the scripts still do their work without the clone's configuration", ()
     mkdirSync(lent, { recursive: true });
     execFileSync('mkfifo', [path.join(lent, 'alternates')]);
     writeFileSync(path.join(clone, '.git', 'objects', 'info', 'alternates'), `${path.dirname(lent)}\n`);
-    expect(await run('ws-syncall.sh', ['fetch', clones, '1'], lines)).toMatch(/^alpha\tok\tmain\ttimeout\t\d+\tkept\t\tfetch: timed out; fatal: git gave no answer in 10 s\nbeta\tok\tmain\tfetched\t/);
+    // Ends by the helper's own limits, here a second each: the fetch's, then one question's, and no other is asked.
+    const out = execFileSync('sh', [path.join(quickScripts(), 'ws-syncall.sh'), 'fetch', clones, '1'], { env, encoding: 'utf8', input: lines, timeout: 20_000 });
+    expect(out).toMatch(/^alpha\tok\tmain\ttimeout\t\d+\tkept\t\tfetch: timed out; fatal: git gave no answer in 1 s\nbeta\tok\tmain\tfetched\t/);
   }, 40_000);
 
   it('ws-forget.sh does not call a branch gone when git gives no answer', async () => {
     // As git 2.56 does at a pipe in a directory the clone borrows objects from.
     const slow = path.join(root, 'slow');
     mkdirSync(slow);
-    writeFileSync(path.join(slow, 'git'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    writeFileSync(path.join(slow, 'git'), `#!/bin/sh\n[ "$1" != rev-parse ] || exec sleep 30\nPATH=${env.PATH} exec git "$@"\n`, { mode: 0o755 });
     const short = quickScripts();
     const out = execFileSync('sh', [path.join(short, 'ws-forget.sh'), clones, 'sp/old', 'alpha'], { env: { ...env, PATH: `${slow}:${env.PATH}` }, encoding: 'utf8', timeout: 20_000 });
     expect(out).toMatch(/^alpha\tfailed\t.*git gave no answer in 1 s\n$/);
