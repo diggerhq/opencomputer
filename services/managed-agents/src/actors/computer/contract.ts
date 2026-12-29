@@ -94,9 +94,13 @@ export interface PutBotGrant {
 export type EntryRefused = Pick<BotGrant, "kind" | "id"> & Pick<NotGivable, "refused">;
 export type BotGrantChange = { change: "added" | "removed" | "changed" } & Pick<BotGrant, "kind" | "id" | "label">;
 /** A bot's list after a write, and what the write did to it: nothing, for one that was made before. */
-export interface GrantsAfter {
+export interface GrantsAfter extends TokenOut {
   grants: BotGrant[];
   changes: BotGrantChange[];
+}
+/** Set when a GitHub token the write took from the bot may still work, until its hour is over: GitHub did not say it ended. */
+export interface TokenOut {
+  tokenOut?: true;
 }
 
 /**
@@ -124,10 +128,15 @@ export interface ComputerRpc {
   // ---------------------------------------------------------------- a published bot's repositories
   // Who may call is the caller's to decide; these only keep the rows, which the bot's next token is held to.
   botRepositories(bot: string): Promise<BotRepository[]>;
-  /** Given with these rights (absent: to read), also when the bot has it with others. Asks GitHub: null, and nothing kept, for a repository the organization's installations do not grant. */
-  putBotRepository(bot: string, id: number, rights?: RepositoryRights): Promise<BotRepository | null>;
+  /**
+   * Given with these rights (absent: to read), also when the bot has it with others. Null, and nothing kept, for a
+   * repository the organization's installations do not grant; one it has is lowered to read whether they do or not.
+   */
+  putBotRepository(bot: string, id: number, rights?: RepositoryRights): Promise<(BotRepository & TokenOut) | null>;
   /** Taken back, with the tokens for it; without `id`, all the bot has. */
-  removeBotRepository(bot: string, id?: number): Promise<void>;
+  removeBotRepository(bot: string, id?: number): Promise<TokenOut>;
+  /** The bot has ended: every GitHub token it holds is revoked. Its repositories stay as rows, which nothing uses. */
+  endBotTokens(bot: string): Promise<void>;
 
   // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
   // The Org decides who may call, and sends one change to a bot at a time.

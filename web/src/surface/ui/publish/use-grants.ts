@@ -12,7 +12,7 @@ const UNTIL_GIVEN_MS = [0, 1_000, 2_000, 4_000, 8_000]
 
 const keyFor = (bot: string) => ['surface', 'bot-grants', bot]
 
-/** What a published bot can use, for its owner. A change that did not go through resolves to why. */
+/** What a published bot can use, for its owner. A change resolves to what its owner is to know of it: why it did not go through, or what the platform says of one that did. */
 export function useGrants(bot: string) {
   const { bots } = useSurface()
   const client = useQueryClient()
@@ -39,8 +39,9 @@ export function useGrants(bot: string) {
   ): Promise<string | null> => {
     if (!q.data) return null
     try {
-      client.setQueryData(keyFor(bot), await write(q.data.rev))
-      return null
+      const now = await write(q.data.rev)
+      client.setQueryData(keyFor(bot), now)
+      return now.notice ?? null
     } catch (e) {
       void again()
       if (e instanceof Refused && e.code === 'conflict')

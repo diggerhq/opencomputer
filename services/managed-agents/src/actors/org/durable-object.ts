@@ -166,6 +166,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (!s || s.machine === "") return;
         return this.out.computer(s.machine).setSurfaces(sessionId, surfaces.surfacesOf(sql, sessionId));
       }
+      case "Computer.endBotTokens": {
+        const bot = readSession(sql, sessionId);
+        return bot?.machine ? this.out.computer(bot.machine).endBotTokens(bot.id) : undefined;
+      }
       case "Computer.stop":
         if (body.machine === "") return;
         return this.out.computer((body.machine as string | undefined) ?? this.org).stop(sessionId);

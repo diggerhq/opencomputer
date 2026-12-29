@@ -565,7 +565,7 @@ describe("a published bot writes to a repository", () => {
     const w = await writing();
     expect((await w.ask("write")).status).toBe(200);
     const [need] = await w.open();
-    expect(need).toMatchObject({ what: expect.stringMatching(/push to acme\/billing.*Anyone who can talk to it.*CI with its secrets.*person's thread/), proposal: { id: "77", rights: "write" } });
+    expect(need).toMatchObject({ what: expect.stringMatching(/push to acme\/billing.*Anyone who can talk to it.*approval counts as a review.*CI with its secrets.*person's thread/), proposal: { id: "77", rights: "write" } });
     expect(await w.token()).toBeNull();
     await w.answer(need.id, 0);
     expect([await w.rights(), await w.token()]).toEqual([["write"], "ghs_write"]);
@@ -577,6 +577,18 @@ describe("a published bot writes to a repository", () => {
     await w.call(ANA, "DELETE", `${w.at}/repository/77`);
     expect([w.revoked, await w.token()]).toEqual([["ghs_write", "ghs_read"], null]);
     expect(await w.events()).toEqual([["added", "acme/billing"], ["changed", "acme/billing"], ["removed", "acme/billing"]]);
+  });
+
+  it("marked Done, its token is revoked, and one being made then is not handed out", async () => {
+    const w = await writing();
+    await w.put("write");
+    expect(await w.token()).toBe("ghs_write");
+    await w.stub.mutate({ ...w.person(ANA), kind: "member", via: "app" } as Principal, { name: "thread.done", args: { sid: w.BOT }, idem: "done" } as never);
+    await runInDurableObject(w.stub, (org) => org.drain());
+    expect(w.revoked).toEqual(["ghs_write"]);
+    // `token` asks as a request does that was let in just before the end.
+    expect(await w.token()).toBeNull();
+    expect(w.revoked).toEqual(["ghs_write", "ghs_write"]);
   });
 
   it("a no to writing leaves reading to ask for, and a no to reading is one to both", async () => {
@@ -591,6 +603,28 @@ describe("a published bot writes to a repository", () => {
     await w.put();
     expect((await w.ask("write")).status).toBe(200);
     expect(await w.open()).toMatchObject([{ proposal: { rights: "write" } }]);
+  });
+
+  it("a no to reading is one to writing, which was never asked for", async () => {
+    const w = await writing();
+    await w.ask();
+    await w.answer((await w.open())[0].id, 1);
+    expect(error(await w.ask("write"))).toEqual([409, "refused", "declined"]);
+  });
+
+  it("its owner lowers it while GitHub is out of reach, and is told of a token that may still work", async () => {
+    const w = await writing();
+    await w.put("write");
+    expect(await w.token()).toBe("ghs_write");
+    await (runInDurableObject as any)(bindings.COMPUTERS.getByName(w.person(ANA).org), (instance: any, state: DurableObjectState) => {
+      state.storage.sql.exec("UPDATE settings SET value = '[]' WHERE key = 'repositories'");
+      Object.assign(instance, { refreshRepositories: async () => [], relist: async () => [] });
+      instance.botTokens.deps.revoke = async () => false;
+    });
+    expect((await w.call(ANA, "GET", w.at)).body.grants).toMatchObject([{ rights: "write", available: false }]);
+    expect(await w.put("read")).toMatchObject({ status: 200, body: { grants: [{ rights: "read", available: false }], notice: expect.stringContaining("within an hour") } });
+    expect((await w.put("write")).status).toBe(404);
+    expect((await w.call(ANA, "DELETE", `${w.at}/repository/77`)).body.notice).toBe("Commits the bot has not pushed to this repository will be lost.");
   });
 
   it("a yes to reading does not lower a write, and the owner's own reading leaves the ask to write open", async () => {

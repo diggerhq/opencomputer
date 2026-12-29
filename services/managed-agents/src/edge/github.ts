@@ -305,14 +305,20 @@ export function gitHubHeaders(authorization: string): Record<string, string> {
 /** How long a token's end is waited for: a person is waiting for what they took away. */
 const REVOKE_TIMEOUT_MS = 5_000;
 
-/** Ends an installation token before its hour. True when it no longer works, also when it had ended before; never throws. */
+/** Ends an installation token before its hour. True when it no longer works, also when it had ended before; never throws. Asked once more when GitHub fails or does not answer. */
 export async function revokeInstallationToken(token: string): Promise<boolean> {
+  return (await revokeOnce(token)) ?? (await revokeOnce(token)) ?? false;
+}
+
+/** Null when asking again may help. */
+async function revokeOnce(token: string): Promise<boolean | null> {
   try {
     const response = await fetch(`${GITHUB_API}/installation/token`, { method: "DELETE", headers: gitHubHeaders(`Bearer ${token}`), signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS) });
     await response.body?.cancel();
+    if (response.status >= 500) return null;
     return response.status === 204 || response.status === 401;
   } catch {
-    return false;
+    return null;
   }
 }
 

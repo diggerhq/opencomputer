@@ -7,7 +7,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { BotConnection, GiveConnection, GiveRefusal, NotGivable } from "../../../edge/bot-grants.js";
-import type { BotGrant, BotGrantChange, ComputerRpc, EntryRefused, GrantsAfter, PutBotGrant, RepositoryRights } from "../contract.js";
+import type { BotGrant, BotGrantChange, ComputerRpc, EntryRefused, GrantsAfter, PutBotGrant, RepositoryRights, TokenOut } from "../contract.js";
 import type { SecretActor, SecretsStore } from "./secrets/secrets-store.js";
 
 interface Repository {
@@ -28,8 +28,8 @@ export interface BotGrantDeps {
   rows(bot: string): (Repository & { rights: RepositoryRights; at: number })[];
   /** What the organization's installations grant, asked of GitHub now, as `put` asks. */
   reached(): Promise<{ id?: number }[]>;
-  put(bot: string, id: number, rights: RepositoryRights): Promise<Repository | null>;
-  remove(bot: string, id: number): Promise<void>;
+  put(bot: string, id: number, rights: RepositoryRights): Promise<(Repository & TokenOut) | null>;
+  remove(bot: string, id: number): Promise<TokenOut>;
   /** What the organization's GitHub installations grant: as last listed, and listed again (undefined: it was a moment ago). */
   listed(): { id?: number; fullName: string }[];
   relist(): Promise<{ id?: number; fullName: string }[] | undefined>;
@@ -80,18 +80,21 @@ export class BotGrants {
       return this.after(bot, before, done === "replaced" ? id : undefined);
     } else {
       const writes = asked === true && before.some((g) => g.kind === "repository" && g.id === id && g.rights === "write");
-      if (!REPOSITORY_ID.test(id) || !(await this.deps.put(bot, Number(id), writes ? "write" : rights))) return { refused: "not_found" };
+      const put = REPOSITORY_ID.test(id) ? await this.deps.put(bot, Number(id), writes ? "write" : rights) : null;
+      if (!put) return { refused: "not_found" };
+      if (put.tokenOut) return { ...(await this.after(bot, before)), tokenOut: true };
     }
     return this.after(bot, before);
   }
 
   async remove({ bot, kind, id, owner, via }: Parameters<ComputerRpc["removeBotGrant"]>[0]): Promise<GrantsAfter> {
     const before = await this.of(bot);
+    let out: TokenOut = {};
     if (kind === "connection") await this.deps.account().takeConnectionFromBot(bot, id);
     else if (kind === "secret") {
       if (this.deps.secrets.removeForBot(bot, id, by(owner, via))) await this.deps.pushSecrets(bot);
-    } else if (REPOSITORY_ID.test(id)) await this.deps.remove(bot, Number(id));
-    return this.after(bot, before);
+    } else if (REPOSITORY_ID.test(id)) out = await this.deps.remove(bot, Number(id));
+    return { ...(await this.after(bot, before)), ...out };
   }
 
   /** The repository a bot's agent named, for it to ask its owner for (design 031 5). `given`: it has these rights to it already. */

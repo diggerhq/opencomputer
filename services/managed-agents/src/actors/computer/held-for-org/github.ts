@@ -96,6 +96,8 @@ export function selectBotTokenTarget(
 ): { ok: true; installationId: string; repositoryIds: number[]; rights: RepositoryRights } | { ok: false; error: string } {
   const accounts = new Map(installations.map((installation) => [installation.id, installation.accountLogin]));
   const reachable = rows.flatMap((row) => {
+    // One with rights this version does not know is as one it was not given.
+    if (row.rights !== "read" && row.rights !== "write") return [];
     const listed = repositories.find((r) => r.id === row.id && accounts.has(r.installationId));
     return listed ? [{ id: row.id, rights: row.rights, installationId: listed.installationId, now: listed.fullName.toLowerCase(), seen: row.fullName.toLowerCase() }] : [];
   });

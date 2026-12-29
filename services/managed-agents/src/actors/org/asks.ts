@@ -98,7 +98,7 @@ const question = (bot: SessionRec, e: Entry & Pick<BotProposal, "label" | "file"
   const verb = verbOf(e);
   if (writes(e))
     return {
-      what: `Let ${titleOf(bot).slice(0, 80)} push to ${e.label}, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.`.slice(0, 500),
+      what: `Let ${titleOf(bot).slice(0, 60)} push to ${e.label}, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. Its approval counts as a review: where one is enough, they can have it merge their own pull request. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.`.slice(0, 500),
       options: [{ label: "Yes, it can write to it" }, { label: "No" }],
     };
   if (e.kind === "secret")
