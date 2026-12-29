@@ -326,6 +326,7 @@ import {
   grantAudience,
 } from "./computer-grants.js";
 import { handleMcpRoute, type SessionConnectors } from "./connectors/mcp-route.js";
+import { connectionCallSucceeded } from "./connection-use.js";
 import { SessionLogDurableObject } from "../actors/session-log/durable-object.js";
 // Kept for the class that exists in production; removed with a deleted_classes migration (org/work-index.ts).
 import { WorkIndexDurableObject } from "../actors/org/work-index.js";
@@ -8473,6 +8474,7 @@ async function proxyManagedConnection(
   request: Request,
   env: Env,
   identity: RequestIdentity,
+  context: ExecutionContext,
 ): Promise<Response> {
   const body = await readJson(request);
   const input: ConnectionRequestInput | null =
@@ -8562,7 +8564,7 @@ async function proxyManagedConnection(
   }
   const stored = selection.connection;
   try {
-    return json(
+    const result =
       provider === "github"
         ? await proxyManagedGithubAccountRequest(
             configuration,
@@ -8579,8 +8581,12 @@ async function proxyManagedConnection(
               configuration,
               stored.externalAccountId,
               input,
-            ),
-    );
+            );
+    // Reached and not refused: what the provider itself turned down was not used.
+    if (computer && result.status < 400) {
+      context.waitUntil(connectionCallSucceeded(env, identity, { service: input.service, connection: stored }));
+    }
+    return json(result);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Connection request failed";
@@ -12814,7 +12820,7 @@ export default {
           url.pathname === "/v1/connections/linear/fetch") &&
         request.method === "POST"
       ) {
-        return withCors(await proxyManagedConnection(request, env, identity));
+        return withCors(await proxyManagedConnection(request, env, identity, context));
       }
 
       if (url.pathname.startsWith("/v1/openrouter/")) {
