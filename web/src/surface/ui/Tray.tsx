@@ -10,7 +10,7 @@ import { useAnswerNeed, useMerge } from '../held'
 import { agedSummary, summaryBehind, summaryWaits, type NextStep } from '../store/next-step'
 import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { threadView, type ThreadView } from '../store/views'
-import { docChange, isEdit } from '../store/doc-change'
+import { docChange, editLabel, isEdit } from '../store/doc-change'
 import { ago } from './day-label'
 import { DocChangeView } from './DocChangeView'
 import { I } from './icons'
@@ -240,6 +240,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   const edit = step.kind === 'proposal' && isEdit(step.proposal) ? step.proposal : null
   const doc = useS((s) => (edit ? s.rows.doc.get(edit.target) : undefined))
   const change = useMemo(() => (edit ? docChange(edit, doc) : null), [edit, doc])
+  const bot = useS((s) => !!edit && !!s.rows.session.get(edit.target)?.bot)
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   let ask: ReactNode = null
   let more: ReactNode = null
@@ -346,10 +347,11 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     )
   } else if (step.kind === 'proposal') {
     const p = step.proposal
-    ask = <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
-    acts = (
+    ask = change ? editLabel(bot) : <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
+    // Another's to answer: the change is there to read.
+    acts = (!change || mine) && (
       <>
-        {!change?.stale && (
+        {!change?.stale && !change?.large && (
           <Button size="choice" variant="secondary" onClick={() => press(() => surface.accept(p.id))}>
             {p.type === 'move' ? 'Move' : 'Accept'}
           </Button>
@@ -451,6 +453,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   // With little room a long one shows its opening until asked.
   const [all, setAll] = useState(false)
   const id = useId()
+  const offeredToBot = useS((s) => step?.kind === 'proposal' && !!s.rows.session.get(step.proposal.target)?.bot)
 
   const summary = page && !waits && !alone ? page.summary : null
   const blocks = useMemo(() => (summary ? parseSummary(summary) : []), [summary])
@@ -466,7 +469,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
         : unsent
           ? `Not sent: ${unsent[unsent.length - 1].text}`
           : step?.kind === 'proposal' && isEdit(step.proposal)
-            ? step.proposal.what
+            ? editLabel(offeredToBot)
             : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
   // The keyboard leaves room for what is written and what it answers.

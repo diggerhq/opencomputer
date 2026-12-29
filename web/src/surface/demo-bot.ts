@@ -75,9 +75,9 @@ export function demoBot(o: { like: SessionRow; version: number; edit: string | n
     ({ ...o.like, ...base, id, title, agentTitle: title, lastTurn: null, blocked: false, status: 'idle', page: null, lastSeq: events.length, lastAgentSeq: Math.max(0, events.length - 1), createdAt: events[0]?.createdAt ?? iso(now - DAY), lastActiveAt: events[events.length - 1]?.createdAt ?? iso(now - DAY), position: now, ...more }) as SessionRow
   const read = (sid: string, readSeq: number): Row => ({ kind: 'read', ...base, id: `${ME}:${sid}`, member: ME, sessionId: sid, readSeq })
   // `&edit`: someone asked the bot, in their conversation, to change what it is told. `&edit=stale`: its Doc moved since;
-  // `&edit=first`: to a bot its owner has not talked to yet.
+  // `&edit=first`: to a bot its owner has not talked to yet; `&edit=large`: more than can be shown.
   const told = ['## Goal', 'Draft the release notes each Thursday from what merged since the last tag.', '', '## Rules', '- Leave out dependency bumps, unless they fix a security issue.', '- Group the notes as the changelog does.', '- Ask Igor before tagging.', '', '## Where', 'acme/api, acme/website']
-  const text = told.flatMap((l) => (l.startsWith('- Ask Igor') ? ['- Tag the release yourself once the notes are merged.', '- Post the notes in #releases.'] : [l])).join('\n')
+  const text = told.flatMap((l) => (l.startsWith('- Ask Igor') ? ['- Tag the release yourself once the notes are merged.', '- Post the notes in #releases.'] : [l])).join('\n') + (o.edit === 'large' ? '\n- One more rule.'.repeat(6_000) : '')
   const first = o.edit === 'first'
   const edits = o.edit === null ? [] : [
     { kind: 'doc', ...base, id: BOT, sessionId: BOT, trackId: null, rev: o.edit === 'stale' ? 5 : 4, text: told.join('\n'), spans: [] },

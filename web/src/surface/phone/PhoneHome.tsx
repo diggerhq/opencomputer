@@ -7,7 +7,7 @@ import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, emptyList, failureLine, ixOf, nameOf, openTops, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
 import { Clear, Examples } from '../ui/Home'
-import { accepts, meta, readFirst, since, suggests, usePath } from '../ui/home-row'
+import { accepts, meta, readFirst, since, usePath, useSuggests } from '../ui/home-row'
 import { TitleMk } from '../ui/Mark'
 import { Receipts } from '../ui/Receipts'
 import { useKeptScroll } from './context'
@@ -191,11 +191,12 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
 function Suggested({ r }: { r: derive.SuggestedRow }) {
   const surface = useSurface()
   const p = r.proposal
+  const text = useSuggests(p)
   const path = usePath(r.threadId, useS((s) => derive.topOf(ixOf(s.rows), r.threadId)))
   return (
     <Row
       whole
-      text={suggests(p)}
+      text={text}
       meta={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       acts={[

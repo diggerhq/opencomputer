@@ -11,7 +11,7 @@ import { takesBack } from '../store/transcript'
 import { ixOf, nameOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
-import { isEdit } from '../store/doc-change'
+import { editsFor } from '../store/doc-change'
 import { nextStep } from '../store/next-step'
 import { refusalOf } from '../store/pulls'
 import { resultDetail, resultTitle } from './result-text'
@@ -310,7 +310,7 @@ export function ThreadPane({ sid, sheet = false }: {
   const working = !lone && (status === 'running' || status === 'starting' || liveTurn)
 
   // Proposed to the bot itself, whose thread is not the one read here: a change to its instructions.
-  const ofBot = thread.bot ? thread.proposals.filter(isEdit) : []
+  const ofBot = thread.bot ? editsFor(thread, me) : []
   // With no conversation yet there is nothing else to act on, and no summary to stand over it.
   const above: ThreadView = lone ? { ...thread, needs: [], proposals: [], results: [], ask: null, session: { ...thread.session, page: undefined } } : talk
   const next = lone ? (ofBot.length ? ({ kind: 'proposal', proposal: ofBot[0] } as const) : null) : nextStep(talk, turned, refused, ofBot)

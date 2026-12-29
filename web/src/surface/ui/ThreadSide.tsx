@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { useChat, useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { paneMoves, paneRole, scrimMoves, usePaneFocus } from '../phone/pane'
-import { isEdit } from '../store/doc-change'
+import { editsFor } from '../store/doc-change'
 import { SIDE_WIDTH } from '../store/surface-state'
 import { askLine, failureLine, nameIn, pageOf, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
@@ -173,6 +173,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const phone = useIsPhone()
   const under = useUnder(thread.id)
   const chat = useChat(thread.id)
+  const me = useS((s) => s.me)
   // The tray under the chat is the conversation's; what the bot says of itself stands here (design 028 8.3).
   const about = chat !== thread.id ? thread.session.page?.summary : null
   const [doneOpen, setDoneOpen] = useState(false)
@@ -185,7 +186,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
       <span className="text-muted-foreground flex-none">{I.doc}</span>
       <span className="min-w-0 flex-1">
         <span className="block truncate">Doc</span>
-        {thread.proposals.some(isEdit) && <span className="text-muted-foreground block truncate text-xs">A change waits for your yes</span>}
+        {editsFor(thread, me).length > 0 && <span className="text-muted-foreground block truncate text-xs">A change waits for your yes</span>}
       </span>
     </Pressable>
   )

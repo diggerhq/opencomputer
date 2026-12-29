@@ -10,14 +10,21 @@ export function DocChangeView({ change }: { change: DocChange }) {
   return (
     <div className="mt-1 grid min-w-0 gap-2">
       {change.said && (
-        <p className="text-muted-foreground text-meta break-words">
-          In its own words: “{change.said}”
-        </p>
+        <figure className="text-muted-foreground text-meta">
+          <figcaption>In its own words:</figcaption>
+          <blockquote className="border-border mt-0.5 border-l-2 pl-3 break-words italic">
+            {change.said}
+          </blockquote>
+        </figure>
       )}
       {change.stale ? (
         <p className="text-meta text-pretty">
           The Doc has changed since this was suggested, so it can’t be accepted
           any more.
+        </p>
+      ) : change.large ? (
+        <p className="text-meta text-pretty">
+          This change is too large to show here, so it can’t be accepted here.
         </p>
       ) : (
         <div>

@@ -1,16 +1,15 @@
-import { lazy, Suspense, useState } from 'react'
-import type { DocRow } from '@opencomputer/sdk/computer'
+import { lazy, Suspense, useMemo, useState } from 'react'
+import type { DocRow, ProposalRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { AgentMarkdown } from '@/managed-agents/AgentMarkdown'
 import { useS, useSurface } from '../hooks'
-import { docChange, isEdit } from '../store/doc-change'
+import { docChange, editLabel, editsFor } from '../store/doc-change'
 import type { ThreadView } from '../store/views'
 import { DocChangeView } from './DocChangeView'
 import { I } from './icons'
 import { ACTS, BLOCK, MEASURE } from './pane-classes'
 import { ProposalButtons } from './ProposalButtons'
-import { Rich } from './Rich'
 
 const DocEditor = lazy(() =>
   import('./DocEditor').then((m) => ({ default: m.DocEditor })),
@@ -20,6 +19,27 @@ const DocEditor = lazy(() =>
 // thread, editable, merged with the agent's writes on save.
 
 const NOTES = cn('flex-1 overflow-auto pb-6 leading-relaxed', MEASURE)
+
+function Offered({
+  p,
+  doc,
+  bot,
+}: {
+  p: ProposalRow
+  doc: DocRow | undefined
+  bot: boolean
+}) {
+  const change = useMemo(() => docChange(p, doc), [p, doc])
+  return (
+    <div className={cn(BLOCK, 'my-1 mb-4')}>
+      {editLabel(bot)}
+      <DocChangeView change={change} />
+      <div className={ACTS}>
+        <ProposalButtons p={p} accept={!change.stale && !change.large} />
+      </div>
+    </div>
+  )
+}
 
 export function DocView({ thread }: { thread: ThreadView }) {
   const surface = useSurface()
@@ -34,20 +54,11 @@ export function DocView({ thread }: { thread: ThreadView }) {
     rev: doc?.rev ?? 0,
     text: doc?.text ?? '',
   })
-  const edits = thread.proposals.filter(isEdit)
+  const me = useS((s) => s.me)
 
-  const proposals = edits.map((p) => {
-    const change = docChange(p, doc)
-    return (
-      <div key={p.id} className={cn(BLOCK, 'my-1 mb-4')}>
-        <Rich text={p.what ?? 'A change to the Doc'} />
-        <DocChangeView change={change} />
-        <div className={ACTS}>
-          <ProposalButtons p={p} stale={change.stale} />
-        </div>
-      </div>
-    )
-  })
+  const proposals = editsFor(thread, me).map((p) => (
+    <Offered key={p.id} p={p} doc={doc} bot={!!thread.bot} />
+  ))
 
   if (!doc)
     return (

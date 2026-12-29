@@ -2,19 +2,19 @@ import type { ProposalRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { useSurface } from '../hooks'
 
-// Accept or dismiss a change to a Doc; one the Doc has moved past can only be dismissed.
+// Accept or dismiss a change to a Doc; one that can't be read, or no longer holds, can only be dismissed.
 
 export function ProposalButtons({
   p,
-  stale,
+  accept,
 }: {
   p: ProposalRow
-  stale: boolean
+  accept: boolean
 }) {
   const surface = useSurface()
   return (
     <>
-      {!stale && (
+      {accept && (
         <Button
           size="sm"
           variant="secondary"
