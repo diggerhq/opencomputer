@@ -126,6 +126,7 @@ describe("who reaches a tool", () => {
       });
     const offered = (user: string) => account().grantableComputerConnections(user, connectorId);
     expect(await offered("alice")).toEqual([]);
+    expect(await give("alice")).toBe("That connection can no longer be granted.");
     await approve(id, inventory, ["echo"]);
     expect(await offered("alice")).toEqual([{ id, label: "Test Tracker" }]);
     expect(await offered("bob")).toEqual([]);
@@ -135,6 +136,13 @@ describe("who reaches a tool", () => {
     expect(await toolsOf(ALICE)).toEqual([]);
     expect(await give("alice")).toBe("given");
     expect(await toolsOf(ALICE)).toHaveLength(1);
+
+    const [first] = inventory.tools;
+    await inStore((store) => store.unapprove(id, [first!.digest]));
+    expect(await offered("alice")).toEqual([]);
+    await approve(id, inventory, ["echo"]);
+    await account().disconnectConnection(id);
+    expect(await offered("alice")).toEqual([]);
   });
 
   it("tells of a call the server answered well, and of no other", async () => {

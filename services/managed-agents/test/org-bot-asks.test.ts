@@ -274,6 +274,7 @@ describe("a published bot asks its owner", () => {
       expect(w.sql.exec("SELECT id FROM need")).toHaveLength(0);
     });
     await world(TWO, async (w) => expect(why(await w.ask(w.ben))).toEqual([409, "already_given"]), "given");
+    await world(TWO, async (w) => expect(why(await w.ask(w.ben, { id: `cn_${"a".repeat(32)}` }))).toEqual([400, "not_a_service"]), "no_service");
   });
 
   it("for a bot everyone talks to needs an owner who is an admin, when asked and when answered", async () => {
