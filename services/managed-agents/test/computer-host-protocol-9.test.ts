@@ -305,6 +305,33 @@ describe("a host at protocol 9", () => {
     expect(await heardBy("nine-bot", 9, { features: ["published-bots"] })).toEqual({ sent: [true, true], blocked: undefined, frames: [bot, bot] });
   });
 
+  it("runs a bot's session as the bot, in its own folder, with the repositories it has now", async () => {
+    const org = "nine-runs-bot";
+    const { stub, waiting } = await computer(org);
+    const { heard } = await host(org, 9, { features: ["published-bots"] });
+    await heard("welcome");
+    // A thread that ran as Ada's: her folder is on the row, and must not be the bot's.
+    await inside(stub, (_i, state) => state.storage.sql.exec("UPDATE sessions SET bot = 'cs_bot1' WHERE session_id = ?", ID));
+    const give = (id: number, name: string) => inside(stub, (instance) => instance.botRepos.put("cs_bot1", { id, fullName: name }));
+    await give(1, "acme/web");
+    await stub.drain(ID);
+    waiting("in_1");
+    await stub.drain(ID);
+    await give(2, "acme/api");
+    waiting("in_2");
+    await stub.drain(ID);
+    const [web, api] = ["web", "api"].map((name) => ({ name, remote: `https://github.com/acme/${name}` }));
+    const calls = await heard("api", 2);
+    expect(calls.map((frame) => frame.bot)).toEqual([{ id: "cs_bot1", repos: [web] }, { id: "cs_bot1", repos: [web, api] }]);
+    for (const { session } of calls) {
+      expect(session.owner).toMatchObject({ id: "bot:cs_bot1", dir: "bot-cs_bot1" });
+      expect(JSON.stringify(session.owner)).not.toMatch(/Ada|U1/i);
+    }
+    // The start the row was made with: by its own path to the same frame.
+    await inside(stub, (instance) => instance.api.sendStart(ID, { entries: [], epoch: 3, lastSeq: 7 }));
+    expect((await heard("start")).at(-1)).toMatchObject({ bot: { id: "cs_bot1", repos: [web, api] }, session: { owner: { dir: "bot-cs_bot1" } } });
+  });
+
   it("keeps a message of a bot's session it cannot say, and wakes no machine for it", async () => {
     for (const protocol of [8, 9]) {
       const org = `bot-held-${protocol}`;

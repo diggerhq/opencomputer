@@ -5,7 +5,7 @@
 // AccountDurableObject.
 
 import type { BotRepository } from "../contract.js";
-import type { WorkspaceDefinition, WorkspaceRepo } from "../../../host-protocol/workspace.js";
+import type { PublishedBot, WorkspaceDefinition, WorkspaceRepo } from "../../../host-protocol/workspace.js";
 
 export interface ComputerInstallation {
   /** bluecode's connection id for the installation. */
@@ -192,6 +192,30 @@ export function workspaceDefinition(
     repos,
     rootFiles: { "AGENTS.md": "computer/AGENTS.md" },
   };
+}
+
+/** As many repositories as one GitHub token can name; the host refuses a bot's session with more. */
+const BOT_REPO_LIMIT = 500;
+
+/**
+ * A published bot's `rows` as its sessions' frames list them. The host clones by name and remote, and one that changes is
+ * made again without the commits only it had. So a repository keeps the name it was given under when GitHub renames it
+ * (GitHub forwards the old one), until another repository in `listed` has that name; and a repository added later never
+ * renames an earlier one, as `rows` come in the order they were given.
+ */
+export function botWorkspaceRepos(rows: readonly BotRepository[], listed: readonly ComputerRepository[]): PublishedBot["repos"] {
+  const byId = new Map(listed.map((repository) => [repository.id, repository]));
+  const holder = new Map(listed.map((repository) => [repository.fullName.toLowerCase(), repository.id]));
+  const taken = new Set<string>();
+  return rows.slice(0, BOT_REPO_LIMIT).map((row) => {
+    const now = byId.get(row.id);
+    const held = holder.get(row.fullName.toLowerCase());
+    const fullName = now && held !== undefined && held !== row.id ? now.fullName : row.fullName;
+    const [owner, repoName] = fullName.split("/") as [string, string];
+    const name = [repoName, `${owner}-${repoName}`, `${owner}-${repoName}-${row.id}`].map(sanitizeRepoName).find((option) => !taken.has(option.toLowerCase()))!;
+    taken.add(name.toLowerCase());
+    return { name, remote: `https://github.com/${fullName}`, ...(now?.defaultBranch ? { branch: now.defaultBranch } : {}) };
+  });
 }
 
 const pushDay = (repository: ComputerRepository) => repository.pushedAt?.slice(0, 10) ?? "";

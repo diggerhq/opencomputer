@@ -40,7 +40,7 @@ import type { ComputerEdgeEnv } from "./config.js";
 import type { ComputerKeys } from "./held-for-org/keys/keys.js";
 import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/api-shapes.js";
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
-import { type CalvinPerson, personForMember } from "../../host-protocol/person.js";
+import { type CalvinPerson, personForBot, personForMember } from "../../host-protocol/person.js";
 import type { SessionSecret } from "../../host-protocol/secrets.js";
 import { parseSessionKey, sessionKey } from "../../host-protocol/session-key.js";
 import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
@@ -235,6 +235,8 @@ export interface SessionsApiDeps {
    * undefined: it can. `bot`: what its frame will name.
    */
   blocked?: (spec: CalvinSessionSpec, bot?: PublishedBot) => string | undefined;
+  /** A published bot as a frame names it. Without this a bot's session is `blocked`. */
+  publishedBot?: (bot: string) => PublishedBot;
   /** A message waits in a session that is `blocked`: its people are told, once. */
   tellHeld?: (sessionId: string) => void;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
@@ -405,7 +407,7 @@ export class ComputerSessionsApi {
     const counts = { unpinned: 0, filled: 0, reported: 0, moved: 0 };
     this.fillAtWake("computer.session_owner_dir_pinned", counts, () => {
       const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT runner_key AS key, origin_type AS originType, owner_id AS ownerId, owner_user_id AS ownerUserId,
-        owner_name AS ownerName, owner_email AS ownerEmail, storage_dir AS storageDir, fork_path AS forkPath FROM sessions WHERE owner_dir IS NULL`);
+        owner_name AS ownerName, owner_email AS ownerEmail, storage_dir AS storageDir, fork_path AS forkPath, bot FROM sessions WHERE owner_dir IS NULL`);
       for (const row of [...rows] as unknown as Array<ApiRow & { forkPath: string | null }>) {
         counts.unpinned++;
         const today = this.owner(row).dir;
@@ -519,7 +521,8 @@ export class ComputerSessionsApi {
   }
 
   /** Who a session is for, by its origin and owner as they are now. Their `dir` is where a new session of theirs goes. */
-  private owner(row: Pick<ApiRow, "originType" | "ownerId" | "ownerUserId" | "ownerName" | "ownerEmail">): CalvinPerson {
+  private owner(row: Pick<ApiRow, "originType" | "ownerId" | "ownerUserId" | "ownerName" | "ownerEmail"> & { bot?: string | null }): CalvinPerson {
+    if (row.bot) return personForBot(row.bot);
     if (row.originType === "slack" && (row.ownerId || !row.ownerUserId)) {
       const person = this.deps.slackPerson(row.ownerId ?? "");
       return row.ownerUserId ? { ...person, userId: row.ownerUserId } : person;
@@ -542,7 +545,8 @@ export class ComputerSessionsApi {
       ...(row.sdkSessionId ? { sdkSessionId: row.sdkSessionId } : {}),
     };
     const person = this.owner(row);
-    const owner = { ...person, dir: row.ownerDir ?? person.dir };
+    // A bot's folder is its id's and no other, also for a thread that ran as a person's until the bot answered in it.
+    const owner = { ...person, dir: row.bot ? person.dir : row.ownerDir ?? person.dir };
     const origin = common.kind === "thread" ? { type: "slack" } : { type: row.originType, ...(row.originClient ? { client: row.originClient } : {}) };
     return { ...common, origin, owner };
   }
@@ -692,7 +696,7 @@ export class ComputerSessionsApi {
       );
     } else {
       const names = storageNames(key);
-      const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email });
+      const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email, bot: spec.bot });
       this.deps.sql.exec(
         `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by, bot,
            created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email, storage_dir, codex_name, owner_dir)
@@ -837,11 +841,12 @@ export class ComputerSessionsApi {
     const row = this.row(sessionId)!;
     const routed = await this.deps.routeSession?.(this.spec(row), row.ownerUserId ?? undefined);
     if (routed?.error) return;
-    this.requireSayable(routed?.session ?? this.spec(row));
+    const as = this.runsAs(row);
+    this.requireSayable(routed?.session ?? this.spec(row), as.bot);
     const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
     const id = crypto.randomUUID();
     const sent = this.deps.send({
-      t: "start", id, session: routed?.session ?? this.spec(row), epoch: inbox.epoch, lastSeq: inbox.lastSeq,
+      t: "start", id, session: routed?.session ?? this.spec(row), ...as, epoch: inbox.epoch, lastSeq: inbox.lastSeq,
       ...(secrets ? { secrets } : {}), role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
     });
     if (!sent) return this.awaitHost(sessionId, true, [], token);
@@ -872,9 +877,14 @@ export class ComputerSessionsApi {
     return (await this.deps.planRefusal?.().catch(() => undefined)) !== undefined;
   }
 
+  /** What a frame with a spec says beside it (host-protocol/frames.ts `bot`): the bot, with the repositories it has now. Nothing: a person's. */
+  private runsAs(row: ApiRow): { bot?: PublishedBot } {
+    return row.bot && this.deps.publishedBot ? { bot: this.deps.publishedBot(row.bot) } : {};
+  }
+
   /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
-  private requireSayable(spec: CalvinSessionSpec, entry?: InboxEntry): void {
-    const reason = this.deps.blocked?.(spec);
+  private requireSayable(spec: CalvinSessionSpec, bot: PublishedBot | undefined, entry?: InboxEntry): void {
+    const reason = this.deps.blocked?.(spec, bot);
     if (!reason) return;
     console.error(JSON.stringify({ level: "error", event: "computer.delivery_blocked", sessionId: spec.sessionId, reason }));
     if (entry) {
@@ -891,7 +901,7 @@ export class ComputerSessionsApi {
   /** One entry to the host: the model route first (a turn's; admitted already, `admit`), then the `api` frame. */
   private async deliver(row: ApiRow, entry: InboxEntry, inbox: Inbox): Promise<DeliveredOutcome | "lost"> {
     let session = this.spec(row);
-    this.requireSayable(session, entry);
+    this.requireSayable(session, this.runsAs(row).bot, entry);
     let model: RoutedApiSession["model"];
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {
@@ -936,6 +946,7 @@ export class ComputerSessionsApi {
       idempotencyKey: entry.id,
       ...(entry.trace ? { requestId: entry.trace } : {}),
       session,
+      ...this.runsAs(row),
       epoch: inbox.epoch,
       lastSeq: inbox.lastSeq,
       ...(secrets ? { secrets } : {}),

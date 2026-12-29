@@ -51,6 +51,12 @@ export function personForMember(userId: string, member: { name?: string; email?:
   };
 }
 
+/** A published bot, in place of a person (design 031): the id and folder the host holds its session to (`subjectRefusal`). */
+export function personForBot(bot: string): CalvinPerson {
+  const dir = `bot-${bot}`;
+  return { slackUserId: "", userId: `bot:${bot}`, dir, gitName: COMPUTER_GIT_NAME, gitEmail: `${dir.toLowerCase()}@users.noreply.opencomputer.dev` };
+}
+
 export function noReplyGitEmail(slackUserId: string): string {
   return `${slackUserId.toLowerCase()}@users.noreply.opencomputer.dev`;
 }

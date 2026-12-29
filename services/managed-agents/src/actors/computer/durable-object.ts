@@ -107,7 +107,7 @@ import { DEFAULT_HARNESS, computerHarnesses, helloProfiles, profileHarnesses } f
 import { type SealPurpose, seal, unseal } from "../../crypto/seal.js";
 import { type DiskReport, diskDecision } from "./machine/disk-growth.js";
 import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.js";
-import { type ComputerInstallation, type ComputerRepository, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
+import { type ComputerInstallation, type ComputerRepository, botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { BotRepositories } from "./held-for-org/bot-repositories.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
@@ -721,6 +721,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         if (!socket) return undefined;
         return subjectBlocked(spec, bot, hostFeatures(socket)) ?? (socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined);
       },
+      publishedBot: (id) => ({ id, repos: botWorkspaceRepos(this.botRepos.of(id), this.cachedRepositories()) }),
       tellHeld: (sessionId) => this.oweHeld(sessionId),
       routeSession: async (session, member, slackUser) => {
         const socket = this.socket();
@@ -3908,15 +3909,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     throw new Error(refused);
   }
 
-  /** A minted token as the host takes it; what it reaches is recorded, and kept as its repositories' latest names. */
+  /** A minted token as the host takes it; what it reaches is recorded. */
   private minted({ token, expiresAt, repositories }: Extract<GitHubTokenMint, { outcome: "minted" }>, sessionId: string | undefined): { token: string; expiresAt: string } {
-    if (repositories) this.botRepos.seen(repositories);
     if (sessionId && repositories) this.ctx.waitUntil(this.recordRepositoryUse(sessionId, "mint", () => repositories));
     return { token, expiresAt };
   }
 
   async botRepositories(bot: string): Promise<BotRepository[]> {
-    return this.botRepos.of(bot);
+    const now = new Map(this.cachedRepositories().map((repository) => [repository.id, repository.fullName]));
+    return this.botRepos.of(bot).map(({ id, fullName }) => ({ id, fullName: now.get(id) ?? fullName })).sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
   async putBotRepository(bot: string, id: number): Promise<BotRepository | null> {
