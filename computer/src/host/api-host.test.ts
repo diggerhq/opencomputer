@@ -117,7 +117,7 @@ describe('apiHost', () => {
   it('starts no session of a published bot, whether or not the frame says it is one', async () => {
     const t = setup();
     t.a.onGateway(welcome());
-    const bot = { id: 'cs_bot1', repos: [] };
+    const bot = { id: 'cs_bot1', revision: 1, repos: [] };
     const its = { ...spec, owner: { ...owner, id: 'bot:cs_bot1', dir: 'bot-cs_bot1' } };
     t.a.onGateway({ t: 'start', id: 's1', session: its, bot, epoch: 1, lastSeq: 0 });
     t.a.onGateway({ t: 'start', id: 's2', session: its, epoch: 1, lastSeq: 0 }); // its folder, and not said
