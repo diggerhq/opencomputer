@@ -296,8 +296,7 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       if (!workspacesEnabled()) return fail('this host has no workspace definition; there is nothing to check out');
       if (!r.sandbox && !forkPath) return fail('the session has not reported its fork yet');
       // A container's worktrees are added inside it, from its record (sandbox/workspace.ts); the reported path is never used.
-      const checkout = r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos);
-      return sayCheckedOut(link, r.sessionId, checkout).then(
+      return sayCheckedOut(link, r.sessionId, r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
         (result) => send(r.sock, { t: 'checked-out', id: m.id, result } satisfies HostToRunner),
         (e) => fail(String(e?.message ?? e)),
       );
