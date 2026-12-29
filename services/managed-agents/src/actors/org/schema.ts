@@ -149,6 +149,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addConversations,
   // Design 028 3.2: where a thread that became a bot stood in its own log.
   addBotFromSeq,
+  // Design 031 3.4: what each bot has used.
+  addBotUse,
   // Design 031 1: what a bot is to others, and whom a thread acts as.
   addBotState,
 ];
@@ -258,6 +260,20 @@ export function addConversations(sql: Sql): void {
  */
 export function addBotFromSeq(sql: Sql): void {
   if (!columnsOf(sql, "session").has("bot_from_seq")) sql.exec("ALTER TABLE session ADD COLUMN bot_from_seq INTEGER");
+}
+
+/**
+ * What each bot has been seen to do (design 031 3.4, bot-uses.ts), and `meta.uses_since`, when recording it began here.
+ * Not in the feed of rows clients sync. Only when missing, so `completeFolded` may run it too.
+ */
+function addBotUse(sql: Sql): void {
+  if (columnsOf(sql, "meta").has("uses_since")) return;
+  sql.exec("ALTER TABLE meta ADD COLUMN uses_since INTEGER");
+  sql.exec("UPDATE meta SET uses_since = ?", Date.now());
+  sql.exec(
+    `CREATE TABLE bot_use (bot TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, operation TEXT NOT NULL, label TEXT NOT NULL,
+       first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, PRIMARY KEY (bot, kind, id, operation))`,
+  );
 }
 
 /** A bot's state and a thread's subject (design 031 1). Bots shared until now are made private by an alarm, once (`privateBots`). */
@@ -425,6 +441,7 @@ export function completeFolded(sql: Sql): void {
   addCheckIn(sql);
   addConversations(sql);
   addBotFromSeq(sql);
+  addBotUse(sql);
   addBotState(sql);
 }
 
