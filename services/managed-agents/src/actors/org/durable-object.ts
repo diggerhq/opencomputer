@@ -186,7 +186,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         return this.out.slack().sessionGone(sessionId);
       case "Slack.dropBotApp": {
         const gone = await this.out.slack().dropBotApp(platformPrincipal(this.org), sessionId);
-        // Slack is still making it, or did not take it out just now.
+        // Slack did not take it out just now, or is still making it. That one ends: an attempt is `creating` for two
+        // minutes at the most (bot-apps.ts, rowOf), then `unknown`, which is forgotten here at the next try.
         if (!gone.ok) throw new Error(gone.code);
         return;
       }
