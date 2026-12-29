@@ -642,7 +642,7 @@ export class ConnectorStore extends RpcTarget {
   beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote, listedAgain: boolean): CallAdmission {
     const admission = this.#judge(audience, alias);
     if ("stale" in admission && !listedAgain) return admission;
-    const answer: CallAdmission = "stale" in admission ? { refused: "tool_not_checked" } : admission;
+    const answer: CallAdmission = "stale" in admission ? { refused: "tool_not_checked", connectorName: admission.connectorName } : admission;
     const now = Date.now();
     this.#sql.exec("DELETE FROM connector_calls WHERE at < ?", now - AUDIT_MS);
     this.#sql.exec(
@@ -665,7 +665,7 @@ export class ConnectorStore extends RpcTarget {
     const connection = this.connection(connectionId)!;
     if (!gives(grant, pin, connection.scopes)) return { refused: "tool_not_available" };
     const connector = this.connector(connection.connectorId)!;
-    if (!this.#listedLately(connectionId)) return { stale: connectionId };
+    if (!this.#listedLately(connectionId)) return { stale: connectionId, connectorName: connector.name };
     const tool = this.inventory(connectionId)!.tools.find((candidate) => candidate.name === pin.name);
     if (tool?.digest !== pin.digest || tool.state !== "approved") {
       return { refused: "tool_changed", connectorName: connector.name };

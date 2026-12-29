@@ -18,7 +18,8 @@ import { challengeParameter, scopesIn } from "./oauth.js";
 import { MODERN_VERSION, RemoteFailure, RemoteServer, SESSION_VERSIONS, type RpcError, type RpcMessage } from "./remote.js";
 
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
-const CALL_MS = 5 * 60_000;
+/** The harnesses give up at 5 minutes. This ends first, so that the model reads that the call may have been carried out. */
+const CALL_MS = 4 * 60_000;
 /** Below the 100 s after which a proxy gives up on a silent response. */
 const KEEPALIVE_MS = 15_000;
 const LIST_TTL_MS = 60_000;
@@ -165,7 +166,7 @@ const sourceOf = (connectorName: string, accountLabel: string): string =>
  * the names come first.
  */
 function instructionsFor(tools: OfferedTool[]): string | null {
-  const short = (name: string) => name.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, SOURCE_MAX);
+  const short = (name: string) => name.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, SOURCE_MAX).replace(/\p{Cs}$/u, "");
   const sources = [...new Set(tools.map(({ connectorName, accountLabel }) => sourceOf(short(connectorName), short(accountLabel))))];
   if (!sources.length) return null;
   let text = "Services connected when this conversation started: ";
@@ -233,7 +234,7 @@ async function callTool(
     await listAgain(connectors, admission.stale).catch(() => null);
     admission = await connectors.beginCall(audience, call.alias, note, true);
   }
-  if ("stale" in admission) return refuse("tool_not_checked");
+  if ("stale" in admission) return refuse("tool_not_checked", admission.connectorName);
   if ("refused" in admission) return refuse(admission.refused, admission.connectorName);
 
   const { lease, connectionId, connectorName, accountLabel, tool } = admission.admitted;
