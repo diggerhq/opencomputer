@@ -9,11 +9,14 @@ import type { BotProposal } from "../../api-objects/bot.js";
 import type { Principal } from "../../auth/principal.js";
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
-import { needEvent } from "./bot-feed.js";
+import { conversationKeyOf, needEvent } from "./bot-feed.js";
+import { isPublished } from "./bot-state.js";
 import { heldAudience } from "./conversations.js";
 import { readSession, type Raw, type SessionRec } from "./records.js";
 import { raised } from "./schedule-result.js";
-import type { Tx } from "./tx.js";
+import { summaryOf } from "./summary.js";
+import { waitsBesideNeeds, type Tx } from "./tx.js";
+import { ownsSession } from "./who-may.js";
 
 export interface NeedRec extends Raw {
   id: string;
@@ -53,11 +56,33 @@ export const shownNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
   sql.exec<NeedRec>("SELECT * FROM need WHERE session_id = ? AND state = 'open' ORDER BY created_at, id", sessionId);
 
 /**
- * `shownNeeds`, as `p` reads them. What a published bot asks its owner names the owner's account and whom the bot is for,
- * and whoever talks to the bot can have an agent say what it reads: so it is its owner's, and no agent's, the bot's own included.
+ * Whether `p`, who sees a thread, reads what it asks and what happens in it (design 031 2, guarantee 8). Whoever talks to
+ * a published bot can have an agent there say what it reads, so there an agent reads its own conversation's threads
+ * alone, and never the bot's own; the bot's own agent reads all. Every other thread is read by whoever sees it.
  */
-export const needsFor = (sql: Sql, p: Pick<Principal, "kind">, sessionId: string): NeedRec[] =>
-  shownNeeds(sql, sessionId).filter((n) => p.kind !== "agent" || n.proposal === null);
+export function hearing(sql: Sql, p: Principal): (s: SessionRec) => boolean {
+  if (p.kind !== "agent") return () => true;
+  const own = p.session ? readSession(sql, p.session) : null;
+  const key = own && conversationKeyOf(sql, own);
+  return (s) => s.subject === null || (own !== null && own.subject === s.subject && (isPublished(own) || (!isPublished(s) && conversationKeyOf(sql, s) === key)));
+}
+
+/**
+ * `shownNeeds`, as `p` reads them: the one rule for every read of a need, the bots API's, a page's, list_work's and the
+ * start block's. What a published bot asks its owner names the owner's account and whom the bot is for: it is its
+ * owner's, and no agent's, the bot's own included.
+ */
+export function needsFor(sql: Sql, p: Principal, s: SessionRec): NeedRec[] {
+  const shown = shownNeeds(sql, s.id).filter((n) => n.proposal === null || p.kind === "platform" || ownsSession(p, s));
+  return shown.length > 0 && hearing(sql, p)(s) ? shown : [];
+}
+
+/**
+ * A thread as `p` is told what it waits on. An agent hears of no ask a published bot made of its owner (`needsFor`), so
+ * for one `blocked` is what it would be without them (`Tx.reblock`): neither that there is one, nor that nothing else waits.
+ */
+export const toldTo = (sql: Sql, p: Principal, s: SessionRec): SessionRec =>
+  p.kind === "agent" && s.blocked === 1 && s.subject !== null && !waitsBesideNeeds(summaryOf(s)) && shownNeeds(sql, s.id).every((n) => n.proposal !== null) ? { ...s, blocked: 0 } : s;
 
 /** After a thread's needs changed: `blocked`. */
 export function settle(tx: Tx, sessionId: string): void {

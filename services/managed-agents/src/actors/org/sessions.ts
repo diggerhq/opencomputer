@@ -30,6 +30,7 @@ import { titleFrom } from "./title.js";
 import { transact, type NewSession, type Tx } from "./tx.js";
 import { startThread } from "./start-thread.js";
 import { connect, surfacesOf } from "./surfaces.js";
+import { toldTo } from "./needs.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import { holdsSession, isMember, memberSees, ownsSession, reach, seesSession, visible } from "./who-may.js";
 
@@ -42,7 +43,7 @@ const notFound = (): Refusal => refusal("session_not_found", 404, "No such sessi
  * that reads it.
  */
 export function apiSession(sql: Sql, s: SessionRec, p?: Principal): SessionRow {
-  const { kind: _kind, version: _version, audience: _audience, checkAt: _checkAt, runOf, ...row } = sessionRow(sql, s);
+  const { kind: _kind, version: _version, audience: _audience, checkAt: _checkAt, runOf, ...row } = sessionRow(sql, p ? toldTo(sql, p, s) : s);
   const session = { ...row, parent: s.parent_session, run: runOf };
   return (p ? { ...session, canManageAccess: managesAccess(sql, p, s) } : session) as unknown as SessionRow;
 }
