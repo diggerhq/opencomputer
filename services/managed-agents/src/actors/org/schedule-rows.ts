@@ -77,6 +77,8 @@ export const whenOf = (s: Pick<ScheduleRec, "when_json">): ScheduleWhen => JSON.
 
 /** SQL: whether the thread `id` (an expression) has a schedule still to run or paused: it is standing, and does not age (`hasLiveSchedule` of derive.ts). */
 export const HAS_LIVE_SCHEDULE = (id: string): string => `EXISTS (SELECT 1 FROM schedule l WHERE l.session_id = ${id} AND l.status != 'ended')`;
+/** Whether a member left the organization, and has not been seen since. */
+export const hasLeft = (sql: Sql, member: string): boolean => sql.exec("SELECT 1 FROM departed WHERE member = ?", member).length > 0;
 /** Whether a thread's owner left the organization: nothing runs as them any more (`departed`, until they are seen again). */
 export const ownerLeft = (sql: Sql, sessionId: string): boolean => sql.exec("SELECT 1 FROM departed d JOIN session s ON s.owner = d.member WHERE s.id = ?", sessionId).length > 0;
 /** A thread's schedules that are not ended, oldest first. */

@@ -9,6 +9,7 @@ import { STEPS } from "../src/actors/org/schema.js";
 import { sessionRow } from "../src/actors/org/feed-rows.js";
 import { readSession } from "../src/actors/org/records.js";
 import { emptySummary } from "../src/actors/org/summary.js";
+import type { ComputerRpc } from "../src/actors/computer/contract.js";
 import type { SessionLogRpc } from "../src/actors/session-log/contract.js";
 import { agent, openLog, ORG } from "./session-log-kit.js";
 import { changesAt, transact } from "../src/actors/org/tx.js";
@@ -107,9 +108,13 @@ export type Fakes = {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** The attachments' store (work 126); absent: none is bound. */
   attachments?: Attachments;
+  /** What published bots can use, as the Computer keeps it; absent: nothing. */
+  canUse?: Pick<ComputerRpc, "botGrants" | "putBotGrant" | "removeBotGrant">;
   /** A session's events; absent: it has no log. */
   events?: (sessionId: string, query: EventsQuery) => Promise<EventsPage>;
 };
+
+export const noGrants: NonNullable<Fakes["canUse"]> = { botGrants: async () => [], putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }) };
 
 /** Run `fn` on the Org named `name`, every call out replaced by a recorder. */
 export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fakes: Fakes, sql: Sql) => Promise<T>, fakes: Fakes = { calls: [] }): Promise<T> {
@@ -117,7 +122,7 @@ export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fak
     const org = instance as unknown as OrgDurableObject;
     const rec = (call: string) => async (...args: unknown[]) => void fakes.calls.push([call, ...args]);
     const out: OrgOut = {
-      computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
+      computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null }, ...(fakes.canUse ?? noGrants) }),
       log: (id) => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
       slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify"), sessionGone: rec("Slack.sessionGone"), dropBotApp: async () => ({ ok: true }) }),
       live: () => ({ publish: async (stream, frame) => (fakes.calls.push(["Live.publish", stream, frame]), { head: "" }) }),
@@ -627,7 +632,6 @@ describe("Org's knowledge repository", () => {
     mintGitHubInstallationToken: async () => ({ outcome: "minted", token: "ghs_test", expiresAt: "2099-01-01T00:00:00Z" }),
     getGitHubInstallation: () => ({ accountLogin: "acme" }),
     listGitHubInstallations: () => [],
-    giveConnectionToBot: () => false,
   };
   const github = async (url: string) => {
     const path = new URL(url).pathname;

@@ -1,7 +1,7 @@
 // What a thread's log answers to a run's turn, and what becomes of schedules whose owner left (design 027 5.1, 5.2).
 
 import type { AcceptResult } from "../session-log/contract.js";
-import { ownerMoved } from "./bot-state.js";
+import { memberMoved } from "./bot-state.js";
 import { pauseByPlatform, runNotTaken, runTaken } from "./schedule-result.js";
 import type { ScheduleRec } from "./schedule-rows.js";
 import type { Tx } from "./tx.js";
@@ -29,5 +29,5 @@ export function ownerGone(tx: Tx, member: string): void {
   for (const s of tx.sql.exec<ScheduleRec>("SELECT l.* FROM schedule l JOIN session s ON s.id = l.session_id WHERE s.owner = ? AND l.status = 'active'", member)) {
     pauseByPlatform(tx, s, "owner_gone");
   }
-  ownerMoved(tx, member);
+  memberMoved(tx, member);
 }

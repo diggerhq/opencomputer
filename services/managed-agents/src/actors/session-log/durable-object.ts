@@ -506,7 +506,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (this.access?.agents && (reread ? access.revision < this.access.revision : access.revision <= this.access.revision)) return;
     const agents = access.agents ?? [];
     this.sql.exec(
-      "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents, bot, closed) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents, bot, closed, published) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       access.owner,
       access.audience,
       JSON.stringify(access.writers),
@@ -516,13 +516,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       JSON.stringify(agents),
       access.bot === true ? 1 : 0,
       access.closed ?? null,
+      access.published === true ? 1 : 0,
     );
-    this.access = { owner: access.owner, audience: access.audience, writers: access.writers, agents, readers: access.readers, machine: access.machine, revision: access.revision, ...(access.bot === true ? { bot: true } : {}), ...(access.closed ? { closed: access.closed } : {}) };
+    this.access = { owner: access.owner, audience: access.audience, writers: access.writers, agents, readers: access.readers, machine: access.machine, revision: access.revision, ...(access.bot === true ? { bot: true } : {}), ...(access.closed ? { closed: access.closed } : {}), ...(access.published === true ? { published: true } : {}) };
   }
 
   private loadAccess(): Access | null {
     const row = this.sql
-      .exec<{ owner: string; audience: string; writers: string; readers: string; machine: string; revision: number; agents: string | null; bot: number | null; closed: Closed | null }>("SELECT * FROM access WHERE k = 1")
+      .exec<{ owner: string; audience: string; writers: string; readers: string; machine: string; revision: number; agents: string | null; bot: number | null; closed: Closed | null; published: number | null }>("SELECT * FROM access WHERE k = 1")
       .toArray()[0];
     if (!row) return null;
     return {
@@ -536,6 +537,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       revision: row.revision,
       ...(row.bot === 1 ? { bot: true } : {}),
       ...(row.closed ? { closed: row.closed } : {}),
+      ...(row.published === 1 ? { published: true } : {}),
     };
   }
 
