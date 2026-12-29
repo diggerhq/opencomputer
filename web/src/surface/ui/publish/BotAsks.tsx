@@ -10,7 +10,7 @@ import { NeedAsk } from '../NeedAsk'
 import { SecretField } from '../SecretForm'
 import { usePeople, type People } from './people'
 import { whyNotChanged } from './publish-form'
-import { useAsks, useGrants, type BotAsk } from './use-grants'
+import { useAsks, useGrants, type BotAsk, type Told } from './use-grants'
 
 /** What a published bot asks its owner to let it use, above their box (design 031 7). */
 export function BotAsks({ bot }: { bot: ThreadView }) {
@@ -70,7 +70,7 @@ function AskCard({
   onAnswered: (yes: boolean) => void
   onRefused: (why: string) => void
   /** Gives the secret it asks for, or says why not; null until what it can use is read. */
-  onGive: ((value: string) => Promise<string | null>) | null
+  onGive: ((value: string) => Promise<Told | null>) | null
   onDismiss: () => void
 }) {
   const surface = useSurface()
@@ -107,10 +107,10 @@ function AskCard({
   const giveIt = async () => {
     if (!onGive || !value) return
     setSending(true)
-    const why = await onGive(value)
-    if (why === null) return onAnswered(true)
+    const told = await onGive(value)
+    if (!told?.failed) return onAnswered(true)
     setSending(false)
-    onRefused(why)
+    onRefused(told.text)
   }
   return (
     <section
