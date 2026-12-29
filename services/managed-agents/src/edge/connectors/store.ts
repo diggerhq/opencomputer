@@ -14,6 +14,7 @@ import type { ComputerGrantAudience } from "../computer-grants.js";
 import type {
   CallAdmission,
   CallEnd,
+  CallJudgement,
   CallNote,
   Connector,
   ConnectorAuth,
@@ -32,6 +33,8 @@ import type {
 } from "./contract.js";
 import { aliasCandidates, definitionDigest, nameStem } from "./definition.js";
 import { mayCarryKey } from "./network.js";
+import { discoverSignIn, NoTokensThere, noTokensThere, RENEW_BEFORE_MS, renewTokens, type OAuthClient, type OAuthCredential, type SignedIn, type SignIn } from "./oauth.js";
+import { challengeOf } from "./probe.js";
 import { gives, grantsInReach } from "./reach.js";
 
 /** How long a listing is trusted: a call after it lists the tools again first. */
@@ -45,6 +48,12 @@ const REMOTE_SESSION_MS = 24 * 60 * 60_000;
 const MACHINE_NAME_MAX = 24;
 const AUDIT_MS = 90 * 24 * 60 * 60_000;
 const RETRY_MS = 24 * 60 * 60_000;
+/** How long a person has to open the page they connect on, and then to finish at the service. */
+export const CONNECT_MS = 30 * 60_000;
+/** The refusals that say a sign-in is over (RFC 6749 5.2), and GitHub's and Slack's own words for the first. After any other, a later try may pass. */
+const REFUSED_FOR_GOOD = ["invalid_grant", "invalid_client", "unauthorized_client", "bad_refresh_token", "invalid_refresh_token"];
+
+const WANTED_SCOPES_MAX = 200;
 
 type Row = Record<string, SqlStorageValue>;
 
@@ -133,6 +142,34 @@ export function ensureConnectorSchema(sql: SqlStorage): void {
       created_at INTEGER NOT NULL,
       PRIMARY KEY(caller, retry_key)
     );
+    -- The platform as a connector's service knows it (./oauth.ts, ClientPlace).
+    CREATE TABLE IF NOT EXISTS connector_clients (
+      connector_id TEXT PRIMARY KEY,
+      origin TEXT NOT NULL,
+      entered INTEGER NOT NULL,
+      client_ciphertext TEXT NOT NULL,
+      client_iv TEXT NOT NULL,
+      expires_at INTEGER
+    );
+    -- A person on their way through a service's sign-in; the row goes when they come back.
+    CREATE TABLE IF NOT EXISTS connector_sign_ins (
+      connection_id TEXT PRIMARY KEY,
+      state_hash TEXT NOT NULL UNIQUE,
+      client_id TEXT NOT NULL,
+      sealed_ciphertext TEXT NOT NULL,
+      sealed_iv TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    -- Scopes a server said a call needed: the next sign-in at the connector asks for them too.
+    CREATE TABLE IF NOT EXISTS connector_wanted_scopes (
+      connector_id TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      PRIMARY KEY(connector_id, scope)
+    );
+    -- Connections the service ended, which their owner did not mean to.
+    CREATE TABLE IF NOT EXISTS connector_lost_sign_ins (
+      connection_id TEXT PRIMARY KEY
+    );
   `);
   // Whether the request made it, or found it already there.
   if (![...sql.exec("PRAGMA table_info(connector_creates)")].some((column) => column.name === "found")) {
@@ -144,24 +181,39 @@ export interface ConnectorStoreDeps {
   storage: () => DurableObjectStorage;
   encrypt: (value: string) => Promise<{ ciphertext: string; iv: string }>;
   decrypt: (ciphertext: string, iv: string) => Promise<string>;
+  /** Ends a connection, with its credential and grants. */
+  disconnect: (connectionId: string) => void;
 }
 
 export type ApprovalOutcome = { inventory: ToolInventory } | { refused: "not_found" | "revision_moved" | "unknown_digest" };
-export type GrantOutcome = { grant: ConnectorGrant } | { refused: "not_found" | "not_connected" | "tool_not_approved" };
+export type UnapprovalOutcome = { inventory: ToolInventory } | { refused: "not_found" | "unknown_digest" };
+export type GrantOutcome = { grant: ConnectorGrant } | { refused: "not_found" | "not_connected" | "no_approved_tools" | "tool_not_approved" };
 
 export type DeleteOutcome = { deleted: true } | { refused: "not_found" } | { refused: "in_use"; connections: number };
 /** A connection, its connector, and whether a tool somebody approved has changed since. */
 export interface ConnectionView {
   connection: ConnectorConnection;
   connector: Connector;
-  changed: boolean;
+  tools: ToolCounts;
+  /** Disconnected because the service no longer took its sign-in. */
+  lost: boolean;
+}
+/** From what is stored, so that a list of connections asks no server. `changed`: held, and another definition of it is approved. */
+export interface ToolCounts {
+  total: number;
+  approved: number;
+  held: number;
+  changed: number;
 }
 export interface Page<T> {
   items: T[];
   /** Where the next page starts; null at the end. */
   after: number | null;
 }
+/** What a connection keeps sealed: the header a person entered, or the tokens of their sign-in. */
+type Credential = { header: HeaderCredential } | { oauth: OAuthCredential };
 
+const bearer = (token: string): HeaderCredential => ({ name: "authorization", value: `Bearer ${token}` });
 /** One more row than a page holds is read, to know whether there is a next one. */
 const pageOf = <T>(rows: Row[], limit: number, item: (row: Row) => T): Page<T> => ({
   items: rows.slice(0, limit).map(item),
@@ -181,6 +233,8 @@ export class ConnectorStore extends RpcTarget {
   readonly #deps: ConnectorStoreDeps;
   /** Calls under way. Memory only: an object that restarts has none it could still bound. */
   readonly #leases = new Map<string, { connectionId: string; thread: string; until: number }>();
+  /** Renewals under way: a refresh token is spent once, and whoever else needs it waits for the same answer. */
+  readonly #renewing = new Map<string, Promise<OAuthCredential | null>>();
 
   constructor(deps: ConnectorStoreDeps) {
     super();
@@ -250,6 +304,8 @@ export class ConnectorStore extends RpcTarget {
         this.forget(String(row.id), true);
         this.#sql.exec("DELETE FROM connections WHERE id = ?", row.id!);
       }
+      this.#sql.exec("DELETE FROM connector_wanted_scopes WHERE connector_id = ?", id);
+      this.#sql.exec("DELETE FROM connector_clients WHERE connector_id = ?", id);
       this.#sql.exec("DELETE FROM connectors WHERE id = ?", id);
       return { deleted: true };
     });
@@ -307,11 +363,20 @@ export class ConnectorStore extends RpcTarget {
   view(id: string): ConnectionView | null {
     const connection = this.connection(id);
     if (!connection) return null;
-    const changed = this.#rows(
-      "SELECT 1 FROM connector_tools WHERE connection_id = ? AND approved_digest IS NOT NULL AND approved_digest != digest LIMIT 1",
+    const counted = this.#rows(
+      `SELECT count(*) AS total, count(CASE WHEN approved_digest = digest THEN 1 END) AS approved,
+              count(CASE WHEN approved_digest != digest THEN 1 END) AS changed
+       FROM connector_tools WHERE connection_id = ?`,
       id,
-    ).length > 0;
-    return { connection, connector: this.connector(connection.connectorId)!, changed };
+    )[0]!;
+    const [total, approved, changed] = [Number(counted.total), Number(counted.approved), Number(counted.changed)];
+    const lost = this.#rows("SELECT 1 FROM connector_lost_sign_ins WHERE connection_id = ?", id).length > 0;
+    return {
+      connection,
+      connector: this.connector(connection.connectorId)!,
+      tools: { total, approved, held: total - approved, changed },
+      lost,
+    };
   }
 
   /** The connections at a connector, one person's or, without an owner, everybody's. */
@@ -324,16 +389,20 @@ export class ConnectorStore extends RpcTarget {
     return pageOf(rows, input.limit, (row) => this.view(String(row.connection_id))!);
   }
 
-  /** The connection, while it still waits for the header its owner is to enter. */
-  waitingForHeader(connectionId: string): ConnectionView | null {
+  /** The connection, while it still waits for the credential its owner is to give in this way. */
+  waiting(connectionId: string, auth: "header" | "oauth"): ConnectionView | null {
     const view = this.view(connectionId);
-    return view && view.connector.auth === "header" && view.connection.state === "pending" && !view.connection.hasCredential ? view : null;
+    return view && view.connector.auth === auth && view.connection.state === "pending" && !view.connection.hasCredential ? view : null;
   }
 
   /** Gives a connection its header, once. */
   async setHeaderCredential(connectionId: string, header: HeaderCredential): Promise<boolean> {
     if (!mayCarryKey(header.name)) throw new Error("That header cannot carry a key");
-    const sealed = await this.#deps.encrypt(JSON.stringify({ header }));
+    return this.#setCredential(connectionId, { header });
+  }
+
+  async #setCredential(connectionId: string, credential: Credential): Promise<boolean> {
+    const sealed = await this.#deps.encrypt(JSON.stringify(credential));
     return this.#rows(
       `UPDATE connections SET credential_ciphertext = ?, credential_iv = ?, updated_at = ?
        WHERE id = ? AND kind = 'connector' AND status = 'pending' AND credential_ciphertext IS NULL RETURNING id`,
@@ -345,9 +414,92 @@ export class ConnectorStore extends RpcTarget {
   forget(connectionId: string, removed: boolean): void {
     this.#sql.exec("DELETE FROM connector_grants WHERE connection_id = ?", connectionId);
     this.#sql.exec("DELETE FROM connector_remote_protocols WHERE connection_id = ?", connectionId);
+    this.#sql.exec("DELETE FROM connector_sign_ins WHERE connection_id = ?", connectionId);
     if (!removed) return;
+    this.#sql.exec("DELETE FROM connector_lost_sign_ins WHERE connection_id = ?", connectionId);
     this.#sql.exec("DELETE FROM connector_tools WHERE connection_id = ?", connectionId);
     this.#sql.exec("DELETE FROM connector_connections WHERE connection_id = ?", connectionId);
+  }
+
+  // ── Signing in ─────────────────────────────────────────────────────────────
+
+  /** The client a connector's service knows us by; none when it was made for another origin or has ended. */
+  async signInClient(connectorId: string, origin: string): Promise<{ client: OAuthClient; entered: boolean } | null> {
+    const row = this.#rows(
+      "SELECT * FROM connector_clients WHERE connector_id = ? AND origin = ? AND (expires_at IS NULL OR expires_at > ?)",
+      connectorId, origin, Date.now() + CONNECT_MS,
+    )[0];
+    if (!row) return null;
+    const client = JSON.parse(await this.#deps.decrypt(String(row.client_ciphertext), String(row.client_iv))) as OAuthClient;
+    return { client, entered: row.entered === 1 };
+  }
+
+  async keepSignInClient(input: { connectorId: string; origin: string; client: OAuthClient; entered: boolean; expiresAt?: number }): Promise<void> {
+    const sealed = await this.#deps.encrypt(JSON.stringify(input.client));
+    this.#sql.exec(
+      `INSERT OR REPLACE INTO connector_clients (connector_id, origin, entered, client_ciphertext, client_iv, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      input.connectorId, input.origin, input.entered ? 1 : 0, sealed.ciphertext, sealed.iv, input.expiresAt ?? null,
+    );
+  }
+
+  /** Forgets a client its service no longer knows, unless another has taken its place; one a person typed in only when `entered`. */
+  async dropSignInClient(connectorId: string, clientId: string, entered: boolean): Promise<void> {
+    const row = this.#rows("SELECT * FROM connector_clients WHERE connector_id = ?", connectorId)[0];
+    if (!row || (row.entered === 1 && !entered)) return;
+    const { id } = JSON.parse(await this.#deps.decrypt(String(row.client_ciphertext), String(row.client_iv))) as OAuthClient;
+    if (id === clientId) this.#sql.exec("DELETE FROM connector_clients WHERE connector_id = ? AND client_iv = ?", connectorId, row.client_iv!);
+  }
+
+  /** The client of a sign-in this connection began and never came back from, which may be why. */
+  triedClient(connectionId: string): string | null {
+    return (this.#rows("SELECT client_id FROM connector_sign_ins WHERE connection_id = ?", connectionId)[0]?.client_id as string | undefined) ?? null;
+  }
+
+  /** Keeps what the way back needs; a connection has one sign-in under way, the last begun. */
+  async beginSignIn(connectionId: string, stateHash: string, signIn: SignIn): Promise<boolean> {
+    const sealed = await this.#deps.encrypt(JSON.stringify(signIn));
+    if (!this.waiting(connectionId, "oauth")) return false;
+    this.#sql.exec("DELETE FROM connector_sign_ins WHERE expires_at <= ?", Date.now());
+    this.#sql.exec(
+      "INSERT OR REPLACE INTO connector_sign_ins (connection_id, state_hash, client_id, sealed_ciphertext, sealed_iv, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+      connectionId, stateHash, signIn.client.id, sealed.ciphertext, sealed.iv, Date.now() + CONNECT_MS,
+    );
+    return true;
+  }
+
+  /** The sign-in a state belongs to, given once: whatever comes of it, the state is spent. */
+  async takeSignIn(stateHash: string): Promise<{ view: ConnectionView; signIn: SignIn } | null> {
+    const row = this.#rows("DELETE FROM connector_sign_ins WHERE state_hash = ? RETURNING *", stateHash)[0];
+    if (!row || Number(row.expires_at) <= Date.now()) return null;
+    const signIn = JSON.parse(await this.#deps.decrypt(String(row.sealed_ciphertext), String(row.sealed_iv))) as SignIn;
+    const view = this.waiting(String(row.connection_id), "oauth");
+    return view && { view, signIn };
+  }
+
+  /** Gives a connection its tokens, once, with the account and scopes they are for. */
+  async setSignedIn(connectionId: string, { credential, scopes, account }: SignedIn): Promise<boolean> {
+    if (!(await this.#setCredential(connectionId, { oauth: credential }))) return false;
+    this.#sql.exec(
+      "UPDATE connections SET scopes_json = ?, external_account_id = ?, display_name = ? WHERE id = ?",
+      JSON.stringify(scopes), account?.id ?? null, account?.name ?? null, connectionId,
+    );
+    return true;
+  }
+
+  wantedScopes(connectorId: string): string[] {
+    return this.#rows("SELECT scope FROM connector_wanted_scopes WHERE connector_id = ? ORDER BY rowid", connectorId).map((row) => String(row.scope));
+  }
+
+  /** Has the next sign-in at the connection's connector ask for these too, beside what this one has; false where nobody signs in. */
+  wantScopes(connectionId: string, scopes: string[]): boolean {
+    const connection = this.connection(connectionId);
+    const connector = connection && this.connector(connection.connectorId);
+    if (connector?.auth !== "oauth" || !scopes.length) return false;
+    const wanted = this.wantedScopes(connector.id);
+    for (const scope of [...connection!.scopes, ...scopes].filter((each) => !wanted.includes(each)).slice(0, WANTED_SCOPES_MAX - wanted.length)) {
+      this.#sql.exec("INSERT OR IGNORE INTO connector_wanted_scopes (connector_id, scope) VALUES (?, ?)", connector.id, scope);
+    }
+    return true;
   }
 
   // ── Tools ──────────────────────────────────────────────────────────────────
@@ -441,6 +593,36 @@ export class ConnectorStore extends RpcTarget {
     });
   }
 
+  /**
+   * Takes approval back, by the digest a tool has now or the one that was approved: naming either, a changed tool is
+   * refused its change too. A definition the tool had before is as good while nothing of the tool is approved, so
+   * asking again answers the same. It leaves the grants to others as well, so approving the tool again gives it to
+   * nobody else until it is granted again.
+   */
+  unapprove(connectionId: string, digests: string[]): UnapprovalOutcome {
+    return this.#deps.storage().transactionSync((): UnapprovalOutcome => {
+      if (!this.inventory(connectionId) || this.connection(connectionId)?.state === "disconnected") return { refused: "not_found" };
+      const named = digests.map((digest) =>
+        this.#rows(
+          `SELECT a.tool AS name FROM connector_tool_aliases a
+           LEFT JOIN connector_tools t ON t.connection_id = a.connection_id AND t.name = a.tool
+           WHERE a.connection_id = ? AND a.digest = ? AND (t.approved_digest IS NULL OR a.digest IN (t.digest, t.approved_digest))`,
+          connectionId, digest,
+        ));
+      if (named.some((tools) => tools.length === 0)) return { refused: "unknown_digest" };
+      const ended = new Set(named.flat().map((tool) => String(tool.name)));
+      for (const name of ended) {
+        this.#sql.exec("UPDATE connector_tools SET approved_digest = NULL, approved_definition_json = NULL WHERE connection_id = ? AND name = ?", connectionId, name);
+      }
+      for (const row of this.#rows("SELECT rowid AS at, tools_json FROM connector_grants WHERE connection_id = ? AND tools_json IS NOT NULL", connectionId)) {
+        const pins = JSON.parse(String(row.tools_json)) as ToolPin[];
+        const left = pins.filter((pin) => !ended.has(pin.name));
+        if (left.length < pins.length) this.#sql.exec("UPDATE connector_grants SET tools_json = ? WHERE rowid = ?", JSON.stringify(left), row.at!);
+      }
+      return { inventory: this.inventory(connectionId)! };
+    });
+  }
+
   // ── Grants ─────────────────────────────────────────────────────────────────
 
   grants(connectionId?: string): ConnectorGrant[] {
@@ -481,6 +663,7 @@ export class ConnectorStore extends RpcTarget {
     const subject = input.scope === "everyone" ? "" : input.subject;
     if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     const approved = this.inventory(input.connectionId)!.tools.filter((tool) => tool.state === "approved");
+    if (toOthers && approved.length === 0) return { refused: "no_approved_tools" };
     const pins = (input.tools ?? approved).map(({ name, digest }) => ({ name, digest }));
     if (toOthers && !pins.every((pin) => approved.some((tool) => tool.name === pin.name && tool.digest === pin.digest))) {
       return { refused: "tool_not_approved" };
@@ -529,14 +712,19 @@ export class ConnectorStore extends RpcTarget {
     return { tools, stale };
   }
 
-  /**
-   * Judges one call and writes it down. Admitted, it holds a lease until `endCall`. `listedAgain`: the
-   * caller has just tried to list the tools, so ones listed too long ago are a refusal.
-   */
-  beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote, listedAgain: boolean): CallAdmission {
+  /** Judges one call and writes it down, unless its tools must be listed first. Admitted, it holds a lease until `endCall`. */
+  beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote): CallAdmission {
     const admission = this.#judge(audience, alias);
-    if ("stale" in admission && !listedAgain) return admission;
-    const answer: CallAdmission = "stale" in admission ? { refused: "tool_not_checked", connectorName: admission.connectorName } : admission;
+    return "stale" in admission ? admission : this.#written(audience, alias, note, admission);
+  }
+
+  /** The same after an attempt to list the tools: ones still listed too long ago are a refusal. */
+  beginCallListed(audience: ComputerGrantAudience, alias: string, note: CallNote): CallJudgement {
+    const admission = this.#judge(audience, alias);
+    return this.#written(audience, alias, note, "stale" in admission ? { refused: "tool_not_checked", connectorName: admission.connectorName } : admission);
+  }
+
+  #written(audience: ComputerGrantAudience, alias: string, note: CallNote, answer: CallJudgement): CallJudgement {
     const now = Date.now();
     this.#sql.exec("DELETE FROM connector_calls WHERE at < ?", now - AUDIT_MS);
     this.#sql.exec(
@@ -561,7 +749,9 @@ export class ConnectorStore extends RpcTarget {
     const connector = this.connector(connection.connectorId)!;
     if (!this.#listedLately(connectionId)) return { stale: connectionId, connectorName: connector.name };
     const tool = this.inventory(connectionId)!.tools.find((candidate) => candidate.name === pin.name);
-    if (tool?.digest !== pin.digest || tool.state !== "approved") {
+    // Nothing of it is approved: it was taken back or is gone, which is not a change somebody is to approve.
+    if (!tool || (tool.state === "held" && !tool.previous)) return { refused: "tool_not_available" };
+    if (tool.digest !== pin.digest || tool.state !== "approved") {
       return { refused: "tool_changed", connectorName: connector.name };
     }
     const now = Date.now();
@@ -588,7 +778,7 @@ export class ConnectorStore extends RpcTarget {
   /** How to reach a connection's server, for one thread (or "", for listing its tools). */
   async remoteAccess(connectionId: string, thread: string): Promise<RemoteAccess | null> {
     const row = this.#rows(
-      `SELECT n.url, c.credential_ciphertext, c.credential_iv FROM connector_connections k
+      `SELECT n.url FROM connector_connections k
        JOIN connections c ON c.id = k.connection_id AND c.status != 'disconnected'
        JOIN connectors n ON n.id = k.connector_id WHERE k.connection_id = ?`,
       connectionId,
@@ -599,14 +789,102 @@ export class ConnectorStore extends RpcTarget {
        WHERE connection_id = ? AND (thread = ? OR session_id IS NULL) AND updated_at > ? ORDER BY thread = ? DESC LIMIT 1`,
       connectionId, thread, Date.now() - REMOTE_SESSION_MS, thread,
     )[0];
-    const credential = row.credential_ciphertext && row.credential_iv
-      ? (JSON.parse(await this.#deps.decrypt(String(row.credential_ciphertext), String(row.credential_iv))) as { header: HeaderCredential }).header
-      : undefined;
+    const held = await this.#credential(connectionId);
+    let credential = held && "header" in held ? held.header : undefined;
+    if (held && "oauth" in held) {
+      let { oauth } = held;
+      if (oauth.refreshToken && oauth.expiresAt && oauth.expiresAt < Date.now() + RENEW_BEFORE_MS) {
+        // What cannot be renewed now is sent as it is: the server's refusal of it decides (`renewed`).
+        oauth = (await this.#renew(connectionId).catch(() => null)) ?? oauth;
+      }
+      credential = bearer(oauth.accessToken);
+    }
     return {
       url: String(row.url),
       ...(credential ? { credential } : {}),
       ...(known ? { protocol: { version: String(known.version), ...(known.session_id ? { sessionId: String(known.session_id) } : {}) } } : {}),
     };
+  }
+
+  /**
+   * Another credential for a connection whose server refused this one, or null when there is none to
+   * try. A sign-in that cannot be renewed is over: its connection is disconnected, for its owner to
+   * connect again.
+   */
+  async renewed(connectionId: string, refused: HeaderCredential): Promise<HeaderCredential | null> {
+    const held = await this.#credential(connectionId);
+    if (!held || !("oauth" in held)) return null;
+    const now = bearer(held.oauth.accessToken);
+    // Renewed for somebody else since this one was read.
+    if (now.value !== refused.value) return now;
+    const renewal = await this.#renew(connectionId).catch(() => "later" as const);
+    if (renewal === "later") return null;
+    if (renewal) return bearer(renewal.accessToken);
+    if (this.connection(connectionId)?.hasCredential) {
+      this.#sql.exec("INSERT OR IGNORE INTO connector_lost_sign_ins (connection_id) VALUES (?)", connectionId);
+      this.#deps.disconnect(connectionId);
+    }
+    return null;
+  }
+
+  #renew(connectionId: string): Promise<OAuthCredential | null> {
+    let renewal = this.#renewing.get(connectionId);
+    if (!renewal) {
+      renewal = this.#renewNow(connectionId).finally(() => this.#renewing.delete(connectionId));
+      this.#renewing.set(connectionId, renewal);
+    }
+    return renewal;
+  }
+
+  /** The new tokens, stored; null when the service says there will be none. Throws when it may give them later. */
+  async #renewNow(connectionId: string): Promise<OAuthCredential | null> {
+    const held = await this.#credential(connectionId);
+    if (!held || !("oauth" in held)) return null;
+    const { refreshToken } = held.oauth;
+    if (!refreshToken) return null;
+    const renewAt = (tokenEndpoint: string) =>
+      renewTokens({ ...held.oauth, refreshToken, tokenEndpoint }).catch((error: Error) => {
+        if (noTokensThere(error)) return { none: error };
+        throw error;
+      });
+    let answer = await renewAt(held.oauth.tokenEndpoint);
+    if ("none" in answer) {
+      const now = await this.#tokenEndpointNow(connectionId);
+      if (now !== held.oauth.tokenEndpoint) answer = await renewAt(now);
+    }
+    if ("none" in answer) {
+      // A refusal that gives no reason may be a proxy's, or a bad minute's.
+      if (answer.none instanceof NoTokensThere && answer.none.unexplained) throw answer.none;
+      return null;
+    }
+    if ("refused" in answer) {
+      if (REFUSED_FOR_GOOD.includes(answer.refused)) return null;
+      throw new Error(`Renewing was refused: ${answer.refused}`);
+    }
+    const sealed = await this.#deps.encrypt(JSON.stringify({ oauth: answer.credential } satisfies Credential));
+    const kept = this.#rows(
+      `UPDATE connections SET credential_ciphertext = ?, credential_iv = ?, scopes_json = coalesce(?, scopes_json)
+       WHERE id = ? AND credential_ciphertext IS NOT NULL RETURNING id`,
+      sealed.ciphertext, sealed.iv, answer.scopes ? JSON.stringify(answer.scopes) : null, connectionId,
+    );
+    if (!kept.length) throw new Error("The connection was disconnected meanwhile");
+    // On disk before anybody uses it: the service may already have ended the pair it replaces.
+    await this.#deps.storage().sync();
+    return answer.credential;
+  }
+
+  /** Where the connector's own service gives tokens now. Throws when it does not say. */
+  async #tokenEndpointNow(connectionId: string): Promise<string> {
+    const { url, issuer } = this.connector(this.connection(connectionId)?.connectorId ?? "") ?? {};
+    const service = url && issuer ? await discoverSignIn(url, (await challengeOf(url)) ?? "", issuer) : null;
+    if (!service) throw new Error("The server does not say where it signs people in now");
+    return service.tokenEndpoint;
+  }
+
+  async #credential(connectionId: string): Promise<Credential | null> {
+    const row = this.#rows("SELECT credential_ciphertext, credential_iv FROM connections WHERE id = ?", connectionId)[0];
+    if (!row?.credential_ciphertext || !row.credential_iv) return null;
+    return JSON.parse(await this.#deps.decrypt(String(row.credential_ciphertext), String(row.credential_iv))) as Credential;
   }
 
   rememberProtocol(connectionId: string, thread: string, protocol: RemoteProtocol): void {

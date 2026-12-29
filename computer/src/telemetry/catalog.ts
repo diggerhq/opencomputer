@@ -239,7 +239,10 @@ export const CATALOG = {
   // The runner asked Org what the turn starts from. Raw times, epoch ms: asked, answered (or given up: `result` read|missed), and
   // `waited_at`, when the turn began to wait on the answer; later than `answered_at` when it never waited. None when nothing was asked.
   'start.read': runner('asked_at', 'answered_at', 'waited_at', 'result', 'role'),
-  'attachments.fetched': runner('count', 'bytes'),
+  // `bytes`: of the files that came; `failed`: how many did not. `attachments.held`: the files of held messages, downloaded at arrival. No turn waits on
+  // those, so they are their own event and a message's `attachments.fetched` stays one.
+  'attachments.fetched': runner('count', 'bytes', 'failed'),
+  'attachments.held': runner('count', 'bytes', 'failed'),
   'intro.posted': runner(),
   // `claimed`: a spare's harness (work 069), up before the session was known; `parked_ms`: how long it waited.
   // `harness_version`, `spawn_ms`, `initialize_ms`, `thread_ms`: a harness that reports its own start-up (Codex's app-server, work 082).
@@ -284,7 +287,7 @@ export const CATALOG = {
   // Claude Code compacted the conversation (runner/compaction.ts, work 068): `trigger` auto/manual as it reports it;
   // `before_tokens` its count, `after_tokens` the next request's context; `paused_turn` a turn waited on it;
   // `duration_ms` (the envelope's) from the start to the next request, or to the turn's end without one.
-  // Fork compaction (runner/harness/claude/shadow.ts): `trigger` shadow, or renewal (a bot's: a new conversation from its Doc; failed is followed by a shadow), `outcome` swapped/discarded/failed (`error_type`, `error_code`: why), `reason` turn/idle;
+  // Fork compaction (runner/harness/claude/shadow.ts): `trigger` shadow, or renewal (a bot's: a new conversation from its Doc; proposed, its Doc's change offered to the owner, and failed are followed by a shadow), `outcome` swapped/proposed/discarded/failed (`error_type`, `error_code`: why), `reason` turn/idle;
   // or `outcome` skipped, `reason` background: work still running held it, once per turn end;
   // `post_tokens` Claude Code's count of the compacted conversation (no system prompt or tools).
   'context.compacted': runner('trigger', 'before_tokens', 'after_tokens', 'summary_chars', 'paused_turn', 'outcome', 'reason', 'post_tokens'),

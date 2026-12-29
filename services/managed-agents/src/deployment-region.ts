@@ -1,3 +1,4 @@
+import { followingIn } from "./object-moved.js";
 import { DEPLOYMENT_REGIONS, type DeploymentRegion } from "./protocol.js";
 
 /**
@@ -104,6 +105,8 @@ const HOST_REGION_HINTS: Record<string, DurableObjectLocationHint> = {
 export interface HostRegionEnv {
   /** The Azure region computers are created in; unset where the operator runs the hosts (self-hosted): no hint. */
   AZURE_COMPUTER_REGION?: string;
+  /** The Computer namespace, where the Worker binds it: a stub of it follows a move (object-moved.ts). */
+  COMPUTERS?: unknown;
 }
 
 /** A Durable Object namespace as a Worker here binds it: all of it, or the methods it calls. */
@@ -119,6 +122,8 @@ interface ByName<S> {
  */
 export function besideHosts<S>(namespace: ByName<S>, name: string, env: HostRegionEnv): S {
   const placement = hostPlacement(env);
+  // A Computer's rows may be at another object one day (object-moved.ts). The call still goes to this name first.
+  if (namespace === env.COMPUTERS) return followingIn("computer", namespace, name, placement);
   return placement ? namespace.getByName(name, placement) : namespace.getByName(name);
 }
 

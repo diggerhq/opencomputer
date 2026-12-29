@@ -178,8 +178,10 @@ export async function resultRevert(c: Call): Promise<Response> {
 /**
  * After a `pr` result is added: read its pull request once, so its head, draft and state are known
  * before GitHub's first webhook about it (which may be never, for one opened long ago). Best effort.
+ * Not for a published bot's thread: it names any URL, and this reads with the organization's reach, not the bot's.
  */
 export async function seedPull(env: PullEnv, p: Principal, resultId: string, org: () => OrgRpc, requestId: string): Promise<void> {
+  if (p.kind === "agent" && (!p.session || (await org().subjectOf(p.session)).kind !== "owner")) return;
   const row = await org().result(p, resultId);
   if (!row || row.type !== "pr" || row.pull?.head) return;
   const pull = await pullAccess(env, p, row, { pull_requests: "read" }, new Reply(requestId));

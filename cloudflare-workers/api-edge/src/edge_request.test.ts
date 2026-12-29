@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import worker, { type Env } from "./index";
 import { forgetUnknownCallers, UNKNOWN_EVERY_MS } from "./computer_telemetry";
+import { signJWT } from "./jwt";
 import { mintSessionKey } from "./session_key";
 
 const ORIGIN = "https://app.opencomputer.dev";
@@ -31,6 +32,8 @@ function testEnv(): Env {
 async function call(req: Request, blue: () => Response = () => Response.json({ ok: true })) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     if (String(input).startsWith(TB)) return new Response("{}", { status: 202 });
+    // The edge asking whom a session's key acts as (session_door.ts), never the request passed on.
+    if (String(input) === `${BLUE}/v1/me`) return Response.json({ organizationId: ORG });
     return blue();
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -43,7 +46,6 @@ async function call(req: Request, blue: () => Response = () => Response.json({ o
   await Promise.all(pending);
   const posts = fetchMock.mock.calls.filter(([u]) => String(u).startsWith(TB));
   const events = posts.map(([, init]) => JSON.parse(String((init as RequestInit).body)));
-  // `/v1/me` is the edge asking whom a session's key acts as (session_door.ts), never the request passed on.
   const toBlue = fetchMock.mock.calls.filter(([u]) => String(u).startsWith(BLUE) && String(u) !== `${BLUE}/v1/me`).length;
   return { res, events, data: events.map((e) => JSON.parse(e.data)), toBlue };
 }
@@ -119,11 +121,26 @@ describe("edge.request", () => {
     ["/computer/connect", "connect"],
     ["/computer/agent/connect", "agent_connect"],
     ["/computer/slack/callback", "slack_callback"],
+    ["/computer/slack/apps/callback", "slack_apps_callback"],
   ])("reports %s", async (path, route) => {
-    const { data, events } = await call(new Request(`${ORIGIN}/api/managed-agents${path}?code=abc&state=xyz`));
+    const { data, events } = await call(new Request(`${ORIGIN}/api/managed-agents${path}?code=the-code&state=the-state`));
     expect(data).toHaveLength(1);
     expect(data[0].route).toBe(route);
-    expect(JSON.stringify(events[0])).not.toMatch(/abc|xyz/);
+    expect(JSON.stringify(events[0])).not.toMatch(/the-code|the-state/);
+  });
+
+  it("tells the backend who is signed in where Slack's Allow page comes back, and hands over no cookie", async () => {
+    const back = async (cookie?: string) => {
+      await call(new Request(`${ORIGIN}/api/managed-agents/computer/slack/apps/callback?code=c&state=s`, cookie ? { headers: { cookie } } : {}));
+      const asked = vi.mocked(fetch).mock.calls.find(([u]) => String(u).startsWith(BLUE))!;
+      return new Headers((asked[1] as RequestInit).headers);
+    };
+    const session = await signJWT(SECRET, { iss: "opensandbox-session", sub: "user_a", user_id: "user_a", org_id: ORG, plan: "free", iat: 1, exp: Math.floor(Date.now() / 1000) + 60 });
+    const signedIn = await back(`oc_session=${session}`);
+    expect(JSON.parse(atob(signedIn.get("x-opencomputer-agent-token")!.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")))).toMatchObject({ org_id: ORG, user_id: "user_a" });
+    expect(signedIn.get("cookie")).toBeNull();
+    expect((await back()).get("x-opencomputer-agent-token")).toBeNull();
+    expect((await back("oc_session=made.up.one")).get("x-opencomputer-agent-token")).toBeNull();
   });
 
   it("is not sent without both Tinybird settings", async () => {

@@ -180,7 +180,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
 ];
 
 /** The ops a mutation's route answers with (`matchApiRoute`), and their scope: every one writes work. */
-const MUTATION_OPS = ["mutate", "work.merge", "work.revert"] as const;
+const MUTATION_OPS = ["mutate", "work.merge", "work.revert", "work.ask"] as const;
 
 const SPLIT = API_ROUTES.map((route) => ({ route, parts: route.path.split("/").filter(Boolean) }));
 
@@ -242,8 +242,8 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
   if (segments[0]!.raw === "work" && segments.every((s) => s.plain)) {
     const found = matchMutation(method, suffix);
     const mutation = found && { ...found, args: decodedOf(found.args) };
-    // GitHub's first, then Org's: a route of its own (result-merge.ts), `work.merge` or `work.revert`.
-    if (mutation && EDGE_MUTATIONS.has(mutation.name)) return { op: `work.${mutation.name.split(".")[1]!}`, sub: mutation.args.resultId! };
+    // Another service first, then Org's: a route of its own, `work.merge` or `work.revert` (result-merge.ts), or `work.ask` (bot-ask.ts).
+    if (mutation && EDGE_MUTATIONS.has(mutation.name)) return { op: `work.${mutation.name.split(".")[1]!}`, sub: (mutation.args.resultId ?? mutation.args.sid)! };
     if (mutation) return { op: "mutate", ...mutation };
   }
   for (const { route, parts } of SPLIT) {

@@ -325,9 +325,12 @@ import {
   computerReachableConnections,
   grantAudience,
 } from "./computer-grants.js";
-import { headerFormPage, submitHeaderForm } from "./connectors/header-form.js";
+import { openingPage } from "./connectors/connect-page.js";
+import { submitHeaderForm } from "./connectors/header-form.js";
 import { handleMcpRoute } from "./connectors/mcp-route.js";
-import { routeConnectors } from "./connectors/routes.js";
+import { clientDocument } from "./connectors/oauth.js";
+import { personOf, routeConnectors } from "./connectors/routes.js";
+import { finishSignIn, submitSignIn } from "./connectors/sign-in.js";
 import type { RemoteConnectorStore } from "./connectors/store.js";
 import { connectionCallSucceeded } from "./connection-use.js";
 import { SessionLogDurableObject } from "../actors/session-log/durable-object.js";
@@ -350,9 +353,9 @@ import {
 } from "./latency.js";
 import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboard/routes.js";
 import { routeAttachmentObject } from "../http/api/attachment-objects.js";
-import { API_SURFACE_HEADER, offApiTable } from "../http/api/dispatch.js";
+import { API_SURFACE_HEADER, notePerson, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
-import { routeComputerServiceConnections, threadNames } from "./computer-service-connections.js";
+import { grantorNames, routeComputerServiceConnections, threadNames } from "./computer-service-connections.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
 import { isComputerGrantRoute } from "./computer-principal.js";
 import { sessionKeyDoor } from "./session-key-door.js";
@@ -1504,6 +1507,38 @@ function projectArchived(project: Project): Response | null {
   return project.archivedAt
     ? problem(409, "project_archived", "Restore the project before starting new work")
     : null;
+}
+
+/**
+ * Where a person gives a connector's connection its credential, and where a service sends them back to. The public edge
+ * says who is signed in to the dashboard: only who started a connection may finish it. Null for a path that is no page.
+ */
+async function routeConnectPages(request: Request, env: Env, url: URL, caller: RequestIdentity | null): Promise<Response | null> {
+  const person = caller && !caller.apiKey ? personOf(caller) : null;
+  const deps = {
+    sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
+    visitor: caller && person && {
+      ...person, accountId: caller.accountId, name: caller.userName, email: caller.userEmail, organization: caller.organizationName,
+    },
+    origin: publicOrigin(env as Env & ComputerEdgeEnv),
+    storeOf: (accountId: string) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
+  };
+  const [, connectorId = "", page] = /^\/v1\/connect\/(?:(cn_[0-9a-f]{32})\/(?=callback$|client\.json$))?([a-z.-]+)$/.exec(url.pathname) ?? [];
+  switch (`${request.method} ${connectorId && "{connector}/"}${page}`) {
+    case "GET header":
+      return openingPage("Enter a key");
+    case "POST header":
+      return await submitHeaderForm(request, deps);
+    case "GET sign-in":
+      return openingPage("Sign in");
+    case "POST sign-in":
+      return await submitSignIn(request, deps);
+    case "GET {connector}/callback":
+      return await finishSignIn(request, connectorId, deps);
+    case "GET {connector}/client.json":
+      return Response.json(clientDocument({ origin: deps.origin, connectorId }));
+  }
+  return null;
 }
 
 async function listManagedConnections(
@@ -11102,16 +11137,6 @@ export default {
       if (url.pathname === "/v1/computer/connect" && request.method === "POST") {
         return await computerSlackConnect(request, env);
       }
-      // Where a person enters a connector's key; its address holds the only credential.
-      if (url.pathname === "/v1/connect/header" && request.method === "GET") return headerFormPage();
-      if (url.pathname === "/v1/connect/header" && request.method === "POST") {
-        return await submitHeaderForm(
-          request,
-          (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
-          (accountId) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
-        );
-      }
-
       const connectionProxyMatch = url.pathname.match(
         /^\/v1\/sessions\/([^/]+)\/connections\/([^/]+)\/fetch$/,
       );
@@ -11465,9 +11490,13 @@ export default {
         );
       }
 
+      const connecting = url.pathname.startsWith("/v1/connect/");
       const identity = url.pathname.startsWith("/v1/")
         ? await authenticateRequest(request, env as Env & ManagedAgentAuthEnv, url)
         : null;
+      // Someone signed in nowhere is shown a page that says so.
+      const signedOut = connecting && !identity ? await routeConnectPages(request, env, url, null) : null;
+      if (signedOut) return signedOut;
       if (url.pathname.startsWith("/v1/") && !identity) {
         return withCors(
           problem(401, "unauthorized", "OpenComputer authentication required"),
@@ -11491,6 +11520,9 @@ export default {
       const refused = await sessionKeyDoor(request, env as Env & ActorEnv, identity, url);
       if (refused) return withCors(refused);
 
+      const page = connecting ? await routeConnectPages(request, env, url, identity) : null;
+      if (page) return page;
+
       if (url.pathname === "/v1/mcp") {
         const account = env.ACCOUNTS.getByName(identity.accountId);
         return withCors(
@@ -11504,6 +11536,8 @@ export default {
       }
 
       if (/^\/v1\/connect(?:ors|ions)(?:\/|$)/.test(url.pathname)) {
+        // These routes are not the session API's, and a grant made here is looked up by who the person is all the same.
+        await notePerson(env as Env & ComputerEdgeEnv, identity, identity.accountId);
         const account = env.ACCOUNTS.getByName(identity.accountId);
         const response = await routeConnectors(request, identity, {
           store: account.connectors() as unknown as RemoteConnectorStore,
@@ -11512,6 +11546,8 @@ export default {
           disconnect: (connectionId) => account.disconnectConnection(connectionId),
           threadAudience: (sessionId) => grantAudience(env, { ...identity, sessionKey: sessionId }),
           threadNames: (sessionId) => threadNames(env, identity.accountId, sessionId),
+          grantorNames: (userId) => grantorNames(env, identity.accountId, userId),
+          services: account,
         });
         if (response) return withCors(response);
       }

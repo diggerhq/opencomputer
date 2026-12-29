@@ -29,7 +29,9 @@ export async function botSlackRoute(request: Request, env: ActorEnv, p: Principa
   if (act === "read") return out.send(200, await slack.botApp(p, bot, may.adds && !nobodys));
   if (act === "remove") {
     const gone = await slack.dropBotApp(p, bot);
-    return gone.ok ? out.send(204, null) : refusalOf(out, gone);
+    if (!gone.ok) return refusalOf(out, gone);
+    if (!gone.left) return out.send(204, null);
+    return out.send(200, { app: gone.left, message: `${gone.left.name} is removed here, but Slack did not let us take it out there. It is yours to delete, at api.slack.com/apps.` });
   }
   const r = await slack.startBotApp(p, { bot, name: may.name, configurationToken, ...(idem ? { retryKey: idem } : {}) });
   if (!r.ok) return refusalOf(out, r);

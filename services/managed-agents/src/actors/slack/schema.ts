@@ -58,4 +58,6 @@ export const STEPS: ((sql: Sql) => void)[] = [
       started_by TEXT NOT NULL, retry_key TEXT,
       app_id TEXT, client_id TEXT, secrets TEXT,
       team_id TEXT, team_name TEXT, bot_user TEXT, bot_token TEXT, installed_by TEXT)`),
+  // How often Slack's Allow page came back for it: a link is good for one return (bot-install.ts).
+  (sql) => sql.exec("ALTER TABLE bot_apps ADD COLUMN returns INTEGER NOT NULL DEFAULT 0"),
 ];

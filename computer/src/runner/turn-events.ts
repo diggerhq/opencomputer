@@ -41,7 +41,7 @@ export interface TurnEventsContext {
   steersUnreported?(): boolean;
 }
 
-export type Part = 'names' | 'intro' | 'attachments';
+export type Part = 'names' | 'intro' | 'attachments' | 'held';
 
 interface Turn {
   id: string;
@@ -57,7 +57,7 @@ interface Delivery {
 }
 
 const SEEN_TRACES = 500;
-const PART_EVENT = { names: 'names.resolved', intro: 'intro.posted', attachments: 'attachments.fetched' } as const;
+const PART_EVENT = { names: 'names.resolved', intro: 'intro.posted', attachments: 'attachments.fetched', held: 'attachments.held' } as const;
 
 export class TurnEvents {
   private seen = new Set<string>();
@@ -106,14 +106,15 @@ export class TurnEvents {
     return true;
   }
 
-  /** Time one part of handling the current delivery before its push. */
-  async timed<T>(part: Part, p: Promise<T>, data?: { count?: number }): Promise<T> {
+  /** Time one part of handling the current delivery before its push; `data` is asked when it is over, with what it gave (nothing when it failed). */
+  async timed<T>(part: Part, p: Promise<T>, data?: (done?: T) => Record<string, number>): Promise<T> {
     const trace = this.current;
     const started = performance.now();
+    let done: T | undefined;
     try {
-      return await p;
+      return (done = await p);
     } finally {
-      this.t.emit(PART_EVENT[part], { ...traceFields(trace), duration_ms: performance.now() - started, data: data ?? {} });
+      this.t.emit(PART_EVENT[part], { ...traceFields(trace), duration_ms: performance.now() - started, data: data?.(done) ?? {} });
     }
   }
 

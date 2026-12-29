@@ -218,7 +218,7 @@ type MutateError = Extract<MutateReply, { error: unknown }>["error"];
 function apply(tx: Tx, p: Principal, m: MutateRequest): { protocol: 1; value?: unknown } | { error: MutateError } {
   // Where an agent's call is in its own log: every row the call writes on its session is anchored there.
   if (p.kind === "agent" && p.session && m.anchor) tx.anchor = { session: p.session, ...m.anchor };
-  const out = runMutation(tx, p, m.name, m.args, { person: m.person, merge: m.merge, revert: m.revert, anchor: m.anchor });
+  const out = runMutation(tx, p, m.name, m.args, { person: m.person, merge: m.merge, revert: m.revert, ask: m.ask, anchor: m.anchor });
   if (out.ok) return { protocol: 1, ...(out.value !== undefined ? { value: out.value } : {}) };
   const { ok: _ok, ...error } = out;
   return { error: error as MutateError };
