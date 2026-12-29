@@ -802,6 +802,38 @@
    }
   },
   {
+   "at": 3500,
+   "out": "call",
+   "n": 12,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.4",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(npm test)",
+      "status": "complete",
+      "output": "12 passed"
+     },
+     {
+      "type": "markdown_text",
+      "text": "more0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 3540,
+   "out": "result",
+   "n": 12,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 3580,
    "in": "delta",
    "delta": {
@@ -878,29 +910,6 @@
   },
   {
    "at": 3980,
-   "out": "call",
-   "n": 12,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.4",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#3",
-      "title": "Bash(npm test)",
-      "status": "complete",
-      "output": "12 passed"
-     },
-     {
-      "type": "markdown_text",
-      "text": "more0 more1 more2 more3 more4 more5"
-     }
-    ]
-   }
-  },
-  {
-   "at": 3980,
    "in": "delta",
    "delta": {
     "type": "message.delta",
@@ -912,15 +921,6 @@
     },
     "at": 1792972803980,
     "sessionId": "cs#1"
-   }
-  },
-  {
-   "at": 4020,
-   "out": "result",
-   "n": 12,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {
@@ -936,6 +936,31 @@
     },
     "at": 1792972804060,
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4100,
+   "out": "call",
+   "n": 13,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.4",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " more1 more2 more3 more4 more5 more6 more7"
+     }
+    ]
+   }
+  },
+  {
+   "at": 4140,
+   "out": "result",
+   "n": 13,
+   "ok": true,
+   "value": {
+    "ok": true
    }
   },
   {
@@ -1072,7 +1097,7 @@
   {
    "at": 4380,
    "out": "call",
-   "n": 13,
+   "n": 14,
    "method": "chat.stopStream",
    "args": {
     "channel": "C1",
@@ -1080,7 +1105,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": " more6 more7 "
+      "text": " "
      }
     ],
     "blocks": [
@@ -1100,7 +1125,7 @@
   {
    "at": 4420,
    "out": "result",
-   "n": 13,
+   "n": 14,
    "ok": true,
    "value": {
     "ok": true

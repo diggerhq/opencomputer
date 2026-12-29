@@ -328,7 +328,7 @@ function emit(s: Writer, out: Out, intent: Intent, carried: Omit<NonNullable<Wri
 function schedule(s: Writer, at: number) {
   if (s.closed || s.flushing) return;
   // A wake that is armed stands, unless what came is to go at once: then it is due now.
-  if (s.due !== undefined && (s.started || s.due <= at)) return;
+  if (s.due !== undefined && (s.started || s.due <= at)) return void (s.started = true);
   const elapsed = s.lastFlush === undefined ? 0 : at - s.lastFlush;
   const delay = !s.started || s.lastFlush === undefined ? 0 : Math.max(0, (s.mode === 'native' ? s.flushMs : EDIT_FLUSH_MS) - elapsed);
   s.started = true;

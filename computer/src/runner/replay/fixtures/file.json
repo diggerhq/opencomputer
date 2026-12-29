@@ -673,6 +673,38 @@
    }
   },
   {
+   "at": 6200,
+   "out": "call",
+   "n": 11,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Send chart.png",
+      "status": "complete",
+      "output": "Sent chart.png"
+     },
+     {
+      "type": "markdown_text",
+      "text": "That is the week."
+     }
+    ]
+   }
+  },
+  {
+   "at": 6240,
+   "out": "result",
+   "n": 11,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 6280,
    "in": "source",
    "what": {
@@ -713,38 +745,6 @@
    "in": "source",
    "what": {
     "t": "message"
-   }
-  },
-  {
-   "at": 6480,
-   "out": "call",
-   "n": 11,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.2",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#3",
-      "title": "Send chart.png",
-      "status": "complete",
-      "output": "Sent chart.png"
-     },
-     {
-      "type": "markdown_text",
-      "text": "That is the week."
-     }
-    ]
-   }
-  },
-  {
-   "at": 6520,
-   "out": "result",
-   "n": 11,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {

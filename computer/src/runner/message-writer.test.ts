@@ -188,6 +188,18 @@ describe("a message's first text", () => {
     expect(step(s, { type: 'wake', at: 1200 }).intent).toMatchObject({ op: 'append', chunks: [{ type: 'task_update' }, { type: 'markdown_text', text: 'one' }] });
   });
 
+  it('is one write with the opening card it settles, and the next text waits', () => {
+    const s = writer({ streaming: true, flushMs: 600, gated: false });
+    step(s, { type: 'task', task: { ...task('in_progress'), opening: true }, at: 0 });
+    step(s, { type: 'wake', at: 0 });
+    step(s, { type: 'done', ts: '1', at: 5 });
+    expect(step(s, { type: 'task', task: { ...task('complete'), opening: true }, at: 1000 }).wake).toBe(0);
+    expect(step(s, { type: 'text', delta: 'one', at: 1000 }).wake).toBeUndefined();
+    expect(step(s, { type: 'wake', at: 1000 }).intent?.op).toBe('append');
+    step(s, { type: 'done', at: 1005 });
+    expect(step(s, { type: 'text', delta: ' two', at: 1080 }).wake).toBe(520);
+  });
+
   it('goes as soon as the call that is out has landed', () => {
     const s = writer({ streaming: true, flushMs: 600, gated: false });
     step(s, { type: 'task', task: task('in_progress'), at: 0 });
