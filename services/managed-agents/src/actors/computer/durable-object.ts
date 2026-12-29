@@ -1220,10 +1220,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   private async armAlarm(): Promise<void> {
+    // No read of the platform's alarm first: a wait between the row and `setAlarm` is a moment an
+    // instance can be lost in with the row stored and nothing armed for it. The rows are the truth.
     const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
-    if (next === null || next === undefined) return;
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null || next < current) await this.setAlarmAt(next);
+    if (next !== null && next !== undefined) await this.setAlarmAt(next);
   }
 
   /**
@@ -1239,9 +1239,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const due = [...this.ctx.storage.sql.exec<{ purpose: AlarmPurpose }>("SELECT purpose FROM alarms WHERE at <= ?", now)].map(
       (row) => row.purpose,
     );
-    for (const purpose of due) this.ctx.storage.sql.exec("DELETE FROM alarms WHERE purpose = ?", purpose);
+    // `owed` keeps its row: the shared module claims it below and re-arms it itself, for its recovery deadline first.
+    for (const purpose of due) if (purpose !== OWED_PURPOSE) this.ctx.storage.sql.exec("DELETE FROM alarms WHERE purpose = ?", purpose);
     const failed = (purpose: AlarmPurpose) => (error: unknown) =>
       console.error(JSON.stringify({ level: "error", event: "computer.alarm_failed", purpose, message: errorText(error) }));
+    // The owed drains and billing notices: one session's held delivery holds no other purpose. Claimed here, before
+    // anything below is waited for, so an instance lost during another purpose leaves `owed` armed.
+    if (due.includes(OWED_PURPOSE)) this.ctx.waitUntil(alarms.run(this.store, now, { [OWED_PURPOSE]: () => this.api.runOwed() }, (_purpose, error) => failed(OWED_PURPOSE)(error)));
+    // The alarm that brought us here is spent. What is not due yet is armed now, in this step, not after the purposes
+    // below: an instance lost in one of them leaves an alarm set for the rest.
+    void this.armAlarm();
     for (const purpose of due) {
       try {
         if (purpose === "lifecycle") {
@@ -1269,8 +1276,6 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     // Periodic, idempotent and unordered against the queue: after it, off the alarm's path.
     if (due.includes("billing")) this.ctx.waitUntil(this.billingTick().catch(failed("billing")));
-    // The owed drains and billing notices: one session's held delivery holds no other purpose.
-    if (due.includes(OWED_PURPOSE)) this.ctx.waitUntil(alarms.run(this.store, now, { [OWED_PURPOSE]: () => this.api.runOwed() }, (_purpose, error) => failed(OWED_PURPOSE)(error)));
     if (due.includes("size")) this.ctx.waitUntil(this.reconcileSize().catch(failed("size")));
     // Tracks and threads: Org hears a changed state or preview list.
     this.ctx.waitUntil(this.publishMachine());

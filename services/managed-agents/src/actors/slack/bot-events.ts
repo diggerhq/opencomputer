@@ -7,7 +7,7 @@ import { unseal } from "../../crypto/seal.js";
 import { owed, RetryAfter } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
 import { parseInteraction, parseSlackEnvelope, type ParsedSlackEvent, slackApi, slackRateLimited, slackTokenDead } from "../../slack-api/web-api.js";
-import { appSecrets, type BotAppsAt, secretContext } from "./bot-apps.js";
+import { appSecrets, beingMade, type BotAppsAt, forgetNotices, secretContext } from "./bot-apps.js";
 import { POST_SCHEDULE } from "./outbox.js";
 import { settings } from "./tables.js";
 
@@ -20,11 +20,11 @@ export interface BotDelivery {
 }
 
 /**
- * - challenge: Slack checks that the address is ours
+ * - challenge: Slack checks that the address is ours; `reason` is `unsigned` when it asks before we can know that it is Slack
  * - accepted: it was for this app, and what it asks for is owed
- * - ignored: signed, and nothing to do: not for this app's install, or nobody spoke to the bot
+ * - ignored: signed, and nothing to do: not for this app's install, nobody spoke to the bot, or it takes no messages
  * - unverified: the signature is not this app's
- * - unknown: the attempt is gone, or its app was never made
+ * - unknown: the attempt is gone, its app was never made, or its secrets do not open. Nothing was verified
  */
 export interface BotDelivered {
   result: "challenge" | "accepted" | "ignored" | "unverified" | "unknown";
@@ -40,6 +40,7 @@ export interface BotDelivered {
 interface Installed {
   bot: string;
   state: string;
+  since: number;
   app_id: string | null;
   team_id: string | null;
   bot_user: string | null;
@@ -49,6 +50,8 @@ interface Installed {
 /** Who is told what, in which thread. */
 interface Notice {
   attempt: string;
+  /** What `bot_notices` remembers it by. */
+  place: string;
   channel: string;
   thread: string;
   /** Not said after this (ms): it is no answer any more. */
@@ -60,15 +63,23 @@ const NOTICE_MS = 10 * 60_000;
 /** A thread is told once, and one that is still used after this once more. */
 const TOLD_MS = 30 * 24 * 60 * 60_000;
 
-export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery): Promise<BotDelivered> {
-  const row = at.sql.exec<Installed & Record<string, string | null>>("SELECT bot, state, app_id, team_id, bot_user, secrets FROM bot_apps WHERE attempt = ?", attempt)[0];
+/** `live`: whether the bot takes messages now, which is Org's to say. */
+export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery, live: (bot: string) => Promise<boolean>): Promise<BotDelivered> {
+  const row = at.sql.exec<Installed & Record<string, string | number | null>>("SELECT bot, state, since, app_id, team_id, bot_user, secrets FROM bot_apps WHERE attempt = ?", attempt)[0];
   if (!row) return { result: "unknown" };
   const said = d.route === "events" ? event(d.raw) : interaction(d.raw);
   const challenge = said?.parsed?.kind === "challenge" ? said.parsed.challenge : null;
   // Slack checks the address while it makes the app, before we have the secret it signs with: only then is that enough.
-  if (!row.secrets) return challenge !== null && row.state === "creating" ? { result: "challenge", challenge } : { result: "unknown" };
+  if (!row.secrets) return challenge !== null && beingMade(row) ? { result: "challenge", challenge, reason: "unsigned" } : { result: "unknown" };
   const { bot } = row;
-  const { signing } = await appSecrets(at, { bot, attempt, secrets: row.secrets });
+  let signing: string;
+  try {
+    ({ signing } = await appSecrets(at, { bot, attempt, secrets: row.secrets }));
+  } catch {
+    // They will not open for the next try either, so Slack is not asked for one.
+    unreadable(bot, attempt);
+    return { result: "unknown" };
+  }
   const signed = new Headers({ "x-slack-signature": d.signature, "x-slack-request-timestamp": d.timestamp });
   if (!(await verifySlackSignature(d.raw, signed, signing))) return { result: "unverified" };
 
@@ -90,10 +101,14 @@ export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery)
   const now = Date.now();
   // Each direct message is a thread of its own to Slack, and one conversation to who writes them.
   const place = job.channelType === "im" ? job.channelId : `${job.channelId}:${job.threadTs}`;
+  // Asked before Org is: most of what a bot hears is in a thread that was told.
+  if (at.sql.exec("SELECT 1 FROM bot_notices WHERE attempt = ? AND place = ? AND at >= ?", attempt, place, now - TOLD_MS).length) return { result: "ignored", reason: "told_already", ...about };
+  // Its app may outlast it: taken out of Slack only once Slack does that.
+  if (!(await live(bot))) return { result: "ignored", reason: "bot_closed", ...about };
   const tells = at.sql.transaction(() => {
     at.sql.exec("DELETE FROM bot_notices WHERE at < ?", now - TOLD_MS);
     if (!at.sql.exec("INSERT OR IGNORE INTO bot_notices (attempt, place, at) VALUES (?, ?, ?) RETURNING place", attempt, place, now).length) return false;
-    const body: Notice = { attempt, channel: job.channelId, thread: job.threadTs, until: now + NOTICE_MS };
+    const body: Notice = { attempt, place, channel: job.channelId, thread: job.threadTs, until: now + NOTICE_MS };
     owed.add(at.sql, { group: `bot:${attempt}:${place}`, call: "botNotice", body, schedule: { first: POST_SCHEDULE, every: NOTICE_MS } });
     return true;
   });
@@ -132,20 +147,34 @@ async function tokenOf(at: BotAppsAt, attempt: string): Promise<{ bot: string; s
   try {
     return { bot: row.bot, sealed: row.bot_token, token: await unseal(row.bot_token, at.sealKey, "bot-slack-app", secretContext(at.org, row.bot, attempt)) };
   } catch {
-    console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_unreadable", bot: row.bot, attempt }));
+    unreadable(row.bot, attempt);
     return null;
   }
 }
 
+/** The attempts this isolate logged as unreadable. Anyone who has the address can send to it, so each is logged once. */
+const unreadables = new Set<string>();
+
+function unreadable(bot: string, attempt: string): void {
+  if (unreadables.has(attempt)) return;
+  unreadables.add(attempt);
+  console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_unreadable", bot, attempt }));
+}
+
 /** Owed: the bot's app says that it cannot answer in Slack yet (6.3). */
-export async function tellNotYet(at: BotAppsAt, { attempt, channel, thread, until }: Notice): Promise<void> {
+export async function tellNotYet(at: BotAppsAt, { attempt, place, channel, thread, until }: Notice): Promise<void> {
+  /** Not said, so the thread is not one that was told. */
+  const unsaid = () => at.sql.exec("DELETE FROM bot_notices WHERE attempt = ? AND place = ?", attempt, place);
   const app = await tokenOf(at, attempt);
-  if (!app) return;
+  // It went after the bot was spoken to, and may have gone before the notice was remembered.
+  if (!app) return void unsaid();
   const text = `I can't reply in Slack yet. You can talk to me in OpenComputer: ${at.origin}/computer/work/t/${app.bot}`;
   const answer = await slackApi(app.token, "chat.postMessage", { channel, thread_ts: thread, text, unfurl_links: false });
   if (slackRateLimited(answer) && Date.now() < until) throw new RetryAfter(`chat.postMessage: ${answer.error}`, answer.retryAfterMs ?? 0);
+  if (answer.ok) return;
+  unsaid();
   if (slackTokenDead(answer)) return gone(at, attempt, app);
-  if (!answer.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_notice_dropped", bot: app.bot, attempt, error: answer.error ?? "unknown_error" }));
+  console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_notice_dropped", bot: app.bot, attempt, error: answer.error ?? "unknown_error" }));
 }
 
 /** The app may be out of Slack: owed the question whether it is. */
@@ -163,5 +192,7 @@ export async function checkBotApp(at: BotAppsAt, attempt: string): Promise<void>
 /** Its secrets stay: the app is still in Slack's list, and its owner can allow it again. */
 function gone(at: BotAppsAt, attempt: string, app: { bot: string; sealed: string }): void {
   const was = at.sql.exec("UPDATE bot_apps SET state = 'failed', failure = 'removed_from_slack', since = ?, bot_token = NULL WHERE attempt = ? AND bot_token = ? RETURNING bot", Date.now(), attempt, app.sealed);
-  if (was.length) console.log(JSON.stringify({ level: "info", event: "slack.bot_app_removed", bot: app.bot, attempt }));
+  if (!was.length) return;
+  forgetNotices(at.sql);
+  console.log(JSON.stringify({ level: "info", event: "slack.bot_app_removed", bot: app.bot, attempt }));
 }
