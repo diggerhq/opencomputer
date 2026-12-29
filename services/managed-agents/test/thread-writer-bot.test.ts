@@ -544,13 +544,29 @@ describe("an `open` overtaken on its way", () => {
     await said(dm, "B", "w9 ");
     await tick(40_000);
     expect(lines).toContainEqual(expect.objectContaining({ event: "thread.no_place", public_turn_id: "B", waited_ms: 30_000 }));
-    await dm.open("B", [{ turn: "B", root: "2.2" }]);
+    await expect(dm.open("B", [{ turn: "B", root: "2.2" }])).resolves.toBeUndefined();
     expect(dm.kept()).not.toContain("B");
     expect(shown()).toEqual([["1.1", "w1 w2 w3"]]);
     expect(lines).toContainEqual(expect.objectContaining({ event: "thread.no_place", public_turn_id: "B" }));
     await dm.open("C", [{ turn: "C", root: "3.3" }]);
     await dm.answer("C", "three", 4, 6);
     expect(shown().at(-1)).toEqual(["3.3", "w4 w5 w6"]);
+  });
+
+  it("acknowledges a coalesced open, refusing only the expired turn", async () => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("A", [{ turn: "A", root: "1.1" }]);
+    await said(dm, "B", "w2 ");
+    await tick(30_001);
+    const asked = [{ turn: "B", root: "2.2", dispatched: 2 }, { turn: "C", root: "3.3", dispatched: 3 }];
+    await expect(dm.open("C", asked, 3)).resolves.toBeUndefined();
+    expect(lines.filter((l) => l.event === "thread.open_refused")).toEqual([
+      expect.objectContaining({ reason: "no_place", public_turn_id: "B" }),
+    ]);
+    expect(dm.kept()).toEqual(["A", "C"]);
+    await said(dm, "C", "w3 ");
+    await tick(5_000);
+    expect(shown()).toEqual([["3.3", "w3"]]);
   });
 
   it("expires by alarm after eviction and refuses the late open", async () => {
@@ -560,7 +576,7 @@ describe("an `open` overtaken on its way", () => {
     await dm.wake();
     await tick(30_001);
     await dm.alarm();
-    await dm.open("B", [{ turn: "B", root: "2.2" }]);
+    await expect(dm.open("B", [{ turn: "B", root: "2.2" }])).resolves.toBeUndefined();
     expect(dm.kept()).not.toContain("B");
     expect(lines.filter((l) => l.event === "thread.no_place" && l.public_turn_id === "B")).toHaveLength(1);
   });

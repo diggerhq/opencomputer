@@ -1068,7 +1068,9 @@ describe("what a bot's own app hears", () => {
   it("distinguishes an unreadable token from a detached app for the writer", async () => {
     const b = await installed();
     await b.inSlack((sql) => sql.exec("UPDATE bot_apps SET bot_token = 'v1.not.sealed'"));
-    await expect(bindings.SLACK.getByName(b.org).botAppToken(b.bot, "T1")).rejects.toThrow();
+    await runInDurableObject(bindings.SLACK.getByName(b.org), async (slack) => {
+      await expect(slack.botAppToken(b.bot, "T1")).rejects.toThrow("bot app unavailable");
+    });
   });
 
   it("takes in silence what it cannot verify, as its app's secrets do not open", async () => {
