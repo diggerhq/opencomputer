@@ -113,8 +113,9 @@ class ConnectorRoutes {
     const [, id = "", part, scope, subject = ""] = match;
     const view = await this.#store.view(id);
     // Another kind's, or none's: the built-in services' routes answer where they have one.
-    if (!view) return this.#method === "GET" || part || scope ? this.#notFound("Connection") : null;
+    if (!view && this.#method !== "GET" && !part && !scope) return null;
     if (!this.#person) return this.#peopleOnly();
+    if (!view) return this.#notFound("Connection");
     if (view.connection.ownerUserId !== this.#person.userId && !this.#person.admin) return this.#notFound("Connection");
     if (scope) return this.#oneGrant(this.#person, view, scope, subject);
     switch (part) {
