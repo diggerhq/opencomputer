@@ -22,6 +22,9 @@ ws_tmp=$(mktemp -d "${TMPDIR:-/tmp}/ws.XXXXXX")
 # Set while ws_in has a command in the background; ws_before is `$!` from before it started.
 ws_running=
 ws_before=
+# Seconds one ws_q may take, and ws_base's question to the remote; 0: no limit.
+ws_quick=0
+ws_max=0
 # What a script leaves half done when it is stopped; scripts redefine it.
 ws_cleanup() { :; }
 trap 'rm -rf "$ws_tmp"' EXIT
@@ -58,10 +61,23 @@ ws_in() {
 }
 
 # ws_q <dir> <command…>: a quick command there, in the foreground, for $(…).
+# Bounded by ws_quick, which ws_view sets: a pipe a session leaves where git
+# reads (a `.gitignore`, an object) never answers. Returns 124 when it ran out.
 ws_q() {
   ws_dir=$1
   shift
-  (cd "$ws_dir" && exec "$@") 2>"$ws_tmp/err" </dev/null
+  if [ "$ws_quick" = 0 ]; then
+    (cd "$ws_dir" && exec "$@") 2>"$ws_tmp/err" </dev/null
+    return
+  fi
+  ws_rc=0
+  (cd "$ws_dir" && exec timeout --kill-after=5 "$ws_quick" "$@") 2>"$ws_tmp/err" </dev/null || ws_rc=$?
+  case $ws_rc in 124 | 137)
+    echo "fatal: git gave no answer in $ws_quick s" >"$ws_tmp/err"
+    return 124
+    ;;
+  esac
+  return "$ws_rc"
 }
 
 # ws_why <fallback>: why the last ws_in or ws_q failed, in one line: git's
@@ -113,11 +129,13 @@ ws_failed() {
 # A git directory with a link or a pipe where git reads refs or writes is
 # refused: through a link git would change another clone, and a pipe never
 # answers. Its configuration is read once, into a copy, in bounded time and
-# without this script's input. What a session puts there after that check is
-# held only by what the helper's container sees: one person's clones.
+# without this script's input. What a session changes after that check, and the
+# directory a worktree's `.git` file names (ws_clone takes none), is held only
+# by what the helper's container sees: one person's clones.
 # Sets ws_common, the clone's git directory. When it fails (ws_why), git has
 # no repository at all, rather than the clone's.
 ws_view() {
+  [ "$ws_quick" != 0 ] || ws_quick=30
   export GIT_DIR="$ws_tmp/none" GIT_WORK_TREE="$1"
   ws_common= ws_foreign= ws_prune=--no-prune
   ws_g=$1/.git
@@ -135,8 +153,9 @@ ws_view() {
   ws_m=$({
     find "$ws_g/HEAD" "$ws_g/index" "$ws_g/MERGE_HEAD" "$ws_g"/sharedindex.* "$ws_g/config.worktree" "$ws_c/config" "$ws_c/packed-refs" "$ws_c/shallow" -prune ! -type f -print || :
     find "$ws_c/info" "$ws_c/worktrees" -prune ! -type d -print || :
-    find "$ws_c/objects" -maxdepth 1 ! -type d ! -type f -print || :
-    find "$ws_c/refs" "$ws_c/logs" ! -type d ! -type f -print || :
+    # Only read, so a link to a file is fine; one to nothing is as if absent.
+    find -L "$ws_c/info/exclude" "$ws_c/info/attributes" "$ws_c/info/sparse-checkout" "$ws_c/info/grafts" -prune ! -type d ! -type f ! -type l -print || :
+    find "$ws_c/objects" "$ws_c/refs" "$ws_c/logs" ! -type d ! -type f -print || :
   } 2>/dev/null </dev/null | head -n 1)
   if [ -n "$ws_m" ]; then
     echo "fatal: $ws_m is a link or no plain file; clone left alone" >"$ws_tmp/err"
@@ -186,6 +205,18 @@ ws_view() {
   GIT_DIR=$ws_v
 }
 
+# ws_clone <clone> [<url>]: ws_view of a clone, whose `.git` is a directory. A
+# file there names another one, which can name a third (`commondir`): git would
+# then change that clone, with no link to see.
+ws_clone() {
+  if [ -L "$1" ] || [ -L "$1/.git" ] || [ ! -d "$1/.git" ]; then
+    export GIT_DIR="$ws_tmp/none"
+    echo "fatal: no git directory at $1" >"$ws_tmp/err"
+    return 1
+  fi
+  ws_view "$@"
+}
+
 # ws_same <url>: the remote in one spelling, to compare two. Only to compare:
 # what is fetched is the definition's.
 ws_same() {
@@ -203,7 +234,7 @@ ws_github() {
 # ws_branch <dir>: the branch checked out there; fails when detached. Not
 # `--short`, which says `heads/x` when a tag is called x.
 ws_branch() {
-  ws_m=$(ws_q "$1" git symbolic-ref --quiet HEAD) || return 1
+  ws_m=$(ws_q "$1" git symbolic-ref --quiet HEAD) || return $?
   printf '%s' "${ws_m#refs/heads/}"
 }
 
@@ -211,10 +242,11 @@ ws_branch() {
 # container sees its own registry over .git/worktrees; work 103) must never
 # drop what only they reach, and has the directory the registries mount over.
 # Written only when it differs: a session's git may hold the configuration's lock.
+# GIT_DIR names no repository: git 2.56 opens the one it names even for --file.
 ws_keep() {
   for ws_k in gc.pruneExpire gc.worktreePruneExpire; do
-    [ "$(timeout 10 git config --file "$1/.git/config" --get "$ws_k" 2>/dev/null </dev/null)" = never ] ||
-      timeout 10 git config --file "$1/.git/config" "$ws_k" never 2>/dev/null </dev/null || :
+    [ "$(GIT_DIR=$ws_tmp/none timeout 10 git config --file "$1/.git/config" --get "$ws_k" 2>/dev/null </dev/null)" = never ] ||
+      GIT_DIR=$ws_tmp/none timeout 10 git config --file "$1/.git/config" "$ws_k" never 2>/dev/null </dev/null || :
   done
   mkdir -p -- "$1/.git/worktrees" 2>/dev/null || :
 }
@@ -225,12 +257,13 @@ ws_keep() {
 # option, counts as not known.
 ws_base() {
   ws_origin_head "$1" || {
-    ws_in "$1" git remote set-head origin --auto >/dev/null || return 1
+    [ $? != 124 ] || return 1 # no answer: not asked again
+    ws_in "$1" timeout --kill-after=5 "$ws_max" git remote set-head origin --auto >/dev/null || return 1
     ws_origin_head "$1" || return 1
   }
 }
 ws_origin_head() {
-  ws_b=$(ws_q "$1" git symbolic-ref refs/remotes/origin/HEAD) || return 1
+  ws_b=$(ws_q "$1" git symbolic-ref refs/remotes/origin/HEAD) || return $?
   case $ws_b in
     refs/remotes/origin/-* | *["$ws_breaks"]*) ;;
     refs/remotes/origin/?*)
