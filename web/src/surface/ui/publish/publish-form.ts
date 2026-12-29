@@ -19,6 +19,20 @@ export type Who = { everyone: boolean; named: ReadonlySet<string> }
 export const audienceOf = (who: Who): BotAudience =>
   who.everyone ? 'org' : { people: [...who.named] }
 
+/** Less the ones who left: nobody sees them to untick them. As it is where the members could not be read. */
+export const stillHere = (
+  who: Who,
+  members: readonly { id: string }[] | undefined,
+): Who =>
+  members
+    ? {
+        ...who,
+        named: new Set(
+          members.filter((m) => who.named.has(m.id)).map((m) => m.id),
+        ),
+      }
+    : who
+
 /** What it has used, in the groups the dialog shows; `tokenOnly` was never seen to be read. */
 export const groupsOf = (used: readonly Used[]) => ({
   checkedOut: used.filter((u) => u.kind === 'repository' && u.checkedOut),
@@ -88,7 +102,7 @@ export function whyNotPublished(e: unknown, onEntry: boolean): string {
   if (!(e instanceof Refused))
     return 'We couldn’t reach the service, so we don’t know whether it was published. Press Publish again: it won’t make a second bot.'
   if (docMoved(e) !== null)
-    return 'Not published yet: its Doc changed meanwhile. Look at what it will know, above, then press Publish again.'
+    return 'Not published yet: its Doc changed meanwhile. Choose above which one the new bot starts with.'
   if (e.reason === 'already_published')
     return 'It’s published already. Close this to find the published one, and change that.'
   return `Not published yet. ${onEntry ? 'One thing above needs you.' : sentence(sayFailure(e))}`

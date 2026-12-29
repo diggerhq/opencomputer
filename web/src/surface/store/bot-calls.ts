@@ -6,6 +6,12 @@ import type { State } from './surface-state'
 /** Why a call to the API failed, as the end of a sentence. */
 export const whyNot = (e: unknown): string => (e instanceof Refused ? sayFailure(e).replace(/\.$/, '') : 'the service is not reachable right now')
 
+// How the API says there is no such bot or conversation for the caller. Any other refusal is a call that failed.
+const NONE = new Set(['not_found', 'conversation_not_found', 'session_not_found'])
+export const isNone = (e: unknown): boolean => e instanceof Refused && NONE.has(e.code)
+// A conversation that is there and not written in any more; anything else (not ready, too many requests) passes.
+const isClosed = (e: unknown): e is Refused => e instanceof Refused && (e.code === 'refused' || e.code === 'forbidden')
+
 // Bots as the API answers for them: what the feed's rows do not say (for whom one is published, from
 // which), kept by id in `state.bots`. These calls are answered at once and never queued: who gets access to what
 // is not to be sent later, when nobody is looking.
@@ -41,7 +47,7 @@ export function botCalls({ client, store, addUnder }: { client: Client; store: S
         keepRead(asked, bot)
         return bot
       } catch (e) {
-        if (e instanceof Refused) return null
+        if (isNone(e)) return null
         throw e
       }
     },
@@ -70,7 +76,7 @@ export function botCalls({ client, store, addUnder }: { client: Client; store: S
       try {
         sid = (await client.bots.conversations.get(bot, 'me')).sessionId
       } catch (e) {
-        if (e instanceof Refused) return { sid: null, closed: null }
+        if (isNone(e)) return { sid: null, closed: null }
         throw e
       }
       addUnder((await client.read<{ rows: Row[] }>(`/work/threads/${encodeURIComponent(sid)}`)).rows)
@@ -79,7 +85,7 @@ export function botCalls({ client, store, addUnder }: { client: Client; store: S
         await client.bots.conversations.open(bot, 'me')
         return { sid, closed: null }
       } catch (e) {
-        if (e instanceof Refused) return { sid, closed: e.reason }
+        if (isClosed(e)) return { sid, closed: e.reason }
         throw e
       }
     },

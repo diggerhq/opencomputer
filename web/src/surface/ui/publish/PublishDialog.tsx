@@ -45,20 +45,24 @@ export function PublishDialog({
   const people = usePeople()
   const schedules = useSchedules(bot.id)
   const doc = useS((s) => s.rows.doc.get(bot.id))
-  const { used, more, loading, showMore, since, reading } = useBotUses(
-    bot.id,
-    true,
-  )
-  // All of it is weighed here, not its first page.
+  const uses = useBotUses(bot.id, true, true)
+  const { used, more, loading, showMore, reading, failed: unread } = uses
+  // All of it is weighed here, not its first page. A page that failed is asked for again by the person.
   useEffect(() => {
-    if (more && !loading) showMore()
-  }, [more, loading, showMore])
+    if (more && !loading && !unread) showMore()
+  }, [more, loading, unread, showMore])
 
   const [who, setWho] = useState<Who>({ everyone: true, named: new Set() })
   const [moved, setMoved] = useState<Record<string, boolean>>({})
   const [added, setAdded] = useState<Entry[]>([])
-  // The Doc as it was when it was first changed here: what the change is of.
-  const [edit, setEdit] = useState<{ text: string; rev: number } | null>(null)
+  // The Doc as it was when this opened: what is published is what was read here, also when the bot writes on.
+  const [base, setBase] = useState({
+    text: doc?.text ?? '',
+    rev: doc?.rev ?? 0,
+  })
+  const [edit, setEdit] = useState<string | null>(null)
+  // The revision a refused publish named, which may be here before the Doc is.
+  const [named, setNamed] = useState(0)
   const [editing, setEditing] = useState(false)
   const [sending, setSending] = useState(false)
   const [failed, setFailed] = useState<{ e: unknown } | null>(null)
@@ -68,19 +72,23 @@ export function PublishDialog({
   const ticked = (e: Entry | Used) =>
     moved[keyOf(e)] ?? (!('last' in e) || suggested(e))
   const given = [...used, ...added].filter(ticked)
-  const { text, rev } = edit ?? { text: doc?.text ?? '', rev: doc?.rev ?? 0 }
+  const text = edit ?? base.text
+  const latest = Math.max(doc?.rev ?? 0, named)
+  const docChanged = latest > base.rev
   const org = people?.org ?? 'your organization'
   const nobody = !who.everyone && !who.named.size
 
   const refusedKey = failed ? refusedEntry(failed.e) : null
   const about = given.find((e) => keyOf(e) === refusedKey)
-  const ready = !sending && !nobody && !reading && !more
+  // What could not be read is not given either, and that is said: it stops nobody.
+  const ready =
+    !sending && !nobody && !reading && !docChanged && (!more || unread)
 
   const publish = async () => {
     if (!ready) return
     const body = {
       doc: text,
-      docRev: rev,
+      docRev: base.rev,
       audience: audienceOf(who),
       grants: grantsOf(given),
     }
@@ -96,9 +104,7 @@ export function PublishDialog({
     } catch (e) {
       // Answered, so the next press is another request.
       if (e instanceof Refused) attempt.current = null
-      // What they wrote stays, and is of the Doc as it is now once they press again.
-      const now = docMoved(e)
-      if (now !== null) setEdit((was) => was && { ...was, rev: now })
+      setNamed(docMoved(e) ?? 0)
       setFailed({ e })
       setSending(false)
     }
@@ -126,7 +132,7 @@ export function PublishDialog({
       </TaskHead>
       <TaskBody>
         <TaskPart title="Who can talk to it">
-          <AudienceChoice who={who} onChange={setWho} people={people} />
+          <AudienceChoice who={who} onChange={setWho} />
         </TaskPart>
         <TaskPart
           title="What it can use"
@@ -148,7 +154,9 @@ export function PublishDialog({
               bot={bot.id}
               used={used}
               added={added}
-              since={since}
+              since={uses.since}
+              unread={unread ? uses.again : null}
+              reading={more}
               ticked={ticked}
               onTick={(e, on) => {
                 setMoved((m) => ({ ...m, [keyOf(e)]: on }))
@@ -169,7 +177,26 @@ export function PublishDialog({
         >
           <DocPart
             text={text}
-            onChange={(t) => setEdit({ text: t, rev })}
+            onChange={setEdit}
+            changed={
+              docChanged
+                ? {
+                    edited: edit !== null,
+                    onTake:
+                      doc && doc.rev >= latest
+                        ? () => {
+                            setBase({ text: doc.text, rev: doc.rev })
+                            setEdit(null)
+                            setFailed(null)
+                          }
+                        : null,
+                    onKeep: () => {
+                      setBase({ ...base, rev: latest })
+                      setFailed(null)
+                    },
+                  }
+                : null
+            }
             editing={editing}
             setEditing={setEditing}
           />
@@ -206,6 +233,8 @@ export function PublishDialog({
         note={
           nobody ? (
             'Name at least one person who can talk to it.'
+          ) : docChanged && !failed ? (
+            'Its Doc changed while this was open. Choose above which one the new bot starts with.'
           ) : (
             <>
               <span className="text-foreground">

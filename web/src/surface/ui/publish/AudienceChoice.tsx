@@ -1,10 +1,11 @@
 import { useId, useState } from 'react'
 import { SearchField } from '@/components/search-field'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Button } from '@/components/ui/button'
 import { TickRow } from '@/components/tick-row'
 import { useSurface } from '../../hooks'
 import { I } from '../icons'
-import type { People } from './people'
+import { useMembers } from './people'
 import type { Who } from './publish-form'
 
 const ROW =
@@ -16,14 +17,13 @@ const FIND_FROM = 8
 export function AudienceChoice({
   who,
   onChange,
-  people,
 }: {
   who: Who
   onChange: (who: Who) => void
-  people: People | null
 }) {
   const id = useId()
   const { me } = useSurface()
+  const { people, unread, again } = useMembers()
   const [find, setFind] = useState('')
   const others = people?.members.filter((m) => m.id !== me) ?? []
   const words = find.trim().toLowerCase()
@@ -69,7 +69,16 @@ export function AudienceChoice({
           </label>
         ) : null}
       </RadioGroup>
-      {who.everyone ? null : (
+      {unread ? (
+        <p role="status" className="text-muted-foreground px-2 py-1 text-xs">
+          Your organization’s members could not be read, so nobody can be named
+          now.{' '}
+          <Button variant="link" size="xs" onClick={again}>
+            Try again
+          </Button>
+        </p>
+      ) : null}
+      {who.everyone || !people ? null : (
         <div className="phone:pl-2 pl-7">
           {others.length >= FIND_FROM ? (
             <SearchField
@@ -90,7 +99,9 @@ export function AudienceChoice({
             ))}
             {shown.length ? null : (
               <p className="text-muted-foreground px-2 py-1.5 text-xs">
-                Nobody by that name is in {people?.org ?? 'your organization'}.
+                {words
+                  ? `Nobody by that name is in ${people.org}.`
+                  : `Nobody else is in ${people.org} yet.`}
               </p>
             )}
           </div>

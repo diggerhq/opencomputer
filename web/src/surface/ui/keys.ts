@@ -150,7 +150,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       '$mod+e': mod(() => {
         const s = surface.get()
         const t = openThread()
-        if (!t || t.done) return
+        if (!t || t.done || t.shared) return
         // Asked first, by its page.
         if (forLife(t)) return document.querySelector<HTMLElement>('[data-thread-line] [data-done]')?.click()
         const p = t.proposals.find((x) => x.type === 'done')

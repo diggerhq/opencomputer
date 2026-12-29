@@ -239,7 +239,7 @@ function RowDone({ t, right }: { t: ThreadView; right: number }) {
     </>
   )
 }
-const canDone = (t: ThreadView) => !t.done && !t.bot
+const canDone = (t: ThreadView) => !t.done && !t.bot && !t.shared
 
 // What a row offers under the pointer, other than its link, placed from the right by its own room.
 const ACT =

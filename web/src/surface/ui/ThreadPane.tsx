@@ -8,7 +8,7 @@ import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useChat, useConversation, useRefused, useS, useSurface, useThread } from '../hooks'
 import { takesBack } from '../store/transcript'
-import { ixOf, nameOf, type ThreadView } from '../store/views'
+import { ixOf, nameOf, theirBotOf, visitorOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
 import { editsFor } from '../store/doc-change'
@@ -217,9 +217,8 @@ export function ThreadPane({ sid, sheet = false }: {
   const phone = useIsPhone()
   const seenHere = useThread(sid)
   // Another person's chat with the reader's bot: read, not written, and called by their name.
-  const people = usePeople()
-  const with_ = seenHere?.parent && seenHere.session.conversation?.startsWith('user:') ? seenHere.session.conversation.slice('user:'.length) : null
-  const visitor = useS((s) => (with_ && with_ !== s.me ? with_ : null))
+  const visitor = useS((s) => visitorOf(s.rows, s.me, sid))
+  const people = usePeople(visitor !== null)
   const visitorName = visitor ? (people ? (people.members.find((m) => m.id === visitor)?.name ?? 'Someone who left') : 'A teammate') : null
   const seen = useMemo(() => (seenHere && visitorName ? { ...seenHere, title: visitorName } : seenHere), [seenHere, visitorName])
   // A bot's page is two sessions (design 028 8.3): the bot, which the page is of (its name, what it made,
@@ -295,7 +294,7 @@ export function ThreadPane({ sid, sheet = false }: {
   }, [finished, ownerId, me, sid])
 
   // The reader's own chat with a teammate's bot, by its own link: the page is the bot's.
-  const theirs = thread && with_ === me && thread.session.parentSession && !rows.session.has(thread.session.parentSession) ? thread.session.parentSession : null
+  const theirs = theirBotOf(rows, me, sid)
   if ((!thread && missing) || theirs) {
     const none = (
       <div
