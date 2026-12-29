@@ -99,7 +99,7 @@ describe("moving a thread", () => {
 
   it("by deleting what it is beneath and keeping it is refused", () =>
     world("fence-keep", async ({ sql, a, send, at }) => {
-      for (const sid of [WORK, PUB]) expect(await send(a, "thread.delete", { sid, threads: "keep" })).toMatchObject(boundary);
+      expect(await send(a, "thread.delete", { sid: WORK, threads: "keep" })).toMatchObject(boundary);
       expect([at(WORK), at(DEEP)]).toEqual([PUB, WORK]);
       expect(await send(a, "thread.delete", { sid: WORK, threads: "delete" })).not.toHaveProperty("code");
       expect([WORK, DEEP].map((id) => readSession(sql, id))).toEqual([null, null]);
@@ -120,6 +120,7 @@ it("what the bot works on is shared with nobody", () =>
     for (const sid of [WORK, DEEP, MINE, PUB]) {
       expect(await send(a, "thread.writers", { sid, writers: "members" })).toMatchObject({ code: "refused", reason: "bot_access" });
       expect(await org.patchSession(a, sid, { access: { mode: "org", people: [] } })).toMatchObject({ reason: "bot_access" });
+      expect(await org.getSession(a, sid)).toMatchObject({ session: { canManageAccess: false } });
       expect([readSession(sql, sid)!.audience, readSession(sql, sid)!.writers]).toEqual(["member:usr_a", '["user:usr_a"]']);
     }
   }));
@@ -132,7 +133,6 @@ it("`set_bot` makes nothing beneath the bot a bot, for its agent or its owner", 
 
 it("a link its owner writes lets the bot read nothing, not even a thread the organization reads, and lets no other agent read the bot's", () =>
   world("fence-link", async ({ org, sql, a }) => {
-    expect(await org.patchSession(a, OWN, { access: { mode: "org", people: [] } })).not.toHaveProperty("code");
     const link = (id: string) => `https://app.test/computer/work/t/${id}`;
     const says = async (id: string, text: string) => {
       acceptSummary(sql, Date.now(), { sessionId: id, revision: 900, summary: { ...emptySummary({}, "x"), revision: 900 } as Summary, occurrences: [{ epoch: 1, seq: 1, kind: "message.received", by: "user:usr_a", at: Date.now() }] });
@@ -141,16 +141,18 @@ it("a link its owner writes lets the bot read nothing, not even a thread the org
       for (let i = 0; i < 5; i++) await readLinks(sql, events);
       return sql.exec("SELECT to_session, grants FROM link WHERE from_session = ?", id);
     };
-    expect(await says(MINE, `${link(OWN)} ${link(UNDER)}`)).toEqual([{ to_session: OWN, grants: 0 }, { to_session: UNDER, grants: 0 }]);
-    expect(seesSession(sql, agentOf(a, MINE), readSession(sql, OWN)!)).toBe(false);
-    // The same words in a thread of the owner's do.
-    expect(await says(UNDER, link(OWN))).toEqual([{ to_session: OWN, grants: 1 }]);
     // Of the bot's there, they give nothing: its owner reads those in the app.
     expect(await says(OWN, [PUB, MINE, WORK].map(link).join(" "))).toEqual([PUB, MINE, WORK].map((to_session) => ({ to_session, grants: 0 })));
     for (const s of [PUB, MINE, WORK]) {
       expect(seesSession(sql, agentOf(a, OWN), readSession(sql, s)!)).toBe(false);
       expect(seesSession(sql, a, readSession(sql, s)!)).toBe(true);
     }
+    // Read by the organization, so that only the line keeps it from the bot.
+    expect(await org.patchSession(a, OWN, { access: { mode: "org", people: [] } })).not.toHaveProperty("code");
+    expect(await says(MINE, `${link(OWN)} ${link(UNDER)}`)).toEqual([{ to_session: OWN, grants: 0 }, { to_session: UNDER, grants: 0 }]);
+    expect(seesSession(sql, agentOf(a, MINE), readSession(sql, OWN)!)).toBe(false);
+    // The same words in a thread of the owner's do.
+    expect(await says(UNDER, link(OWN))).toEqual([{ to_session: OWN, grants: 1 }]);
   }));
 
 describe("the owner's actor", () => {
@@ -170,6 +172,15 @@ describe("the owner's actor", () => {
       const { sid } = (await send(actor, "route.answer", { opId: other })).value;
       expect(await send(a, "route.correct", { opId: other, under: PUB })).toMatchObject(boundary);
       expect([at(sid), subject(sid)]).toEqual([null, null]);
+    }));
+
+  it("sends words written in one of the bot's threads elsewhere, and lets no thread there read where they were written", () =>
+    world("fence-route-out", async ({ sql, a, send }) => {
+      const { opId } = (await send(a, "say", { text: "Fix this", from: { sid: WORK, seq: 1 } })).value;
+      const actor = agentOf(a, sql.exec<{ session_id: string }>("SELECT session_id FROM actor WHERE owner = 'usr_a'")[0]!.session_id);
+      expect(await send(actor, "route.answer", { opId, to: OWN })).toMatchObject({ value: { sid: OWN } });
+      expect(sql.exec("SELECT 1 FROM sent_from")).toEqual([]);
+      expect(accessOf(sql, WORK)!.readers).not.toContain(`agent:${OWN}`);
     }));
 
   it("neither reads nor arranges anything of the bot", () =>

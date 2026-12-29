@@ -1228,7 +1228,7 @@ export function createSurface(o: SurfaceOptions) {
       await client.grantConnection(sid, service.id, grant)
       const st = get().rows.session.get(sid)?.status
       settle(
-        client.send(sid, `${service.name} is granted to ${grant.scope === 'user' ? 'all my threads' : 'this thread'}. Continue.`, {
+        client.send(sid, `You can use ${service.name} ${grant.scope === 'user' ? 'in all my threads' : 'here'}. Continue.`, {
           ifBusy: st === 'running' || st === 'starting' ? 'queue' : undefined,
         }),
       )

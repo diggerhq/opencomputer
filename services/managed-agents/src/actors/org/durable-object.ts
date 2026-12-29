@@ -129,12 +129,14 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (!s) return;
         const session = sessions.apiSession(sql, s);
         const scheduledBy = scheduledThread(sql, s.run_of);
+        const bot = s.subject?.slice("bot:".length);
         const spec: StartSpec = {
           session,
           settings: session.settings,
           // The only role left (design 026) is a person's actor's, whose runner gives it its own tools (org/actor.ts).
           role: s.role === "actor" ? { name: "actor" } : null,
           ...(scheduledBy ? { scheduledBy } : {}),
+          ...(bot ? { bot: { id: bot, name: readSession(sql, bot)?.title ?? null } } : {}),
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
           ...(body.idle === true ? { idle: true as const } : {}),
@@ -678,6 +680,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async botUses(p: Principal, bot: string, q: Parameters<OrgRpc["botUses"]>[2]): ReturnType<OrgRpc["botUses"]> {
     this.seen(p);
     return bots.listUses(this.sql, p, bot, q);
+  }
+
+  async botForSlack(p: Principal, bot: string, act: Parameters<OrgRpc["botForSlack"]>[2]): ReturnType<OrgRpc["botForSlack"]> {
+    this.seen(p);
+    return bots.forSlack(this.sql, p, bot, act);
   }
 
   async writeBot(p: Principal, w: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {

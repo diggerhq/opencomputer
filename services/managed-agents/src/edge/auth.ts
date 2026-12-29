@@ -5,6 +5,7 @@ import {
 
 import type { ManagedAgentIdentity } from "../protocol.js";
 import type { Principal } from "../auth/principal.js";
+import type { ComputerGrantAudience } from "./computer-grants.js";
 import type { Subject } from "../auth/subject.js";
 import { API_SCOPES } from "../auth/scopes.js";
 import { memberId } from "../ids/session-ids.js";
@@ -34,8 +35,14 @@ export interface RequestIdentity extends ManagedAgentIdentity {
   principal?: typeof COMPUTER_PRINCIPAL;
   /** The computer's Slack session the key was minted for, if the host named one. */
   sessionKey?: string;
-  /** Whom that session acts as, looked up for this request (edge/session-key-door.ts); never from the key. */
+  /** The key says that session is a person's thread, which it is for good. Absent: not said. */
+  sessionPerson?: true;
+  /** Whom that session acts as (edge/session-key-door.ts): a person's by the key's word, any other looked up for this request. */
   subject?: Subject;
+  /** How long the door took to know that, ms; only for a session's key. */
+  doorMs?: number;
+  /** The Computer's answer for that session's grants, where the door already asked (computer-grants.ts `aheadOfDoor`). */
+  audienceAhead?: Promise<ComputerGrantAudience | null>;
   /**
    * The API key the edge authenticated (work 084), from its `key_*` claims. Absent for a
    * dashboard session credential, which the computer API reads as "all scopes".
@@ -186,6 +193,7 @@ export async function authenticateRequest(
       const role = verified.payload.role;
       const principal = verified.payload.principal;
       const sessionKey = verified.payload.session_key;
+      const sessionPerson = verified.payload.session_person;
       if (
         typeof accountId !== "string" ||
         (userId !== undefined && typeof userId !== "string") ||
@@ -200,6 +208,8 @@ export async function authenticateRequest(
       if (apiKey === null) return null;
       const ocPrincipal = principalClaim(verified.payload.oc_principal, accountId);
       if (ocPrincipal === null) return null;
+      // Said as `true` beside the session it is about, or not at all.
+      if (sessionPerson !== undefined && (sessionPerson !== true || !(sessionKey || ocPrincipal?.kind === "agent"))) return null;
       const userName = verified.payload.user_name;
       const userEmail = verified.payload.user_email;
       return {
@@ -211,6 +221,7 @@ export async function authenticateRequest(
         ...(principal === COMPUTER_PRINCIPAL
           ? { principal, ...(sessionKey ? { sessionKey } : {}) }
           : {}),
+        ...(sessionPerson ? { sessionPerson: true as const } : {}),
         ...(apiKey ? { apiKey } : {}),
         ...(ocPrincipal ? { ocPrincipal } : {}),
         ...(typeof userName === "string" && userName ? { userName } : {}),

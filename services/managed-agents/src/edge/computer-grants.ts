@@ -113,6 +113,17 @@ export function reachableGrantedConnections(
   return [...reachable.values()];
 }
 
+const askComputer = async (env: Env, org: string, sessionKey: string): Promise<ComputerGrantAudience | null> =>
+  besideHosts(env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject>, org, env).grantAudience(sessionKey);
+
+/** Asks the Computer for `grantAudience` now, before the door has answered. It decides nothing: `grantAudience` reads it only once a subject is known. */
+export function aheadOfDoor(env: Env, identity: RequestIdentity): void {
+  if (!identity.sessionKey || !env.COMPUTERS) return;
+  identity.audienceAhead = askComputer(env, identity.accountId, identity.sessionKey);
+  // A request the door refuses never reads it; one that does still gets the failure.
+  identity.audienceAhead.catch(() => undefined);
+}
+
 /**
  * The live session a computer key acts for, its owner, and the published bot it
  * acts as. Null, which reaches nothing: a key without one, one whose thread has
@@ -121,8 +132,7 @@ export function reachableGrantedConnections(
 export async function grantAudience(env: Env, identity: RequestIdentity): Promise<ComputerGrantAudience | null> {
   const subject = identity.subject;
   if (!identity.sessionKey || !env.COMPUTERS || !subject || subject.kind === "none") return null;
-  const computer = besideHosts(env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject>, identity.accountId, env);
-  const audience = await computer.grantAudience(identity.sessionKey);
+  const audience = await (identity.audienceAhead ?? askComputer(env, identity.accountId, identity.sessionKey));
   return audience && subject.kind === "bot" ? { ...audience, bot: subject.bot } : audience;
 }
 

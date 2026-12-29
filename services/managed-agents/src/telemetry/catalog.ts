@@ -118,7 +118,7 @@ export const CATALOG = {
   // One per Slack message the actor accepted, once it is settled (work 216; actors/slack/durable-object.ts): `result`
   // turn (SessionLog took it: started or queued; with session_key) | command | ignored | refused | failed (the queue gave
   // up). `reason`: ignored other_team|not_addressed|empty|duplicate; refused not_member|forbidden|inbox_full|
-  // use_conversation|bot_closed|bot_ended|bot_suspended|not_found|idempotency_conflict|session_<code>; command the command; failed gave_up. Codes outside
+  // use_conversation|bot_closed|bot_ended|bot_suspended|not_in_audience|not_found|idempotency_conflict|session_<code>; command the command; failed gave_up. Codes outside
   // [a-z0-9_] are `other`. `addressed` dm|mention|thread (a reply in a thread the app runs)|none. `surface_event_id`
   // joins it to `slack.delivery`. Never text, channel or person.
   'message.handled': gateway('result', 'reason', 'addressed', 'surface_event_id'),
@@ -359,7 +359,8 @@ export const CATALOG = {
   // One per blue /v1/computer API request (Q3 delivery, Q4): route (closed: sessions turns asks subagents control
   // events workspace secrets tickets work other), op (the API op), duration_ms = the request's time in blue; do_ms/log_ms:
   // awaiting the Computer DO / the SessionLog; events/empty: events.list's page;
-  // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness).
+  // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness); door_ms: before duration_ms
+  // begins, a session's key at the door (edge/session-key-door.ts), 0 when it says it is a person's.
   // The app's hot path, one per turn a page painted (design 022, 8.2; http/api/app-telemetry.ts; the keys are
   // telemetry/app-turn.ts's, and `dropped_keys` how many others the page sent); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
   'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS, 'dropped_keys'),
@@ -372,6 +373,7 @@ export const CATALOG = {
   'prepare.asked': gateway('result'),
   'httpapi.request': gateway(
     'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
+    'door_ms',
   ),
   // One per wire Worker request (Q5): kind upgrade|files|other, via key|ticket|both|none, result accepted|refused|
   // unavailable|failed|not_found, reason (closed), code (close code or HTTP status), kv/tunnel hops. duration_ms ends at

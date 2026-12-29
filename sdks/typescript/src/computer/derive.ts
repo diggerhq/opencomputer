@@ -219,10 +219,12 @@ export function conversationOf<T extends ThreadIn>(ix: Index<T>, bot: string, me
 
 /**
  * Whose a thread is on home (design 028 8.1): a conversation under the key `user:<member>` is that member's, though the
- * bot's owner owns it; any other thread is its owner's.
+ * bot's owner owns it; any other thread is its owner's. A bot whose row is not here is another's, published: only its
+ * owner is sent it (design 031 2).
  */
 export function holderOf(ix: Index, t: ThreadIn): string {
-  return isConversation(ix, t.id) && t.conversation!.startsWith("user:") ? t.conversation!.slice(5) : t.owner.id;
+  const member = /^user:([^:]+)/.exec(t.conversation ?? "")?.[1];
+  return member !== undefined && (isConversation(ix, t.id) || (t.parentSession != null && !ix.threads.has(t.parentSession))) ? member : t.owner.id;
 }
 
 /** The bot a thread is or is beneath, else null. Whatever is beneath a bot and is no conversation is its work. */
@@ -596,6 +598,19 @@ export interface HomeView {
   toLookAt: ToLookAtRow[];
 }
 
+const needRow = (n: NeedIn, topId: string): NeedsYouRow => ({
+  kind: "need",
+  id: n.id,
+  threadId: n.sessionId,
+  topId,
+  what: n.what,
+  holds: n.holds ?? null,
+  atSeq: n.atSeq,
+  atCall: n.atCall ?? null,
+  turnId: null,
+  since: n.createdAt ?? null,
+});
+
 /** The rows one thread puts in Needs you, whoever owns it: the same rows its page's Needs you section shows. */
 export function needsYouRows(ix: Index, id: string): NeedsYouRow[] {
   const t = ix.threads.get(id);
@@ -604,7 +619,7 @@ export function needsYouRows(ix: Index, id: string): NeedsYouRow[] {
   const base = { threadId: id, topId, holds: null, atSeq: null, atCall: null, turnId: null };
   const rows: NeedsYouRow[] = [];
   for (const n of openNeeds(ix, id)) {
-    rows.push({ ...base, kind: "need", id: n.id, what: n.what, holds: n.holds ?? null, atSeq: n.atSeq, atCall: n.atCall ?? null, since: n.createdAt ?? null });
+    rows.push(needRow(n, topId));
   }
   for (const a of openAsks(t)) rows.push({ ...base, kind: "ask", id: a.id, what: null, atCall: a.id, turnId: a.turnId ?? null, since: a.createdAt ?? null });
   if (t.lastTurn && failed(t)) rows.push({ ...base, kind: "failure", id: t.lastTurn.id, what: null, turnId: t.lastTurn.id, since: t.lastTurn.endedAt ?? null });
@@ -651,5 +666,8 @@ export function homeOf(ix: Index, person: string): HomeView {
     }
     if (newest) home.toLookAt.push({ topId: top.id, note: newest, count });
   }
+  // A question of another's published bot in the person's conversation with it: they are sent the need, and not the
+  // conversation's row, which is among its owner's (design 031 2).
+  for (const [id, needs] of ix.needs) if (!ix.threads.has(id)) for (const n of needs) home.needsYou.push(needRow(n, id));
   return home;
 }

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env, safeReturnTo } from "./index";
+import { verifySessionKey } from "./session_key";
 
 const orgID = "org-1";
 const userID = "user-1";
@@ -143,6 +144,16 @@ describe("/internal/computer-keys", () => {
     const ttl = Date.parse(out.expiresAt) - Date.now();
     expect(ttl).toBeGreaterThan(3500_000);
     expect(ttl).toBeLessThanOrEqual(3600_000);
+  });
+
+  it("signs that a session is a person's only when told exactly so", async () => {
+    const authEnv = { ...env, SESSION_JWT_SECRET: "test-secret", OC_MANAGED_CRED_HMAC_SECRET: MANAGED } as unknown as Env;
+    const person = async (extra: Record<string, unknown>) => {
+      const { key } = (await (await post(MANAGED, "org-x", authEnv, { session_key: SESSION, ...extra })).json()) as { key: string };
+      return (await verifySessionKey("test-secret", key))?.person;
+    };
+    expect(await person({ person: true })).toBe(true);
+    for (const extra of [{}, { person: false }, { person: "true" }, { person: 1 }]) expect(await person(extra)).toBe(false);
   });
 
   it("refuses a key without a cs_ session: none reaches the whole organization", async () => {
