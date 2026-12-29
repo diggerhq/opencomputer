@@ -12,6 +12,7 @@ import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
 import { errorText, owed, type Dead } from "../../durable/outbox.js";
 import { platformPrincipal, type Access, type Principal } from "../../auth/principal.js";
+import type { Subject } from "../../auth/subject.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type StartSpec } from "../computer/contract.js";
@@ -20,6 +21,7 @@ import { type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
+import { subjectOf } from "./bot-state.js";
 import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as bots from "./bots.js";
 import * as feeds from "./feed.js";
@@ -133,6 +135,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
           // The only role left (design 026) is a person's actor's, whose runner gives it its own tools (org/actor.ts).
           role: s.role === "actor" ? { name: "actor" } : null,
           ...(scheduledBy ? { scheduledBy } : {}),
+          ...(s.subject ? { bot: s.subject.slice("bot:".length) } : {}),
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
           ...(body.idle === true ? { idle: true as const } : {}),
@@ -726,6 +729,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async access(sessionId: string): Promise<Access | null> {
     return sessions.access(this.sql, sessionId);
+  }
+
+  async subjectOf(sessionId: string): Promise<Subject> {
+    return subjectOf(this.sql, sessionId);
   }
 
   async dead(): Promise<Dead[]> {

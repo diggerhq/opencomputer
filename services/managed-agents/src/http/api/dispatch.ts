@@ -161,6 +161,10 @@ async function routeApi(
   if (route.op.startsWith("connections.session.")) {
     const sessionId = route.sessionId!;
     if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
+    // What a published bot may use is changed on the bot, never in one of its threads (design 031 3.2).
+    if ((await orgOf(env, p.org).subjectOf(sessionId)).kind !== "owner") {
+      return out.error(403, "forbidden", "What a published bot can use is changed on the bot.", { reason: "published_bot" });
+    }
     if (route.op === "connections.session.get") return call({ op: "connections.session.get", sessionId, service: route.sub! });
     const parsed = await bodyOf(request);
     if ("error" in parsed) return out.error(...parsed.error);
@@ -170,6 +174,10 @@ async function routeApi(
     // A session's own layer: Org judges who may see the session (else 404); the Computer holds its runner.
     const sessionId = route.sessionId!;
     if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
+    // A published bot has no secrets, and none are kept on its threads (design 031 3.2).
+    if ((await orgOf(env, p.org).subjectOf(sessionId)).kind !== "owner") {
+      return out.error(403, "forbidden", "A published bot has no secrets.", { reason: "published_bot" });
+    }
     if (route.op === "secrets.session.list") return call({ op: "secrets.session.list", sessionId });
   }
   if (route.op.startsWith("secrets.")) {
