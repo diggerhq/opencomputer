@@ -49,6 +49,7 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   }
   // Its part of a bot's feed, and a bot's whole feed with the bot (design 028 3.2). The numbers are not given again.
   tx.sql.exec("DELETE FROM bot_event WHERE session_id = ? OR bot = ?", s.id, s.id);
+  tx.sql.exec("DELETE FROM bot_use WHERE bot = ?", s.id);
   tx.remove("session", s.id);
   tx.sql.exec("DELETE FROM surface WHERE session_id = ?", s.id);
   owed.drop(tx.sql, { key: `surfaces:host:${s.id}` });

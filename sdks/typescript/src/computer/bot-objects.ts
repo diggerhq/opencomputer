@@ -95,6 +95,22 @@ export interface BotDoc {
   at: string | null;
 }
 
+/** Something a bot was seen to do with a connection or a repository. */
+export interface BotUse {
+  kind: "connection" | "repository";
+  /** The connection's id, or the repository's id at GitHub: the same when its name changes. */
+  id: string;
+  /** Its name when it was last used: `Linear as Dana`, `acme/api`. */
+  label: string;
+  /** `call`: a request through the connection. `checkout`: a session checked the repository out. `mint`: it was given a GitHub token for it. */
+  operation: "call" | "checkout" | "mint";
+  first: string;
+  /** May be a few minutes behind. */
+  last: string;
+  /** Whether this alone is reason to propose the bot be given it: only a checkout is. Advice, not a right. */
+  suggested: boolean;
+}
+
 /** A bot's name, settings and access. A `metadata` key set to null is taken away. */
 export interface BotSettings {
   name?: string;
@@ -168,6 +184,8 @@ export interface BotsClient {
     /** With one of its options (from 0), words or both. `turnId` is absent when the answer started no turn. */
     answer(bot: string, need: string, answer: { option?: number; text?: string }, o?: WriteOptions): Promise<{ state: BotNeedState; turnId?: string }>;
   };
+  /** What it and everything beneath it was seen to use since `observedSince`, the latest first. For its owner. */
+  uses(bot: string, q?: PageQuery): Promise<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }>;
   doc: {
     get(bot: string): Promise<BotDoc>;
     /** `baseRev`: the `rev` the text was changed from. `Refused` with `conflict` when it has moved. */
