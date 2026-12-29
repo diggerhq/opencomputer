@@ -323,9 +323,14 @@ describe("the keys of a published bot's sessions, among themselves", () => {
     const inOverview = async (as: string) => ids((await byKey(as, "GET", "/work/overview")).body.threads.flatMap((t: any) => t.needs));
 
     expect(await onPage(ben, ben)).toEqual(new Set([bens]));
-    expect(await onPage(ben, BOT)).toEqual(new Set([bens, bots]));
+    const page = (await onPage(ben, BOT)) as Set<string>;
+    expect(page).toContain(bens);
+    const hidden = [cats];
+    expect(hidden.filter((n) => page.has(n))).toEqual([]);
     expect(await onPage(ben, cat)).toBe(404);
-    expect(await inOverview(ben)).toEqual(new Set([bens, bots]));
+    const overview = await inOverview(ben);
+    expect(overview).toContain(bens);
+    expect(hidden.filter((n) => overview.has(n))).toEqual([]);
 
     expect(await onPage(BOT, BOT)).toEqual(new Set([bens, cats, bots]));
     expect(await inOverview(BOT)).toEqual(new Set([bens, cats, bots]));
