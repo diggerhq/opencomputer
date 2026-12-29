@@ -6,6 +6,7 @@
 // `settle`, which recomputes `session.blocked`.
 
 import type { BotProposal } from "../../api-objects/bot.js";
+import type { Principal } from "../../auth/principal.js";
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
 import { needEvent } from "./bot-feed.js";
@@ -50,6 +51,13 @@ export const openNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
 /** All a thread shows as open: with the platform's own. */
 export const shownNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
   sql.exec<NeedRec>("SELECT * FROM need WHERE session_id = ? AND state = 'open' ORDER BY created_at, id", sessionId);
+
+/**
+ * `shownNeeds`, as `p` reads them. What a published bot asks its owner names the owner's account and whom the bot is for,
+ * and whoever talks to the bot can have an agent say what it reads: so it is its owner's, and no agent's, the bot's own included.
+ */
+export const needsFor = (sql: Sql, p: Pick<Principal, "kind">, sessionId: string): NeedRec[] =>
+  shownNeeds(sql, sessionId).filter((n) => p.kind !== "agent" || n.proposal === null);
 
 /** After a thread's needs changed: `blocked`. */
 export function settle(tx: Tx, sessionId: string): void {
