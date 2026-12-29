@@ -218,6 +218,7 @@ export function webHost(o: {
   signedOut: () => void
   billing?: string
   connections?: string
+  people?: Host['people']
 }): Host {
   const ws = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${o.api}/live`
   let out = false
@@ -227,6 +228,7 @@ export function webHost(o: {
     name: o.name,
     billing: o.billing,
     connections: o.connections,
+    people: o.people,
     api: {
       async fetch(path, init) {
         const reply = await fetch(`${o.api}${path}`, { ...init, credentials: 'include' })

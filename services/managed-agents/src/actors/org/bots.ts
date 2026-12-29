@@ -374,19 +374,27 @@ export interface WriteEdge {
 /** Publishing is several (publish.ts). */
 export type OneWrite = Exclude<BotWrite, { op: "publish" }>;
 
+const storedAs = (p: Principal, key: string | undefined): string | null => (key === undefined ? null : idemKey(p, `bots:${key}`));
+
+/** What a write under this `Idempotency-Key` was answered, or that the key was another request's; null to go on. */
+export function answered(sql: Sql, p: Principal, w: OneWrite, key: string | undefined, hash: string): Reply<BotWritten & { replayed: boolean }> | null {
+  const stored = storedAs(p, key);
+  const first = stored === null ? null : idem.get(sql, stored, hash);
+  if (!first) return null;
+  if ("conflict" in first) return refusal("idempotency_conflict", 409, "This Idempotency-Key was used for another request.");
+  // The edge sends a message on again, which may be the first time its log takes it: only where it may be sent now.
+  if (w.op === "message") {
+    const at = talkTo(sql, p, w.bot, w.key);
+    if (isRefusal(at)) return at;
+  }
+  return { ...(first.result as { ok: true } & BotWritten), replayed: true };
+}
+
 /** One write, whole or not at all. `hash` is the request's; `key` its `Idempotency-Key`. */
 export function write(sql: Sql, now: number, p: Principal, w: OneWrite, key: string | undefined, hash: string, edge: WriteEdge): Reply<BotWritten & { replayed: boolean }> {
-  const stored = key === undefined ? null : idemKey(p, `bots:${key}`);
-  if (stored !== null) {
-    const first = idem.get(sql, stored, hash);
-    if (first && "conflict" in first) return refusal("idempotency_conflict", 409, "This Idempotency-Key was used for another request.");
-    // The edge sends a message on again, which may be the first time its log takes it: only where it may be sent now.
-    if (first && w.op === "message") {
-      const at = talkTo(sql, p, w.bot, w.key);
-      if (isRefusal(at)) return at;
-    }
-    if (first) return { ...(first.result as { ok: true } & BotWritten), replayed: true };
-  }
+  const before = answered(sql, p, w, key, hash);
+  if (before) return before;
+  const stored = storedAs(p, key);
   // `attempt` takes back what a refused write had done in the functions it calls, each of which ends its own transaction.
   return transact(sql, now, (tx) =>
     tx.attempt((): Reply<BotWritten & { replayed: boolean }> => {

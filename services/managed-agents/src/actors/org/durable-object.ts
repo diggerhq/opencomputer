@@ -85,6 +85,8 @@ const exported = (name: string) => name === "_migrations" || !(name.startsWith("
 
 export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   private store: Sql | null = null;
+  /** That who is a member cannot be asked here was logged. */
+  private membersUnchecked = false;
   private readonly emit = emitter("org", () => ({ org: this.ctx.id.name }), { env: () => this.env, waitUntil: (promise) => this.ctx.waitUntil(promise) });
 
   /** The organization's id: the object's name, else what the first principal said. */
@@ -765,7 +767,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async writeBot(p: Principal, asked: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
     this.seen(p);
-    if (asked.op === "publish") return this.publishBot(p, { ...asked, audience: await memberIds(asked.audience) }, edge);
+    if (asked.op === "publish") return this.publishBot(p, { ...asked, audience: await memberIds(asked.audience) }, edge, asked.audience);
     if (asked.op === "delete") return this.deleteBot(p, asked, edge);
     if (asked.op !== "update" || asked.patch.audience === undefined) return this.wroteBot(p, asked, edge);
     const w = { ...asked, patch: { ...asked.patch, audience: await memberIds(asked.patch.audience) } };
@@ -773,20 +775,27 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       const bot = bots.grantable(this.sql, p, w.bot, true);
       // Whoever may not change it is told so by the write.
       if ("ok" in bot) return this.wroteBot(p, w, edge);
-      const stranger = await this.stranger(grants.letIn(w.patch.audience, bot.owner, audienceOfBot(bot)));
+      const stranger = await this.stranger(grants.letIn(w.patch.audience, bot.owner, audienceOfBot(bot)), asked.patch.audience);
       if (stranger) return stranger;
       const list = w.patch.audience === "org" ? await this.out.computer(bot.machine!).botGrants(bot.id) : [];
       return this.wroteBot(p, w, edge, list.some((g) => g.kind === "connection"));
     });
   }
 
-  /** Why these people cannot be let in, when one is no member; null when all may be. */
-  private async stranger(people: string[]): Promise<Refusal | null> {
+  /** Why these people, of the audience `sent`, cannot be let in, when one is no member; null when all may be. */
+  private async stranger(people: string[], sent: unknown): Promise<Refusal | null> {
     if (people.length === 0) return null;
     try {
       const members = await this.out.members(people);
+      if (!members && !this.membersUnchecked) {
+        this.membersUnchecked = true;
+        this.emit("org.members_unchecked", {}, "warn");
+      }
       const none = members && people.find((m) => !members.includes(m));
-      return none ? grants.noMember(none) : null;
+      if (!none) return null;
+      // Named as it was sent, which may be by the dashboard's id for them.
+      const { people: as } = sent as { people: string[] };
+      return grants.noMember(as[(await memberIds({ people: as })).people.indexOf(none)] ?? none);
     } catch (error) {
       this.emit("org.members_unread", { error: errorText(error) }, "warn");
       return { ok: false, code: "unavailable", status: 503, message: "Who is a member could not be checked. Try again.", retryAfterMs: 5_000 };
@@ -798,6 +807,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     if (!from) return this.wroteBot(p, w, edge);
     // After the publish that may be making it: as that takes its turns, the bot it is of first.
     return this.inTurn(from, () => this.inTurn(w.bot, async () => {
+      const before = bots.answered(this.sql, p, w, edge.idem, await hashOf(w));
+      if (before) return before;
       if (bots.unopened(this.sql, p, w.bot)) await this.takeAll(w.bot);
       return this.wroteBot(p, w, edge);
     }));
@@ -810,7 +821,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   }
 
   /** What is asked for is checked; then the published bot is made closed, given its entries one by one, and opened (publish.ts). */
-  private async publishBot(p: Principal, w: publishing.Publish, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+  private async publishBot(p: Principal, w: publishing.Publish, edge: Parameters<OrgRpc["writeBot"]>[2], sent: unknown): ReturnType<OrgRpc["writeBot"]> {
     const [hash, content] = [await hashOf(w), await hashOf(publishing.contentOf(w))];
     return this.inTurn(w.bot, async () => {
       const before = () => publishing.beforePublish(this.sql, p, w, edge.idem, hash, content);
@@ -818,7 +829,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       if ("ok" in asked) return asked;
       const computer = this.out.computer(this.org);
       const refusedEntry = w.grants.length === 0 ? null : await computer.givableToBot({ owner: asked.source.owner, grants: w.grants });
-      const wrong = refusedEntry ? publishing.notGiven(refusedEntry) : await this.stranger(grants.letIn(asked.audience, asked.source.owner, null));
+      const wrong = refusedEntry ? publishing.notGiven(refusedEntry) : await this.stranger(grants.letIn(asked.audience, asked.source.owner, null), sent);
       // `bot`: the one an earlier try left, which is still there to finish or to delete.
       if (wrong) return { ...wrong, ...(asked.closed ? { bot: asked.closed.id } : {}) };
       // Again, for what changed while the others were asked.

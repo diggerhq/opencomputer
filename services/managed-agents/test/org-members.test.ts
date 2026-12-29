@@ -13,7 +13,7 @@ it("asks the edge who is a member with a signed request, and never takes silence
   const body = await seen!.text();
   expect(JSON.parse(body)).toEqual({ org_id: "org-1", members: ["usr_a", "usr_b"] });
   expect(seen!.headers.get("X-Signature")).toBe(await hmacSha256Hex("secret", `${seen!.headers.get("X-Timestamp")}.${body}`));
-  await expect(membersAmong(env, "org-1", ["usr_a"], answers(() => new Response("no", { status: 404 })))).rejects.toThrow();
+  await expect(membersAmong(env, "org-1", ["usr_a"], answers(() => Response.json({ members: ["usr_a"] }, { status: 404 })))).rejects.toThrow();
   await expect(membersAmong(env, "org-1", ["usr_a"], answers(() => Response.json({})))).rejects.toThrow();
   // A gateway of one's own has no edge.
   expect(await membersAmong({}, "org-1", ["usr_a"])).toBeNull();

@@ -134,6 +134,8 @@ describe("publishing a bot", () => {
     const stranger = await publish({ audience: { people: [BEN, "usr_zzz"] } });
     expect(error(stranger)).toEqual([400, "invalid_request", "unknown_member"]);
     expect(stranger.body.error.message).toContain("usr_zzz");
+    // By the id it was sent as, which may be the dashboard's.
+    expect((await publish({ audience: { people: [BEN, "user_zzz"] } })).body.error.message).toContain("user_zzz ");
     expect(await made()).toEqual([]);
     expect((await call(ANA, "GET", "/bots?archived=all")).body.bots).toHaveLength(2);
     // With nobody named it is its owner's to talk to, until they add someone.
@@ -175,6 +177,10 @@ describe("publishing a bot", () => {
     expect(await store((sql) => nextCheckIn(sql, readSession(sql, left!.id)!))).toBeNull();
     expect((await call(ANA, "GET", `/bots/${PRIVATE}`)).body.publishedAs).toBeNull();
     expect(await told()).toEqual([]);
+
+    // Refused before it is gone on with, it is named too: it is still there.
+    const wrong = await publish({ grants: [{ kind: "repository", id: "99", rights: "read" }] });
+    expect([wrong.status, wrong.body.error.bot]).toEqual([404, left!.id]);
 
     const done = await publish({ grants: [{ kind: "connection", id: linear, rights: "use" }] }, "p-2");
     expect(done).toMatchObject({ status: 201, body: { id: left!.id, audience: PEOPLE } });
@@ -272,6 +278,10 @@ describe("publishing a bot", () => {
     const given = await call(ANA, "PUT", `/bots/${id}/grants/connection/${linear.id}`, { rev: 0 });
     expect(given.body.grants).toHaveLength(1);
     expect((await call(BEN, "DELETE", `/bots/${id}`)).status).toBe(404);
+    // Under a key that was another request's, nothing is taken from it.
+    expect((await call(ANA, "POST", "/bots", { name: "Other" }, "d-0")).status).toBe(201);
+    expect(error(await call(ANA, "DELETE", `/bots/${id}`, undefined, "d-0"))).toEqual([409, "idempotency_conflict", undefined]);
+    expect((await call(ANA, "GET", `/bots/${id}/grants`)).body).toEqual(given.body);
     expect((await call(ANA, "DELETE", `/bots/${id}`, undefined, "d-1")).status).toBe(204);
     expect((await call(ANA, "DELETE", `/bots/${id}`, undefined, "d-1")).status).toBe(204);
     expect((await call(ANA, "GET", `/bots/${id}`)).status).toBe(404);

@@ -12,10 +12,12 @@ import type { ThreadView } from './views'
 export type NextStep =
   | { kind: 'approval'; ask: Ask }
   | { kind: 'unsent'; refused: Refused[] }
-  | { kind: 'need'; need: NeedRow; at: number; of: number }
+  | { kind: 'need'; need: NeedRow; at: number; of: number; next: string }
   | { kind: 'proposal'; proposal: ProposalRow }
   | { kind: 'merge'; pull: ResultRow }
   | { kind: 'replies'; replies: string[] }
+
+export type OfBot = Pick<ThreadView, 'needs' | 'proposals'>
 
 /** The one open pull request of the thread that a click can merge; of several, none is offered. */
 export function onlyMergeable(results: ResultRow[]): ResultRow | null {
@@ -25,17 +27,19 @@ export function onlyMergeable(results: ResultRow[]): ResultRow | null {
 
 /** `shown`: the question the person turned to, when there are several; else the oldest. */
 /** `refused`: the person's refused messages still to act on (`refusedNow`). */
-/** `ofBot`: on a bot's page, what is proposed to the bot itself: its thread is not the one read there. */
-export function nextStep(thread: ThreadView, shown?: string | null, refused: Refused[] = [], ofBot: ProposalRow[] = []): NextStep | null {
-  const { needs, proposals, results, session } = thread
+/** `ofBot`: on a bot's page, what is asked on the bot's own thread and proposed to it: that thread is not the one read there. */
+export function nextStep(thread: ThreadView, shown?: string | null, refused: Refused[] = [], ofBot: OfBot = { needs: [], proposals: [] }): NextStep | null {
+  const { proposals, results, session } = thread
+  // What a published bot asks to use has its own card (BotAsks).
+  const needs = [...thread.needs, ...ofBot.needs].filter((n) => !n.proposal)
   // The turn stands still until it is answered, so it comes before anything else.
   if (thread.ask?.kind === 'approval') return { kind: 'approval', ask: thread.ask }
   if (refused.length) return { kind: 'unsent', refused }
   if (needs.length) {
     const at = Math.max(0, needs.findIndex((n) => n.id === shown))
-    return { kind: 'need', need: needs[at], at, of: needs.length }
+    return { kind: 'need', need: needs[at], at, of: needs.length, next: needs[(at + 1) % needs.length].id }
   }
-  const proposal = [...proposals, ...ofBot].find((p) => p.type !== 'done')
+  const proposal = [...proposals, ...ofBot.proposals].find((p) => p.type !== 'done')
   if (proposal) return { kind: 'proposal', proposal }
   // While it works, or once it is done, neither a merge nor a reply is the next thing to do.
   if (thread.done || session.status === 'running' || session.status === 'starting') return null

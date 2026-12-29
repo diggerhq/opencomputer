@@ -251,10 +251,17 @@ A message to a bot that is still `publishing` is `409 refused` with `reason: "bo
 | `GET /bots/{bot}/grants` | What it can use, with the list's `rev`. An entry whose connection is disconnected, or whose repository can no longer be reached, has `available: false` |
 | `PUT /bots/{bot}/grants/{kind}/{id}` | Gives it one more, or changes a connector's `tools` or a repository's `rights`, which without the field are `read`. Send the `rev` you read. `409 conflict` when it has moved |
 | `DELETE /bots/{bot}/grants/{kind}/{id}` | Takes one away. A `notice` says what is lost with it. The GitHub tokens the bot has for a repository are revoked |
-| `PATCH /bots/{bot}` with `audience` | Changes who can talk to it. Someone you add has to be a member of the organization |
+| `PATCH /bots/{bot}` with `audience` | Changes who can talk to it |
 | `GET /bots/{bot}/card` | The bot as those it talks to see it: who made it, what it can use by name, and who reads what they say |
 
-These are its owner's alone, with their own API key or signed in, except for the card. No agent can use them. A connection for a bot that everyone can talk to needs an owner who is an admin of the organization: without that it is `403 forbidden` with `reason: "owner_cannot_give"`.
+These are its owner's alone, with their own API key or signed in, except for the card. No agent can use them.
+
+| `reason` of a refused change | Cause |
+| --- | --- |
+| `unknown_member`, with `400 invalid_request` | `audience` adds someone who is no member of the organization |
+| `owner_cannot_give`, with `403 forbidden` | A connection for a bot that is for everyone, from an owner who is no admin |
+
+The private bot's feed has `bot.published`, with the new bot's id in `bot`. The published bot's has `bot.grants.changed` for each change of what it can use. Only the owner is sent either.
 
 ### Writing to a repository
 
@@ -265,8 +272,6 @@ With `"rights": "write"` the bot can push to the repository, and open, approve a
 Giving `read` again, or taking the repository away, stops writing at once: the tokens the bot has for it are revoked. If GitHub cannot be reached at that moment, they end by themselves within an hour. What the bot has already pushed stays.
 
 In a bot that can write to some of its repositories, `git` works with all of them, and `gh` only with those it can write to.
-
-The private bot's feed has `bot.published`, with the new bot's id in `bot`. The published bot's has `bot.grants.changed` for each change of what it can use. Only the owner is sent either.
 
 ### End a published bot
 

@@ -12,7 +12,13 @@ export interface MembersEnv {
   OC_MANAGED_CRED_HMAC_SECRET?: string;
 }
 
-/** Those of `people` (member ids) who are members now; null where this gateway has no edge to ask. Throws when it does not answer. */
+/**
+ * Those of `people` (member ids) who are members now. Throws when the edge does not answer.
+ *
+ * null where this gateway has no edge to ask, as one self-hosted without a public address: they are let in unchecked.
+ * That opens the bot to nobody else, since who calls is known from their own sign-in or key, of this organization, and an
+ * id that is no member's is no caller's. What is lost is that a mistyped id is told.
+ */
 export async function membersAmong(env: MembersEnv, org: string, people: string[], fetcher: typeof fetch = fetch): Promise<string[] | null> {
   if (!env.OPENCOMPUTER_APP_URL || !env.OC_MANAGED_CRED_HMAC_SECRET) return null;
   const body = JSON.stringify({ org_id: org, members: people });

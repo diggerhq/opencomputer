@@ -50,6 +50,8 @@ export interface ThreadView {
   standIn: boolean
   // For a thing: "2 working · 1 needs you", over its open threads.
   under: string
+  // A conversation with a published bot between its owner and another member: neither one's to end, name or delete.
+  shared: boolean
   done: boolean
   outcome: string | null
   earlier: boolean
@@ -236,6 +238,25 @@ export function pageOf(rows: Rows, me: string, sid: string): string {
   return t?.parentSession && t.conversation === `user:${me}` && derive.isConversation(ix, sid) ? t.parentSession : sid
 }
 
+/** The teammate's published bot whose conversation with the caller this is, else null: they are never sent a row of the bot. */
+export function theirBotOf(rows: Rows, me: string, sid: string): string | null {
+  const t = rows.session.get(sid)
+  return t?.parentSession && t.owner.id !== me && !rows.session.has(t.parentSession) && derive.holderOf(ixOf(rows), t) === me ? t.parentSession : null
+}
+
+/** The caller's conversation with a teammate's bot, where the rows hold it. */
+export function talkWithTheirs(rows: Rows, me: string, bot: string): SessionRow | null {
+  for (const t of rows.session.values()) if (t.parentSession === bot && theirBotOf(rows, me, t.id)) return t
+  return null
+}
+
+/** Whose conversation with the caller's bot this is, where it is another member's; else null. */
+export function visitorOf(rows: Rows, me: string, sid: string): string | null {
+  const t = rows.session.get(sid)
+  const holder = t && derive.holderOf(ixOf(rows), t)
+  return t && holder && holder !== me && holder !== t.owner.id ? holder : null
+}
+
 /** What a thread is called where it is named: a bot's conversation goes by the bot's name. */
 export function nameIn(rows: Rows, sid: string): string {
   const s = rows.session.get(sid)
@@ -299,6 +320,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     bot,
     standIn: session.wasTrack != null && session.machine === '',
     under,
+    shared: theirBotOf(rows, me, sid) !== null || visitorOf(rows, me, sid) !== null,
     done,
     outcome: done ? (session.outcome ?? 'done') : null,
     earlier: state === 'earlier',
