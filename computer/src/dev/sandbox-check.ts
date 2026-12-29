@@ -171,7 +171,7 @@ const preview: PreviewConfig = { tunnelToken: '', key: randomBytes(32).toString(
 const asked: { from: string; req: PreviewRequest }[] = [];
 const names = new Map<string, number>();
 /** No model credential: the welcome's route is the stand-in's profile, whose one variable is a word. */
-const credentials: HostCredentials = { slack: { botToken: 'xoxb-fake', botUserId: 'U_BOT' } };
+const credentials: HostCredentials = { slack: { botToken: 'xoxb-only-in-this-check', botUserId: 'U_BOT' } };
 /** What the gateway's welcome carries: with `--spares` and `--bot` the organization's Slack credentials too (a spare parks a Claude Code once it has credentials), and repositories or none. */
 const gateway = { slack: SPARES || BOT, repos: true };
 const unpreviewed: { by: string; name: string }[] = [];
