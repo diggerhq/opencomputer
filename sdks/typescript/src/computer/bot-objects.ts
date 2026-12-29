@@ -34,6 +34,74 @@ export interface Bot {
   endedAt: string | null;
 }
 
+/**
+ * What a published bot asks its owner to let it use: one entry, whole and fixed. A yes gives exactly this, for this
+ * audience, and is refused as `stale` when who can talk to the bot has changed since.
+ */
+export interface BotProposal {
+  kind: GrantKind;
+  id: string;
+  /** "Linear as Dana". */
+  label: string;
+  /** `use` for a connection, `read` for a repository. */
+  rights: string;
+  /** Who could talk to the bot when it asked: they get answers drawn from what it can use. */
+  audience: BotAudience;
+  /** The session that asked first, and what it said it needs this for. */
+  asked: { sessionId: string; reason: string; at: string };
+}
+
+export type GrantKind = "connection" | "repository";
+
+/** One thing to let a published bot use: a connection to `use`, a repository to `read`. */
+export type BotGrantEntry = Pick<BotGrant, "kind" | "id" | "rights">;
+
+/** `POST /bots/{bot}/publish`. `doc` is what the new bot knows, whole; `docRev` the revision of the private bot's it was read at. */
+export interface PublishBotBody {
+  doc: string;
+  docRev: number;
+  audience: BotAudience;
+  grants: BotGrantEntry[];
+}
+
+/** One thing a published bot can use. */
+export interface BotGrant {
+  kind: GrantKind;
+  /** The connection's id, or the repository's id at GitHub. */
+  id: string;
+  /** "Linear as Dana", "acme/api". */
+  label: string;
+  rights: "use" | "read";
+  /** A connector's: the tools the bot may call, each as it was approved. One that changes is not called until approved again. */
+  tools?: { name: string; digest: string }[];
+  /** False while the connection is disconnected, or the organization's GitHub App does not reach the repository. */
+  available: boolean;
+  addedBy: string;
+  addedAt: string;
+}
+
+export interface BotGrants {
+  grants: BotGrant[];
+  /** Moves with each change of the list, or of who can talk to the bot. A write sends the one it read. */
+  rev: number;
+  /** What the change does beyond the list. */
+  notice?: string;
+}
+
+/** A published bot as anyone it talks to sees it. */
+export interface BotCard {
+  id: string;
+  name: string | null;
+  summary: string | null;
+  state: BotState;
+  maker: { id: string; name: string | null };
+  canUse: Pick<BotGrant, "kind" | "label" | "rights" | "available">[];
+  /** Who reads what they say, and where it may be used: shown where they write. */
+  notice: string;
+  createdAt: string;
+  endedAt: string | null;
+}
+
 /** Something a bot waits on a person for. */
 export interface BotNeed {
   id: string;
@@ -49,6 +117,8 @@ export interface BotNeed {
   state: BotNeedState;
   answer: { option?: number; text?: string } | null;
   createdAt: string;
+  /** Of a published bot that asks its owner for something it cannot reach; null for every other need. */
+  proposal: BotProposal | null;
 }
 
 export type BotNeedState = "open" | "answered" | "withdrawn" | "void";
@@ -82,6 +152,8 @@ export interface BotEventData {
   /** `truncated`: the ask was too long to carry, so what it asks, and its answer, were left out. Read them in the session. */
   "ask.opened": { ask: Ask; truncated: boolean };
   "ask.closed": { ask: Ask; truncated: boolean };
+  /** To its owner. `rev`: the list's, after the change. */
+  "bot.grants.changed": { rev: number; change: "added" | "removed" | "changed"; grant: Pick<BotGrant, "kind" | "id" | "label"> };
 }
 
 interface BotEventOf<T extends string, D> {
@@ -173,7 +245,8 @@ export interface BotsClient {
   create(body?: CreateBotBody, o?: WriteOptions): Promise<Bot>;
   list(q?: BotsQuery): Promise<{ bots: Bot[]; nextCursor: string | null }>;
   get(bot: string): Promise<Bot>;
-  update(bot: string, body: BotSettings, o?: WriteOptions): Promise<Bot>;
+  /** `audience`: who may talk to a published bot. */
+  update(bot: string, body: BotSettings & { audience?: BotAudience }, o?: WriteOptions): Promise<Bot>;
   /** Ends it and its conversations. They can still be read; `create({ from })` opens it again. */
   delete(bot: string, o?: WriteOptions): Promise<void>;
   /** Tells the bot something without a conversation: it owes no reply. One it could not be given within a day is dropped. */
@@ -196,6 +269,18 @@ export interface BotsClient {
     /** With one of its options (from 0), words or both. `turnId` is absent when the answer started no turn. */
     answer(bot: string, need: string, answer: { option?: number; text?: string }, o?: WriteOptions): Promise<{ state: BotNeedState; turnId?: string }>;
   };
+  /** Makes a new bot that others can talk to, from a private one, which stays as it is. All of it or nothing. */
+  publish(bot: string, body: PublishBotBody, o?: WriteOptions): Promise<Bot>;
+  /** What a published bot can use. For its owner, with a key they made. */
+  grants: {
+    list(bot: string): Promise<BotGrants>;
+    /** `rev`: the list's when it was read. `Refused` with `conflict` when it has moved. `tools`: of a connector, those it may call; absent, every approved one. */
+    put(bot: string, entry: Pick<BotGrant, "kind" | "id">, body: { rev: number; tools?: { name: string; digest: string }[] }, o?: WriteOptions): Promise<BotGrants>;
+    /** Taken away at once. `notice` says what is lost with a repository. */
+    remove(bot: string, entry: Pick<BotGrant, "kind" | "id">, q?: { rev?: number }, o?: WriteOptions): Promise<BotGrants>;
+  };
+  /** A published bot, for whoever it talks to: who made it, and what it can use by name. */
+  card(bot: string): Promise<BotCard>;
   /** What it and everything beneath it was seen to use since `observedSince`, the latest first. For its owner. */
   uses(bot: string, q?: PageQuery): Promise<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }>;
   doc: {

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: what a published bot can use.
+  `client.bots.grants` lists, gives and takes away connections and
+  repositories (`BotGrant`, `BotGrants`); `client.bots.card` is the bot as
+  those it talks to see it (`BotCard`); `update` takes `audience`. The feed
+  has a new event, `bot.grants.changed`. `grant.ask` takes `repository`.
+- `@opencomputer/sdk/computer`: a published bot asks its owner for what it
+  cannot reach. The need says what a yes gives (`BotNeed.proposal`,
+  `NeedRow.proposal`: `BotProposal`), and is answered by a choice, never in
+  words. The mutation `grant.ask` (`POST /work/threads/{sid}/asks`) raises it.
 - `@opencomputer/sdk/computer`: `derive.homeOf` lists a question whose session
   row the person is not sent, as in a conversation with another member's bot.
 - Breaking, `@opencomputer/sdk/computer`: a bot has no `access`, and

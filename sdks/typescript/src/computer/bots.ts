@@ -27,6 +27,13 @@ export function createBots(ctx: Ctx): BotsClient {
       list: (bot, q) => read(`${one(bot)}/needs`, { ...q }),
       answer: (bot, need, answer, o) => write("POST", `${one(bot)}/needs/${encodeURIComponent(need)}/answer`, answer, o),
     },
+    publish: (bot, body, o) => write("POST", `${one(bot)}/publish`, body, o),
+    grants: {
+      list: (bot) => read(`${one(bot)}/grants`),
+      put: (bot, { kind, id }, body, o) => write("PUT", `${one(bot)}/grants/${kind}/${encodeURIComponent(id)}`, body, o),
+      remove: (bot, { kind, id }, q = {}, o) => write("DELETE", `${one(bot)}/grants/${kind}/${encodeURIComponent(id)}${q.rev === undefined ? "" : `?rev=${q.rev}`}`, undefined, o),
+    },
+    card: (bot) => read(`${one(bot)}/card`),
     uses: (bot, q) => read(`${one(bot)}/uses`, { ...q }),
     doc: {
       get: (bot) => read(`${one(bot)}/doc`),
