@@ -91,8 +91,7 @@ export interface FetchOptions {
   late?: (note: string) => void;
 }
 
-/** Where a file lands in `dir`: `<id>-<basename>`, the same for every message that names it. */
-/** Where a file lands in the session's directory. */
+/** Where a file lands in the session's directory `dir`: `<id>-<basename>`, the same for every message that names it. */
 export const fileOf = (dir: string, f: { id: string; name?: string }) => path.join(dir, `${f.id.replace(/[^\w.-]/g, '_')}-${safeName(f.name, f.id)}`);
 
 /** Resolves with `p`'s value, or with undefined when `p` is still running after `ms`. */
@@ -115,8 +114,15 @@ export async function fetchAttachments(files: Wanted[] | undefined, creds: Crede
   return atts;
 }
 
-/** What `attachments.fetched` says of a fetch: the files asked for, and the bytes of those that came (on disk; what its source declared for one still downloading). */
-export const fetched = (count: number, got: Attachment[] = []) => ({ count, bytes: got.reduce((n, a) => n + (a.bytes ?? 0), 0) });
+/**
+ * What `attachments.fetched` says of a fetch: the files asked for, the bytes of those that came (on disk; what its source
+ * declared for one still downloading), and how many did not come: all of them when the fetch itself failed (`got` unset).
+ */
+export const fetched = (count: number, got?: Attachment[]) => ({
+  count,
+  bytes: (got ?? []).reduce((n, a) => n + (a.bytes ?? 0), 0),
+  failed: got ? got.filter((a) => a.error).length : count,
+});
 
 async function fetchOne(f: Wanted, creds: Credentials, dir: string, limits: Limits, late: FetchOptions['late']): Promise<Attachment> {
   const name = safeName(f.name, f.id);
