@@ -220,9 +220,12 @@ describe("what each reader is given of its needs and events", () => {
     const [ben, cat] = [await say(BEN), await say(CAT)];
     const ask = (sid: string, body: object) => w.call(w.agent(sid), "POST", `/work/threads/${sid}/asks`, { reason: "for Cat's question", ...body }, `ask-${Math.random()}`);
     const repository = () => ask(cat, { kind: "repository", id: "acme/billing" });
-    const question = await w.stub.mutate(w.agent(cat), { name: "need.add", args: { sid: cat, what: "Which quarter?" }, idem: "q" });
-    expect(question).toMatchObject({ ok: true });
-    // A question from work Cat's conversation started, which stands beside it beneath the bot.
+    await w.store((sql) => void sql.exec("INSERT INTO need (id, session_id, what, state, at_seq, created_at, version, audience) VALUES ('nd_question1', ?, 'Which quarter?', 'open', 0, 5, 1, ?)", cat, `member:${CAT}`));
+    // What the runner records of a message once it takes it; no runner starts here.
+    await w.store((sql) => {
+      for (const [sid, text] of [[ben, "one"], [cat, "one"], [ben, "two"], [cat, "two"], [cat, "three"]] as const)
+        sql.exec("INSERT INTO bot_event (bot, key, type, session_id, data, at) VALUES (?, ?, 'message.received', ?, ?, 5)", w.BOT, `${sid}:${text}`, sid, JSON.stringify({ messageId: `m_${text}`, text, truncated: false }));
+    });
     const read = async (who: string | Principal, path: string) => (await w.call(who, "GET", path)).body;
     const needs = async (who: string | Principal) => (await read(who, `/bots/${w.BOT}/needs`)).needs.map((n: any) => n.what);
     const feed = async (who: string | Principal) => (await read(who, `/bots/${w.BOT}/events?limit=500`)).events as any[];
@@ -272,7 +275,7 @@ describe("what each reader is given of its needs and events", () => {
     // It is where they read on from; and nobody else's is.
     const after = (who: string, c: string) => w.call(who, "GET", `/bots/${w.BOT}/events?after=${encodeURIComponent(c)}`);
     expect((await after(BEN, before[0]!)).body.events).toEqual([]);
-    for (const other of [before[2]!, owners]) expect(error(await after(BEN, other)).slice(0, 2)).toEqual([410, "reset"]);
+    for (const other of [before[2]!, owners]) expect(error(await after(BEN, other)).slice(0, 2)).toEqual([409, "reset"]);
     const [first, ...rest] = await w.feed(CAT);
     const page = (await w.call(CAT, "GET", `/bots/${w.BOT}/events?limit=1`)).body;
     expect(page).toMatchObject({ events: [first], hasMore: true });
@@ -285,10 +288,10 @@ describe("what each reader is given of its needs and events", () => {
     const w = await asked();
     const owner: Principal = { ...w.person(ANA), kind: "member", via: "app" };
     const open = () => w.store((sql) => sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ? AND state = 'open'", w.BOT)[0]!.id);
-    const no = [(needId: string) => ({ name: "need.answer", args: { needId, option: 1 } }), (id: string) => ({ name: "page.dismiss", args: { sid: w.BOT, kind: "need", id } })];
+    const no = [(needId: string) => ({ name: "need.answer", args: { needId, option: 1 } }), (needId: string) => ({ name: "page.dismiss", args: { sid: w.BOT, needId } })];
     for (const [i, say] of no.entries()) {
       expect((await w.repository()).status).toBe(200);
-      expect(await w.stub.mutate(owner, { ...say(await open()), idem: `no-${i}` } as never)).toMatchObject({ ok: true });
+      expect(await w.stub.mutate(owner, { ...say(await open()), idem: `no-${i}` } as never)).not.toHaveProperty("error");
       expect(error(await w.repository())).toEqual([409, "refused", "declined"]);
       const { rev } = (await w.call(ANA, "GET", w.at)).body;
       expect((await w.call(ANA, "PUT", `${w.at}/repository/77`, { rev })).body.grants).toMatchObject([{ id: "77" }]);

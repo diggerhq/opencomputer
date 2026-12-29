@@ -298,7 +298,7 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "ask
  */
 export type AskFacts = { kind: GrantKind; name: string; entry: { id: string; label: string; rights: string } | null };
 /** What the edge looks that entry up with. `used`: the connections the bot it was made from has used, the latest first. */
-export type AskStart = { bot: string; machine: string; owner: string; ownerName: string | null; used: string[] };
+export type AskStart = { bot: string; machine: string; owner: string; used: string[] };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
 export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
 /** A merge's revert: its pull request, and whether GitHub merged it (`why` not, in its words). */

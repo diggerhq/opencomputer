@@ -14,7 +14,7 @@ const TELL = 'Tell the person here in one line that you cannot reach it';
 const REFUSED: Record<string, string> = {
   declined: `This bot's owner already said no to this. ${TELL}, and do not ask again.`,
   already_given: 'This bot can already use it. Try the call again; `opencomputer connection grants` shows its connections.',
-  owner_cannot_give: `Only an organization admin can let a bot for everyone use a connection, and this bot's owner is not one. ${TELL}.`,
+  owner_cannot_give: `This bot cannot be given a connection, and its owner was not asked. ${TELL}, and do not ask again.`,
   no_secrets: `A published bot cannot be given secrets. ${TELL}, and never ask for a secret in the chat.`,
 };
 

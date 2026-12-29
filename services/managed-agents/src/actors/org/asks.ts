@@ -59,7 +59,7 @@ export function askStart(sql: Sql, p: Principal, sid: string, kind: AskKind): Re
   if ("ok" in found) return found;
   const { bot } = found;
   const used = sql.exec<{ id: string }>("SELECT id FROM bot_use WHERE bot = ? AND kind = 'connection' ORDER BY last_at DESC, id", bot.published_from).map((r) => r.id);
-  return { ok: true, bot: bot.id, machine: bot.machine!, owner: bot.owner, ownerName: ownerName(sql, bot), used };
+  return { ok: true, bot: bot.id, machine: bot.machine!, owner: bot.owner, used };
 }
 
 const question = (bot: SessionRec, e: Pick<BotProposal, "kind" | "label">): { what: string; options: { label: string }[] } => {
