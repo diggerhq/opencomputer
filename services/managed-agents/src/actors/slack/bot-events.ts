@@ -79,8 +79,11 @@ export interface Hint {
   ts: string;
 }
 
-/** Until when a message may be taken (ms). */
-export const heardUntil = (ts: string): number => Number(ts) * 1_000 + HEARD_MS;
+/** Why a message is not of a time the app answers for: nobody spoke to it before it was in Slack. Null: it is. */
+export const outOfTime = (ts: string, installedAt: number): "too_old" | "before_install" | null => {
+  const said = Number(ts) * 1_000;
+  return said + HEARD_MS < Date.now() ? "too_old" : said < installedAt ? "before_install" : null;
+};
 
 export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery): Promise<BotDelivered> {
   const row = at.sql.exec<Installed & Record<string, string | number | null>>("SELECT bot, state, since, app_id, team_id, bot_user, secrets FROM bot_apps WHERE attempt = ?", attempt)[0];
@@ -118,16 +121,16 @@ export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery)
   if (said.edited) return { result: "ignored", reason: "edited", ...about };
   const { job } = parsed;
   if (!job.mentioned && job.channelType !== "im" && !job.text.includes(`<@${row.bot_user}>`)) return { result: "ignored", reason: "not_spoken_to", ...about };
-  const not = oweHeard(at.sql, { attempt, channel: job.channelId, ts: job.messageTs });
+  const not = oweHeard(at.sql, { attempt, channel: job.channelId, ts: job.messageTs }, row.since);
   return not ? { result: "ignored", reason: not, ...about } : { result: "accepted", ...about };
 }
 
 /** Owes the question what the message is (bot-heard.ts), or says why not. */
-function oweHeard(sql: Sql, hint: Hint): string | null {
+function oweHeard(sql: Sql, hint: Hint, installedAt: number): string | null {
   const { attempt, channel, ts } = hint;
   if (!/^[CDG][A-Z0-9]{1,30}$/.test(channel) || !/^\d{10}\.\d{6}$/.test(ts)) return "invalid_payload";
-  const now = Date.now();
-  if (heardUntil(ts) < now) return "too_old";
+  const not = outOfTime(ts, installedAt);
+  if (not) return not;
   const app = `bot-heard:${attempt}:`;
   const key = `${app}${channel}:${ts}`;
   return sql.transaction(() => {
@@ -174,14 +177,16 @@ export interface InSlack {
   user: string;
   sealed: string;
   token: string;
+  /** When it was installed, the last time (ms). */
+  since: number;
 }
 
 /** Null when it is not in Slack, or its token does not open. */
 export async function tokenOf(at: BotAppsAt, attempt: string): Promise<InSlack | null> {
-  const row = at.sql.exec<{ bot: string; team_id: string; bot_user: string; bot_token: string }>("SELECT bot, team_id, bot_user, bot_token FROM bot_apps WHERE attempt = ? AND bot_token IS NOT NULL", attempt)[0];
+  const row = at.sql.exec<{ bot: string; team_id: string; bot_user: string; bot_token: string; since: number }>("SELECT bot, team_id, bot_user, bot_token, since FROM bot_apps WHERE attempt = ? AND bot_token IS NOT NULL", attempt)[0];
   if (!row) return null;
   try {
-    return { bot: row.bot, team: row.team_id, user: row.bot_user, sealed: row.bot_token, token: await unseal(row.bot_token, at.sealKey, "bot-slack-app", secretContext(at.org, row.bot, attempt)) };
+    return { bot: row.bot, team: row.team_id, user: row.bot_user, sealed: row.bot_token, since: row.since, token: await unseal(row.bot_token, at.sealKey, "bot-slack-app", secretContext(at.org, row.bot, attempt)) };
   } catch {
     unreadable(row.bot, attempt);
     return null;

@@ -6,6 +6,7 @@ import { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { BOT_SCOPES, slackAppName } from "../src/actors/slack/bot-manifest.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
+import { APP_REQUESTS_A_MINUTE, appRequest } from "../src/http/slack/app-requests.js";
 import { forgetUntrusted } from "../src/http/slack/delivery.js";
 import { type RequestIdentity, signedInMember } from "../src/edge/auth.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
@@ -671,6 +672,9 @@ async function installed(o: { at?: Awaited<ReturnType<typeof world>>; app?: stri
   const state = stateOf((await w.add()).body.installUrl);
   const address = JSON.parse(creations().at(-1)!.body.manifest!).settings.event_subscriptions.request_url as string;
   await back(state, session);
+  /** The messages here are some minutes old, and none from before the install is taken. */
+  const long = () => w.inSlack((sql) => sql.exec("UPDATE bot_apps SET since = ? WHERE state = 'active'", began * 1_000));
+  await long();
   await w.inSlack((sql) => sql.exec("INSERT OR IGNORE INTO link (slack_user, member) VALUES ('UASKS', 'usr_asks')"));
   const send = async (raw: string, how: { secret?: string; to?: string; path?: "events" | "interactivity"; age?: number } = {}) => {
     const at = Math.floor(Date.now() / 1000) - (how.age ?? 0);
@@ -683,7 +687,11 @@ async function installed(o: { at?: Awaited<ReturnType<typeof world>>; app?: stri
   /** What the app says, once what it owes is done. */
   const settled = () => vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE call LIKE 'bot%'"))).toHaveLength(0), { timeout: 10_000 });
   /** Its owner allows it in Slack again. */
-  const again = async () => back(stateOf((await w.get()).body.installUrl), session);
+  const again = async () => {
+    const page = await back(stateOf((await w.get()).body.installUrl), session);
+    await long();
+    return page;
+  };
   return { ...w, again, address, send, settled, hear: async (body: object, how?: Parameters<typeof send>[1]) => { const res = await send(JSON.stringify(body), how); await settled(); return res; } };
 }
 const posts = (method = "chat.postMessage") => calls(method).map((a) => ({ auth: a.auth, ...a.json, thread_ts: short(a.json.thread_ts) }));
@@ -872,6 +880,46 @@ describe("what a bot's own app hears", () => {
     await b.settled();
     expect(posts()).toHaveLength(0);
     expect(decided()).toEqual(["too_old"]);
+  });
+
+  it("does not take a message from before it was installed, also when it was installed anew while one waited", async () => {
+    const b = await installed();
+    const installedAt = (short: string) => b.inSlack((sql) => sql.exec("UPDATE bot_apps SET since = ?", Number(at(short)) * 1_000));
+    await installedAt("200.0");
+    await b.hear(mention({ ts: "199.1" }));
+    expect(deliveries()).toMatchObject([{ result: "ignored", reason: "before_install" }]);
+    expect(calls("conversations.replies")).toHaveLength(0);
+    answers["conversations.replies"] = () => Response.json({ ok: false, error: "internal_error" });
+    await b.send(JSON.stringify(mention({ ts: "201.1" })));
+    await vi.waitFor(async () => expect(await b.inSlack((sql) => sql.exec("SELECT tries FROM _owed WHERE call = 'botHeard'"))).toEqual([{ tries: 1 }]));
+    answers["conversations.replies"] = messageRead;
+    await installedAt("300.0");
+    await b.inSlack((sql) => sql.exec("UPDATE _owed SET at = 0"));
+    await runDurableObjectAlarm(bindings.SLACK.getByName(b.org));
+    await b.settled();
+    expect(decided()).toEqual(["before_install"]);
+    await b.hear(mention({ ts: "301.1" }));
+    expect(decided()).toEqual(["before_install", "taken"]);
+  });
+
+  it("is counted by app before the organization's object, which hears none above the limit of a minute", async () => {
+    const one = await installed();
+    const two = await installed();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      const app = (await one.inSlack((sql) => sql.exec<{ attempt: string }>("SELECT attempt FROM bot_apps")))[0]!.attempt;
+      for (let n = 0; n < APP_REQUESTS_A_MINUTE; n++) appRequest(app);
+      expect((await one.send(JSON.stringify(mention()))).status).toBe(429);
+      expect(deliveries()).toMatchObject([{ result: "rejected", reason: "too_many_requests", app }]);
+      expect((await two.send(JSON.stringify(mention({ ts: "101.1" })))).status).toBe(200);
+      vi.mocked(Date.now).mockReturnValue(Date.now() + 60_000);
+      expect((await one.send(JSON.stringify(mention()))).status).toBe(200);
+    } finally {
+      vi.mocked(Date.now).mockRestore();
+    }
+    await one.settled();
+    await two.settled();
+    expect(decided()).toHaveLength(2);
   });
 
   it("ignores an edit, also one that adds its name, and takes a message as Slack has it when it is first read", async () => {

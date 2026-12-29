@@ -15,7 +15,7 @@ import { owed, RetryAfter } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
 import { PERSON_SUBTYPES, slackApi, type SlackResult, slackTokenDead, slackUnanswered } from "../../slack-api/web-api.js";
 import type { BotAppsAt } from "./bot-apps.js";
-import { gone, HEARD_MS, heardUntil, type Hint, type InSlack, type Notice, NOTICE_MS, TOLD_MS, tokenOf } from "./bot-events.js";
+import { gone, HEARD_MS, type Hint, type InSlack, type Notice, NOTICE_MS, outOfTime, TOLD_MS, tokenOf } from "./bot-events.js";
 import { POST_SCHEDULE } from "./outbox.js";
 import { links } from "./tables.js";
 
@@ -36,7 +36,9 @@ export async function readHeard(at: BotAppsAt, hint: Hint, closedTo: (bot: strin
   // It is out of Slack since.
   if (!app) return;
   const settle = (reason: string, then?: (sql: Sql) => void) => settled(at.sql, hint, app, reason, then);
-  if (heardUntil(ts) < Date.now()) return settle("too_old");
+  // Asked again: it may have been installed anew while this waited.
+  const not = outOfTime(ts, app.since);
+  if (not) return settle(not);
   /** Slack's answer; null when it is that the app is gone. */
   const ask = async <T>(method: string, body: Record<string, unknown>): Promise<(SlackResult & T) | null> => {
     const answer = (await slackApi(app.token, method, body)) as SlackResult & T;

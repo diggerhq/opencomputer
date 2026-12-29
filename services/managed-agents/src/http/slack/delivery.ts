@@ -61,7 +61,9 @@ export const UNKNOWN_ADDRESS = "unknown_address";
 export const APP_GONE = "app_gone";
 /** Slack's check of a bot's address while its app is being made, before we have the secret. */
 export const UNSIGNED = "unsigned";
-const UNTRUSTED = new Set<string | undefined>([UNVERIFIED, UNKNOWN_ADDRESS, APP_GONE, UNSIGNED]);
+/** More than a bot's app may be sent in a minute (app-requests.ts): refused before anyone verified it. */
+export const TOO_MANY = "too_many_requests";
+const UNTRUSTED = new Set<string | undefined>([UNVERIFIED, UNKNOWN_ADDRESS, APP_GONE, UNSIGNED, TOO_MANY]);
 const ERROR_CHARS = 200;
 
 /** Untrusted results this isolate did not send since the last one it sent. */
