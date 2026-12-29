@@ -984,4 +984,23 @@ describe("a published bot's conversation, from its Computer's feed to Slack", ()
     expect(slack.shown.map((m) => [m.root, m.words])).toEqual([[undefined, words(1, 2)], ["10.000001", words(11, 15)], ["20.000002", words(21, 25)], ["30.000003", words(31, 35)]]);
     for (const root of ["10.000001", "20.000002", "30.000003"]) expect(status(root)).not.toBe("in_progress");
   });
+
+  it("a turn whose `open` failed until its wait had ended is refused in the next turn's `open`, which places that turn and is owed no more", async () => {
+    const dm = (await new Writer("cs_dm", direct).wake()).fed();
+    dm.dispatch("t1", { root: "10.000001" });
+    await dm.answer("t1", "one", 1, 5);
+    dm.onItsWay = () => Promise.reject(new Error("not reached"));
+    dm.dispatch("t2", { root: "20.000002" });
+    await dm.answer("t2", "two", 11, 15);
+    await tick(31_000);
+    expect(lines.filter((l) => l.event === "thread.no_place" && l.public_turn_id === "t2")).toHaveLength(1);
+    dm.onItsWay = async () => undefined;
+    dm.dispatch("t3", { root: "30.000003" });
+    await dm.answer("t3", "three", 21, 25);
+    dm.dispatch("t4");
+    await dm.answer("t4", "four", 31, 35);
+    expect(dm.opened.map((o) => o.asked!.map((a) => a.turn))).toEqual([["t1"], ["t2", "t3"], ["t4"]]);
+    expect(lines.filter((l) => l.event === "thread.open_refused").map((l) => l.public_turn_id)).toEqual(["t2"]);
+    expect(slack.shown.map((m) => [m.root, m.words, m.open])).toEqual([["10.000001", words(1, 5), false], ["30.000003", words(21, 25), false], [undefined, words(31, 35), false]]);
+  });
 });
