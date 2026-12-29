@@ -41,6 +41,14 @@ describe("self-hosted gateway: GitHub on the dashboard", () => {
       const res = await call("GET", path);
       expect(res.status, path).toBe(200);
     }
+    expect((await call("GET", `/v1/connections?connector=cn_${"a".repeat(32)}`)).status).toBe(404);
+  });
+
+  it("hands what Slack sends a bot's own app to the route that hears it", async () => {
+    for (const path of ["events", "interactivity"]) {
+      const res = await call("POST", `/api/managed-agents/computer/slack/apps/made.up/${path}`);
+      expect([res.status, await res.json()], path).toEqual([404, { error: { code: "not_found", message: "No Slack app has this address" } }]);
+    }
   });
 
   it("still answers other hosted routes 404", async () => {

@@ -2,7 +2,7 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, C
 
 // What the demo host answers about publishing a bot (`?fake=bot`), and about one that is published
 // (`?fake=published`; design 031 7). In the address: `uses=many` for a bot that has used forty things,
-// `publish=refused|admin|moved|already` for a Publish that is refused, as the publish route does; `app=` and a
+// `publish=refused|admin|moved|already|half` for a Publish that is refused, as the publish route does (`half` leaves the bot unfinished); `app=` and a
 // state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the
 // paste of a token comes to.
 
@@ -112,10 +112,10 @@ export function demoPublish(o: {
   const chat = (bot: string, sessionId: string, who: string, last: number | null): Conversation => ({ key: `user:${who}`, botId: bot, sessionId, status: 'idle', needs: [], createdAt: iso(now - 2 * DAY), lastMessageAt: last === null ? null : iso(last) })
   const doc = (id: string, text: string, version: number): Row => ({ kind: 'doc', id, version, trackId: id, sessionId: id, rev: 4, text, spans: [] })
 
-  function make(body: PublishBotBody, version: number): Row[] {
-    const bot = card(PUBLISHED, 'Releases', { state: 'published', audience: body.audience, publishedFrom: PRIVATE, createdAt: iso(Date.now()), lastActiveAt: null })
+  function make(body: PublishBotBody, version: number, state: 'published' | 'publishing' = 'published'): Row[] {
+    const bot = card(PUBLISHED, 'Releases', { state, audience: body.audience, publishedFrom: PRIVATE, createdAt: iso(Date.now()), lastActiveAt: null })
     bots.set(PUBLISHED, bot)
-    bots.set(PRIVATE, { ...bots.get(PRIVATE)!, publishedAs: PUBLISHED })
+    if (state === 'published') bots.set(PRIVATE, { ...bots.get(PRIVATE)!, publishedAs: PUBLISHED })
     grants = body.grants.map(given)
     o.logs[PUBLISHED] = []
     o.logs[OWN_CHAT] = []
@@ -184,6 +184,10 @@ export function demoPublish(o: {
     const [, id, part, a, b] = m
     if (!part) {
       if (method === 'PATCH') bots.set(id, { ...bot, audience: (body.audience as BotAudience | undefined) ?? bot.audience })
+      if (method === 'DELETE' && bot.state === 'publishing') {
+        bots.delete(id)
+        return ok(undefined, [], [{ kind: 'session', id }])
+      }
       return method === 'DELETE' ? undefined : ok(bots.get(id))
     }
     if (part === 'card') {
@@ -230,6 +234,10 @@ export function demoPublish(o: {
       if (asked.get('publish') === 'moved' && to.docRev === 4) return refuse(409, 'conflict', "The bot's Doc has changed since docRev.", { reason: 'rev_moved', rev: 5 })
       if (asked.get('publish') === 'already') return refuse(409, 'refused', 'This bot is published already. Change the published one, or send a name to publish a second.', { reason: 'already_published', bot: PUBLISHED })
       const version = next()
+      if (asked.get('publish') === 'half' && !bots.has(PUBLISHED)) {
+        const rows = make(to, version, 'publishing').filter((r) => r.id !== OWN_CHAT)
+        return { ...refuse(503, 'unavailable', 'Its accounts could not be read just now.', { bot: PUBLISHED }), rows }
+      }
       const made = make(to, version)
       return { status: 201, body: bots.get(PUBLISHED), rows: made }
     }

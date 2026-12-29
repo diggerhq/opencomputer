@@ -43,6 +43,8 @@ export function feedRow(table: Exclude<FeedTable, "session" | "schedule">, raw: 
     else if (jsons.includes(column)) out[name] = parse<unknown>(value as string | null, null);
     else out[name] = value;
   }
+  // The one member it asks, for who is sent it without its thread: a published bot's conversation asks its person (design 031 2).
+  if (table === "need") out.asks = raw.audience.startsWith("member:") ? raw.audience.slice("member:".length) : null;
   return out;
 }
 

@@ -329,7 +329,7 @@ export class Tx {
     if (!s) return false;
     const summary = summaryOf(s);
     const needs = this.sql.exec("SELECT 1 FROM need WHERE session_id = ? AND state = 'open' LIMIT 1", sessionId).length > 0;
-    const blocked = needs || summary.asks.some((a) => a.status === "open") || summary.lastTurn?.status === "failed" || refusedNewest(summary) ? 1 : 0;
+    const blocked = needs || waitsBesideNeeds(summary) ? 1 : 0;
     if (blocked === s.blocked) return false;
     this.sql.exec("UPDATE session SET blocked = ?, version = ? WHERE id = ?", blocked, this.version(), sessionId);
     return true;
@@ -443,6 +443,9 @@ export class Tx {
 }
 
 const ROLLBACK = Symbol("rollback");
+
+/** What a thread waits on a person for beside its needs: an open ask, a failed last turn, or a refused newest input. */
+export const waitsBesideNeeds = (summary: Summary): boolean => summary.asks.some((a) => a.status === "open") || summary.lastTurn?.status === "failed" || refusedNewest(summary);
 
 /** Whether the newest turn entry of the inbox that counts was refused: `refusedInput` of org/derive.ts, over a summary. */
 function refusedNewest(summary: Summary): boolean {

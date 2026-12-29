@@ -423,6 +423,12 @@
       "scope": "sessions:write"
     },
     {
+      "name": "bots.publish",
+      "method": "POST",
+      "path": "/bots/{bot}/publish",
+      "scope": "sessions:write"
+    },
+    {
       "name": "bots.tell",
       "method": "POST",
       "path": "/bots/{bot}/tell",

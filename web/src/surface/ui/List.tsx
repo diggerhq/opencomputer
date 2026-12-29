@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { PHONE } from '../phone/use-phone'
-import { publishedAs } from '../store/bot-calls'
+import { isUnfinished, publishedAs } from '../store/bot-calls'
 import { nameOf, pinsOf, scheduledView, threadsOf, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
@@ -334,7 +334,7 @@ function RowMenu() {
 // A top-level thread: its mark, its name, and one line of where it is. A thing
 // with threads under it has a chevron that shows them.
 // One bot, two names: the one it was published from says which it is.
-const useRowName = (t: ThreadView): string => useS((s) => (t.bot && publishedAs(s.bots, t.id) ? `${t.title} · private` : t.title))
+const useRowName = (t: ThreadView): string => useS((s) => (!t.bot ? t.title : isUnfinished(s.bots[t.id]) ? `${t.title} · not finished` : publishedAs(s.bots, t.id) ? `${t.title} · private` : t.title))
 
 function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: boolean; dim?: boolean }) {
   const surface = useSurface()

@@ -20,6 +20,7 @@ import {
   useReread,
   useTools,
   type Viewer,
+  UNREAD,
   outcome,
   placesIn,
   usePlaces,
@@ -46,8 +47,11 @@ type Props = {
   connector: Connector
   connection: Connection
   grants: Grant[]
+  /** They are from before: the last read of them failed. */
+  unread: boolean
   viewer: Viewer
   onLook: () => void
+  onReread: () => void
   onClose: () => void
 }
 
@@ -100,9 +104,11 @@ function Choose({
   connector,
   connection,
   grants,
+  unread,
   viewer,
   inventory,
   onLook,
+  onReread,
   onClose,
 }: Props & { inventory: Tools }) {
   const client = useQueryClient()
@@ -381,12 +387,15 @@ function Choose({
             'Tick at least one tool.'
           ) : null
         }
-        error={
+        error={[
           save.error?.message ??
-          (moved
-            ? `${name}’s tools changed while you were choosing. Nothing is added until you’ve seen them.`
-            : undefined)
-        }
+            (moved
+              ? `${name}’s tools changed while you were choosing. Nothing is added until you’ve seen them.`
+              : ''),
+          unread ? UNREAD : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
       >
         <Button
           size="choice"
@@ -399,6 +408,10 @@ function Choose({
         {moved && !save.isPending ? (
           <Button size="choice" onClick={lookAgain}>
             See what changed
+          </Button>
+        ) : unread && !save.isPending ? (
+          <Button size="choice" onClick={onReread}>
+            Try again
           </Button>
         ) : (
           <Button

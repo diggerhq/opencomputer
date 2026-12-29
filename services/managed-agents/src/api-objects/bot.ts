@@ -2,8 +2,11 @@
 
 import type { SessionSettings, SessionStatus } from "./objects.js";
 
-/** `suspended`: published, and its owner has left the organization. */
-export type BotState = "private" | "published" | "suspended";
+/**
+ * `publishing`: made by a publish that has not finished, so it takes no messages; publishing it again finishes it.
+ * `suspended`: published, and its owner has left the organization.
+ */
+export type BotState = "private" | "publishing" | "published" | "suspended";
 /** Who may talk to a published bot: every member of the organization, or these, by member id. */
 export type BotAudience = "org" | { people: string[] };
 

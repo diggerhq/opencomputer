@@ -41,7 +41,9 @@ import { BotAsks } from './publish/BotAsks'
 import { NoBox } from './publish/NoBox'
 import { usePeople } from './publish/people'
 import { TheirBot } from './publish/TheirBot'
-import { botItem, deleteAsk, forLife, keepItem, markDone, mayBeBot, replyTo } from './thread-acts'
+import { Unfinished } from './publish/Unfinished'
+import { isUnfinished } from '../store/bot-calls'
+import { botItem, deleteAsk, doneLabel, forLife, keepItem, markDone, mayBeBot, replyTo } from './thread-acts'
 import { InspectLink } from './InspectLink'
 import { SettingsPickers } from './SettingsPickers'
 import { agoInWords } from './bot-uses'
@@ -218,7 +220,7 @@ export function ThreadPane({ sid, sheet = false }: {
   const people = usePeople()
   const with_ = seenHere?.parent && seenHere.session.conversation?.startsWith('user:') ? seenHere.session.conversation.slice('user:'.length) : null
   const visitor = useS((s) => (with_ && with_ !== s.me ? with_ : null))
-  const visitorName = visitor ? (people?.members.find((m) => m.id === visitor)?.name ?? 'Someone who left') : null
+  const visitorName = visitor ? (people ? (people.members.find((m) => m.id === visitor)?.name ?? 'Someone who left') : 'A teammate') : null
   const seen = useMemo(() => (seenHere && visitorName ? { ...seenHere, title: visitorName } : seenHere), [seenHere, visitorName])
   // A bot's page is two sessions (design 028 8.3): the bot, which the page is of (its name, what it made,
   // what is under it), and the reader's conversation with it, which is what is read and written here.
@@ -245,6 +247,7 @@ export function ThreadPane({ sid, sheet = false }: {
   // A bot the reader has no conversation with yet: there is nothing to act on, only a box, whose first message
   // makes the conversation. Nothing here reads or changes the bot's own thread (design 028 3.1).
   const lone = chat === null
+  const half = useS((s) => isUnfinished(s.bots[sid]))
   const answerNeed = useAnswerNeed()
   const refused = useRefused(cid)
   // Whose name is being edited, so moving to another thread ends the edit.
@@ -355,7 +358,7 @@ export function ThreadPane({ sid, sheet = false }: {
 
   const final = forLife(thread)
   const closed = final && thread.done
-  const fixed = closed || !!visitor
+  const fixed = closed || half || !!visitor
 
   const onDone = () => markDone(surface, thread, confirm)
 
@@ -382,8 +385,8 @@ export function ThreadPane({ sid, sheet = false }: {
         onSelect: () => surface.place(sid, null),
       })
     // While it works, Stop is on the line and this stops it too.
-    if (!thread.done && working && !visitor)
-      items.push({ label: final ? 'Close for good' : 'Mark done', onSelect: onDone })
+    if (!thread.done && (working || half) && !visitor)
+      items.push({ label: doneLabel(surface, thread), onSelect: onDone })
     if (!thread.done && thread.earlier)
       items.push({ label: 'Bring back', onSelect: () => surface.reopen(sid) })
     if (mayBeBot(surface, thread)) items.push(botItem(surface, thread))
@@ -411,7 +414,7 @@ export function ThreadPane({ sid, sheet = false }: {
   const foot = (
     <>
       {final && !closed && !own && <BotAsks bot={thread} />}
-      {final && !closed && !own && !lone && !shown.length && <PublishedLine bot={sid} at={thread.session.createdAt} />}
+      {final && !closed && !half && !own && !lone && !shown.length && <PublishedLine bot={sid} at={thread.session.createdAt} />}
       {(own || !lone) && <LiveStatus sid={own ? sid : cid} />}
       {!own && !lone && <Receipts sid={cid} {...(phone && { className: 'mb-2' })} />}
       {own ? (
@@ -424,6 +427,8 @@ export function ThreadPane({ sid, sheet = false }: {
         </div>
       ) : closed ? (
         <NoBox title={`${thread.title} is closed.`}>Nobody can talk to it any more. Everyone keeps their chats to read.</NoBox>
+      ) : half ? (
+        <Unfinished bot={thread} onRemove={onDone} />
       ) : visitor ? (
         <NoBox
           title={`${thread.title}’s chat with ${path[path.length - 1]?.title ?? 'your bot'}.`}
@@ -616,8 +621,8 @@ export function ThreadPane({ sid, sheet = false }: {
       ) : (
         <Conversation sid={cid} above={cid !== sid ? sid : undefined} />
       )}
-      {/* Not on a bot's page: most of what a bot looks after needs no GitHub. A thread under it asks. */}
-      {!thread.bot && <ConnectCard />}
+      {/* Not on a bot's page: most of what a bot looks after needs no GitHub. A thread under it asks. Nor in a chat only read here. */}
+      {!thread.bot && !visitor && <ConnectCard />}
       {phone ? <Foot>{foot}</Foot> : foot}
     </div>
   )

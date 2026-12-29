@@ -3,7 +3,7 @@ import { Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { useS, useSurface } from '../../hooks'
-import { publishedAs } from '../../store/bot-calls'
+import { publishedAs, unfinishedOf } from '../../store/bot-calls'
 import type { ThreadView } from '../../store/views'
 import { I } from '../icons'
 import { SIDE_ROW } from '../pane-classes'
@@ -17,6 +17,7 @@ export function PublishBox({ bot }: { bot: ThreadView }) {
   const mine = useS((s) => bot.session.owner.id === s.me)
   const known = useS((s) => s.bots[bot.id])
   const made = useS((s) => publishedAs(s.bots, bot.id))
+  const half = useS((s) => !!unfinishedOf(s.bots, bot.id))
   if (!mine || bot.done || known?.state !== 'private') return null
   if (made)
     return (
@@ -40,7 +41,9 @@ export function PublishBox({ bot }: { bot: ThreadView }) {
     <div className="mx-2 mb-2 rounded-lg border px-3 py-2.5">
       <p className="text-sm font-medium">Only you can talk to it</p>
       <p className="text-muted-foreground mt-0.5 text-xs text-pretty">
-        Publish it and your team can too, in the app and in Slack.
+        {half
+          ? 'Publishing it stopped part way. Publish again to finish.'
+          : 'Publish it and your team can too, in the app and in Slack.'}
       </p>
       <Button
         size="sm"

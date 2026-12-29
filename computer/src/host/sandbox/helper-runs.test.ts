@@ -28,10 +28,11 @@ function setup(o: { session?: string } = { session: 'cs_bot' }) {
   }, tm);
   const lists: Record<string, string[]> = { [BOT]: ['acme/site'], 'bot-b2': ['acme/other'] };
   let broken = false;
+  const opened: string[] = [];
   const runs = helperRuns({
     run,
     serve: (socket) => relay.serveHelper(socket, () => ['acme/site', 'acme/secret'], () => true),
-    serveBot: (socket, dir) => relay.serveBotHelper(broken ? path.join(run, 'none', 's') : socket, () => lists[dir]!, () => o.session),
+    serveBot: (socket, dir) => (opened.push(dir), relay.serveBotHelper(broken ? path.join(run, 'none', 's') : socket, () => lists[dir]!, () => o.session)),
   });
   const serving = runs.serve();
   const argvs: string[][] = [];
@@ -43,7 +44,7 @@ function setup(o: { session?: string } = { session: 'cs_bot' }) {
     tm, root: '/r', dataDir: '/data', helperRun: runs.of, image: 'img', running: async () => false, execIn: async () => '',
     enter: async () => ({ place: { id: 'x', person: BOT, workspace: '/w', running: false }, leave() {} }) as unknown as Use,
   });
-  return { run, runs, serving, asked, lists, argvs, scripts, breaks: (b: boolean) => (broken = b) };
+  return { run, runs, serving, asked, lists, argvs, opened, scripts, breaks: (b: boolean) => (broken = b) };
 }
 const socketOf = (argv: string[]) => argv.find((a) => a.startsWith('SP_TOKEN_SOCKET='))!.slice('SP_TOKEN_SOCKET='.length);
 const ask = (socket: string, req: unknown) =>
@@ -73,6 +74,7 @@ describe("the helpers' run directories", () => {
     for (const repos of [['acme/secret'], ['acme/site', 'acme/secret'], [], undefined]) expect(await ask(bot!, { repos })).toEqual({ error: 'not a repository of this workspace' });
     for (const kind of ['memory-repo', 'user-memory-repo', 'thread-mirror', 'thread-history', 'automation-repo', 'opencomputer'])
       expect(await ask(bot!, { kind, repos: ['acme/site'] })).toEqual({ error: "a published bot's helper gets GitHub tokens only" });
+    expect(await ask(bot!, { repos: ['acme/site', 'ACME/site.git', 'acme/Site.GIT'] })).toMatchObject({ token: 't_cs_bot' });
     expect(t.asked).toEqual([expect.objectContaining({ sessionId: 'cs_bot', repos: ['acme/site'] })]);
 
     expect(await ask(pat!, { repos: ['acme/secret'] })).toMatchObject({ token: 't_nobody' });
@@ -133,6 +135,21 @@ describe("the helpers' run directories", () => {
     t.breaks(false);
     await clone(t, BOT);
     expect(t.argvs.length).toBe(1);
+    t.serving.close();
+  });
+
+  it('one that fails to open after its folder was emptied does not take the next one with it', async () => {
+    const t = setup();
+    t.breaks(true);
+    const first = expect(t.runs.of(BOT)).rejects.toThrow();
+    while (!t.opened.length) await null; // tried, and its failure not said yet: that comes only after what follows
+    t.runs.forget(BOT);
+    t.breaks(false);
+    const next = t.runs.of(BOT);
+    await first;
+    await next;
+    await t.runs.of(BOT); // known still: not opened over the one that serves
+    expect(t.opened.length).toBe(2);
     t.serving.close();
   });
 });

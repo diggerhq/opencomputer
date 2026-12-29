@@ -50,6 +50,8 @@ export function removeSession(tx: Tx, s: SessionRec): void {
     tx.remove("doc", s.id);
   }
   // Its part of a bot's feed, and a bot's whole feed with the bot (design 028 3.2). The numbers are not given again.
+  // Of a published bot, whose readers' cursors name events, the places stay (bot-feed.ts `placeOf`).
+  if (s.subject !== null) tx.sql.exec("INSERT OR REPLACE INTO bot_event_gone (key, bot, n) SELECT key, bot, n FROM bot_event WHERE session_id = ?", s.id);
   tx.sql.exec("DELETE FROM bot_event WHERE session_id = ? OR bot = ?", s.id, s.id);
   tx.sql.exec("DELETE FROM bot_use WHERE bot = ?", s.id);
   tx.remove("session", s.id);

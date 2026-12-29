@@ -380,7 +380,7 @@ export function apiHost(d: ApiHostDeps) {
 
   /** The one way to `d.start`. `bot` is the frame's own, never one kept from before: a bot's session without it is refused. */
   async function begin(spec: SessionSpec, { secrets, model, bot }: StartOptions) {
-    const refused = subjectRefusal(spec.owner, bot) ?? (bot && 'this release runs no published bot');
+    const refused = subjectRefusal(spec.owner, bot);
     if (refused) throw new Error(refused);
     return startRetrying(() => d.start(spec, { secrets, model, bot }), spec.sessionId);
   }

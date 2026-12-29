@@ -9,7 +9,7 @@ const tool = (name: string, inputSchema: object = { type: 'object' }) => ({ name
 
 /** A platform whose list and behaviour the test sets, and what it was sent. */
 async function platform() {
-  const p = { tools: [tool('a')], text: undefined as unknown, status: 200, error: '', slowMs: 0, sse: false, cut: false, hang: false, stall: false, valid: 'key-1', seen: [] as { method: string; headers: http.IncomingHttpHeaders }[], url: '', close: () => {} };
+  const p = { tools: [tool('a')], text: undefined as unknown, status: 200, redirect: '', error: '', slowMs: 0, sse: false, cut: false, hang: false, stall: false, valid: 'key-1', seen: [] as { method: string; headers: http.IncomingHttpHeaders }[], url: '', close: () => {} };
   const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
@@ -17,6 +17,7 @@ async function platform() {
     p.seen.push({ method: m.method, headers: req.headers });
     if (req.url !== '/api/managed-agents/v1/mcp') return void res.writeHead(404).end('{}');
     if (req.headers['x-api-key'] !== p.valid) return void res.writeHead(401).end();
+    if (p.redirect) return void res.writeHead(307, { location: p.redirect }).end();
     if (p.hang) return;
     if (p.stall && m.method === 'tools/call') return void res.writeHead(200, { 'content-type': 'text/event-stream' }).write(': open\n\n');
     if (p.cut && m.method === 'tools/call') return void req.socket.destroy();
@@ -66,6 +67,15 @@ describe('the connectors endpoint', () => {
     expect(p.seen[1].headers).not.toHaveProperty('authorization');
     expect(p.seen[1].headers).not.toHaveProperty('cookie');
     expect(p.seen[1].headers).not.toHaveProperty('x-destination');
+  });
+
+  it("takes the session's key to no other origin: a redirect is not followed", async () => {
+    const { p, post } = await setup();
+    const other = await platform();
+    open.push(other);
+    p.redirect = `${other.url}/api/managed-agents/v1/mcp`;
+    expect(JSON.stringify(await (await post('tools/call', { name: 'a' })).json())).toContain('refused the call (307)');
+    expect(other.seen).toEqual([]);
   });
 
   it('answers nobody without an address of its own', async () => {

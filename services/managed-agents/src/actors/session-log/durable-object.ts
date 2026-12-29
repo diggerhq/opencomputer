@@ -628,7 +628,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts: { wait?: boolean; starts?: boolean } = {}): Promise<AcceptResult> {
     let access = await this.accessFor(p);
     // Closed as last told: Org says whether it still is, since what opened it again may not have reached here yet.
-    if (access?.closed && isMessage(entry.kind)) {
+    if (access?.closed && (isMessage(entry.kind) || isPerson(p))) {
       const now = await this.peers.org(p.org).access(this.sessionId()!);
       if (now) this.putAccess(now, true);
       access = now;
@@ -636,7 +636,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (!access) return { ok: false, code: "not_found" };
     const sessionId = this.sessionId()!;
     const starts = opts.starts === true && entry.kind === "turn" && this.holdsOnly(entry.id);
-    if (!starts && !mayWrite(p, entry.kind, access, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
+    // Whether they are among those who write; that it is closed to them has its own reason, which a message is told below.
+    const writes = (a: Access) => mayWrite(p, entry.kind, isMessage(entry.kind) ? { ...a, closed: undefined } : a, sessionId);
+    if (!starts && !writes(access)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
     const body = entry.body ?? null;
     const hash = await hashOf({ kind: entry.kind, body: p.via === "slack" ? withoutNames(body) : body });
     const now = Date.now();
@@ -663,7 +665,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       // By the access held now, not the one read before the awaits above: Org may have said since that this is a bot, or
       // that this person no longer writes here, and once the log holds that, nothing is taken against it.
       const held = this.access ?? access;
-      if (!starts && held !== access && !mayWrite(p, entry.kind, held, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, held, sessionId) ? "not_found" : "forbidden" };
+      if (!starts && held !== access && !writes(held)) return { ok: false, code: isPerson(p) && !knows(p, held, sessionId) ? "not_found" : "forbidden" };
       if (held.bot === true && entry.kind === "turn" && isPerson(p)) return { ok: false, code: "refused", reason: "use_conversation" };
       // The one place a published bot that is closed, suspended or Done takes no message (design 031 1), for any of its threads.
       if (held.closed && isMessage(entry.kind)) return { ok: false, code: "refused", reason: held.closed };
