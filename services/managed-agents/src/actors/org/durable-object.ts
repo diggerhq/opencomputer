@@ -303,6 +303,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     this.ctx.waitUntil(this.drain().catch(() => undefined));
   }
 
+  /** Each purpose that is due. One that throws runs again in a second, and says so each time. */
   override async alarm(): Promise<void> {
     const sql = this.sql;
     await alarms.run(sql, Date.now(), {
@@ -372,7 +373,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         attachments.sweep(sql, Date.now());
         this.flush();
       },
-    });
+    }, (purpose, error) => this.emit("org.alarm_failed", { purpose, error: errorText(error) }, "error"));
   }
 
   /** Who called, recorded (sessions.ts `seen`) before what they asked. */

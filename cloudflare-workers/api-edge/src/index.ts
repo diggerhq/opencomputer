@@ -67,6 +67,7 @@ import {
   handleManagedLinearCallback,
   handleComputerSlackCallback,
   handleComputerSlackConnect,
+  handleConnectorKeyForm,
   handleComputerSlackWebhook,
   handleComputerAgentConnect,
   handleManagedAgentChannelConnection,
@@ -2562,6 +2563,9 @@ const edge = {
       (req.method === "GET" || req.method === "POST")
     ) {
       return reportedEdgeCall(env, ctx, req, "/computer/connect", "connect", (f) => handleComputerSlackConnect(req, env, f));
+    }
+    if (path === "/api/managed-agents/connect/header" && (req.method === "GET" || req.method === "POST")) {
+      return reportedEdgeCall(env, ctx, req, "/connect/header", "connect", (f) => handleConnectorKeyForm(req, env, f));
     }
     if (path === "/api/managed-agents/computer/agent/connect") {
       return reportedEdgeCall(env, ctx, req, "/computer/agent/connect", "connect", (f) => handleComputerAgentConnect(req, env, f));

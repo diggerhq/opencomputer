@@ -232,8 +232,11 @@ export interface WorkspaceDefinition9 {
 export interface PublishedBot9 {
   id: string;
   /** Every repository it may have, whole each time: one no longer here is taken from its folder. */
-  repos: WorkspaceRepo9[];
+  repos: BotRepo9[];
 }
+
+/** One of them. No role, as the organization's memory and knowledge are not a bot's, and no `clone`: the host decides that. */
+export type BotRepo9 = Pick<WorkspaceRepo9, 'name' | 'remote' | 'branch'>;
 
 /** Preview URLs: the host runs the tunnel with `tunnelToken`, and forwards only `ports`, only requests signed with `key` (base64url, 32 bytes). */
 export interface PreviewConfig9 {

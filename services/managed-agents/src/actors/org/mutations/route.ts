@@ -5,7 +5,7 @@
 import { conversationId, isSelf, personKey } from "../conversations.js";
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { actorOwner, ask, conversationTaken, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
-import { placeRefusal } from "../placement.js";
+import { placeRefusal, startRefusal } from "../placement.js";
 import { readSession } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isMember, seesSession, writesSession } from "../who-may.js";
@@ -50,7 +50,7 @@ function whereOf(tx: Tx, owner: string, args: Record<string, unknown>): Where | 
   if (args.under === undefined || args.under === null) return { under: null };
   const under = targetOf(tx.sql, owner, args.under);
   if (!under) return refuse("not_found", "under");
-  const no = placeRefusal(tx.sql, null, under.id);
+  const no = startRefusal(tx.sql, null, under.id);
   return no ? refuse("refused", no) : { under };
 }
 
