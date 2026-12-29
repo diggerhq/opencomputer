@@ -218,7 +218,7 @@ export function PublishDialog({
             ) : null}
             <Not icon={I.x}>
               It starts able to read code, not push it: it asks you when it
-              needs to write to a repository. It can’t hold secrets.
+              needs to write to a repository. It gets none of your secrets.
             </Not>
             <Not icon={I.x}>
               Only members of {org} can talk to it; in Slack, only in public

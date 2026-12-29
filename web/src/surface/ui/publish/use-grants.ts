@@ -22,7 +22,9 @@ export function useGrants(bot: string) {
     retry: false,
   })
   const again = () => client.invalidateQueries({ queryKey: keyFor(bot) })
-  const until = async (e: Pick<BotAsk['proposal'], 'kind' | 'id' | 'rights'>) => {
+  const until = async (
+    e: Pick<BotAsk['proposal'], 'kind' | 'id' | 'rights'>,
+  ) => {
     for (const wait of UNTIL_GIVEN_MS) {
       await new Promise((done) => setTimeout(done, wait))
       await again()
@@ -55,6 +57,15 @@ export function useGrants(bot: string) {
     /** Reads the list until `e` is on it, for some seconds. */
     until,
     add: (e: Entry) => change((rev) => bots.grants.put(bot, e, { rev })),
+    /** A secret by its value, which no answer holds. */
+    give: (name: string, value: string, file: boolean) =>
+      change((rev) =>
+        bots.grants.put(
+          bot,
+          { kind: 'secret', id: name },
+          { rev, value, ...(file ? { file } : {}) },
+        ),
+      ),
     remove: (e: Entry) => change((rev) => bots.grants.remove(bot, e, { rev })),
   }
 }

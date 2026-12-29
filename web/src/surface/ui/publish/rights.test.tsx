@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// A published bot's owner is never told that what lets it push only lets it read.
+// What a published bot's owner reads before a yes is all that it gives, and a secret is given by its value.
 
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -17,6 +17,13 @@ import { PublishedSections } from './PublishedSections'
 
 type Rights = 'read' | 'write'
 const WRITE = 'Let Releases push to acme/api, and merge pull requests there?'
+const SECRET = {
+  kind: 'secret',
+  id: 'STRIPE_KEY',
+  name: 'STRIPE_KEY',
+  label: 'STRIPE_KEY',
+  rights: 'use',
+}
 const bot = { id: 'cs_bot', title: 'Releases' } as ThreadView
 
 let root: Root
@@ -29,9 +36,11 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
+const answer = vi.fn()
+const put = vi.fn()
 const draw = async (
   what: ReactNode,
-  { asked, given }: { asked?: Rights; given?: Rights },
+  { asked, given }: { asked?: Rights | 'secret'; given?: Rights },
 ) => {
   const d = new Draft(emptyRows())
   if (asked)
@@ -50,6 +59,7 @@ const draw = async (
         name: 'acme/api',
         label: 'acme/api',
         rights: asked,
+        ...(asked === 'secret' ? SECRET : {}),
         audience: 'org',
         asked: {
           sessionId: 'cs_chat',
@@ -68,7 +78,9 @@ const draw = async (
     me: 'usr_me',
     host: { platform: 'web', people: vi.fn() },
     bots: {
+      needs: { answer },
       grants: {
+        put,
         list: vi.fn().mockResolvedValue({
           rev: 1,
           grants: given
@@ -135,4 +147,32 @@ const Row = () => {
 it('offers a yes to a write on Home only under the whole of what it gives', async () => {
   expect(await draw(<Row />, { asked: 'read' })).toContain('Yes')
   expect(await draw(<Row />, { asked: 'write' })).not.toContain('Yes')
+})
+
+it('takes a secret’s value where it is asked for, and no yes without one', async () => {
+  put.mockResolvedValue({ rev: 2, grants: [] })
+  await draw(<BotAsks bot={bot} />, { asked: 'secret' })
+  const yes = document.querySelector('button')!
+  expect(yes.disabled).toBe(true)
+  const field = document.querySelector('input')!
+  expect(field.type).toBe('password')
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!.call(field, 'rk_test')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    yes.click()
+    await Promise.resolve()
+  })
+  expect(put).toHaveBeenCalledWith(
+    'cs_bot',
+    { kind: 'secret', id: 'STRIPE_KEY' },
+    { rev: 1, value: 'rk_test' },
+  )
+  expect(answer).not.toHaveBeenCalled()
+  // Closed here at once, and its value with it.
+  expect(document.querySelector('input')).toBeNull()
 })

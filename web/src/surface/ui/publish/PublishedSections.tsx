@@ -16,6 +16,7 @@ import { Section } from '../SideSection'
 import { useConfirm } from '../use-confirm'
 import { AddAccount } from './AddAccount'
 import { AudienceDialog } from './AudienceDialog'
+import { iconOf } from './grant-icon'
 import { usePeople, type People } from './people'
 import { keyOf, rightsLine } from './publish-form'
 import { useAsks, useGrants } from './use-grants'
@@ -65,9 +66,6 @@ export function BotLine({
   )
 }
 
-const iconOf = (kind: BotGrant['kind']) =>
-  kind === 'repository' ? I.repo : I.connection
-
 /** A name for a member: one who left is no longer listed, and none is until the list is read. */
 const nameOf = (people: People | null, id: string) =>
   people
@@ -116,7 +114,9 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
       description: `${
         g.kind === 'repository'
           ? `${bot.title} can’t reach ${g.label} any more. Commits it has not pushed to this repository will be lost.`
-          : `${bot.title} stops acting through ${g.label} at once.`
+          : g.kind === 'secret'
+            ? `${bot.title} has it no more from its next command on. Whoever copied it still has it: to end that, replace it where it came from.`
+            : `${bot.title} stops acting through ${g.label} at once.`
       } What it already read stays in what it knows and in its chats. For a clean break, close this bot and publish afresh.`,
       confirmLabel: 'Take it off',
       destructive: true,

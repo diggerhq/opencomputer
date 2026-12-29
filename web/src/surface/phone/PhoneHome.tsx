@@ -143,7 +143,8 @@ function Row(props: { mark?: 'needs' | 'failed' | 'working'; text: string; whole
 function needChoices(need: NeedRow, pick: (i: number) => void, open: () => void, reply: () => void): Act[] {
   const opts = need.options ?? []
   if (!opts.length) return [{ label: 'Answer…', run: reply }]
-  const all = opts.map((o, i) => ({ label: o.label, lead: i === need.recommend, run: () => pick(i) }))
+  const all = opts.map((o, i) => ({ label: o.label, lead: i === need.recommend, run: () => (need.proposal?.kind === 'secret' && i === 0 ? open() : pick(i)) }))
+  // A secret is given where its value is typed.
   if (opts.length <= 3 && opts.every((o) => o.label.length <= 60)) return all
   return [...all.filter((_, i) => i === need.recommend), { label: `All ${opts.length} answers`, quiet: true, run: open }]
 }

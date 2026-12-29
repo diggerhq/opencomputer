@@ -136,6 +136,17 @@ export function demoPublish(o: {
       Object.assign(row, { what: 'Let Releases use Tracker as Igor?', options: [{ label: 'Yes, it can use it' }, { label: 'No' }] })
       Object.assign(row.proposal, { kind: 'connection', id: 'conn_tracker', name: 'Tracker', label: 'Tracker as Igor', rights: 'use', tools })
     }
+    if (asked.get('ask') === 'write') {
+      const row = rows[rows.length - 1] as unknown as { proposal: object }
+      Object.assign(row, { what: "Let Releases push to acme/billing, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.", options: [{ label: 'Yes, it can write to it' }, { label: 'No' }] })
+      Object.assign(row.proposal, { rights: 'write' })
+    }
+    if (asked.get('ask') === 'secret') {
+      const row = rows[rows.length - 1] as unknown as { proposal: object }
+      labels.set('secret:STRIPE_KEY', 'STRIPE_KEY')
+      Object.assign(row, { what: 'Releases asks you for the secret STRIPE_KEY. Anyone who can talk to it can get the value out of it, so give it one made for this bot, which reaches no more than it needs.', options: [{ label: 'Give it a value' }, { label: 'No' }] })
+      Object.assign(row.proposal, { kind: 'secret', id: 'STRIPE_KEY', name: 'STRIPE_KEY', label: 'STRIPE_KEY', rights: 'use' })
+    }
     if (asked.get('ask') === 'schedule') {
       const input = 'Draft the release notes from what merged since the last release'
       const at = iso(now - 5 * HOUR)
@@ -212,7 +223,9 @@ export function demoPublish(o: {
       if (method === 'PUT') grants = [...grants.filter((g) => g.id !== b), given({ kind: a as BotGrant['kind'], id: b })]
       if (method === 'DELETE') grants = grants.filter((g) => g.id !== b)
       if (method !== 'GET') rev++
-      return ok({ grants, rev, ...(method === 'DELETE' && a === 'repository' ? { notice: 'Commits the bot has not pushed to this repository will be lost.' } : {}) })
+      const closes = method === 'PUT' && a === 'secret' && open
+      if (closes) open = false
+      return ok({ grants, rev, ...(method === 'DELETE' && a === 'repository' ? { notice: 'Commits the bot has not pushed to this repository will be lost.' } : {}) }, closes ? answered(rows.find((r) => r.id === need), next(), 0) : [])
     }
     if (part === 'publish' && method === 'POST') {
       const to = body as unknown as PublishBotBody
