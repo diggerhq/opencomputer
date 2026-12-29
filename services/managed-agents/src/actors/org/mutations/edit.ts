@@ -10,6 +10,7 @@
 import { byOf } from "../../../auth/principal.js";
 import { crockfordId } from "../../../ids/crockford.js";
 import { actorOwner, arranged, changesReaders, nameOf, readRoute, targetOf, unplaced, type RouteEdit } from "../actor.js";
+import { endedForGood } from "../bot-state.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { descendantsOf, readSession, type SessionRec } from "../records.js";
@@ -105,6 +106,7 @@ function setEarlier(ch: Changes, s: SessionRec, earlier: boolean): Outcome {
 function setDone(ch: Changes, s: SessionRec, done: boolean): Outcome {
   if (done === (s.done_at !== null)) return no("already");
   if (done) return offer(ch.tx, ch.by, s, "done", "Mark this done", {});
+  if (endedForGood(ch.tx.sql, s)) return no("bot_ended");
   reopenChain(ch, s);
   return ok;
 }

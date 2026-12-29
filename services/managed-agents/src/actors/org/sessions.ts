@@ -7,7 +7,7 @@ import type { Access } from "../../auth/principal.js";
 import type { CreateSession, ListQuery, OrgCiSettings, OrgSettings, OrgSettingsPatch, SessionPage, SessionPatch, SessionRow, SlackAccessDefault } from "./contract.js";
 import type { Reply, Refusal } from "../../durable/rpc-reply.js";
 import { cursor } from "../../durable/cursor.js";
-import { apiVia, byOf, mayWrite, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, CLOSED_WORDS, mayWrite, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { runMutation, type MutationOutcome } from "./mutations/run.js";
 import { fullName, storedRepository } from "./repository.js";
@@ -17,6 +17,7 @@ import { slackFilesSetting } from "./attachments.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
 import { recheckSources } from "./actor.js";
 import { accessRows, audienceOf } from "./audience.js";
+import { closedOf, ownerMoved } from "./bot-state.js";
 import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
 import { agentsOf, conversationsOf, isSelf, selfOf } from "./conversations.js";
@@ -43,7 +44,7 @@ const notFound = (): Refusal => refusal("session_not_found", 404, "No such sessi
 export function apiSession(sql: Sql, s: SessionRec, p?: Principal): SessionRow {
   const { kind: _kind, version: _version, audience: _audience, checkAt: _checkAt, runOf, ...row } = sessionRow(sql, s);
   const session = { ...row, parent: s.parent_session, run: runOf };
-  return (p ? { ...session, canManageAccess: managesAccess(p, s) } : session) as unknown as SessionRow;
+  return (p ? { ...session, canManageAccess: managesAccess(sql, p, s) } : session) as unknown as SessionRow;
 }
 
 /** Keep `meta.org` and `meta.admins` as last seen (spec 36.1). */
@@ -53,7 +54,7 @@ export function seen(sql: Sql, p: Principal): void {
   // A Slack principal never says whether its member is an admin: it neither makes nor unmakes one.
   if (p.kind !== "member" || !p.subject.startsWith("usr_") || p.via === "slack") return;
   // Back in the organization: what they own may run again (schedule-turns.ts).
-  sql.exec("DELETE FROM departed WHERE member = ?", p.subject);
+  if (sql.exec("DELETE FROM departed WHERE member = ? RETURNING member", p.subject).length > 0) transact(sql, Date.now(), (tx) => ownerMoved(tx, p.subject));
   const admins = parse<string[]>(meta.admins, []);
   if (p.admin === admins.includes(p.subject)) return;
   const next = p.admin ? [...admins, p.subject] : admins.filter((a) => a !== p.subject);
@@ -70,9 +71,10 @@ const MODES: SessionAccess["mode"][] = ["owner", "org", "people"];
 
 /**
  * Whether `p` may change a session's access (`canManageAccess`): its owner only, owner first (spec 36.1). Not a
- * person it is shared with, not an admin; never a Slack session's.
+ * person it is shared with, not an admin; never a Slack session's, nor a bot's or its conversation's (bot-state.ts).
  */
-export function managesAccess(p: Principal, s: SessionRec): boolean {
+export function managesAccess(sql: Sql, p: Principal, s: SessionRec): boolean {
+  if (isSelf(s) || isConversation(sql, s)) return false;
   if (parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
   return ownsSession(p, s);
 }
@@ -104,15 +106,6 @@ export function parseAccess(sql: Sql, value: unknown): SessionAccess | Refusal {
     people.push(id);
   }
   return { mode, people: [...new Set(people)].sort() };
-}
-
-/**
- * Change a session's access. A bot's is each of its conversations' (design 028 5.1): asked of the bot or of one of
- * them, it is set on all of them in this transaction.
- */
-function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
-  const self = selfOf(tx.sql, s) ?? s;
-  for (const each of [self, ...conversationsOf(tx.sql, self)]) setAccessOf(tx, each, wanted);
 }
 
 /** `s` is shared as `as` is: the conversation that stayed beneath a thread while it was no bot (conversations.ts `follow`). */
@@ -255,6 +248,9 @@ export function createSession(
     const no = parent ? placeRefusal(sql, null, parent.id) : null;
     if (no === "is_conversation") return refusal("refused", 409, "Nothing is started under a bot's conversation. Start it under the bot.", { reason: "is_conversation" });
     if (no) return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
+    // Nothing begins as a published bot that takes no message (design 031 1).
+    const closed = parent ?? starter ? closedOf(sql, (parent ?? starter)!) : null;
+    if (closed) return refusal("refused", 409, CLOSED_WORDS[closed], { reason: closed });
     if (starter) {
       // The open, unfinished threads this agent started, wherever they live. A person's start is never refused by count.
       // A bot and its conversations are one starter (design 028 5.1).
@@ -348,6 +344,8 @@ const WORDS: Record<string, string> = {
   conversation_taken: "Another session has the id its owner's conversation with it would have.",
   slack_thread: "A thread in Slack cannot be a bot yet.",
   is_conversation: "A bot's conversation ends with its bot, stays where it is, and is not a bot itself.",
+  bot_access: "A bot is its owner's alone, and so are its conversations.",
+  bot_ended: CLOSED_WORDS.bot_ended,
 };
 
 /** A mutation run for the session API (spec 37.2): its refusal as the API's. */
@@ -395,11 +393,12 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
       if (!refused && patch.access !== undefined) {
         const slack = parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack";
         if (slack) refused = refusal("forbidden", 403, "A Slack session's access is set in its thread (`!access`).", { reason: "access_in_slack" });
-        else if (!managesAccess(p, s)) refused = ownerOnly("Only the session's owner can change who has access. Ask them to share it.");
+        else if (isMember(p) && ownsSession(p, s) && (isSelf(s) || isConversation(sql, s))) refused = refusal("refused", 409, WORDS.bot_access, { reason: "bot_access" });
+        else if (!managesAccess(sql, p, s)) refused = ownerOnly("Only the session's owner can change who has access. Ask them to share it.");
         else {
           const wanted = parseAccess(sql, patch.access);
           if ("ok" in wanted) refused = wanted;
-          else setAccess(tx, s, wanted);
+          else setAccessOf(tx, s, wanted);
         }
       }
       if (!refused && patch.settings !== undefined) {

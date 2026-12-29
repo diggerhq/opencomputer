@@ -27,7 +27,7 @@ import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js"
 import { DurableObject } from "cloudflare:workers";
 
 import { alarms } from "../../durable/alarms.js";
-import { apiVia, byOf, byOfActor, isPerson, knows, mayRead, mayWrite, type Access, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, byOfActor, isPerson, knows, mayRead, mayWrite, type Access, type Closed, type Principal } from "../../auth/principal.js";
 import { computerOf, liveOf, orgOf, slackOf, type ActorEnv } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { cursor } from "../../durable/cursor.js";
@@ -36,7 +36,7 @@ import { withoutNames } from "../../slack-api/turn-input.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
-import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type MessageProgress, type Summary } from "./contract.js";
+import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, isMessage, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type MessageProgress, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
@@ -506,7 +506,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (this.access?.agents && (reread ? access.revision < this.access.revision : access.revision <= this.access.revision)) return;
     const agents = access.agents ?? [];
     this.sql.exec(
-      "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents, bot) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents, bot, closed) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       access.owner,
       access.audience,
       JSON.stringify(access.writers),
@@ -515,13 +515,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       access.revision,
       JSON.stringify(agents),
       access.bot === true ? 1 : 0,
+      access.closed ?? null,
     );
-    this.access = { owner: access.owner, audience: access.audience, writers: access.writers, agents, readers: access.readers, machine: access.machine, revision: access.revision, ...(access.bot === true ? { bot: true } : {}) };
+    this.access = { owner: access.owner, audience: access.audience, writers: access.writers, agents, readers: access.readers, machine: access.machine, revision: access.revision, ...(access.bot === true ? { bot: true } : {}), ...(access.closed ? { closed: access.closed } : {}) };
   }
 
   private loadAccess(): Access | null {
     const row = this.sql
-      .exec<{ owner: string; audience: string; writers: string; readers: string; machine: string; revision: number; agents: string | null; bot: number | null }>("SELECT * FROM access WHERE k = 1")
+      .exec<{ owner: string; audience: string; writers: string; readers: string; machine: string; revision: number; agents: string | null; bot: number | null; closed: Closed | null }>("SELECT * FROM access WHERE k = 1")
       .toArray()[0];
     if (!row) return null;
     return {
@@ -534,6 +535,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       machine: row.machine,
       revision: row.revision,
       ...(row.bot === 1 ? { bot: true } : {}),
+      ...(row.closed ? { closed: row.closed } : {}),
     };
   }
 
@@ -622,7 +624,13 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
    * only for a turn, on a log that holds nothing else.
    */
   async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts: { wait?: boolean; starts?: boolean } = {}): Promise<AcceptResult> {
-    const access = await this.accessFor(p);
+    let access = await this.accessFor(p);
+    // Closed as last told: Org says whether it still is, since what opened it again may not have reached here yet.
+    if (access?.closed && isMessage(entry.kind)) {
+      const now = await this.peers.org(p.org).access(this.sessionId()!);
+      if (now) this.putAccess(now, true);
+      access = now;
+    }
     if (!access) return { ok: false, code: "not_found" };
     const sessionId = this.sessionId()!;
     const starts = opts.starts === true && entry.kind === "turn" && this.holdsOnly(entry.id);
@@ -655,6 +663,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       const held = this.access ?? access;
       if (!starts && held !== access && !mayWrite(p, entry.kind, held, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, held, sessionId) ? "not_found" : "forbidden" };
       if (held.bot === true && entry.kind === "turn" && isPerson(p)) return { ok: false, code: "refused", reason: "use_conversation" };
+      // The one place a published bot that is closed, suspended or Done takes no message (design 031 1), for any of its threads.
+      if (held.closed && isMessage(entry.kind)) return { ok: false, code: "refused", reason: held.closed };
       const insert = (state: "waiting" | "delivered") =>
         this.sql.exec(
           `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at, cause, surface_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
