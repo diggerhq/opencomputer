@@ -1,6 +1,6 @@
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import type { BotAudience } from "../src/api-objects/bot.js";
+import type { BotAudience, BotProposal } from "../src/api-objects/bot.js";
 import type { Principal } from "../src/auth/principal.js";
 import { ComputerSessionsApi } from "../src/actors/computer/session-drain.js";
 import { accessOf } from "../src/actors/org/access.js";
@@ -312,9 +312,13 @@ describe("the keys of a published bot's sessions, among themselves", () => {
 
   // The runner reads a page and the overview for its agent, whom anyone in the conversation can ask what they say.
   it("shows a conversation's own key no other conversation's needs, on any page or in the overview, and the bot's key all; /bots/{bot} is neither's", async () => {
-    const { BOT, byKey, say, need } = await world();
+    const { BOT, byKey, call, say, store, need } = await world();
     const [ben, cat] = [(await say(BEN!)).body.sessionId, (await say(CAT!)).body.sessionId] as [string, string];
     const [bens, cats, bots] = [await need(ben), await need(cat), await need(BOT)];
+    // What the bot asks its owner is in neither's answer, the bot's own included.
+    const proposal = { kind: "connection", id: "con_1", name: "Linear", label: "Linear (ana@acme.test)", rights: "use", audience: "org", asked: { sessionId: ben, reason: "to see the ticket", at: new Date().toISOString() } } as BotProposal;
+    const owners = await store((sql) => transact(sql, Date.now(), (tx) => addNeed(tx, { sessionId: BOT, what: "Add Linear?", options: [{ label: "Yes" }], recommend: null, holds: null, proposal })));
+    expect((await call(ANA!, "GET", `/bots/${BOT}/needs`)).body.needs.map((n: any) => n.id)).toContain(owners);
     const ids = (needs: { id: string }[]) => new Set(needs.map((n) => n.id));
     const onPage = async (as: string, of: string) => {
       const { status, body } = await byKey(as, "GET", `/work/threads/${of}/page`);
@@ -325,7 +329,7 @@ describe("the keys of a published bot's sessions, among themselves", () => {
     expect(await onPage(ben, ben)).toEqual(new Set([bens]));
     const page = (await onPage(ben, BOT)) as Set<string>;
     expect(page).toContain(bens);
-    const hidden = [cats];
+    const hidden = [cats, owners];
     expect(hidden.filter((n) => page.has(n))).toEqual([]);
     expect(await onPage(ben, cat)).toBe(404);
     const overview = await inOverview(ben);
