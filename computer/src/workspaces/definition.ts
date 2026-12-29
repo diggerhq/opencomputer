@@ -60,11 +60,11 @@ export function repoSlug(remote: string) {
   return m ? `${m[1]}/${m[2]}` : remote;
 }
 
-/** `owner/name` of each repository a checkout put in a fork whose remote is GitHub's. */
-export function checkedOutFromGitHub(results: CheckoutResult[]): string[] {
+/** `owner/name` of each repository a checkout put in a fork whose remote is GitHub's, by the definition the fork follows. */
+export function checkedOutFromGitHub(results: CheckoutResult[], definition: () => Definition): string[] {
   const names = new Set(results.filter((r) => !r.error).map((r) => r.name));
   if (!names.size) return []; // before the definition is read, which throws when there is none
-  return loadDefinition().repos.filter((r) => names.has(r.name) && /^https:\/\/github\.com\//i.test(r.remote)).map((r) => repoSlug(r.remote));
+  return definition().repos.filter((r) => names.has(r.name) && /^https:\/\/github\.com\//i.test(r.remote)).map((r) => repoSlug(r.remote));
 }
 
 /** The organization's knowledge repository (work tracking): eager whatever its `clone` says. */

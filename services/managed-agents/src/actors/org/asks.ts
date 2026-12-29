@@ -87,7 +87,7 @@ export function ask(tx: Tx, p: Principal, args: { sid: unknown; kind: unknown; r
   for (const n of earlier) if (n.state === "open") lapse(tx, bot, n);
   const { kind, id, label, rights } = entry;
   const proposal: BotProposal = { kind, id, label, rights, audience: JSON.parse(audience), asked: { sessionId: s.id, reason: args.reason, at: new Date(tx.now).toISOString() } };
-  const needId = addNeed(tx, { sessionId: bot.id, ...question(bot, entry), recommend: null, holds: null, audience: bot.audience, proposal });
+  const needId = addNeed(tx, { sessionId: bot.id, ...question(bot, entry), recommend: null, holds: null, proposal });
   asked(tx, needId, s.id, entry.ownerUserId);
   tx.occurFor("thread.attention", bot, byOf(p));
   return reply(needId);

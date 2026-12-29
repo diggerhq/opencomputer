@@ -4,7 +4,8 @@ import { byOf, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { readSession, type SessionRec } from "./records.js";
 import type { Sees } from "./bot-feed.js";
-import { ofSpeaker, selfOf } from "./conversations.js";
+import { closedOf } from "./bot-state.js";
+import { holderOf, ofSpeaker, selfOf } from "./conversations.js";
 import { sharedWith } from "./audience.js";
 import { parse } from "./parse-json.js";
 
@@ -35,6 +36,12 @@ export function audiencesOf(p: Principal): string[] {
 
 export const isMember = (p: Principal): boolean => p.kind === "member" || p.kind === "key";
 export const ownsSession = (p: Principal, s: Pick<SessionRec, "owner">): boolean => isMember(p) && s.owner === p.subject;
+/**
+ * Whether a thread is this person's to name, to keep and to put its questions away: its owner, but of a published bot's
+ * conversation its person, for as long as they may talk to the bot, and never the bot's owner (design 031 2).
+ */
+export const holdsSession = (sql: Sql, p: Principal, s: SessionRec): boolean =>
+  isMember(p) && holderOf(s) === p.subject && !(ofSpeaker(s) && closedOf(sql, s) !== null);
 export const isOwnSession = (p: Principal, sessionId: string): boolean => p.kind === "agent" && p.session === sessionId;
 
 /**

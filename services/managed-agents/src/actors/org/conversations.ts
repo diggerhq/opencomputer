@@ -49,6 +49,16 @@ export const ofSpeaker = (s: Pick<SessionRec, "subject" | "conversation_key">): 
 /** The member whose conversation a published bot's key is, `user:<member>` or `user:<member>:<their client's key>`; null when it names none. */
 export const personOf = (key: string): string | null => /^user:(usr_[0-9a-z]+)(?::.+)?$/.exec(key)?.[1] ?? null;
 
+/**
+ * Whose a thread is to look after (design 031 2, guarantee 8): its owner's, but a published bot's conversation is its
+ * person's. What it asks, they are asked; what is changed of it, they change and undo.
+ */
+export const holderOf = (s: Pick<SessionRec, "subject" | "conversation_key" | "owner">): string => (ofSpeaker(s) && personOf(s.conversation_key!)) || s.owner;
+
+/** The audience of what a thread asks, and of what its holder did to it: the thread's own, but in a published bot's conversation its person alone. */
+export const heldAudience = (s: Pick<SessionRec, "subject" | "conversation_key" | "owner" | "audience">): string =>
+  ofSpeaker(s) ? `member:${holderOf(s)}` : s.audience;
+
 /** The key a conversation is kept by for the member who names it `key`: beneath a published bot a client's key is theirs, so two members' same key is two conversations. */
 export const storedKey = (bot: Pick<SessionRec, "subject">, member: string, key: string): string =>
   bot.subject !== null && isClientKey(key) ? `${personKey(member)}:${key}` : key;

@@ -8,6 +8,8 @@
 // - It holds each repository's name, remote and branch, and nothing else a frame may say: no role, so nothing tells a bot of
 //   the organization's memory or knowledge repository, which are for people's threads to write.
 // - Each is cloned when a session checks it out (`lazy`), never ahead. A checkout finds its repository in this list or fails.
+// - The file says which revision its list is, and `asked`, the newest a frame has brought: the two differ while the clones a
+//   newer list no longer has are still to be removed.
 // - Replacing the list is host/sandbox/bots.ts's, which first takes away the clones that are no longer on it.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -28,29 +30,39 @@ export function botRepos(sent: unknown): WorkspaceRepo[] {
   return repos.map(({ name, remote, branch }) => ({ name, remote, ...(branch && { branch }), clone: 'lazy' }));
 }
 
-/** The list a bot's folder follows now; undefined before the first. */
-export function botList(dir: string): WorkspaceRepo[] | undefined {
-  const file = listFile(dir);
-  return existsSync(file) ? botRepos(JSON.parse(readFileSync(file, 'utf8')).repos) : undefined;
+export interface BotList {
+  repos: WorkspaceRepo[];
+  /** The frame's revision of `repos`; -1 before the first list is in place. */
+  revision: number;
+  /** The newest revision seen: no older list is followed, also when that one is not in place yet. */
+  asked: number;
 }
 
-export function saveBotList(dir: string, repos: WorkspaceRepo[]): void {
+/** The list a bot's folder follows now; undefined before the first. */
+export function botList(dir: string): BotList | undefined {
+  const file = listFile(dir);
+  if (!existsSync(file)) return;
+  const { repos, revision, asked } = JSON.parse(readFileSync(file, 'utf8'));
+  return { repos: botRepos(repos), revision, asked };
+}
+
+export function saveBotList(dir: string, list: BotList): void {
   if (!isBotDir(dir)) throw new Error(`not a published bot's folder: ${dir}`);
   const file = listFile(dir);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ repos }, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(tmp, `${JSON.stringify(list, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, file);
 }
 
 /** The definition the folder's clones and worktrees follow. Read at every use, as `loadDefinition`. */
 export const definitionOf = ({ dir }: { dir: string }): Definition =>
-  isBotDir(dir) ? resolveDefinition({ repos: botList(dir) ?? [] }, HOST_DATA, dir) : loadDefinition();
+  isBotDir(dir) ? resolveDefinition({ repos: botList(dir)?.repos ?? [] }, HOST_DATA, dir) : loadDefinition();
 
 /** What a container's `definition.json` says: its folder's definition. No folder, no text: a spare is nobody's until it is bound (host/sandbox/spares.ts). */
 export function definitionText(dir?: string): string | undefined {
   if (dir === undefined) return;
-  if (isBotDir(dir)) return `${JSON.stringify({ repos: botList(dir) ?? [] }, null, 2)}\n`;
+  if (isBotDir(dir)) return `${JSON.stringify({ repos: botList(dir)?.repos ?? [] }, null, 2)}\n`;
   const file = definitionFile();
   return file && readFileSync(file, 'utf8');
 }
