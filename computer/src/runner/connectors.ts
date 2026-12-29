@@ -33,7 +33,8 @@
 // - no trouble of the platform's reaches a harness outside a call: its first
 //   handshake and lists wait FIRST_MS at most, together, then get the last list,
 //   or an empty one. A turn waits TURN_MS at
-//   most; what comes later is found before the next.
+//   most, or FIRST_MS while there is no list yet; what comes later is found
+//   before the next.
 
 import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
@@ -169,7 +170,7 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
         return log.info('connectors: the platform has no MCP route; serving no tools');
       }
       const r = resultOf(answered, id);
-      if (!res.ok || !Array.isArray(r?.tools)) throw new Error(`the platform answered ${res.status} without a list`);
+      if (!res.ok || !Array.isArray(r?.tools)) throw new Error(`the platform answered ${res.status}${codeOf(answered)} without a list`);
       tools.push(...r.tools.filter((t: any) => typeof t?.name === 'string'));
       if (id === 1) text = textOf(r); // the same on every page
       cursor = r.nextCursor;
@@ -203,6 +204,7 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
       return answer(res, m, handshake(m, modern, text), modern);
     }
     const { tools, digests } = await current(link);
+    if (!last && listing) log.warn('connectors: a harness listed before the platform had answered; it starts without the tools');
     link.held ??= digests;
     answer(res, m, { result: { tools, ...(modern && COMPLETE) } });
   };
@@ -273,7 +275,8 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
         url: `http://127.0.0.1:${port}/${id}`,
         relist: () => void (link.held = undefined),
         async drift() {
-          await within(refresh(), TURN_MS);
+          // A spare listed before it had a session, so holds nothing: each turn waits for the first list as a cold start does, until there is one.
+          await within(refresh(), last ? TURN_MS : FIRST_MS);
           // A harness that has not listed yet will be given the list as it is then, or, where a repository turned the server off, never asks.
           const d = link.held && last ? compare(link.held, last.digests) : 'none';
           if (d === 'none') return (behind = { list: '', times: 0 }), d;
@@ -318,6 +321,23 @@ export function resultOf(text: string, id: unknown): any {
     if (r) return r;
   }
   return undefined;
+}
+
+/** What the platform calls its refusals of this route; the numbers are JSON-RPC's. */
+const CODES = new Set([
+  'unauthorized', 'forbidden', 'origin_forbidden', 'computer_key_forbidden', 'session_key_required', 'session_mismatch', 'session_ended', 'published_bot', 'internal_error',
+  '-32700', '-32600', '-32601', '-32602', '-32603', '-32020', '-32022',
+]);
+
+/** The platform's own word for a refusal, for the log: of an answer that is no list, only a code known here is kept. */
+function codeOf(text: string): string {
+  try {
+    const e = JSON.parse(text)?.error;
+    const code = String(e?.data?.code ?? e?.code ?? '');
+    return CODES.has(code) ? ` (${code})` : '';
+  } catch {
+    return '';
+  }
 }
 
 const UNKNOWN = 'Whether the call took effect is not known: check before calling again.';
