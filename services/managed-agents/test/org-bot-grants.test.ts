@@ -658,7 +658,7 @@ describe("a published bot writes to a repository", () => {
 
 /** Whoever talks to the bot can bring it to say a secret, so what matters is that it has only those its owner gave it, for as long as they say. */
 describe("a published bot's secret", () => {
-  const VALUE = "sk_live_0123456789abcdef";
+  const VALUE = "the value only this bot has";
   const secrets = async () => {
     const w = await world();
     const ben = (await w.call(BEN, "POST", `/bots/${w.BOT}/conversations/me/messages`, { text: "Hello" })).body.sessionId as string;
