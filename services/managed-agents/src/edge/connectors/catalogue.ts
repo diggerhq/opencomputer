@@ -43,7 +43,6 @@ export const CATALOGUE: readonly CatalogueEntry[] = [
   { id: "contentful", name: "Contentful", authConfig: "ac_RfqrGNLy8aE3" },
   { id: "crowdin", name: "Crowdin", authConfig: "ac_hPhLlvofXB2d" },
   { id: "dart", name: "Dart", authConfig: "ac_sQ4qd_Q3wLBJ" },
-  { id: "daytona", name: "Daytona", authConfig: "ac_DJmsVMuU-bsd" },
   { id: "dialpad", name: "Dialpad", authConfig: "ac_siGllfc4hqJO" },
   { id: "discord", name: "Discord", authConfig: "ac_-g6NZkeHKwVo" },
   { id: "discordbot", name: "Discord bot", authConfig: "ac_DKatxUEv1eZc" },
