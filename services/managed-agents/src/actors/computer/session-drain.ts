@@ -96,6 +96,12 @@ export const STALE_EPOCH_RESEND_MS = 5_000;
 const APPLIED_MAX = 1_024;
 /** A journal gap closes the host's socket (it reconnects and resends from the last ack) at most this often. */
 export const GAP_CLOSE_INTERVAL_MS = 30_000;
+/**
+ * Appends of one session out at the log at once. A host sends a batch (512 KiB at most) without waiting for the ack
+ * of the one before, and a backlog whole after a relink: this bounds what the log's queue holds of a session. A
+ * batch past it is sent when the ones before it are answered.
+ */
+export const JOURNAL_OUT_MOST = 8;
 const TICKETS_PER_MINUTE = 60;
 /** Who typed while no host was there is told to it at its `hello`, for this long: a page still typing asks again every 45 s. */
 export const PREPARE_WAITS_MS = 5 * 60_000;
@@ -374,7 +380,7 @@ export class ComputerSessionsApi {
     },
   });
   /** A session's journal batches that are out: the log's stub they went by, and the last one's answer taken. */
-  private readonly chains = new Map<string, { log: SessionLogRpc; last: Promise<void> }>();
+  private readonly chains = new Map<string, { log: SessionLogRpc; last: Promise<void>; out: number; held: number }>();
   private readonly tickets = new Map<string, number[]>();
   private gapClosedAt = 0;
   /** People (their `dir`) who typed while no host was there, and until when it is worth telling it. In memory: a hint, like `watches`. */
@@ -1226,9 +1232,9 @@ export class ComputerSessionsApi {
       return Promise.resolve();
     }
     if (!Number.isInteger(epoch) || !Array.isArray(events)) return Promise.resolve();
-    const ahead = this.chains.get(sessionId);
     // One stub while batches are out: its calls reach the log in the order they are made.
-    const log = ahead?.log ?? this.log(sessionId);
+    const chain = this.chains.get(sessionId) ?? { log: this.log(sessionId), last: Promise.resolve(), out: 0, held: 0 };
+    const { log } = chain;
     // Said beside the append, not after it: what extends a reply that exists is shown without waiting for the log.
     if (events.length) this.threads.events(sessionId, epoch, events);
     // Sent as the frame comes, not when the batches before it are answered: the log takes them one at a time in
@@ -1238,15 +1244,30 @@ export class ComputerSessionsApi {
     // An empty batch is the host asking for the epoch it is missing (a held frame past its deadline,
     // review r3 P1-1): answered as a stale batch is, rate-limited. At the log's epoch it is nothing.
     // The epoch is the SessionLog's (spec 40.10): read there, never kept here.
-    const out = new Promise<AppendResult | Awaited<ReturnType<SessionLogRpc["epochTail"]>>>((resolve) =>
-      resolve(events.length ? log.append(this.identity(sessionId), epoch, events) : log.epochTail(this.identity(sessionId))),
-    ).then(
-      (value) => ({ value, at: performance.now() }),
-      (error: unknown) => ({ error, at: performance.now() }),
-    );
+    let sent = received;
+    const send = () => {
+      chain.out++;
+      sent = performance.now();
+      return new Promise<AppendResult | Awaited<ReturnType<SessionLogRpc["epochTail"]>>>((resolve) =>
+        resolve(events.length ? log.append(this.identity(sessionId), epoch, events) : log.epochTail(this.identity(sessionId))),
+      ).then(
+        (value) => ({ value, at: performance.now() }),
+        (error: unknown) => ({ error, at: performance.now() }),
+      );
+    };
+    // At most `JOURNAL_OUT_MOST` out; one past that waits for its turn, and so does every one behind it, or it
+    // would reach the log first.
+    const held = chain.held > 0 || chain.out >= JOURNAL_OUT_MOST;
+    if (held) chain.held++;
+    let out = held ? undefined : send();
     // Answers are taken in the order of their batches: the row, the ack and the writer never hear a later one first.
     const run = async () => {
+      if (!out) {
+        chain.held--;
+        out = send();
+      }
       const answer = await out;
+      chain.out--;
       const ran = performance.now();
       if ("error" in answer) throw answer.error;
       if (!events.length) {
@@ -1261,20 +1282,21 @@ export class ComputerSessionsApi {
         sessionId,
         epoch,
         events,
-        appendMs: answer.at - received,
+        appendMs: answer.at - sent,
         chainWaitMs: ran - answer.at,
-        preMs: 0,
+        preMs: sent - received,
         postMs: acked - ran,
         ...(result.ok ? { ackMs: acked - received } : {}),
         result,
       });
     };
-    const next = (ahead?.last ?? Promise.resolve()).then(run).catch((error: unknown) => {
+    const next = chain.last.then(run).catch((error: unknown) => {
       console.error(JSON.stringify({ level: "error", event: "computer.journal_append_failed", sessionId, message: String(error) }));
     });
-    this.chains.set(sessionId, { log, last: next });
+    chain.last = next;
+    this.chains.set(sessionId, chain);
     void next.finally(() => {
-      if (this.chains.get(sessionId)?.last === next) this.chains.delete(sessionId);
+      if (chain.last === next) this.chains.delete(sessionId);
     });
     return next;
   }

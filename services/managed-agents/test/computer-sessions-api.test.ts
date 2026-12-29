@@ -13,6 +13,7 @@ import {
   ComputerSessionsApi,
   type Ahead,
   GAP_CLOSE_INTERVAL_MS,
+  JOURNAL_OUT_MOST,
   RECOVER_AFTER_MS,
   PREPARE_WAITS_MS,
   PLAN_AWAITED_MS,
@@ -89,6 +90,8 @@ class FakeLog {
   hold = false;
   /** The next append fails as a call that did not reach the log does. */
   lose = false;
+  /** The next append is stored and its answer fails. */
+  loseAnswer = false;
   /** One at a time, as the log's own queue. */
   private writing: Promise<unknown> = Promise.resolve();
   async append(identity: unknown, epoch: number, events: ApiEvent[]): Promise<AppendResult> {
@@ -101,6 +104,10 @@ class FakeLog {
     const run = this.writing.then(() => this.store(identity, epoch, events));
     this.writing = run;
     const result = await run;
+    if (this.loseAnswer) {
+      this.loseAnswer = false;
+      throw new Error("answer lost");
+    }
     if (this.hold) await new Promise<void>((r) => this.held.set(first, r));
     return result;
   }
@@ -348,6 +355,52 @@ describe("journal: single writer, no gaps, no duplicates", () => {
     log.held.get(3)!();
     await done;
     expect(f.frames("journal-ack").map((a) => a.seq)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("at most JOURNAL_OUT_MOST appends of a session are out: the batches past it go in order as their turn comes", async () => {
+    const f = fixture();
+    await created(f);
+    const log = f.logOf(SID);
+    log.hold = true;
+    const all = Array.from({ length: JOURNAL_OUT_MOST + 3 }, (_, i) => i + 1);
+    const done = Promise.all(all.map((seq) => f.api.journal(SID, 1, [event(seq)])));
+    const out = all.slice(0, JOURNAL_OUT_MOST);
+    await vi.waitFor(() => expect(log.held.size).toBe(JOURNAL_OUT_MOST));
+    expect(log.sent).toEqual(out);
+    // All but the first answered: nothing is taken, so nothing more is sent.
+    for (const seq of out.slice(1)) log.held.get(seq)!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(log.sent).toEqual(out);
+    expect(f.frames("journal-ack")).toEqual([]);
+    log.held.get(1)!();
+    // One held behind another is not sent ahead of it, though fewer than the bound are out by then.
+    for (const seq of all.slice(JOURNAL_OUT_MOST)) {
+      await vi.waitFor(() => expect(log.held.has(seq)).toBe(true));
+      expect(log.sent).toEqual(all.slice(0, seq));
+      log.held.get(seq)!();
+    }
+    await done;
+    expect(log.sent).toEqual(all);
+    expect(f.frames("journal-ack").map((a) => a.seq)).toEqual(all);
+    // The session is at rest: the next burst goes out at once again.
+    log.held.clear();
+    const more = [1, 2].map((n) => f.api.journal(SID, 1, [event(all.length + n)]));
+    expect(log.sent.slice(-2)).toEqual([all.length + 1, all.length + 2]);
+    await vi.waitFor(() => expect(log.held.size).toBe(2));
+    for (const release of log.held.values()) release();
+    await Promise.all(more);
+    expect(f.frames("journal-ack").at(-1)!.seq).toBe(all.length + 2);
+  });
+
+  it("a batch whose answer was lost after the log stored it is acked by the next one's answer", async () => {
+    const f = fixture();
+    await created(f);
+    const log = f.logOf(SID);
+    log.loseAnswer = true;
+    await Promise.all([f.api.journal(SID, 1, [event(1)]), f.api.journal(SID, 1, [event(2)])]);
+    expect(log.ack).toBe(2);
+    expect(f.frames("journal-ack").map((a) => a.seq)).toEqual([2]);
+    expect(f.closed).toEqual([]);
   });
 
   it("a batch that did not reach the log: those sent behind it are a gap, none is acked, and the host resends", async () => {

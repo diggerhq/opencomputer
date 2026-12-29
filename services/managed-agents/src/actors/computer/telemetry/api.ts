@@ -66,7 +66,7 @@ export interface JournaledBatch {
   appendMs: number;
   /** The append answered → its answer taken (the answers of earlier batches are taken first), ms. */
   chainWaitMs?: number;
-  /** Frame received → the append RPC sent, ms: nothing is waited for. */
+  /** Frame received → the append RPC sent, ms: 0 unless `JOURNAL_OUT_MOST` of the session were out, when it is the wait for its turn. */
   preMs?: number;
   /** The append answered → the row updated and the ack sent, ms. */
   postMs?: number;
