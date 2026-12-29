@@ -1,5 +1,5 @@
 // What Codex asks of Calvin mid-turn (server requests): approvals for a
-// command or a file change, questions for the person, and calls to Calvin's
+// command, a file change or a connector's tool, questions for the person, and calls to Calvin's
 // own tools (served as dynamic tools). Each becomes a gate ask in the seam's
 // vocabulary (../types.ts) and its answer Codex's reply.
 //
@@ -18,6 +18,7 @@
 //   `invoke` (schema-checked).
 
 import { log } from '../../../log.js';
+import { CONNECTORS } from '../../connectors.js';
 import { READ_TOOLS } from '../../threads.js';
 import { type CalvinTool, invoke, jsonSchema } from '../../tool.js';
 import { calvinTools } from '../../tools.js';
@@ -86,6 +87,8 @@ export class Served {
         return this.question(id, p);
       case 'item/tool/call':
         return this.call(id, p);
+      case 'mcpServer/elicitation/request':
+        return this.connector(id, p);
     }
     log.warn(`codex: refused server request ${method}`);
     throw new RpcError(METHOD_NOT_FOUND, `${method} is not supported by Calvin`, method);
@@ -107,6 +110,16 @@ export class Served {
     } finally {
       this.waiting.delete(String(id));
     }
+  }
+
+  /** Codex asks for a connector's tool as an elicitation. One a server sends is declined: the platform refuses them too. */
+  private async connector(id: string | number, p: Wire) {
+    const meta = p._meta ?? {};
+    if (meta.codex_approval_kind !== 'mcp_tool_call' || p.serverName !== CONNECTORS) return { action: 'decline' };
+    const input = (meta.tool_params ?? {}) as Record<string, unknown>;
+    const d = await this.ask(id, `mcp__${CONNECTORS}__${meta.tool_name}`, 'tool', input, p);
+    if (d.behavior === 'deny') return { action: d.interrupt ? 'cancel' : 'decline' };
+    return { action: 'accept', content: {}, ...(d.remember ? { _meta: { persist: 'session' } } : {}) };
   }
 
   private async question(id: string | number, p: Wire) {

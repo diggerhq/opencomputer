@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { WebClient } from '@slack/web-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ConnectorsLink, Drift } from './connectors.js';
 
 /** The harness the Session starts: yields what a test feeds it. */
 class FakeQuery {
@@ -32,9 +33,11 @@ class FakeQuery {
   }
   initializationResult = () => new Promise(() => {});
   interrupt = async () => {};
+  relisted: string[] = [];
+  reconnectMcpServer = async (name: string) => void this.relisted.push(name);
   close() {}
 }
-const harness = vi.hoisted(() => ({ q: undefined as unknown as { feed(...ms: unknown[]): void; fail(e: Error): void } }));
+const harness = vi.hoisted(() => ({ q: undefined as unknown as { relisted: string[]; feed(...ms: unknown[]): void; fail(e: Error): void } }));
 vi.mock('./harness/claude/process.js', () => ({ startHarness: () => (harness.q = new FakeQuery()) }));
 vi.mock('./harness/claude/mcp.js', () => ({ calvinServer: () => ({}) }));
 
@@ -69,12 +72,12 @@ function slack() {
   };
 }
 
-function session(opts: { fresh?: boolean } = {}) {
+function session(opts: { fresh?: boolean; connectors?: () => ConnectorsLink } = {}) {
   const s = slack();
   const busy: boolean[] = [];
   const cwd = mkdtempSync(path.join(tmpdir(), 'session-test-'));
   const info = { key: 'k', kind: 'thread' as const, channel: 'C1', threadTs: '1.0', userId: 'U1', cwd, title: 't', mode: 'default' as const };
-  const sess = new Session(opts.fresh ? info : { ...info, sdkSessionId: 'sdk-1' }, s.client, () => {}, { busy: (b) => void busy.push(b) });
+  const sess = new Session(opts.fresh ? info : { ...info, sdkSessionId: 'sdk-1' }, s.client, () => {}, { busy: (b) => void busy.push(b), connectors: opts.connectors });
   return { ...s, sess, busy };
 }
 
@@ -92,3 +95,15 @@ describe('Session: who prompts wait on (work 112)', () => {
   });
 });
 
+describe("Session: the connectors' tools before a turn (design 032, section 4)", () => {
+  it.each<[Drift, boolean, string[]]>([['none', false, []], ['added', false, ['connectors']], ['changed', true, []]])('%s: a fresh harness %s, listed again %j', async (drift, fresh, relisted) => {
+    let links = 0;
+    const t = session({ connectors: () => (links++, { url: 'http://127.0.0.1:1/x', drift: async () => drift, relist: () => {} }) });
+    t.sess.prewarm();
+    const first = harness.q;
+    await t.sess.send('hi', 'U1');
+    expect(harness.q !== first).toBe(fresh);
+    expect(links).toBe(fresh ? 2 : 1);
+    expect(first.relisted).toEqual(relisted);
+  });
+});

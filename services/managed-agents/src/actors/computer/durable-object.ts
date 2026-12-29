@@ -65,7 +65,7 @@ import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-hist
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
-import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode } from "./host-bridge.js";
+import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode, subjectBlocked } from "./host-bridge.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
@@ -389,6 +389,9 @@ export const ASSIGN_ACK_MS = 3 * 60_000;
 /** How often an organization's object reminds the pool to look at itself. */
 const POOL_KICK_INTERVAL_MS = 5 * 60_000;
 
+/** What the host on `ws` said in its hello that it takes: nothing below 9. */
+const hostFeatures = (ws: WebSocket): string[] => (socketProtocol(ws) < SESSION_PROTOCOL ? [] : ((ws.deserializeAttachment() as HostAttachment | null)?.features ?? []));
+
 export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implements ComputerRpc {
   /** The other actors of tracks and threads (actors/addresses.ts); fields, so a test puts its own. */
   actors = {
@@ -703,9 +706,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       organizationId: () => this.accountId(),
       host: () => this.apiHost(),
       send: (frame) => this.send(frame),
-      blocked: (spec) => {
+      blocked: (spec, bot) => {
         const socket = this.socket();
-        return socket && socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined;
+        if (!socket) return undefined;
+        return subjectBlocked(spec, bot, hostFeatures(socket)) ?? (socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined);
       },
       tellHeld: (sessionId) => this.oweHeld(sessionId),
       routeSession: async (session, member, slackUser) => {
@@ -3125,7 +3129,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The one place a session's frame is written to a socket, in the format it was welcomed with. False: not sayable in it, so not sent. */
   private sendOn(ws: WebSocket, command: CalvinGatewayToHost): boolean {
     const old = socketProtocol(ws) < SESSION_PROTOCOL;
-    const features = old ? [] : ((ws.deserializeAttachment() as HostAttachment | null)?.features ?? []);
+    const features = hostFeatures(ws);
     const refused = botRefusal(command, features);
     if (old && !refused) {
       ws.send(JSON.stringify(asSlackHasIt(command)));

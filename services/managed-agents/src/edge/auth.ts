@@ -10,6 +10,9 @@ import { memberId } from "../ids/session-ids.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
 import { principalClaim } from "./computer-principal.js";
 
+/** Whom the edge's assertion stands for when it names no person: the edge itself, or an API key with no known creator. */
+export const NO_USER = "opencomputer-edge";
+
 export interface ManagedAgentAuthEnv {
   BLUE_ACCOUNT_ID: string;
   BLUE_ENVIRONMENT: string;
@@ -200,7 +203,7 @@ export async function authenticateRequest(
         kind: "user",
         accountId,
         organizationId: accountId,
-        userId: userId ?? "opencomputer-edge",
+        userId: userId ?? NO_USER,
         role,
         ...(principal === COMPUTER_PRINCIPAL
           ? { principal, ...(sessionKey ? { sessionKey } : {}) }
