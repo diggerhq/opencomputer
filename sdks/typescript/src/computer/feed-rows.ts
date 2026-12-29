@@ -114,6 +114,8 @@ export interface NeedRow extends RowBase<"need">, Anchor {
   recommend: number | null;
   /** What does not proceed until it is answered. */
   holds: string | null;
+  /** The one member it asks; null when it is for whoever has the thread. Absent from an older server. */
+  asks?: string | null;
   /** Of a published bot that asks its owner for something it cannot reach: what a yes gives. Absent from an older server. */
   proposal?: BotProposal | null;
   state: NeedState;

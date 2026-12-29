@@ -12,7 +12,8 @@
   `NeedRow.proposal`: `BotProposal`), and is answered by a choice, never in
   words. The mutation `grant.ask` (`POST /work/threads/{sid}/asks`) raises it.
 - `@opencomputer/sdk/computer`: `derive.homeOf` lists a question whose session
-  row the person is not sent, as in a conversation with another member's bot.
+  row the person is not sent, as in a conversation with another member's bot:
+  one that names them (`NeedRow.asks`), and no other.
 - Breaking, `@opencomputer/sdk/computer`: a bot has no `access`, and
   `BotSettings.access` is gone: a bot is its owner's alone. `Bot` says its
   `state`, `audience`, `maker`, `publishedFrom` and `publishedAs`.

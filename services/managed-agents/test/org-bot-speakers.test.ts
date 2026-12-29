@@ -31,7 +31,7 @@ async function world(audience: BotAudience = "org") {
   const n = ++orgs;
   const org = `org_speakers${n}`;
   // A session's log is named by its id alone, so no two organizations here may have the same.
-  const [BOT, WORK] = [`cs_00000000000${n}0e01`, `cs_00000000000${n}0e02`];
+  const [BOT, WORK] = [1, 2].map((i) => `cs_${String(n).padStart(12, "0")}0e0${i}`) as [string, string];
   const person = (subject: string): Principal => ({ org, subject, kind: "key", via: "api", scopes: ["sessions:read", "sessions:write", "work:read", "work:write"], audiences: ["org", `member:${subject}`], admin: false, credential: { id: "key_1", expiresAt: null } });
   const agent = (id: string): Principal => ({ ...person(ANA!), subject: id, kind: "agent", via: "agent", audiences: [], session: id });
   const call = async (as: string, method: string, path: string, body?: unknown, idem?: string): Promise<{ status: number; body: any }> => {
@@ -113,7 +113,7 @@ describe("a conversation of a published bot", () => {
     const first = await ask("Which release?");
 
     expect(await store((sql) => [readNeed(sql, first)!.audience, sql.exec("SELECT audience FROM occurrence WHERE kind = 'thread.attention' AND session_id = ?", mine)])).toEqual(["member:usr_b", [{ audience: "member:usr_b" }]]);
-    const needs = async (who: string) => (await told(who)).filter((r) => r.kind === "need").map((r) => r.id);
+    const needs = async (who: string) => (await told(who)).filter((r) => r.kind === "need" && r.asks === who).map((r) => r.id);
     expect([await needs(BEN!), await needs(ANA!), await needs(CAT!)]).toEqual([[first], [], []]);
     expect((await told(ANA!, true)).filter((r) => r.attention)).toEqual([]);
 
@@ -123,6 +123,7 @@ describe("a conversation of a published bot", () => {
 
     for (const who of [ANA!, CAT!]) expect(await mutate(person(who), "page.dismiss", { sid: mine, needId: first })).toMatchObject({ code: "not_found" });
     const { op } = await mutate(person(BEN!), "page.dismiss", { sid: mine, needId: first }).then((r) => r.value);
+    expect(await store((sql) => sql.exec("SELECT audience FROM op WHERE id = ?", op))).toEqual([{ audience: "member:usr_b" }]);
     expect(await store((sql) => readNeed(sql, first)!.state)).not.toBe("open");
     expect(await mutate(person(ANA!), "undo", { opId: op })).toHaveProperty("code");
     await mutate(person(BEN!), "undo", { opId: op });
@@ -147,12 +148,38 @@ describe("a conversation of a published bot", () => {
     expect((await call(BEN!, "PATCH", `/sessions/${mine}`, { title: "3.11", metadata: { a: "b" } })).status).toBe(200);
     expect(await title()).toBe("3.11");
 
+    const aside = async (who: string) => call(who, "PUT", `/sessions/${mine}/aside`, { ref: "ask_1" });
+    expect(error(await aside(ANA!))).toEqual([403, "forbidden", "speaker_only"]);
+    expect([(await aside(BEN!)).status < 300, (await aside(CAT!)).status]).toEqual([true, 404]);
+    // Its settings and its end are its bot's, whoever asks (design 028 3.4, 5.1).
+    expect(error(await call(BEN!, "PATCH", `/sessions/${mine}`, { archived: true }))).toEqual([409, "refused", "is_conversation"]);
+
     const stop = async (who: string) => (await call(who, "POST", `/sessions/${mine}/interrupt`, {})).status;
     expect([(await stop(ANA!)) < 300, (await stop(BEN!)) < 300, await stop(CAT!)]).toEqual([true, true, 404]);
 
+    const { op } = (await mutate(person(BEN!), "thread.rename", { sid: mine, title: "Mine" })).value;
     await store((sql) => setAudience(sql, BOT, { people: [CAT!] }));
     await refused(BEN!, "not_found");
-    expect(await title()).toBe("3.11");
+    expect(error(await aside(BEN!))).toEqual([403, "forbidden", "speaker_only"]);
+    expect(await mutate(person(BEN!), "undo", { opId: op })).toMatchObject({ code: "not_found" });
+    expect(await title()).toBe("Mine");
+    expect([await stop(BEN!), (await stop(ANA!)) < 300]).toEqual([404, true]);
+  });
+
+  it("is offered no change: one to the bot's Doc is offered on the bot, to its owner, who alone takes it", async () => {
+    const { BOT, stub, person, agent, say, store, mutate } = await world();
+    const mine = (await say(BEN!)).body.sessionId as string;
+    const id = (n: number) => `prp_${String(n).padStart(16, "0")}`;
+    const propose = (n: number, kind: string, args: object) => mutate(agent(mine), "proposal.create", { proposalId: id(n), kind, target: mine, what: "Say it shorter", args });
+    expect(await propose(1, "done", {})).toMatchObject({ reason: "is_conversation" });
+    expect(await propose(2, "move", { parent: null })).toMatchObject({ reason: "is_conversation" });
+    expect(await propose(3, "edit", { baseRev: 0, text: "Short.", spans: [] })).not.toHaveProperty("code");
+    expect(await store((sql) => sql.exec("SELECT id, target, audience FROM proposal"))).toEqual([{ id: id(3), target: BOT, audience: "member:usr_a" }]);
+    expect(((await stub.feed(person(BEN!), {})) as any).rows.filter((r: any) => r.kind === "proposal")).toEqual([]);
+
+    expect(await mutate(person(BEN!), "proposal.accept", { proposalId: id(3) })).toMatchObject({ code: "not_found" });
+    expect(await mutate(person(ANA!), "proposal.accept", { proposalId: id(3) })).not.toHaveProperty("code");
+    expect(await stub.doc(person(ANA!), BOT)).toMatchObject({ text: "Short." });
   });
 
   it("under a client's key is its member's: the same key of two members is two conversations, each called as it was", async () => {
@@ -204,6 +231,17 @@ describe("who may talk to it", () => {
     expect(await store((sql) => readNeed(sql, late)!.state)).toBe("open");
 
     await store((sql) => setAudience(sql, BOT, "org"));
+    expect((await say(BEN!)).status).toBe(202);
+  });
+
+  it("one who left the organization is asked nothing more, and the bot goes on for the others; back, they speak again", async () => {
+    const { stub, person, say, store, need } = await world();
+    const [mine, theirs] = [(await say(BEN!)).body.sessionId, (await say(CAT!)).body.sessionId] as string[];
+    const asked = [await need(mine!), await need(theirs!)];
+    await stub.memberLeft(BEN!);
+    expect(await store((sql) => [...asked.map((id) => readNeed(sql, id)!.state), accessOf(sql, mine!)!.closed, accessOf(sql, theirs!)!.closed])).toEqual(["withdrawn", "open", "not_in_audience", undefined]);
+    // Whom the platform sees signed in again is back.
+    await stub.listBots({ ...person("usr_b"), kind: "member", via: "app" }, {});
     expect((await say(BEN!)).status).toBe(202);
   });
 });

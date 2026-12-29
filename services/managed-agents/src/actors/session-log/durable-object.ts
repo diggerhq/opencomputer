@@ -628,7 +628,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts: { wait?: boolean; starts?: boolean } = {}): Promise<AcceptResult> {
     let access = await this.accessFor(p);
     // Closed as last told: Org says whether it still is, since what opened it again may not have reached here yet.
-    if (access?.closed && isMessage(entry.kind)) {
+    if (access?.closed && (isMessage(entry.kind) || isPerson(p))) {
       const now = await this.peers.org(p.org).access(this.sessionId()!);
       if (now) this.putAccess(now, true);
       access = now;

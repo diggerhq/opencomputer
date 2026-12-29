@@ -99,6 +99,8 @@ export const isPerson = (p: Principal): boolean => p.kind === "member" || p.kind
  */
 export const knows = (p: Principal, access: Access, sessionId: string) => p.via === "slack" || mayRead(p, access, sessionId);
 
+const STOPS: ReadonlySet<string> = new Set(["interrupt", "cancel", "stop", "suspend"]);
+
 /** Who may put an entry of this kind (an `InboxKind`) in a session's inbox (spec 36.2): SessionLog's rule, and Org's before it owes one. */
 export function mayWrite(p: Principal, kind: string, access: Access, sessionId: string): boolean {
   if (access.published && isNobody(p)) return false;
@@ -109,7 +111,9 @@ export function mayWrite(p: Principal, kind: string, access: Access, sessionId: 
   // The model and its settings: a person who may write, or its owner.
   if (kind === "settings") return isPerson(p) && (members || listed || access.owner === p.subject);
   // Stopping work (an interrupt, a turn's cancel, a subagent's stop, a suspend): any person who may read it; of a published
-  // bot, those who write and its owner, who answers for it and may do nothing else in another's conversation (design 031 2).
-  if (kind === "interrupt" || kind === "cancel" || kind === "stop" || kind === "suspend") return p.kind === "platform" || members || listed || (isPerson(p) && (access.published ? access.owner === p.subject : mayRead(p, access, sessionId)));
+  // bot, those who write and its owner, who answers for it and may do nothing else in another's conversation (design 031 2);
+  // closed to those who write, it is stopped by its owner alone.
+  if (STOPS.has(kind) && access.published && isPerson(p) && access.closed) return access.owner === p.subject;
+  if (STOPS.has(kind)) return p.kind === "platform" || members || listed || (isPerson(p) && (access.published ? access.owner === p.subject : mayRead(p, access, sessionId)));
   return p.kind === "platform" || members || listed;
 }

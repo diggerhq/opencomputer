@@ -40,6 +40,8 @@ export interface NeedIn {
   state: string;
   what: string;
   holds?: string | null;
+  /** The one member it asks; null when it is for whoever has the thread. */
+  asks?: string | null;
   atSeq: number;
   atCall?: string | null;
   createdAt?: When;
@@ -667,7 +669,7 @@ export function homeOf(ix: Index, person: string): HomeView {
     if (newest) home.toLookAt.push({ topId: top.id, note: newest, count });
   }
   // A question of another's published bot in the person's conversation with it: they are sent the need, and not the
-  // conversation's row, which is among its owner's (design 031 2).
-  for (const [id, needs] of ix.needs) if (!ix.threads.has(id)) for (const n of needs) home.needsYou.push(needRow(n, id));
+  // conversation's row, which is among its owner's (design 031 2). Anyone else's need may be here before its thread is.
+  for (const [id, needs] of ix.needs) if (!ix.threads.has(id)) for (const n of needs) if (n.asks === person) home.needsYou.push(needRow(n, id));
   return home;
 }

@@ -12,7 +12,8 @@
 // that was deeper than the cap.
 
 import { parse } from "../parse-json.js";
-import { threadOfTrack } from "../records.js";
+import { selfOf } from "../conversations.js";
+import { isConversation, threadOfTrack } from "../records.js";
 import type { Tx } from "../tx.js";
 import { placeRefusal } from "../placement.js";
 import { isOwnSession, reach } from "../who-may.js";
@@ -48,8 +49,12 @@ const proposalCreate: MutationFn = (tx, p, args) => {
     (kind === "move" && (a.parent === null || isSid(a.parent))) ||
     (kind === "edit" && Number.isInteger(a.baseRev) && typeof a.text === "string");
   if (!shape) return refuse("invalid_request", "kind");
-  const s = targetThread(tx, target);
-  if (!s || !(p.kind === "platform" || reach(tx.sql, p, s) === "act")) return refuse("not_found");
+  const named = targetThread(tx, target);
+  if (!named || !(p.kind === "platform" || reach(tx.sql, p, named) === "act")) return refuse("not_found");
+  // The Doc a conversation names is its bot's: a change to it is offered on the bot, to the bot's owner.
+  const s = (kind === "edit" && selfOf(tx.sql, named)) || named;
+  // It ends with its bot (design 028 3.4), so nothing is ever offered in a conversation: a `move` is refused below.
+  if (kind === "done" && isConversation(tx.sql, s)) return refuse("refused", "is_conversation");
   // A bot does not finish: its person says when it is done (design 028 5.7).
   if (kind === "done" && s.bot === 1 && isOwnSession(p, s.id)) return refuse("refused", "is_bot");
   if (tx.sql.exec("SELECT 1 FROM proposal WHERE id = ?", proposalId).length > 0) return refuse("taken");
