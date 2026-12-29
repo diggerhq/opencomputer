@@ -121,12 +121,9 @@ interface OpenTurn {
   started: number;
   texts: string[];
   firstTokenMs: number | null;
-  error?: Extract<HarnessEvent, { t: 'error' }>; context?: boolean;
-  /** The provider refused the turn for credits: the harness ends it as done, with nothing said (claude/translate.ts). */
-  credits?: boolean;
+  error?: Extract<HarnessEvent, { t: 'error' }>; context?: boolean; credits?: boolean; // credits: refused for them, ended as done
 }
-
-/** A turn the provider refused for credits, as the log tells it: the app and the desktop app have no paywall of their own to post (Slack's is the gateway's). */
+// A turn refused for credits, as the log tells it: the app has no paywall of its own (Slack's is the gateway's).
 const CREDITS: TurnError = { code: 'model_rejected', message: 'This turn stopped: there are no credits left to run it on.', detail: 'credits' };
 
 /** What the agent said in a turn, however it ended. */
@@ -358,8 +355,7 @@ export class Tap implements SessionTap {
     if (ending === 'turn.completed')
       this.append('turn.completed', { text: said(t), durationMs: count(this.now() - t.started), silent }, t.id);
     else if (ending === 'turn.cancelled') this.append('turn.cancelled', { reason: reason ?? 'interrupted', forced: false, input: null, text: said(t) }, t.id);
-    else if (!failure) this.append('turn.failed', { error: CREDITS, text: said(t) }, t.id);
-    else this.append('turn.failed', { error: { ...this.failure(failure, t), ...(detail ? { detail } : {}) }, text: said(t) }, t.id);
+    else this.append('turn.failed', { error: !failure ? CREDITS : { ...this.failure(failure, t), ...(detail ? { detail } : {}) }, text: said(t) }, t.id);
     this.closeTurn();
   }
 
@@ -549,8 +545,7 @@ export class Tap implements SessionTap {
         this.subagents.onTask(e);
         return;
       case 'limit':
-        if (e.kind === 'context' && t) t.context = true;
-        if (e.kind === 'credits' && t) t.credits = true;
+        if ((e.kind === 'context' || e.kind === 'credits') && t) t[e.kind] = true;
         if (e.kind === 'rate')
           this.append('model.rate_limited', { model: this.h.settings().model, retryAfterMs: e.resetAt ? count(e.resetAt - this.now()) : null, attempt: ++this.rateAttempt }, turnId);
         return;
