@@ -2,8 +2,7 @@
 // anywhere is refused to it until someone adds it here. Its turns, its threads, its needs and its results go over the
 // host's socket, not by this key, so the list is short; and each route on it answers from what the bot was given.
 //
-// Two doors read it: the platform's (edge/index.ts) and the edge's mount (cloudflare-workers/api-edge), which imports it
-// from here. So this file imports nothing.
+// The platform's door reads it (edge/session-key-door.ts).
 
 const ROUTES: readonly (readonly [method: string, path: RegExp])[] = [
   ["POST", /^\/v1\/mcp$/],

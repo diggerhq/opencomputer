@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { asSlackHasIt, decode, deliveryRefusal, encode, type BridgeRow, type BridgeRows } from "../src/actors/computer/host-bridge.js";
+import { asSlackHasIt, botRefusal, decode, deliveryRefusal, encode, type BridgeRow, type BridgeRows } from "../src/actors/computer/host-bridge.js";
 import type { CalvinGatewayToHost, CalvinHostToGateway } from "../src/host-protocol/frames.js";
-import { PLAIN_ID, SLACK_ID, SLACK_KEY, specs, surfaces, toGateway, toHost } from "./fixtures/host-protocol-9.js";
+import { bot, PLAIN_ID, SLACK_ID, SLACK_KEY, specs, surfaces, toGateway, toHost } from "./fixtures/host-protocol-9.js";
 
 /** The socket's edge for a host at 9: a mistake here runs a session as another, or gives one person's rights to another. */
 
@@ -81,6 +81,19 @@ describe("a frame to a host at 9", () => {
     const params = { sessionId: SLACK_ID, input: "look" };
     expect(asSlackHasIt({ ...slackApi, params: { ...params, slack: { ...old, named: { people: {}, where: "a DM" } } } } as CalvinGatewayToHost)).toEqual({ ...slackApi, params: { ...params, slack: old } });
     expect(asSlackHasIt(toHost.start[0]!.eight)).toBe(toHost.start[0]!.eight);
+  });
+
+  it("runs a published bot only where the host names it, and never as a person", () => {
+    const [start, api] = [toHost.start, toHost.api].map((pairs) => pairs.map(({ eight }) => eight).find((frame) => frame.bot)!) as [CalvinGatewayToHost, CalvinGatewayToHost];
+    for (const frame of [start, api]) {
+      expect(botRefusal(frame, ["published-bots"])).toBeUndefined();
+      expect(botRefusal(frame, ["previews"])).toBe("this host runs no published bot");
+      // Its folder with no bot, which a host would run as a person; and a bot in somebody else's folder.
+      expect(botRefusal({ ...frame, bot: undefined } as CalvinGatewayToHost, ["published-bots"])).toMatch(/no bot named/);
+      expect(botRefusal({ ...frame, session: specs.plain.eight } as CalvinGatewayToHost, ["published-bots"])).toMatch(/another's folder/);
+      expect(botRefusal({ ...frame, bot: { ...bot, id: "cs_other" } } as CalvinGatewayToHost, ["published-bots"])).toMatch(/another's folder/);
+    }
+    for (const { eight } of [...toHost.start, ...toHost.api]) if (!eight.bot) expect(botRefusal(eight, [])).toBeUndefined();
   });
 
   it("is refused, not sent without its session, when no row has the key or id", () => {

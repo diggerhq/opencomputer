@@ -63,7 +63,8 @@ import { type Dial, remotePort } from './remote-port.js';
 import { apiSocketFor, mintToken, runnerTokens, workRunning } from './runner-api.js';
 import { apiRelay, type WireHooks, type WireLinkLike } from './api-relay.js';
 import { type ApiMeter, apiMeter } from './api-meter.js';
-import type { ApiHostDeps, HostWriter } from './api-host-deps.js';
+import type { ApiHostDeps, HostWriter, StartOptions } from './api-host-deps.js';
+import { subjectRefusal } from '../../contracts/host/subject.js';
 
 export type { ApiHostDeps, StartOptions } from './api-host-deps.js';
 export type { WireHooks, WireLinkLike };
@@ -377,11 +378,18 @@ export function apiHost(d: ApiHostDeps) {
     for (const k of heldSaid) if (k.startsWith(`${sessionId}:`) && !wait.some((h) => k === `${sessionId}:${h.epoch}`)) heldSaid.delete(k);
   }
 
+  /** The one way to `d.start`. `bot` is the frame's own, never one kept from before: a bot's session without it is refused. */
+  async function begin(spec: SessionSpec, { secrets, model, bot }: StartOptions) {
+    const refused = subjectRefusal(spec.owner.dir, bot) ?? (bot && 'this release runs no published bot');
+    if (refused) throw new Error(refused);
+    return startRetrying(() => d.start(spec, { secrets, model, bot }), spec.sessionId);
+  }
+
   async function start(m: Extract<GatewayToHost, { t: 'start' }>) {
     const spec = m.session;
     const { sessionId } = spec;
     seed(spec, sessionId, m.epoch, m.lastSeq);
-    const started = startRetrying(() => d.start(spec, { secrets: m.secrets, model: m.model }), sessionId);
+    const started = begin(spec, m);
     if (isSessionId(sessionId)) {
       const done = started.catch(() => {});
       forking.set(sessionId, done);
@@ -404,7 +412,7 @@ export function apiHost(d: ApiHostDeps) {
     const needs = NEEDS_AGENT.has(m.method);
     const spec = needs ? specs.get(m.sessionId) : undefined;
     const refuse = (why: string, code: 'unavailable' | 'computer_unavailable' = 'unavailable') => void d.send({ t: 'api-result', id: m.id, error: apiError(code, `The agent could not be started: ${why}`, 503, { retryable: true }) });
-    const started = () => spec && startRetrying(() => d.start(spec, { secrets: m.secrets, model: m.model }), m.sessionId);
+    const started = () => spec && begin(spec, m);
     const unattached = () => !live.has(m.sessionId) && !pending.has(m.sessionId);
     /** The start found a runner that is not the session's writer, which `up` and main's `register` rule out: stop it and start once more. */
     const restart = async () => {
