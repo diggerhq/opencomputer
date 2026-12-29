@@ -6693,10 +6693,11 @@
             "silent": {
               "type": "boolean"
             },
-            "hiddenByLimit": {
-              "type": "boolean",
-              "enum": [
-                true
+            "refused": {
+              "type": "string",
+              "description": "Why the model provider refused the turn before the agent said or did anything. One of `credits`; may gain values.",
+              "examples": [
+                "credits"
               ]
             }
           },

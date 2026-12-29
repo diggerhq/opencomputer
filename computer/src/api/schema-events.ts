@@ -84,8 +84,11 @@ export const EVENT_DATA = {
   /** `cwd`: the session's working directory, which the turn's paths are shown from; absent on a turn recorded before it. */
   'turn.started': Schema.Struct({ cwd: Schema.optionalKey(Schema.String), model: NullString, effort: NullString, mode: NullString, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId), runId: Schema.optionalKey(ScheduleRunId) }),
   'turn.status_changed': Schema.Struct({ from: Schema.String, to: Schema.String }),
-  /** `silent`: the agent chose not to reply: nobody is notified, and Slack shows nothing of the turn. `text` may hold what it said on the way. */
-  'turn.completed': Schema.Struct({ text: NullString, durationMs: Count, silent: Schema.Boolean, hiddenByLimit: Schema.optionalKey(Schema.Literal(true)) }),
+  /**
+   * `silent`: the agent chose not to reply: nobody is notified, and Slack shows nothing of the turn. `text` may hold what it said on the way.
+   * `refused`: the model provider refused the turn before the agent said or did anything, so it ended with no reply and `text` null; absent on every other turn.
+   */
+  'turn.completed': Schema.Struct({ text: NullString, durationMs: Count, silent: Schema.Boolean, refused: Schema.optionalKey(open(['credits'], 'Why the model provider refused the turn before the agent said or did anything')) }),
   /** `text`, here and on a cancelled turn: what the agent had said when it ended, which people were shown as it came; absent from a runner before it. */
   'turn.failed': Schema.Struct({ error: TurnError, text: Schema.optionalKey(NullString) }),
   'turn.cancelled': Schema.Struct({ reason: open(['interrupted', 'withdrawn']), forced: Schema.Boolean, input: NullString, text: Schema.optionalKey(NullString) }),

@@ -173,7 +173,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
         cost = d.costUsd === null ? undefined : Number(d.costUsd);
         return d.usedTokens === null ? undefined : push({ t: 'request', phase: 'end', usage: { input: d.usedTokens } });
       case 'turn.completed':
-        if (d.hiddenByLimit) push({ t: 'limit', kind: 'credits' });
+        if (d.refused === 'credits') push({ t: 'limit', kind: 'credits' });
         if (d.silent) push({ t: 'block', phase: 'start', id: 'silent', kind: 'text' }, { t: 'live', kind: 'text', id: 'silent', delta: SILENT }, { t: 'block', phase: 'end', id: 'silent', kind: 'text' }, { t: 'text', delta: SILENT });
         return push({ t: 'turn_ended', reason: 'done', costTotalUsd: cost });
       case 'turn.cancelled':

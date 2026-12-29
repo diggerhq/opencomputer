@@ -266,7 +266,7 @@
      "text": null,
      "durationMs": 1120,
      "silent": false,
-     "hiddenByLimit": true
+     "refused": "credits"
     }
    }
   },
@@ -523,7 +523,7 @@
      "text": null,
      "durationMs": 1160,
      "silent": false,
-     "hiddenByLimit": true
+     "refused": "credits"
     }
    }
   },

@@ -174,7 +174,7 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
     case 'turn.completed':
       return records(
         ...(d.silent ? ([{ t: 'block', phase: 'start', id: 'silent', kind: 'text' }, { t: 'live', kind: 'text', id: 'silent', delta: SILENT }, { t: 'block', phase: 'end', id: 'silent', kind: 'text' }, { t: 'text', delta: SILENT }] as Heard[]) : []),
-        { t: 'turn_ended', reason: 'done', ...(d.hiddenByLimit === true ? { hiddenByLimit: true } : {}), ...(r.costUsd === undefined ? {} : { costTotalUsd: r.costUsd }) },
+        { t: 'turn_ended', reason: 'done', ...(d.refused === 'credits' ? { refused: 'credits' as const } : {}), ...(r.costUsd === undefined ? {} : { costTotalUsd: r.costUsd }) },
       );
     case 'turn.cancelled':
       return records({ t: 'turn_ended', reason: 'interrupted' });
