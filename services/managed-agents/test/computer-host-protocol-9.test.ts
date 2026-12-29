@@ -5,6 +5,8 @@ import type { ComputerDurableObject } from "../src/actors/computer/durable-objec
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
 import { openFilePass } from "../src/slack-api/file-pass.js";
+import { member, withActor } from "./org.test.js";
+import { open, publish } from "./published-bot.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 import { bot, specs, toHost } from "./fixtures/host-protocol-9.js";
 
@@ -59,7 +61,7 @@ async function computer(org: string) {
       origin: { type: "slack", client: null, slack: { teamId: `T${org}`, channelId: "C1", channelName: null, threadTs: "1.2", url: "https://slack.test/t" } },
       settings, metadata: {}, machine: org, role: null, createdAt: now, lastActiveAt: now,
     },
-    settings, role: null,
+    settings, role: null, bot: null,
   } as never);
   expect(await inside(stub, (instance) => instance.api.row(ID).key)).toBe(keyOf(org));
   const waiting = (id: string) =>
@@ -371,6 +373,12 @@ describe("a host at protocol 9", () => {
   it("runs a bot's session as the bot, in its own folder, with the repositories it has now", async () => {
     const org = "nine-runs-bot";
     const { stub, waiting } = await computer(org);
+    // As GitHub lists them, at the host's hello too.
+    await inside(stub, (instance) => {
+      const listed = [[1, "acme/web"], [2, "acme/api"]].map(([id, fullName]) => ({ installationId: "gh", id, fullName }));
+      instance.put("repositories", JSON.stringify(listed));
+      instance.refreshRepositories = async () => listed;
+    });
     const { heard } = await host(org, 9, { features: ["published-bots"] });
     await heard("welcome");
     // A thread that ran as Ada's: her folder is on the row, and must not be the bot's.
@@ -379,23 +387,132 @@ describe("a host at protocol 9", () => {
       instance.publishedBots.named("cs_bot1", "Triage");
     });
     const give = (id: number, name: string) => inside(stub, (instance) => instance.botRepos.put("cs_bot1", { id, fullName: name }));
+    // Its runner is gone; each frame that starts one says so before it is up, as the host asks for the clones' token first.
+    const over = () => inside(stub, (instance) => instance.api.ended(instance.api.row(ID).key));
+    const stopped = () => inside(stub, (_, state) => void state.storage.sql.exec("UPDATE sessions SET status = 'stopped', start_sent_at = NULL"));
     await give(1, "acme/web");
     await stub.drain(ID);
+    await stopped();
+    expect(await over()).toBe(true);
     waiting("in_1");
     await stub.drain(ID);
+    expect(await over()).toBe(false);
     await give(2, "acme/api");
     waiting("in_2");
     await stub.drain(ID);
     const [web, api] = ["web", "api"].map((name) => ({ name, remote: `https://github.com/acme/${name}` }));
     const calls = await heard("api", 2);
-    expect(calls.map((frame) => frame.bot)).toEqual([{ id: "cs_bot1", revision: 1, repos: [web] }, { id: "cs_bot1", revision: 2, repos: [web, api] }]);
+    expect(calls.map((frame) => frame.bot)).toEqual([{ id: "cs_bot1", revision: expect.any(Number), repos: [web] }, { id: "cs_bot1", revision: expect.any(Number), repos: [web, api] }]);
+    const [before, now] = calls.map((frame) => frame.bot.revision);
+    expect(now).toBeGreaterThan(before);
     for (const { session } of calls) {
       expect(session.owner).toMatchObject({ id: "bot:cs_bot1", dir: "bot-cs_bot1", gitName: "Triage", gitEmail: "bot-cs_bot1@users.noreply.opencomputer.dev" });
       expect(JSON.stringify(session.owner)).not.toMatch(/Ada|U1/i);
     }
     // The start the row was made with: by its own path to the same frame, whose list has not changed.
+    await stopped();
     await inside(stub, (instance) => instance.api.sendStart(ID, { entries: [], epoch: 3, lastSeq: 7 }));
-    expect((await heard("start")).at(-1)).toMatchObject({ bot: { id: "cs_bot1", revision: 2, repos: [web, api] }, session: { owner: { dir: "bot-cs_bot1" } } });
+    expect(await over()).toBe(false);
+    expect((await heard("start")).at(-1)).toMatchObject({ bot: { id: "cs_bot1", revision: now, repos: [web, api] }, session: { owner: { dir: "bot-cs_bot1" } } });
+  });
+
+  it("starts a session as whom Org says, refuses a start that does not say, and gives a bot's message no pass to its files", async () => {
+    const org = "nine-start-as";
+    const { stub, fakes } = await computer(org);
+    const { heard, frames } = await host(org, 9, { features: ["published-bots"] });
+    await heard("welcome");
+    const now = new Date().toISOString();
+    const settings = { model: null, effort: null, mode: "auto", speed: null };
+    const start = (id: string, bot?: unknown) => inside(stub, (instance) => instance.start({
+      session: { id, title: "One", status: "idle", archived: false, owner: { id: "usr_01hzy3v8k2m4n6p8q0r2s4t6v8", name: "Ada", email: null }, origin: { type: "api", client: null, slack: null }, settings, metadata: {}, machine: org, role: null, createdAt: now, lastActiveAt: now },
+      settings, role: null, idle: true, ...(bot === undefined ? {} : { bot }),
+    }));
+    const botOf = (id: string) => inside(stub, (instance) => instance.api.row(id)?.bot);
+    const [mute, bots, again] = ["cs_startas000mute", "cs_startas000bots", ID];
+    await expect(start(mute)).rejects.toThrow("does not say whom it runs as");
+    expect(await botOf(mute)).toBeUndefined();
+    await start(bots, { id: "cs_bot1", name: "Triage" });
+    // A row that is there already takes it too.
+    expect(await botOf(again)).toBeNull();
+    await start(again, { id: "cs_bot1", name: "Triage" });
+    expect([await botOf(bots), await botOf(again)]).toEqual(["cs_bot1", "cs_bot1"]);
+    expect(await inside(stub, (instance) => instance.publishedBots.nameOf("cs_bot1"))).toBe("Triage");
+
+    const files = [{ id: "F1", name: "a.png", mimetype: "image/png", url_private: "https://files.slack.com/F1" }];
+    fakes.entries = [{ id: "in_file", kind: "turn", body: { input: "look", turnId: "turn_f", slack: { userId: "U1", ts: "1.2", files, mentioned: true, context: [], linked: [] } }, by: "slack:U1", actor: { subject: "U1", kind: "slack", via: "slack", admin: false }, trace: "req_1", at: Date.now(), surfaceId: null } as never];
+    await stub.drain(ID);
+    await until(() => frames, (all) => all.some((frame) => frame.t === "api"), "the turn");
+    const turn = frames.find((frame) => frame.t === "api");
+    expect(turn).toMatchObject({ bot: { id: "cs_bot1" }, input: { as: "slack-turn" } });
+    expect(turn.input).not.toHaveProperty("passes");
+  });
+
+  // Every step of whom a session runs as, from Org's row to what the host is sent: lost at any, the bot runs as its owner.
+  it("runs a session Org starts beneath a published bot as that bot, by its name, in the frame", async () => {
+    const org = "nine-from-org";
+    const [PUB, WORK, OWN] = ["cs_0000000000000901", "cs_0000000000000902", "cs_0000000000000903"] as const;
+    const spec = await withActor(org, async (actor, fakes, sql) => {
+      const a = member("usr_a", org);
+      await actor.createSession(a, { id: OWN });
+      publish(sql, PUB, org);
+      open(sql, PUB);
+      await actor.mutate(a, { name: "thread.rename", args: { sid: PUB, title: "Triage" }, idem: "r1" });
+      await actor.createSession({ ...a, subject: PUB, kind: "agent", via: "agent", audiences: [], session: PUB }, { id: WORK, input: "Look" });
+      await actor.drain();
+      return fakes.calls.map((call) => call as [string, { session: { id: string } }]).find(([call, sent]) => call === "Computer.start" && sent.session.id === WORK)![1];
+    });
+    const { stub, waiting } = await computer(org);
+    const { heard } = await host(org, 9, { features: ["published-bots"] });
+    await heard("welcome");
+    waiting("in_1");
+    await stub.start(spec as never);
+    await stub.drain(WORK);
+    const [frame] = await heard("api");
+    expect(frame).toMatchObject({ bot: { id: PUB, repos: [] }, session: { sessionId: WORK, owner: { id: `bot:${PUB}`, dir: `bot-${PUB}`, gitName: "Triage" } } });
+  });
+
+  it("keeps the folder a bot's repository was given, whatever is given or taken after it", async () => {
+    const { stub } = await computer("nine-folders");
+    const folders = await inside(stub, (instance, state) => {
+      const now = () => instance.botRepos.of("cs_bot1").map((row: { id: number; folder: string }) => [row.id, row.folder]);
+      instance.botRepos.put("cs_bot1", { id: 1, fullName: "bob/web" });
+      instance.botRepos.put("cs_bot1", { id: 2, fullName: "Acme/Web" });
+      instance.botRepos.put("cs_bot2", { id: 2, fullName: "Acme/Web" });
+      const both = now();
+      instance.botRepos.remove("cs_bot1", 1);
+      const left = now();
+      // Given again, renamed since: the folder it has.
+      instance.botRepos.put("cs_bot1", { id: 2, fullName: "Acme/site" });
+      const again = now();
+      instance.botRepos.put("cs_bot1", { id: 1, fullName: "bob/web" });
+      const back = now();
+      // A table from before folders were kept: each gets one, once.
+      state.storage.sql.exec("ALTER TABLE bot_repositories DROP COLUMN folder");
+      instance.botRepos = new instance.botRepos.constructor(state.storage.sql);
+      return { both, left, again, back, old: now(), other: instance.botRepos.of("cs_bot2")[0].folder };
+    });
+    expect(folders).toEqual({
+      both: [[1, "web"], [2, "Acme-Web"]], left: [[2, "Acme-Web"]], again: [[2, "Acme-Web"]], back: [[2, "Acme-Web"], [1, "web"]],
+      old: [[2, "Web"], [1, "bob-web"]], other: "Web",
+    });
+  });
+
+  // One missing from the list is one whose clone the host removes.
+  it("keeps the repositories of a GitHub installation that gives no token now, and drops those of one that is gone", async () => {
+    const { stub } = await computer("nine-listing");
+    const outcomes = [{ outcome: "failed", code: "x", message: "GitHub is away", retryable: true }, { outcome: "app_not_configured" }, { outcome: "not_connected" }];
+    const kept = await inside(stub, async (instance) => {
+      const all = [];
+      for (const outcome of outcomes) {
+        instance.put("repositories", JSON.stringify([{ installationId: "gh_1", id: 1, fullName: "acme/web" }, { installationId: "gh_2", id: 2, fullName: "gone/api" }]));
+        instance.account = () => ({ mintGitHubInstallationToken: async () => outcome });
+        // Only what GitHub answered: a repository is given to a bot by this.
+        const answered = await instance.refreshRepositories([{ id: "gh_1", accountLogin: "acme" }]);
+        all.push([answered.length, JSON.parse(instance.setting("repositories")).map((repository: { id: number }) => repository.id)]);
+      }
+      return all;
+    });
+    expect(kept).toEqual([[0, [1]], [0, [1]], [0, []]]);
   });
 
   // The host drops a frame whose list is older than one it has seen, and refuses two lists under one revision.
@@ -410,7 +527,11 @@ describe("a host at protocol 9", () => {
       });
       return [...said, instance.publishedBots.having("cs_bot2", []).revision];
     });
-    expect(revisions).toEqual([1, 1, 2, 3, 4, 5, 6, 6, 7, 1]);
+    // Which lists are the one before again, by revision; the rest each later. By the clock, so a Computer that lost its rows goes on.
+    const nine = revisions.slice(0, 9);
+    expect(nine.map((revision, i) => i > 0 && revision === nine[i - 1])).toEqual([false, true, false, false, false, false, false, true, false]);
+    expect(nine).toEqual([...nine].sort((a, b) => a - b));
+    for (const revision of [nine[0]!, revisions[9]!]) expect(Math.abs(Date.now() - revision)).toBeLessThan(30_000);
   });
 
   it("keeps a message of a bot's session it cannot say, and wakes no machine for it", async () => {

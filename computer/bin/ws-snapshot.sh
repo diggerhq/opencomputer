@@ -39,7 +39,9 @@
 #
 # Prints `<n> ok <snapshot sha|none> <head sha> <branch> <left out> <base sha>`
 # (branch `-` when detached, base `-` when GitHub has no commit of HEAD's
-# line) or `<n> failed <message>`, <n> the worktree's position.
+# line) or `<n> failed <message>`, <n> the worktree's position. `none` is for
+# what has no snapshot: no git directory, no commit, no mirror. One that could
+# not be read is `failed`.
 set -eu
 . "$(dirname "$0")/ws-lib.sh"
 turn=${SNAP_TURN:-}
@@ -64,12 +66,23 @@ for arg in "$@"; do
   repo=${arg%%=*} full=$(ws_github "${arg#*=}")
   wt=$workspace/$repo
   # The view for reading the worktree, named where it is meant: the rest runs in the throwaway repository.
-  ws_view "$wt" || { ws_ok "$n" none - - 0 -; continue; }
+  if [ -z "$full" ]; then ws_ok "$n" none - - 0 -; continue; fi
+  ws_view "$wt" || {
+    why=$(ws_why 'could not read the git directory')
+    case $why in 'fatal: no git directory at '*) ws_ok "$n" none - - 0 - ;; *) ws_failed "$n" "$why" ;; esac
+    continue
+  }
   wtgit="git --git-dir=$GIT_DIR --work-tree=$wt --no-optional-locks"
   unset GIT_DIR GIT_WORK_TREE
-  head=$(ws_q "$wt" $wtgit rev-parse --verify --quiet HEAD) || head=
-  if [ -z "$full" ] || [ -z "$head" ]; then ws_ok "$n" none - - 0 -; continue; fi
-  branch=$(ws_q "$wt" $wtgit symbolic-ref --quiet HEAD) || branch=-
+  rc=0
+  head=$(ws_q "$wt" $wtgit rev-parse --verify --quiet HEAD) || rc=$?
+  case $rc in
+    0) ;;
+    1) ws_ok "$n" none - - 0 -; continue ;; # no commit yet
+    *) ws_failed "$n" "$(ws_why 'could not read HEAD')"; continue ;;
+  esac
+  branch=$(ws_q "$wt" $wtgit symbolic-ref --quiet HEAD) || rc=$?
+  case $rc in 0) ;; 1) rc=0 branch=- ;; *) ws_failed "$n" "$(ws_why 'could not read the branch')"; continue ;; esac
   branch=${branch#refs/heads/}
 
   bare=$ws_tmp/r$n
@@ -109,13 +122,17 @@ for arg in "$@"; do
   fi
   tree=$(ws_q "$wt" $g write-tree) || { ws_failed "$n" "$(ws_why 'could not write the tree')"; unset GIT_INDEX_FILE; continue; }
   # The base: the oldest commit of HEAD's first-parent line that no remote branch holds, then its parent.
-  first=$(ws_q "$wt" $wtgit rev-list --first-parent "$head" --not --remotes=origin | tail -n 1) || first=
-  if [ -z "$first" ]; then
-    base=$head
-  else
-    base=$(ws_q "$wt" $wtgit rev-parse --verify --quiet "$first^") || base=
+  ws_q "$wt" $wtgit rev-list --first-parent "$head" --not --remotes=origin >"$ws_tmp/line" ||
+    { ws_failed "$n" "$(ws_why 'could not find the base')"; unset GIT_INDEX_FILE; continue; }
+  first=$(tail -n 1 "$ws_tmp/line")
+  base=$head was=
+  if [ -n "$first" ]; then
+    base=$(ws_q "$wt" $wtgit rev-parse --verify --quiet "$first^") || rc=$?
+    case $rc in 0) ;; 1) rc=0 base= ;; esac
   fi
-  if [ -n "$base" ] && [ "$tree" = "$(git --git-dir="$bare" rev-parse "$base^{tree}")" ]; then
+  if [ "$rc" = 0 ] && [ -n "$base" ]; then was=$(ws_q "$wt" $g rev-parse "$base^{tree}") || rc=$?; fi
+  if [ "$rc" != 0 ]; then ws_failed "$n" "$(ws_why 'could not read the base')"; unset GIT_INDEX_FILE; continue; fi
+  if [ "$tree" = "$was" ]; then
     unset GIT_INDEX_FILE
     ws_ok "$n" "$base" "$head" "$branch" "$left" "$base"; continue
   fi
@@ -124,10 +141,10 @@ for arg in "$@"; do
   [ -z "$base" ] || from=$base^{tree}
   ws_q "$wt" $g diff-tree -r -z --no-renames --name-only --diff-filter=AMT "$from" "$tree" >"$ws_tmp/changed" &&
     ws_q "$wt" $g diff-tree -r -z --no-renames --name-only --diff-filter=D "$from" "$tree" >"$ws_tmp/deleted" &&
-    empty=$(git --git-dir="$bare" hash-object -w --stdin </dev/null) &&
+    empty=$(ws_q "$wt" $g hash-object -w --stdin) &&
     sed -z "s#^#100644 $empty\t#" "$ws_tmp/deleted" >"$ws_tmp/gone" &&
     ws_q "$wt" $g read-tree --empty &&
-    $g update-index -z --index-info <"$ws_tmp/gone" 2>"$ws_tmp/err" &&
+    timeout "$ws_quick" $g update-index -z --index-info <"$ws_tmp/gone" 2>"$ws_tmp/err" &&
     gone=$(ws_q "$wt" $g write-tree) &&
     ws_q "$wt" $g read-tree --empty &&
     { [ ! -s "$ws_tmp/changed" ] || ws_q "$wt" $g --literal-pathspecs reset --quiet "$tree" --pathspec-from-file="$ws_tmp/changed" --pathspec-file-nul; } &&
@@ -135,10 +152,12 @@ for arg in "$@"; do
     { ws_failed "$n" "$(ws_why 'could not write what changed')"; unset GIT_INDEX_FILE; continue; }
   unset GIT_INDEX_FILE
   # Dated as HEAD: the same changes are the same snapshot, which a push does not send again.
-  GIT_AUTHOR_DATE=$(git --git-dir="$bare" show -s --format=%cI "$head") && export GIT_AUTHOR_DATE GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
-  snap=$(printf 'Thread %s: what its worktree deleted after a turn\n' "$thread" | git --git-dir="$bare" commit-tree "$gone") &&
+  GIT_AUTHOR_DATE=$(ws_q "$wt" $g show -s --format=%cI "$head") ||
+    { ws_failed "$n" "$(ws_why 'could not read the date of HEAD')"; continue; }
+  export GIT_AUTHOR_DATE GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
+  snap=$(printf 'Thread %s: what its worktree deleted after a turn\n' "$thread" | timeout "$ws_quick" git --git-dir="$bare" commit-tree "$gone") &&
     snap=$(printf 'Thread %s: what its worktree changed or added after a turn\n\nBase: %s\nHead: %s\n' "$thread" "${base:--}" "$head" |
-      git --git-dir="$bare" commit-tree "$kept" -p "$snap") || {
+      timeout "$ws_quick" git --git-dir="$bare" commit-tree "$kept" -p "$snap") || {
     ws_failed "$n" "could not commit the snapshot"; continue
   }
 

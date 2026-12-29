@@ -353,9 +353,9 @@ import {
 } from "./latency.js";
 import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboard/routes.js";
 import { routeAttachmentObject } from "../http/api/attachment-objects.js";
-import { API_SURFACE_HEADER, offApiTable } from "../http/api/dispatch.js";
+import { API_SURFACE_HEADER, notePerson, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
-import { routeComputerServiceConnections, threadNames } from "./computer-service-connections.js";
+import { grantorNames, routeComputerServiceConnections, threadNames } from "./computer-service-connections.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
 import { isComputerGrantRoute } from "./computer-principal.js";
 import { sessionKeyDoor } from "./session-key-door.js";
@@ -11536,6 +11536,8 @@ export default {
       }
 
       if (/^\/v1\/connect(?:ors|ions)(?:\/|$)/.test(url.pathname)) {
+        // These routes are not the session API's, and a grant made here is looked up by who the person is all the same.
+        await notePerson(env as Env & ComputerEdgeEnv, identity, identity.accountId);
         const account = env.ACCOUNTS.getByName(identity.accountId);
         const response = await routeConnectors(request, identity, {
           store: account.connectors() as unknown as RemoteConnectorStore,
@@ -11544,6 +11546,8 @@ export default {
           disconnect: (connectionId) => account.disconnectConnection(connectionId),
           threadAudience: (sessionId) => grantAudience(env, { ...identity, sessionKey: sessionId }),
           threadNames: (sessionId) => threadNames(env, identity.accountId, sessionId),
+          grantorNames: (userId) => grantorNames(env, identity.accountId, userId),
+          services: account,
         });
         if (response) return withCors(response);
       }

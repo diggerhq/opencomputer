@@ -91,21 +91,29 @@ export async function routeComputerApi(
 /** Whom this isolate has told a Computer of, oldest out first: one call per person, not one per request. */
 const NOTED = new Set<string>();
 const NOTED_MAX = 1_024;
+/** How long a person's call waits for that at most. */
+const NOTE_MS = 1_000;
 
 /**
  * Has the organization's Computer know who is behind a member id nothing inverts, before anything of theirs is made: a
  * session names its owner by that id alone, and grants and model access look the person up by it. A Computer that does
- * not answer fails no call; the person's next one tells it again.
+ * not answer, or not in time, fails no call; the person's next one tells it again.
  */
-async function notePerson(env: ComputerEdgeEnv, { ocPrincipal: p, userId }: RequestIdentity, accountId: string): Promise<void> {
+export async function notePerson(env: ComputerEdgeEnv, { ocPrincipal: p, userId }: RequestIdentity, accountId: string): Promise<void> {
   if (!p || !isPerson(p) || userId === NO_USER || workOsUserOf(p.subject)) return;
   const who = `${accountId}\0${userId}`;
   if (NOTED.has(who)) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await computerOf(env, accountId).notePerson(accountId, userId);
+    await Promise.race([
+      computerOf(env, accountId).notePerson(accountId, userId),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("no answer in time")), NOTE_MS); }),
+    ]);
   } catch (error) {
     console.warn(JSON.stringify({ level: "warn", event: "computer.person_not_noted", message: errorText(error) }));
     return;
+  } finally {
+    clearTimeout(timer);
   }
   if (NOTED.size >= NOTED_MAX) NOTED.delete(NOTED.values().next().value!);
   NOTED.add(who);

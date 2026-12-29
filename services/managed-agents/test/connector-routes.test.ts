@@ -6,6 +6,7 @@ import type { AccountDurableObject } from "../src/edge/account-do.js";
 import { NO_USER, type RequestIdentity } from "../src/edge/auth.js";
 import { submitHeaderForm } from "../src/edge/connectors/header-form.js";
 import { routeConnectors } from "../src/edge/connectors/routes.js";
+import type { ServiceConnections } from "../src/edge/connectors/service-grants.js";
 import type { RemoteConnectorStore } from "../src/edge/connectors/store.js";
 
 const SEALING_KEY = btoa("k".repeat(32));
@@ -18,6 +19,8 @@ const ADMIN = person("root", { role: "admin" });
 const SESSION = person("computer", { principal: "computer", sessionKey: "T1:C1:1.1" });
 const PROJECT = person("alice", { projectId: "prj_1" });
 const NOBODY = person(NO_USER);
+/** A session's key as the computer's own API carries it: with no `principal`. */
+const AGENT = person("alice", { ocPrincipal: { org: "org-a", subject: ALICES, kind: "agent", via: "agent", scopes: [], audiences: [], session: ALICES, admin: false, credential: { id: "k", expiresAt: null } } });
 
 const echo = { name: "echo", description: "Says it back", inputSchema: { type: "object" } };
 const wipe = { name: "wipe", description: "Removes it", inputSchema: { type: "object" } };
@@ -40,6 +43,8 @@ async function api(who: RequestIdentity, method: string, path: string, body?: un
     disconnect: (id) => env.ACCOUNTS.getByName(who.accountId).disconnectConnection(id) as Promise<unknown>,
     threadAudience: async (id) => (THREADS[id] ? { sessionKey: id, sessionId: id, ownerId: THREADS[id]! } : null),
     threadNames: async (id) => [id],
+    grantorNames: async (id) => [id],
+    services: env.ACCOUNTS.getByName(who.accountId) as unknown as ServiceConnections,
   });
   if (!response) throw new Error(`${method} ${path} is not a connector's`);
   const text = await response.text();
@@ -113,6 +118,7 @@ describe("a connector", () => {
 describe("a connection", () => {
   const every = (path: string): Array<[string, string, unknown?]> => [
     ["GET", path], ["GET", `${path}/tools`], ["GET", `${path}/grants`], ["POST", `${path}/tools/approve`, { revision: 1, digests: ["x"] }],
+    ["POST", `${path}/tools/unapprove`, { digests: ["x"] }],
     ["PUT", `${path}/grants/user/me`], ["DELETE", `${path}/grants/user/me`], ["DELETE", path],
   ];
 
@@ -129,7 +135,7 @@ describe("a connection", () => {
 
   it("is not a machine's, a project's or an unnamed key's to use; which connectors there are, is", async () => {
     const { connector, path } = await connected();
-    for (const who of [SESSION, PROJECT, NOBODY]) {
+    for (const who of [SESSION, PROJECT, NOBODY, AGENT]) {
       const asked = [
         ...every(path), ["GET", `/connections?connector=${connector}`], ["POST", "/connections", { connector }],
         ["POST", "/connectors", { name: "X", url: `https://${host}/mcp` }], ["PATCH", `/connectors/${connector}`, { name: "X" }], ["DELETE", `/connectors/${connector}`],
@@ -145,6 +151,7 @@ describe("a connection", () => {
     const { path, revision, digests } = await connected();
     await api(ALICE, "PUT", `${path}/grants/user/me`);
     expect(await refusal(ADMIN, "POST", `${path}/tools/approve`, { revision, digests })).toEqual([403, "forbidden"]);
+    expect(await refusal(ADMIN, "POST", `${path}/tools/unapprove`, { digests })).toEqual([403, "forbidden"]);
     for (const to of ["user/me", "everyone/all", `session/${ALICES}`]) expect(await refusal(ADMIN, "PUT", `${path}/grants/${to}`)).toEqual([403, "forbidden"]);
     expect((await api(ADMIN, "DELETE", `${path}/grants/user/alice`)).status).toBe(200);
     expect((await api(ADMIN, "DELETE", path)).body.state).toBe("disconnected");
@@ -189,6 +196,52 @@ describe("a tool", () => {
     expect(tools.find((tool: { name: string }) => tool.name === "echo")).toMatchObject({ state: "held", previous: { definition: echo } });
     expect((await api(ALICE, "GET", path)).body.next).toMatchObject({ action: "review_tools" });
     expect(await refusal(ALICE, "POST", `${path}/tools/approve`, { revision, digests })).toEqual([409, "revision_moved"]);
+  });
+
+  it("is counted, and refused its change by either digest", async () => {
+    const { path, tools: [first] } = await connected(["echo"]);
+    const counted = async () => { const { tools, next } = (await api(ALICE, "GET", path)).body; return [tools, next?.action ?? null]; };
+    expect(await counted()).toEqual([{ total: 2, approved: 1, held: 1, changed: 0 }, null]);
+    for (const which of ["now", "approved"]) {
+      await set({ tools: [{ ...echo, description: `Changed, ${which}` }, wipe] });
+      await runInDurableObject(env.ACCOUNTS.getByName("org-a"), (_: AccountDurableObject, state: DurableObjectState) => void state.storage.sql.exec("UPDATE connector_connections SET listed_at = 1"));
+      const { revision, tools } = (await api(ALICE, "GET", `${path}/tools`)).body;
+      const changed = tools.find((tool: { name: string }) => tool.name === "echo");
+      expect(await counted()).toEqual([{ total: 2, approved: 0, held: 2, changed: 1 }, "review_tools"]);
+      const answer = await api(ALICE, "POST", `${path}/tools/unapprove`, { digests: [which === "now" ? changed.digest : changed.previous.digest] });
+      expect(answer.body.tools.find((tool: { name: string }) => tool.name === "echo"), which).toMatchObject({ state: "held", previous: null });
+      expect(await counted()).toEqual([{ total: 2, approved: 0, held: 2, changed: 0 }, "review_tools"]);
+      // Asked again, as after an answer that was lost, it answers the same.
+      expect(await api(ALICE, "POST", `${path}/tools/unapprove`, { digests: [which === "now" ? changed.digest : changed.previous.digest] }), which).toEqual(answer);
+      expect((await api(ALICE, "POST", `${path}/tools/approve`, { revision, digests: [changed.digest] })).status).toBe(200);
+    }
+    expect(await refusal(ALICE, "POST", `${path}/tools/unapprove`, { digests: [first!.digest, "sha256:none"] })).toEqual([400, "invalid_request"]);
+    // What it was approved as before is not what is approved now, and one unknown digest takes back nothing.
+    expect(await refusal(ALICE, "POST", `${path}/tools/unapprove`, { digests: [first!.digest] })).toEqual([400, "invalid_request"]);
+    const now = (await api(ALICE, "GET", `${path}/tools`)).body.tools[0];
+    expect(await refusal(ALICE, "POST", `${path}/tools/unapprove`, { digests: [now.digest, "sha256:none"] })).toEqual([400, "invalid_request"]);
+    expect((await counted())[0]).toMatchObject({ approved: 1 });
+  });
+
+  it("taken back leaves the grants to others too, until it is granted again", async () => {
+    const { path, revision, digests } = await connected();
+    const alice = person("alice", { role: "admin" });
+    const pinned = async () => (await api(alice, "GET", `${path}/grants`)).body.grants[0].tools.map((tool: { name: string }) => tool.name);
+    await api(alice, "PUT", `${path}/grants/everyone/all`);
+    expect(await pinned()).toEqual(["echo", "wipe"]);
+    await api(alice, "POST", `${path}/tools/unapprove`, { digests: [digests[1]] });
+    expect(await pinned()).toEqual(["echo"]);
+    await api(alice, "POST", `${path}/tools/approve`, { revision, digests });
+    expect(await pinned()).toEqual(["echo"]);
+    await api(alice, "PUT", `${path}/grants/everyone/all`);
+    expect(await pinned()).toEqual(["echo", "wipe"]);
+    await api(alice, "POST", `${path}/tools/unapprove`, { digests });
+    expect(await refusal(alice, "PUT", `${path}/grants/everyone/all`)).toEqual([409, "no_approved_tools"]);
+    expect((await api(alice, "PUT", `${path}/grants/user/me`)).status).toBe(200); // Their own follows what they approve next.
+    await api(alice, "DELETE", path);
+    for (const [at, body] of [["approve", { revision, digests }], ["unapprove", { digests }]] as const) {
+      expect(await refusal(alice, "POST", `${path}/tools/${at}`, body), at).toEqual([409, "connection_disconnected"]);
+    }
   });
 });
 

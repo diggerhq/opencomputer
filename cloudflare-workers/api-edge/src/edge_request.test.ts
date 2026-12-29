@@ -32,6 +32,8 @@ function testEnv(): Env {
 async function call(req: Request, blue: () => Response = () => Response.json({ ok: true })) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     if (String(input).startsWith(TB)) return new Response("{}", { status: 202 });
+    // The edge asking whom a session's key acts as (session_door.ts), never the request passed on.
+    if (String(input) === `${BLUE}/v1/me`) return Response.json({ organizationId: ORG });
     return blue();
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -44,7 +46,6 @@ async function call(req: Request, blue: () => Response = () => Response.json({ o
   await Promise.all(pending);
   const posts = fetchMock.mock.calls.filter(([u]) => String(u).startsWith(TB));
   const events = posts.map(([, init]) => JSON.parse(String((init as RequestInit).body)));
-  // `/v1/me` is the edge asking whom a session's key acts as (session_door.ts), never the request passed on.
   const toBlue = fetchMock.mock.calls.filter(([u]) => String(u).startsWith(BLUE) && String(u) !== `${BLUE}/v1/me`).length;
   return { res, events, data: events.map((e) => JSON.parse(e.data)), toBlue };
 }

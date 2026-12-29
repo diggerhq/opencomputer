@@ -10,6 +10,7 @@ import type { Visitor } from "../src/edge/connectors/connect-page.js";
 import { handleMcpRoute, listAgain, type SessionConnectors } from "../src/edge/connectors/mcp-route.js";
 import { routeConnectors } from "../src/edge/connectors/routes.js";
 import { finishSignIn, submitSignIn } from "../src/edge/connectors/sign-in.js";
+import type { ServiceConnections } from "../src/edge/connectors/service-grants.js";
 import type { RemoteConnectorStore } from "../src/edge/connectors/store.js";
 import worker from "../src/edge/index.js";
 
@@ -53,6 +54,8 @@ async function api(method: string, path: string, body?: unknown, who = ALICE) {
       disconnect: (id) => env.ACCOUNTS.getByName("org-a").disconnectConnection(id) as Promise<unknown>,
       threadAudience: async (id) => (id === THREAD ? { sessionKey: id, sessionId: id, ownerId: "alice" } : null),
       threadNames: async (id) => [id],
+      grantorNames: async (id) => [id],
+      services: env.ACCOUNTS.getByName("org-a") as unknown as ServiceConnections,
     },
   );
   return { status: response!.status, body: (await response!.json()) as any };
@@ -419,7 +422,7 @@ describe("a sign-in's token", () => {
       return ((await response.json()) as any).result;
     };
     const listed = await rpc("tools/list");
-    expect(listed._meta["dev.opencomputer/instructions"]).toBe("Services connected when this conversation started: Test Tracker. Search for a service's name to find its tools.");
+    expect(listed._meta["dev.opencomputer/instructions"]).toBe(`Services connected when this conversation started: "Test Tracker". Search for a service's name to find its tools.`);
     expect(await rpc("tools/call", { name: listed.tools[0].name, arguments: {} })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("more access") }] });
     expect((await api("GET", `/connections/${id}`)).body.state).toBe("connected");
     expect((await sent((await waiting(connector)).form)).to.searchParams.get("scope")).toBe("read write");
