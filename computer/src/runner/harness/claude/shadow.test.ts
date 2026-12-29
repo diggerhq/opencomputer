@@ -73,7 +73,7 @@ let startFails: Error | undefined;
 let throws = false;
 
 /** A bot's Doc turn; the test says when the Doc is written. */
-const docTurn = () => ({ saved: false, over: false, message: async () => 'Write your Doc.' });
+const docTurn = () => ({ saved: false, over: false, proposed: false, message: async () => 'Write your Doc.' });
 
 /** What Org says when it is asked, just before the new session. */
 let may: 'yes' | 'no' | 'later' = 'yes';
@@ -252,6 +252,23 @@ describe('ShadowCompaction', () => {
       expect(t.facts).toEqual([expect.objectContaining({ trigger: 'renewal', outcome: 'swapped' })]);
       await vi.advanceTimersByTimeAsync(100);
       expect(new Set(deleted)).toEqual(new Set([f.extra.newId])); // never the one it goes on in
+    });
+
+    it("compacts, and reports no failure, when the Doc's change was offered to its owner, as a published bot's always is", async () => {
+      const turn = docTurn();
+      const t = setup(turn);
+      const f = await t.started();
+      turn.proposed = turn.over = true;
+      f.q.feed({ type: 'user' });
+      await tick();
+      const [, fork] = t.forks;
+      expect([f.q.closed(), fork!.only]).toEqual([true, undefined]);
+      fork!.q.feed(boundary);
+      fork!.q.feed(done);
+      await tick();
+      expect([t.adopted, t.anews]).toEqual([[fork!.extra.newId], [false]]);
+      expect(t.facts).toEqual([expect.objectContaining({ trigger: 'renewal', outcome: 'proposed' }), expect.objectContaining({ trigger: 'shadow', outcome: 'swapped' })]);
+      expect(t.facts[0]).not.toHaveProperty('error_type');
     });
 
     it('compacts instead when the Doc was not written', async () => {
