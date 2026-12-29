@@ -3,20 +3,19 @@ import { describe, expect, it } from "vitest";
 import { platformPrincipal, type Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { accessOf } from "../src/actors/org/access.js";
-import { admissionChanged, closedOf, stateOf } from "../src/actors/org/bot-state.js";
-import { becomeBot, conversationId, conversationOf, personKey } from "../src/actors/org/conversations.js";
+import { closedOf, stateOf } from "../src/actors/org/bot-state.js";
+import { conversationId, conversationOf, personKey } from "../src/actors/org/conversations.js";
 import { addNeed } from "../src/actors/org/needs.js";
 import { readSession } from "../src/actors/org/records.js";
 import { addBotState, STEPS } from "../src/actors/org/schema.js";
 import { setRows } from "../src/actors/org/sessions.js";
 import { ownerGone } from "../src/actors/org/schedule-turns.js";
-import { startThread } from "../src/actors/org/start-thread.js";
-import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import type { SessionLogDurableObject as SessionLog } from "../src/actors/session-log/durable-object.js";
 import { migrate } from "../src/durable/migrations.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { member, withActor } from "./org.test.js";
+import { open, publish } from "./published-bot.js";
 
 /**
  * What a bot is to others (design 031 1): who reads one, whom a published one acts as, and when it takes a message.
@@ -29,26 +28,13 @@ const row = (sql: Sql, id: string) => readSession(sql, id)!;
 const agentOf = (p: Principal, id: string): Principal => ({ ...p, subject: id, kind: "agent", via: "agent", audiences: [], session: id });
 const no = (reason: string) => ({ error: { code: "refused", reason } });
 
-/** A published bot as the route that publishes will make one: closed, then opened. */
-function publish(sql: Sql, machine: string, from: string | null = null) {
-  transact(sql, Date.now(), (tx) => {
-    const n = { id: PUB, owner: "usr_a", origin: { type: "api" } as never, machine, createdBy: "user:usr_a", summary: emptySummary({}, null), audience: "member:usr_a", writers: ["user:usr_a"], bot: true, published: { audience: "org" as const, from } };
-    becomeBot(tx, startThread(tx, n));
-  });
-}
-const open = (sql: Sql) =>
-  transact(sql, Date.now(), (tx) => {
-    tx.sql.exec("UPDATE session SET opened_at = 1 WHERE id = ?", PUB);
-    admissionChanged(tx, row(sql, PUB));
-  });
-
 describe("a published bot", () => {
   it("acts as itself with everything beneath it, whoever starts it, and is a bot for life", async () => {
     await withActor("state-subject", async (org, _fakes, sql) => {
       const a = member("usr_a", "state-subject");
       await org.createSession(a, { id: BOT });
-      publish(sql, "state-subject", BOT);
-      open(sql);
+      publish(sql, PUB, "state-subject", BOT);
+      open(sql, PUB);
       expect(await org.createSession(agentOf(a, PUB), { id: WORK, input: "Look" })).toMatchObject({ ok: true });
       expect(await org.createSession(agentOf(a, WORK), { id: DEEP, input: "Closer" })).toMatchObject({ ok: true });
       expect([PUB, MINE, WORK, DEEP, BOT].map((id) => row(sql, id).subject)).toEqual([...Array(4).fill(`bot:${PUB}`), null]);
@@ -61,9 +47,9 @@ describe("a published bot", () => {
     await withActor("state-closed", async (org, fakes, sql) => {
       const a = member("usr_a", "state-closed");
       await org.createSession(a, { id: DEEP });
-      publish(sql, "state-closed");
+      publish(sql, PUB, "state-closed");
       expect(await org.createSession(agentOf(a, PUB), { id: WORK, input: "x" })).toMatchObject({ ok: false, reason: "bot_closed" });
-      open(sql);
+      open(sql, PUB);
       expect(await org.createSession(agentOf(a, PUB), { id: WORK, input: "x" })).toMatchObject({ ok: true });
       const all = [PUB, MINE, WORK];
       const closed = () => all.map((id) => accessOf(sql, id)!.closed ?? null);
@@ -94,8 +80,8 @@ describe("a published bot", () => {
     await withActor("state-ended", async (org, _fakes, sql) => {
       const a = member("usr_a", "state-ended");
       await org.createSession(a, { id: BOT });
-      publish(sql, "state-ended");
-      open(sql);
+      publish(sql, PUB, "state-ended");
+      open(sql, PUB);
       await org.createSession(agentOf(a, PUB), { id: WORK, input: "x" });
       const done = (await org.mutate(a, { name: "thread.done", args: { sid: PUB }, idem: "d1" })) as { opId: string };
       expect(row(sql, WORK).done_at).not.toBeNull();
@@ -113,7 +99,7 @@ describe("a published bot", () => {
     const org = e.ORGS.getByName(name);
     const a = member("usr_a", name);
     await org.access(PUB);
-    await runInDurableObject(org, (_o, state) => publish(sqlOf(state.storage), name));
+    await runInDurableObject(org, (_o, state) => publish(sqlOf(state.storage), PUB, name));
     const say = (id: string, p: Principal, key: string, kind: "turn" | "dismiss" = "turn") => e.SESSION_LOG.getByName(id).accept(p, { id: key, kind, body: kind === "turn" ? { input: "Hello" } : { entryId: "x" } });
     const closed = { ok: false, code: "refused", reason: "bot_closed" };
     expect(await say(MINE, a, "tn_000000000001")).toEqual(closed);
