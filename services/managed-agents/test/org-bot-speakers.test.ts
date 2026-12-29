@@ -453,10 +453,13 @@ describe("the keys of a published bot's sessions, among themselves", () => {
   });
 
   // The runner reads a page and the overview for its agent, whom anyone in the conversation can ask what they say.
-  it("shows a conversation's own key no other conversation's needs, on any page or in the overview, and the bot's key all; /bots/{bot} is neither's", async () => {
-    const { BOT, byKey, call, say, store, need } = await world();
+  it("shows a conversation's own key the needs of its own threads alone, on any page and in the overview, and the bot's key all; /bots/{bot} is neither's", async () => {
+    const { BOT, WORK, stub, agent, byKey, call, say, store, need } = await world();
     const [ben, cat] = [(await say(BEN!)).body.sessionId, (await say(CAT!)).body.sessionId] as [string, string];
-    const [bens, cats, bots] = [await need(ben), await need(cat), await need(BOT)];
+    const [bensWork, catsWork] = [`${WORK.slice(0, -1)}3`, WORK];
+    for (const [by, id] of [[ben, bensWork], [cat, catsWork]] as const) expect(await stub.createSession(agent(by), { id, input: "Look" })).toMatchObject({ ok: true });
+    const bens = [await need(ben), await need(bensWork)];
+    const rest = [await need(cat), await need(catsWork), await need(BOT)];
     // What the bot asks its owner is in neither's answer, the bot's own included.
     const proposal = { kind: "connection", id: "con_1", name: "Linear", label: "Linear (ana@acme.test)", rights: "use", audience: "org", asked: { sessionId: ben, reason: "to see the ticket", at: new Date().toISOString() } } as BotProposal;
     const owners = await store((sql) => transact(sql, Date.now(), (tx) => addNeed(tx, { sessionId: BOT, what: "Add Linear?", options: [{ label: "Yes" }], recommend: null, holds: null, proposal })));
@@ -468,18 +471,16 @@ describe("the keys of a published bot's sessions, among themselves", () => {
     };
     const inOverview = async (as: string) => ids((await byKey(as, "GET", "/work/overview")).body.threads.flatMap((t: any) => t.needs));
 
-    expect(await onPage(ben, ben)).toEqual(new Set([bens]));
-    const page = (await onPage(ben, BOT)) as Set<string>;
-    expect(page).toContain(bens);
-    const hidden = [cats, owners];
-    expect(hidden.filter((n) => page.has(n))).toEqual([]);
+    expect(await onPage(ben, ben)).toEqual(new Set([bens[0]]));
     expect(await onPage(ben, cat)).toBe(404);
-    const overview = await inOverview(ben);
-    expect(overview).toContain(bens);
-    expect(hidden.filter((n) => overview.has(n))).toEqual([]);
+    // The work is the bot's, so Ben's key opens Cat's as well; what it asks is not there.
+    expect(await onPage(ben, bensWork)).toEqual(new Set([bens[1]]));
+    expect(await onPage(ben, catsWork)).toEqual(new Set());
+    expect(await onPage(ben, BOT)).toEqual(new Set(bens));
+    expect(await inOverview(ben)).toEqual(new Set(bens));
 
-    expect(await onPage(BOT, BOT)).toEqual(new Set([bens, cats, bots]));
-    expect(await inOverview(BOT)).toEqual(new Set([bens, cats, bots]));
+    expect(await onPage(BOT, BOT)).toEqual(new Set([...bens, ...rest]));
+    expect(await inOverview(BOT)).toEqual(new Set([...bens, ...rest]));
 
     for (const as of [ben, BOT]) {
       for (const read of ["needs", "events"]) expect(error(await byKey(as, "GET", `/bots/${BOT}/${read}`))).toEqual([403, "forbidden", "published_bot"]);
