@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { nextCheckIn } from "../src/actors/org/check-in.js";
+import { openPublished, type Publish } from "../src/actors/org/publish.js";
 import { readSession } from "../src/actors/org/records.js";
+import { transact } from "../src/actors/org/tx.js";
+import { NOBODY } from "../src/auth/principal.js";
 import { ANA, BEN, CAT, error, PEOPLE, world } from "./bot-world.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -21,7 +24,13 @@ async function private_() {
   const publish = (over: object = {}, key?: string, as: Parameters<typeof w.call>[0] = ANA) => w.call(as, "POST", `/bots/${w.PRIVATE}/publish`, body(over), key);
   const made = () => w.store((sql) => sql.exec<{ id: string; opened_at: number | null }>("SELECT id, opened_at FROM session WHERE published_from = ? ORDER BY created_at, id", w.PRIVATE));
   const told = async () => (await w.call(ANA, "GET", `/bots/${w.PRIVATE}/events?types=bot.published`)).body.events.map((e: any) => e.data);
-  return { ...w, rev, publish, made, told };
+  /** A bot left closed: its publish asked for a connection none of whose tools is approved. */
+  const leave = async (over: object = {}): Promise<string> => {
+    const r = await publish({ grants: [{ kind: "connection", id: await w.connection(ANA, "Asana", null), rights: "use" }], ...over });
+    expect(error(r)).toEqual([409, "refused", "no_approved_tools"]);
+    return r.body.error.bot;
+  };
+  return { ...w, rev, publish, made, told, leave };
 }
 
 describe("publishing a bot", () => {
@@ -30,6 +39,8 @@ describe("publishing a bot", () => {
     const linear = await connection(ANA, "Linear");
     const r = await publish({ name: "Releases", grants: [{ kind: "repository", id: "77", rights: "read" }, { kind: "connection", id: linear, rights: "use", tools: [{ name: "read", digest: "d_read" }] }] });
     expect(r).toMatchObject({ status: 201, body: { name: "Releases", state: "published", audience: PEOPLE, publishedFrom: PRIVATE } });
+    // Its address, from wherever the caller has this API.
+    expect(r.at).toBe(`/bots/${r.body.id}`);
     const id = r.body.id as string;
     expect(id).not.toBe(PRIVATE);
     expect((await call(ANA, "GET", `/bots/${id}/doc`)).body).toMatchObject({ text: DOC, rev: 1 });
@@ -88,6 +99,10 @@ describe("publishing a bot", () => {
     expect(refused.body.error.grant).toEqual({ kind: "connection", id: asana });
     const [left] = await made();
     expect(left!.opened_at).toBeNull();
+    // Its owner is told which it is, and that it is not published yet.
+    expect(refused.body.error.bot).toBe(left!.id);
+    expect((await call(ANA, "GET", `/bots/${left!.id}`)).body.state).toBe("publishing");
+    expect((await call(ANA, "GET", "/bots")).body.bots.find((b: any) => b.id === left!.id).state).toBe("publishing");
     // Nobody reaches it, nothing wakes it, and nothing says that it is published.
     for (const who of [ANA, CAT]) expect([404, 409]).toContain((await call(who, "POST", `/bots/${left!.id}/conversations/me/messages`, { text: "Hi" })).status);
     expect((await call(CAT, "GET", `/bots/${left!.id}/card`)).status).toBe(404);
@@ -107,9 +122,14 @@ describe("publishing a bot", () => {
 
   it("is its owner's alone: no other member, no agent, and not of a bot that is published or ended", async () => {
     const { BOT, PRIVATE, call, agent, person, publish, made, store } = await private_();
-    expect((await publish({}, undefined, BEN)).status).toBe(404);
-    for (const id of [PRIVATE, BOT]) expect([403, 404]).toContain((await publish({}, undefined, agent(id))).status);
-    expect([403, 404]).toContain((await publish({}, undefined, { ...person(ANA), subject: "user:nobody" })).status);
+    expect(error(await publish({}, undefined, BEN))).toEqual([404, "not_found", undefined]);
+    // The bot's own agent acts for its owner, and reads all of this bot.
+    expect(error(await publish({}, undefined, agent(PRIVATE)))).toEqual([403, "forbidden", "owner_only"]);
+    expect(error(await publish({}, undefined, agent(BOT)))).toEqual([404, "not_found", undefined]);
+    // A key with no maker on record owns the bots such keys make, and publishes none.
+    const nobodys = (await call(person(NOBODY), "POST", "/bots", { name: "Nobody's" })).body.id as string;
+    expect(error(await call(person(NOBODY), "POST", `/bots/${nobodys}/publish`, { doc: DOC, docRev: 0, audience: PEOPLE, grants: [] }))).toEqual([403, "forbidden", "owner_only"]);
+    expect(await store((sql) => sql.exec("SELECT 1 FROM session WHERE published_from = ?", nobodys))).toEqual([]);
     const body = { doc: DOC, docRev: 0, audience: "org", grants: [] };
     expect(error(await call(ANA, "POST", `/bots/${BOT}/publish`, body))).toEqual([409, "refused", "published"]);
     await store((sql) => void sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", PRIVATE));
@@ -130,5 +150,81 @@ describe("publishing a bot", () => {
     expect(await made()).toEqual([]);
     await admins([ANA]);
     expect((await publish({ audience: "org", grants })).body.audience).toBe("org");
+  });
+
+  it("asks again, before it opens, what may have changed while the entries were written", async () => {
+    const { publish, leave, connection, store, admins, person, made } = await private_();
+    await admins([ANA]);
+    const linear = await connection(ANA, "Linear");
+    const id = await leave({ audience: "org" });
+    const w = { op: "publish", bot: "", doc: DOC, docRev: 0, audience: "org", grants: [{ kind: "connection", id: linear, rights: "use" }] } as unknown as Publish;
+    const opens = () => store((sql) => transact(sql, Date.now(), (tx) => openPublished(tx, person(ANA), w, id, undefined, "h")));
+    await admins([]);
+    expect(await opens()).toMatchObject({ ok: false, reason: "owner_cannot_give" });
+    await admins([ANA]);
+    await store((sql) => void sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", id));
+    expect(await opens()).toMatchObject({ ok: false, reason: "bot_ended" });
+    expect((await made())[0]!.opened_at).toBeNull();
+    // One that was ended is not finished: the next is another bot.
+    expect((await publish()).body.id).not.toBe(id);
+  });
+
+  it("does not open without an entry that another took the place of", async () => {
+    const { publish, service, made } = await private_();
+    const [a, b] = [await service(ANA, "con_a", "Acme"), await service(ANA, "con_b", "Acme")];
+    const use = (id: string) => ({ kind: "connection", id, rights: "use" });
+    const r = await publish({ grants: [use(a), use(b)] });
+    expect(error(r)).toEqual([409, "refused", "same_account"]);
+    expect(r.body.error.grant).toEqual({ kind: "connection", id: a });
+    expect((await made())[0]!.opened_at).toBeNull();
+    expect(await publish({ grants: [use(b)] })).toMatchObject({ status: 201, body: { id: r.body.error.bot } });
+  });
+
+  it("is known to its owner alone until it opens: not to an admin, nor by another answer to a key with no maker", async () => {
+    const { publish, call, person } = await private_();
+    const refused = await publish({ audience: "org", grants: [{ kind: "repository", id: "99", rights: "read" }] });
+    const closed = refused.body.error.bot as string;
+    const admin = { ...person(BEN), admin: true };
+    const none = "cs_00000000000000ff";
+    const asks = [
+      [admin, "GET", "slack"], [admin, "DELETE", "slack"],
+      [person(NOBODY), "POST", "conversations/me/messages", { text: "Hi" }], [person(NOBODY), "GET", "card"],
+    ] as const;
+    const answer = async ([who, method, path, body]: (typeof asks)[number], bot: string) => {
+      const r = await call(who, method, `/bots/${bot}/${path}`, body);
+      return [r.status, r.body.error.code, r.body.error.reason, r.body.error.message];
+    };
+    for (const ask of asks) expect(await answer(ask, closed), `${ask[1]} ${ask[2]}`).toEqual(await answer(ask, none));
+    expect((await publish({ audience: "org" })).body.id).toBe(closed);
+    expect((await call(person(NOBODY), "POST", `/bots/${closed}/conversations/me/messages`, { text: "Hi" })).body.error.reason).toBe("key_without_person");
+    expect((await call(admin, "GET", `/bots/${closed}/slack`)).status).toBe(200);
+  });
+
+  it("never has two bots of one name: a publish without one finishes, or finds, what was published by that name", async () => {
+    const { PRIVATE, call, publish, leave, made } = await private_();
+    const named = async (name: string) => expect((await call(ANA, "PATCH", `/bots/${PRIVATE}`, { name })).status).toBe(200);
+    await named("A");
+    const id = await leave({ name: "A" });
+    expect(await publish()).toMatchObject({ status: 201, body: { id, name: "A" } });
+    expect(await publish({ name: "A" })).toMatchObject({ status: 200, body: { id } });
+    expect(error(await publish({ doc: "Other" }))).toEqual([409, "refused", "already_published"]);
+    expect(await made()).toHaveLength(1);
+  });
+
+  it("a bot that is finished has the name of the publish that finished it", async () => {
+    const { PRIVATE, call, publish, leave } = await private_();
+    await call(ANA, "PATCH", `/bots/${PRIVATE}`, { name: "Old" });
+    const id = await leave();
+    await call(ANA, "PATCH", `/bots/${PRIVATE}`, { name: "New" });
+    expect(await publish()).toMatchObject({ status: 201, body: { id, name: "New" } });
+  });
+
+  it("gives an owner who is no admin any more the bot they published when they were", async () => {
+    const { publish, connection, admins } = await private_();
+    await admins([ANA]);
+    const asked = { audience: "org", grants: [{ kind: "connection", id: await connection(ANA, "Linear"), rights: "use" }] };
+    const { id } = (await publish(asked)).body;
+    await admins([]);
+    expect(await publish(asked)).toMatchObject({ status: 200, body: { id } });
   });
 });

@@ -38,7 +38,7 @@ export function mayTalk(bot: SessionRec, member: string): boolean {
   return bot.owner === member || (bot.opened_at !== null && (audience === "org" || audience?.people.includes(member) === true));
 }
 
-export const stateOf = (sql: Sql, s: SessionRec): BotState => (!isPublished(s) ? "private" : ownerLeft(sql, s.id) ? "suspended" : "published");
+export const stateOf = (sql: Sql, s: SessionRec): BotState => (!isPublished(s) ? "private" : ownerLeft(sql, s.id) ? "suspended" : s.opened_at === null ? "publishing" : "published");
 
 /** What a grant to everyone needs an admin for, a bot everyone talks to does too (design 031 3.1): one of whose owner is none. */
 export const needsAdmin = (sql: Sql, bot: SessionRec): boolean => audienceOfBot(bot) === "org" && !adminsOf(sql).includes(bot.owner);

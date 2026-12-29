@@ -84,21 +84,25 @@ export function beforePublish(sql: Sql, p: Principal, w: Publish, key: string | 
   const audience = audienceIn(w.audience);
   if (!audience) return BAD_AUDIENCE();
   if (new Set(w.grants.map(keyOf)).size < w.grants.length) return refusal("invalid_request", 400, "grants names an entry twice.", { field: "grants" });
-  const connection = w.grants.find((g) => g.kind === "connection");
-  if (connection && needsAdmin(sql, { ...source, bot_audience: JSON.stringify(audience) })) return { ...ownerCannotGive(), ...entryOf(connection) };
 
   const live = sql.exec<SessionRec>("SELECT * FROM session WHERE published_from = ? AND done_at IS NULL ORDER BY created_at DESC, id DESC", source.id).map((s) => ({ s, as: parse<PublishedWith | null>(s.published_with, null) }));
-  const same = live.find(({ as }) => (w.name === undefined ? as?.named === false : as?.name === w.name));
-  // An answer that was lost: the bot is there, and is given back however the private one's Doc has moved since.
-  if (same && same.s.opened_at !== null && same.as!.content === content) return { ok: true, op: "bot", bot: botView(sql, p, same.s), made: false, replayed: true };
-  const open = same ? (same.s.opened_at !== null ? same : undefined) : w.name === undefined ? live.find(({ s }) => s.opened_at !== null) : undefined;
+  // Without a name it is the one published without, or the one that has the name this one would get: no two have the same.
+  const name = w.name ?? nameOf(source);
+  const same = live.filter(({ as }) => as !== null && (as.name === name || (w.name === undefined && !as.named)));
+  // An answer that was lost: the bot is there, and is given back however the private one's Doc, or its owner's role, has changed since.
+  const lost = same.find(({ s, as }) => s.opened_at !== null && as!.content === content);
+  if (lost) return { ok: true, op: "bot", bot: botView(sql, p, lost.s), made: false, replayed: true };
+  const connection = w.grants.find((g) => g.kind === "connection");
+  if (connection && needsAdmin(sql, { ...source, bot_audience: JSON.stringify(audience) })) return { ...ownerCannotGive(), ...entryOf(connection) };
+  const open = (same.length === 0 && w.name === undefined ? live : same).find(({ s }) => s.opened_at !== null);
   if (open) {
     const words = w.name === undefined ? "This bot is published already. Change the published one, or send a name to publish a second." : "A bot of this name was published from this one, with other content. Change it, or send another name.";
     return refusal("refused", 409, words, { reason: "already_published", bot: open.s.id });
   }
+  const closed = same.find(({ as }) => as!.name === name) ?? same[0];
   const { rev } = docOf(sql, source);
-  if (w.docRev !== rev && same?.as?.content !== content) return refusal("conflict", 409, "The bot's Doc has changed since docRev.", { reason: "rev_moved", rev });
-  return { source, closed: same?.s ?? null, audience, as: { name: w.name ?? nameOf(source), named: w.name !== undefined, content } };
+  if (w.docRev !== rev && closed?.as!.content !== content) return refusal("conflict", 409, "The bot's Doc has changed since docRev.", { reason: "rev_moved", rev });
+  return { source, closed: closed?.s ?? null, audience, as: { name, named: w.name !== undefined, content } };
 }
 
 export interface MakeEdge {
@@ -137,13 +141,14 @@ export function makeClosed(tx: Tx, p: Principal, w: Publish, { source, closed, a
     becomeBot(tx, made);
   }
   const bot = readSession(sql, edge.id)!;
-  sql.exec("UPDATE session SET bot_audience = ?, published_with = ? WHERE id = ?", JSON.stringify(audience), JSON.stringify(as), bot.id);
+  sql.exec("UPDATE session SET bot_audience = ?, published_with = ?, title = ?, title_by = ? WHERE id = ?", JSON.stringify(audience), JSON.stringify(as), as.name, as.name === null ? null : byOf(p), bot.id);
   tx.stamp("session", bot.id);
   const doc = docOf(sql, bot);
   if (doc.text === w.doc) return null;
-  // Nobody has read what an earlier try wrote: the bot starts at the first revision, with no other before it.
+  // Of what an earlier try wrote nothing is kept: the bot starts at the first revision. The row stays, for its owner's clients have it.
   sql.exec("DELETE FROM doc_rev WHERE track_id = ?", doc.key);
-  sql.exec("DELETE FROM doc WHERE session_id = ?", bot.id);
+  sql.exec("UPDATE doc SET rev = 0, text = '', spans = '[]' WHERE session_id = ?", bot.id);
+  tx.stamp("doc", bot.id);
   return w.doc === "" ? null : saveDoc(tx, p, bot, 0, w.doc);
 }
 

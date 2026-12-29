@@ -189,7 +189,7 @@ A bot is returned with its `id`, `name`, `summary`, `doc` (`rev` and `at`), `set
 
 Settings mean what they mean for a [session](/api/sessions#create-and-list).
 
-A bot you make is `private`: it and its conversations are its owner's alone. `maker` is the owner's member id. `audience` is `null` until a bot is [published](#publish). To the owner, `publishedAs` is the bot published from this one, and `publishedFrom` the one it was published from. A published bot whose owner has left the organization is `suspended`. A bot has no `access`, and changing the access of its session or of a conversation is `409 refused` with `reason: "bot_access"`. A shared session that becomes a bot stops being shared.
+A bot you make is `private`: it and its conversations are its owner's alone. `maker` is the owner's member id. `audience` is `null` until a bot is [published](#publish). To the owner, `publishedAs` is the bot published from this one, and `publishedFrom` the one it was published from. One whose publish has not finished is `publishing`. A published bot whose owner has left the organization is `suspended`. A bot has no `access`, and changing the access of its session or of a conversation is `409 refused` with `reason: "bot_access"`. A shared session that becomes a bot stops being shared.
 
 `from` takes a top-level session that you own. `201` when it becomes a bot, `200` when it was one. It is `409 refused` with a `reason`: `not_top` when the session is under another, `is_conversation` when it is a conversation of a bot, `slack_thread` when it lives in a Slack thread. A session that was ended is opened again.
 
@@ -221,11 +221,26 @@ When nothing has run in a bot for a day, OpenComputer starts a turn in it, and t
 | `grants` | What it can use, at most 50: your own connections, and repositories the OpenComputer GitHub App reaches. For a connector, `tools` names those it may call, each `{"name", "digest"}`. Without it, all you have approved |
 | `name` | Optional. Without it, the private bot's |
 
-The answer is `201` with the bot and its `Location`. **Everyone who can talk to it gets answers drawn from what you gave it**, whether or not they could reach that themselves. You can read every conversation with it, and it may use what one person tells it with anyone it talks to.
+The answer is `201` with the bot, and its address in `Location`, relative to the request's. **Everyone who can talk to it gets answers drawn from what you gave it**, whether or not they could reach that themselves. You can read every conversation with it, and it may use what one person tells it with anyone it talks to.
 
-Send the same request again when you got no answer, also days later: it gives the bot that was made, with `200`. When an entry is refused, the error's `grant` says which and its `reason` why, and the bot takes no messages yet. Send the request again, with that corrected, to finish it.
+Send the same request again when you got no answer, also days later: it gives the bot that was made, with `200`. With the same `Idempotency-Key`, within a day, it is the first answer again, `201`.
+
+When an entry is refused, the error's `grant` says which, its `reason` why, and its `bot` the id of the bot that was made. That bot's `state` is `publishing`: only you see it, and it takes no messages. Send the request again, with the entry corrected, to finish it, or end the bot.
 
 A second publish with other content is `409 refused` with `reason: "already_published"` and the id of the first in `bot`. Change that one, or send another `name` for a second bot. A bot stays published until it ends.
+
+| `reason` of a refused publish | Cause |
+| --- | --- |
+| `published` | The bot is itself a published one. Publish the private one it is of |
+| `bot_ended` | The bot has ended |
+| `already_published` | It was published before, with other content |
+| `not_connected` | The connection is disconnected, or is not one a bot can use |
+| `no_approved_tools` | You have approved none of the connector's tools |
+| `tool_not_approved` | `tools` names one you have not approved, or that has changed since you did |
+| `same_account` | Two connections in `grants` are to the same account |
+| `owner_cannot_give` | A connection for a bot that is for everyone, from an owner who is no admin |
+
+A message to a bot that is still `publishing` is `409 refused` with `reason: "bot_closed"`.
 
 | Route | What it does |
 | --- | --- |

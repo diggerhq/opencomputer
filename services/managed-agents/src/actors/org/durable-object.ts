@@ -787,6 +787,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (!refused.ok) return refused;
         if (!going.closed) this.reportSessionCreated(p, id, edge.analyticsUserId, false);
 
+        // A refusal from here on leaves the bot closed, and says which it is.
+        const left = <T extends object>(r: T): T => ({ ...r, bot: id });
         const computer = this.out.computer(this.org);
         const changed = (out: GrantsAfter) => {
           this.settle((tx) => grants.changed(tx, readSession(tx.sql, id)!, out.changes));
@@ -796,10 +798,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         for (const { kind, id: entry } of publishing.leftOver(list, w.grants)) list = changed(await computer.removeBotGrant({ bot: id, kind, id: entry }));
         for (const g of w.grants) {
           const out = await computer.putBotGrant({ bot: id, owner: going.source.owner, ...g });
-          if ("refused" in out) return publishing.notGiven(out.refused, g);
+          if ("refused" in out) return left(publishing.notGiven(out.refused, g));
           list = changed(out);
         }
-        return publishing.notAll(list, w.grants) ?? this.settle((tx) => publishing.openPublished(tx, p, w, id, edge.idem, hash));
+        const opened = publishing.notAll(list, w.grants) ?? this.settle((tx) => publishing.openPublished(tx, p, w, id, edge.idem, hash));
+        return opened.ok ? opened : left(opened);
       });
     });
   }

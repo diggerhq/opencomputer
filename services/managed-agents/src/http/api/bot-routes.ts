@@ -217,7 +217,8 @@ export async function botRoute(
     case "bot": {
       out.facts.sessionId = r.bot.id;
       const made = out.send(r.made ? 201 : 200, r.bot);
-      if (asked.op === "publish") made.headers.set("location", `/v1/bots/${r.bot.id}`);
+      // From `…/bots/{bot}/publish`: right under whichever address the caller has this API at.
+      if (asked.op === "publish") made.headers.set("location", `../${r.bot.id}`);
       return made;
     }
     case "deleted":
