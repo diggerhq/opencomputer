@@ -20,6 +20,7 @@ pub mod secrets;
 pub mod send;
 pub mod shell;
 pub mod subagents;
+pub mod transcript;
 pub mod transfer;
 pub mod wait;
 pub mod watch;
@@ -260,6 +261,7 @@ pub async fn dispatch(cli: Cli, ctx: &mut Ctx) -> Result<i32> {
         Command::A(a) => attach::run(ctx, a).await,
         Command::Ls(a) => ls::run(ctx, a).await,
         Command::Log(a) => log::run(ctx, a).await,
+        Command::Transcript(a) => transcript::run(ctx, a).await,
         Command::Send(a) => send::run(ctx, a).await,
         Command::Wait(a) => wait::run(ctx, a).await,
         Command::Watch(a) => watch::run(ctx, a).await,
