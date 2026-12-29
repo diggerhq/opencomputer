@@ -1,4 +1,4 @@
-import type { GitHubAppPermission } from "../protocol.js";
+import type { GitHubAppPermission, MintedRepository } from "../protocol.js";
 
 export const GITHUB_API = "https://api.github.com";
 const GITHUB_API_VERSION = "2026-03-10";
@@ -239,6 +239,8 @@ function retryAfterSeconds(response: Response): number | undefined {
 export interface MintedInstallationToken {
   token: string;
   expiresAt: string;
+  /** What a token narrowed to repositories is for, as GitHub resolved the names. Absent for one that is not narrowed. */
+  repositories?: MintedRepository[];
 }
 
 export interface GitHubInstallationSummary {
@@ -511,6 +513,13 @@ export async function waitForGitHubUserInstallation(
   );
 }
 
+function mintedRepositories(answered: unknown): MintedRepository[] {
+  if (!Array.isArray(answered)) return [];
+  return answered.flatMap((r: { id?: unknown; full_name?: unknown } | null) =>
+    typeof r?.id === "number" && typeof r.full_name === "string" ? [{ id: r.id, fullName: r.full_name }] : [],
+  );
+}
+
 export async function mintGitHubInstallationToken(input: {
   appJwt: string;
   installationId: number;
@@ -547,6 +556,7 @@ export async function mintGitHubInstallationToken(input: {
     const body = (await response.json()) as {
       token?: unknown;
       expires_at?: unknown;
+      repositories?: unknown;
     };
     if (typeof body.token !== "string" || typeof body.expires_at !== "string") {
       throw new GitHubMintError(
@@ -554,7 +564,8 @@ export async function mintGitHubInstallationToken(input: {
         "GitHub returned an invalid installation token response",
       );
     }
-    return { token: body.token, expiresAt: body.expires_at };
+    const repositories = input.repositories?.length ? mintedRepositories(body.repositories) : [];
+    return { token: body.token, expiresAt: body.expires_at, ...(repositories.length ? { repositories } : {}) };
   }
   if (response.status === 401) {
     throw new GitHubMintError(

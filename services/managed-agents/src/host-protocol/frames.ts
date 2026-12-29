@@ -243,6 +243,8 @@ export type CalvinGatewayToHostV4 =
 export type CalvinHostToGatewayV4 =
   | { t: "started"; id: string; sessionId: string; status: CalvinApiSessionStatus; error?: CalvinApiError }
   | { t: "api-result"; id: string; result?: unknown; error?: CalvinApiError }
+  /** A session checked repositories out: `owner/name` of each that is at GitHub. Answered by nothing. */
+  | { t: "checked-out"; sessionId: string; repos: string[] }
   /** The mirror: the next events of `sessionId` under `epoch`, in seq order, at least once. */
   | { t: "journal"; sessionId: string; epoch: number; events: CalvinJournalEvent[] }
   /**
