@@ -12,6 +12,8 @@ import { sqlStorage } from "./fixtures/computer-sql.js";
 
 const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 const SESSION = { key: "T1:C1:100.1", ownerId: "U_OWNER", channelId: "C1", threadTs: "100.1" };
+/** A published bot's thread: it has an owner, and no secrets. */
+const BOTS = { key: "T1:C3:500.1", ownerId: "U_OWNER", channelId: "C3", threadTs: "500.1" };
 const OWNERLESS = { key: "T1:C2:400.1", channelId: "C2", threadTs: "400.1" };
 
 let calls: Array<{ method: string; body: Record<string, unknown> }>;
@@ -51,7 +53,8 @@ beforeEach(() => {
     member: (userId) => people.member(userId),
     instructs: async (_key, userId) => !drivers || drivers.includes(userId),
     slack,
-    session: (key) => (key === SESSION.key ? SESSION : key === OWNERLESS.key ? OWNERLESS : undefined),
+    publishedBot: (key) => key === BOTS.key,
+    session: (key) => (key === SESSION.key ? SESSION : key === OWNERLESS.key ? OWNERLESS : key === BOTS.key ? BOTS : undefined),
     push: async (which) => void pushes.push(which),
     linkOfSlack: (userId) => links[userId],
     isAdmin: async (member) => admins.has(member),
@@ -101,6 +104,14 @@ describe("computer session secrets (ported from dash-cal)", () => {
     await s.open(id, "trig2", { userId: "U_OWNER", channelId: "C1" });
     const member = last("views.open") as typeof view;
     expect(member.view.blocks.find((b) => b.block_id === "scope")!.element!.options!.map((o) => o.value)).toEqual(["session", "user", "workspace"]);
+  });
+
+  it("keeps nothing on a published bot's thread, and asks no one for it (design 031 3.2)", async () => {
+    const said = "A published bot has no secrets or variables.";
+    await expect(s.request(BOTS.key, { name: "API", reason: "to call it" })).rejects.toThrow(said);
+    expect((await submit(submission("API", "bot-value", "session", { k: BOTS.key, ch: "C3", th: "500.1" }), "U_OWNER")).errors).toEqual({ scope: said });
+    expect(await s.forSession(BOTS.key, undefined)).toEqual([]);
+    expect(pushes).toEqual([]);
   });
 
   it("stores each scope, gives a session the narrowest, and pushes to who it applies to", async () => {

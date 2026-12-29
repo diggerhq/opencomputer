@@ -75,3 +75,16 @@ describe("import boundaries", () => {
     expect(EXISTING.filter((v) => !found.includes(v))).toEqual([]);
   });
 });
+
+// Design 031 3.2. The platform's door refuses a published bot whatever is not on its list, and only what passes it. A
+// route above it in edge/index.ts takes a key of its own; one that took a session's key there would skip the door.
+it("reads a session's key in one place, with the door right behind it", () => {
+  const reads = files(SRC).flatMap((file) =>
+    [...readFileSync(file, "utf8").matchAll(/(?<!function )\bauthenticateRequest\(|["']x-opencomputer-agent-token["']/gi)].map((m) => `${path.relative(SRC, file)} ${m[0]}`),
+  );
+  expect(reads.sort()).toEqual(['edge/auth.ts "x-opencomputer-agent-token"', "edge/index.ts authenticateRequest("]);
+  const index = readFileSync(path.join(SRC, "edge/index.ts"), "utf8");
+  const between = index.slice(index.indexOf("await authenticateRequest("), index.indexOf("await sessionKeyDoor("));
+  // The /v1/ test for a missing identity, and the refusal of a person's own routes. No route is served in between.
+  expect(between.match(/url\.pathname/g)).toHaveLength(2);
+});
