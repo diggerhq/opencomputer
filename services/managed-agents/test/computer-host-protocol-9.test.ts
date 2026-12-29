@@ -5,6 +5,7 @@ import type { ComputerDurableObject } from "../src/actors/computer/durable-objec
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
 import { linkSlack } from "./fixtures/computer-link.js";
+import { bot, specs, toHost } from "./fixtures/host-protocol-9.js";
 
 /**
  * A host at protocol 9 against the real Computer (design 029, 4.3.1): what the socket does around the bridge, whose
@@ -281,6 +282,41 @@ describe("a host at protocol 9", () => {
     expect(told).toEqual([ID]);
     await (await host(org, 8)).heard("welcome");
     await until(() => fakes.delivered, (all) => all.length === 1, "delivered to the old host");
+  });
+
+  // An older host would ignore `bot` and run the session as a person, with everything a person has: this is all there is between them.
+  it("sends a published bot's frame only to a host that names it", async () => {
+    const heardBy = async (org: string, protocol: number, hello?: Record<string, unknown>) => {
+      const { stub } = await computer(org);
+      const { heard, frames } = await host(org, protocol, hello);
+      await heard("welcome");
+      await inside(stub, (_i, state) => state.storage.sql.exec("UPDATE sessions SET runner_key = ?, session_id = ? WHERE session_id = ?", specs.bot.eight.key, specs.bot.eight.sessionId, ID));
+      const sent = [];
+      for (const { eight } of [...toHost.start, ...toHost.api].filter((pair) => pair.eight.bot)) sent.push(await inside(stub, (instance) => instance.send(eight)));
+      // Refused before the drain makes a frame too, so the message waits as unsayable and not as a lost host's.
+      const blocked = await inside(stub, (instance) => instance.api.deps.blocked(specs.bot.eight, bot));
+      await inside(stub, (instance) => instance.send({ t: "people", people: [] }));
+      await heard("people");
+      return { sent, blocked, frames: frames.filter((frame) => frame.session?.sessionId === specs.bot.eight.sessionId).map((frame) => frame.bot) };
+    };
+    const no = { sent: [false, false], blocked: "this host runs no published bot", frames: [] };
+    expect(await heardBy("eight-bot", 8)).toEqual(no);
+    expect(await heardBy("nine-no-bot", 9, { features: ["previews"] })).toEqual(no);
+    expect(await heardBy("nine-bot", 9, { features: ["published-bots"] })).toEqual({ sent: [true, true], blocked: undefined, frames: [bot, bot] });
+  });
+
+  it("keeps a message of a bot's session it cannot say, and wakes no machine for it", async () => {
+    for (const protocol of [8, 9]) {
+      const org = `bot-held-${protocol}`;
+      const { stub, fakes, waiting } = await computer(org);
+      await inside(stub, (_i, state) => state.storage.sql.exec("UPDATE sessions SET owner_dir = 'bot-cs_bot1' WHERE session_id = ?", ID));
+      const { heard, frames } = await host(org, protocol);
+      await heard("welcome");
+      waiting("in_1");
+      await expect(inside(stub, (instance) => instance.api.sendOwed("drain", { sessionId: ID }))).rejects.toThrow("no bot named");
+      expect(frames.filter((frame) => frame.t === "api" || frame.t === "start")).toEqual([]);
+      expect([fakes.entries.length, fakes.delivered.length, fakes.wakes]).toEqual([1, 0, 0]);
+    }
   });
 
   it("releases a removed sandbox's preview only while it is still that one", async () => {

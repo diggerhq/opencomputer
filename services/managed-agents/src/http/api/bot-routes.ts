@@ -228,6 +228,10 @@ async function read(p: Principal, op: string, bot: string, args: Record<string, 
     const r = await org().listConversations(p, bot, page);
     return r.ok ? out.send(200, { conversations: r.conversations, nextCursor: r.nextCursor }) : refusalOf(out, r);
   }
+  if (op === "bots.uses.list") {
+    const r = await org().botUses(p, bot, page);
+    return r.ok ? out.send(200, { uses: r.uses, nextCursor: r.nextCursor, observedSince: r.observedSince }) : refusalOf(out, r);
+  }
   const archived = archivedOf(query);
   if (archived === null) return out.error(400, "invalid_request", ARCHIVED, { field: "archived" });
   const r = await org().listBots(p, { ...page, ...(archived !== undefined ? { archived } : {}) });
