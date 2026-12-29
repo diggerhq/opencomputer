@@ -894,7 +894,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       await readHeard(this.botApps(), body as Hint, {
         closedTo: (bot, member) => org.closedTo(bot, member),
         take: ({ user, member }, message) => org.takeFromSlack(this.memberOfSlack(message.team, user, member), message),
-        names: this.names,
+        // Asked as the bot's own app: the organization's may not be in Slack. Kept with what that one found, as it is one workspace.
+        names: (app) => new Names(this.sql, (id) => this.calledInSlack(id, new ThreadAccess((method, asked) => slackApi(app.token, method, asked), app.team)), (work) => this.ctx.waitUntil(work)),
         send: () => this.ctx.waitUntil(this.sendOwedNow()),
       });
       return void this.ctx.waitUntil(this.sendOwedNow()); // what it is told is owed in a group of its own
@@ -1175,9 +1176,9 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     return [...forwarded, ...linked];
   }
 
-  private async calledInSlack(id: string): Promise<string | undefined> {
+  private async calledInSlack(id: string, access = this.threadAccess()): Promise<string | undefined> {
     if (/^[UW]/.test(id)) {
-      const name = await this.threadAccess().name(id);
+      const name = await access.name(id);
       // The id is what it says when it could not find out.
       return name === id ? undefined : name;
     }

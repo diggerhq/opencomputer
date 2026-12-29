@@ -53,6 +53,8 @@ export type Linked =
       here?: boolean;
       forwarded?: boolean;
       context?: boolean;
+      /** Of a published bot's thread (`here`): each message is one line, and its name begins with whose word it is. */
+      marked?: true;
     }
   | { url: string; ok: false; reason: string; here?: boolean };
 

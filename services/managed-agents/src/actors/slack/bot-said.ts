@@ -4,7 +4,9 @@
 // Invariants:
 // - only the message's own text is the speaker's. A forwarded message and the thread above are blocks of their own,
 //   which nobody can open or close by typing;
-// - each message from above says whose it is: someone the bot answers, someone it does not, or an app;
+// - each message from above says whose it is: someone the bot answers, someone it does not, or an app. It is one line,
+//   which begins with that mark, so nobody can write a line of another's: what they wrote, called a file or call
+//   themselves has no line break left, and a name no brackets and no `@`;
 // - nothing in it is an order to the platform: no `!` and no model tier is read, so none is taken off either.
 
 import { MESSAGE_TEXT_MAX } from "../org/contract.js";
@@ -21,6 +23,12 @@ export type Copy = Partial<Record<"type" | "subtype" | "ts" | "thread_ts" | "use
 export const ABOVE_MAX = 40;
 const ABOVE_CHARS = 16_000;
 
+/** All that a reader may take for the end of a line. */
+const BREAKS = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/g;
+const oneLine = (s: string): string => s.replace(BREAKS, " ⏎ ");
+/** What someone, or an app, calls itself: no mark of ours, and nobody's id, can be read in it. */
+const plainName = (s: string): string => s.normalize("NFKC").replace(BREAKS, " ").replace(/[[\](){}<>@]/g, "").trim().slice(0, 80);
+
 /** Slack marks what an app wrote with one of these, also when it wrote it as a person who let it. */
 export const byAnApp = (m: Copy): boolean => Boolean(m.bot_id || m.app_id || m.bot_profile);
 
@@ -30,8 +38,8 @@ export const isSaid = (m: Copy): boolean => m.type === "message" && (m.subtype =
 /** The newest of the thread above, the oldest first, and the message that began it. `answers`: whether the bot answers that Slack user. `unread`: there was more than was read. */
 export function above(all: Copy[], answers: (user: string) => boolean, where: string, unread: boolean): Linked[] {
   const shown = (m: Copy): LinkedMessage => {
-    const files = namesOf(m.files);
-    return { name: nameOf(m, answers), ts: m.ts as string, text: cap(decodeSlack(typeof m.text === "string" ? m.text : "")) || "(no text)", ...(files.length ? { files } : {}) };
+    const files = namesOf(m.files).map(oneLine);
+    return { name: nameOf(m, answers), ts: m.ts as string, text: cap(oneLine(decodeSlack(typeof m.text === "string" ? m.text : ""))) || "(no text)", ...(files.length ? { files } : {}) };
   };
   const messages: LinkedMessage[] = [];
   let chars = 0;
@@ -45,14 +53,14 @@ export function above(all: Copy[], answers: (user: string) => boolean, where: st
   if (first) skipped--;
   if (skipped) messages[0]!.skipped = skipped;
   if (first) messages.unshift(first);
-  return messages.length || unread ? [{ url: "", ok: true, here: true, where, messages, ...(unread ? { unread: true } : {}) }] : [];
+  return messages.length || unread ? [{ url: "", ok: true, here: true, marked: true, where, messages, ...(unread ? { unread: true } : {}) }] : [];
 }
 
-/** A person by their id, which the text's names are put to (model-text.ts). */
+/** Whose word it is, then who: a person by their id, which the text's names are put to (model-text.ts). */
 function nameOf(m: Copy, answers: (user: string) => boolean): string {
-  if (!byAnApp(m) && typeof m.user === "string") return `@${m.user} (${answers(m.user) ? "someone you answer" : "not someone you answer"})`;
+  if (!byAnApp(m) && typeof m.user === "string") return `[${answers(m.user) ? "someone you answer" : "not someone you answer"}] @${m.user}`;
   const called = (m.bot_profile as { name?: unknown } | null | undefined)?.name ?? m.username;
-  return `${typeof called === "string" ? called : "a bot"} (an app)`;
+  return `[an app] ${(typeof called === "string" && plainName(called)) || "a bot"}`;
 }
 
 const namesOf = (files: unknown): string[] => (Array.isArray(files) ? (files as (CalvinSlackFile | null)[]).map((f) => f?.name ?? f?.title ?? "a file") : []);
@@ -64,14 +72,15 @@ export async function turnText(m: Copy, me: string, where: string, linked: Linke
   const at = raw.trimStart().search(own);
   const words = decodeSlack(raw.replace(own, "")).trim();
   const files = namesOf(m.files);
-  const forwarded = forwardedLinked(Array.isArray(m.attachments) ? forwardedMessages((m.attachments as Parameters<typeof forwardedMessages>[0] & object).filter(Boolean)) : []);
+  const forwarded = forwardedLinked(Array.isArray(m.attachments) ? forwardedMessages((m.attachments as Parameters<typeof forwardedMessages>[0] & object).filter(Boolean)) : []).map((l) => (l.ok ? { ...l, messages: l.messages.map((one) => ({ ...one, name: plainName(one.name) || "someone" })) } : l));
   if (!words && !files.length && !forwarded.length) return null;
   const from = m.user as string;
   const text = [words, ...(files.length ? [`[Files attached: ${files.join(", ")}. You cannot open a file from Slack.]`] : [])].filter(Boolean).join("\n\n");
   const mentioned = at === 0 ? true : at > 0 ? "inline" : false;
   const people = peopleIn(text, from, [...forwarded, ...linked]);
   await names.ask(people);
-  const compose = (blocks: Linked[]) => saidIn({ text, from, linked: blocks, mentioned, names: names.of(people, "", true).people, where, ordersNothing: true }).text;
+  const called = Object.fromEntries(Object.entries(names.of(people, "", true).people).map(([id, name]) => [id, plainName(name)]));
+  const compose = (blocks: Linked[]) => saidIn({ text, from, linked: blocks, mentioned, names: called, where, ordersNothing: true }).text;
   const whole = compose([...forwarded, ...linked]);
   return whole.length <= MESSAGE_TEXT_MAX ? whole : compose([]).slice(0, MESSAGE_TEXT_MAX);
 }

@@ -266,7 +266,7 @@ it("two bots in one thread each answer with their own token, and one goes on whe
   const answers = [{ by: ONE, channel: "C1", under: 1, text: "Re: first" }, { by: TWO, channel: "C1", under: 1, text: "Re: second" }];
   await w.shown(...answers);
   // The second reads what the thread said before it was named, the other's answer too.
-  expect(w.inputs[1]).toMatch(/second[\s\S]*first[\s\S]*Other bot \(an app\)[\s\S]*Re: first/);
+  expect(w.inputs[1]).toMatch(/second[\s\S]*first[\s\S]*\[an app\] Other bot: [\s\S]*Re: first/);
   await w.inSlack((sql) => sql.exec("UPDATE bot_apps SET state = 'failed', failure = 'removed_from_slack', bot_token = NULL WHERE attempt = ?", ONE.attempt));
   await w.say(601, "third", { to: [TWO], thread: 1 });
   await w.shown(...answers, { by: TWO, channel: "C1", under: 1, text: "Re: third" });

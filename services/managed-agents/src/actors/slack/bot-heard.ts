@@ -57,7 +57,8 @@ export interface Takes {
   closedTo(bot: string, member: string | null): Promise<Closed | null>;
   /** Org's, as the member who wrote it. */
   take(by: { user: string; member: string }, message: SlackMessage): ReturnType<OrgRpc["takeFromSlack"]>;
-  names: Pick<Names, "ask" | "of">;
+  /** What Slack calls people, asked as that app. */
+  names(app: InSlack): Pick<Names, "ask" | "of">;
   /** What is owed so far is sent, beside this. */
   send(): void;
 }
@@ -117,7 +118,7 @@ export async function readHeard(at: BotAppsAt, hint: Hint, to: Takes): Promise<v
     to.send();
     const linked = !direct && inThread ? await missed(ask, to, at.sql, { app, channel, thread: said.thread, ts, since, where: called(info.channel, channel) }) : [];
     if (!linked) return;
-    const text = await turnText(copy!, app.user, direct ? "a DM" : called(info.channel, channel), linked, to.names);
+    const text = await turnText(copy!, app.user, direct ? "a DM" : called(info.channel, channel), linked, to.names(app));
     if (text === null) return settle("nothing");
     // Taken out of Slack since: a turn would run whose answer has nowhere to go.
     if (!isAsRead(at.sql, attempt, app)) return;
@@ -125,7 +126,8 @@ export async function readHeard(at: BotAppsAt, hint: Hint, to: Takes): Promise<v
     // Its id is of this message alone: a conflict is the same one, taken before with a name or a reply told otherwise.
     if (answer.ok || answer.code === "idempotency_conflict") return settle("taken");
     if ((answer.status ?? 0) >= 500) throw new Error(`takeFromSlack: ${answer.code}`);
-    closed = answer.code;
+    // Out of the audience since it was asked, it is told so like anyone.
+    closed = answer.reason ?? answer.code;
   }
   // It answers nobody now, so it does not say how to be answered either.
   if (closed !== null && closed !== "not_in_audience") return settle(closed);
