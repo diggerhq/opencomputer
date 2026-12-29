@@ -403,6 +403,8 @@ export type HostToGateway9 =
       features?: string[];
     })
   | { t: 'session'; report: SessionReport9 }
+  /** A session checked repositories out: `owner/name` of each that is at GitHub. Answered by nothing. */
+  | { t: 'checked-out'; sessionId: string; repos: string[] }
   /** `sessionId` is absent when a helper several sessions share asks. `history` is a storage path of its own, never made from the id. */
   | { t: 'token'; id: string; sessionId?: string; repos?: string[]; history?: string; kind?: TokenKind9 }
   /** Register a port's public URL (`name`: one DNS label, else one is made), or release a name. */

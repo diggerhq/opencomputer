@@ -103,6 +103,9 @@
         "BotDoc": {
           "$ref": "#/$defs/BotDoc"
         },
+        "BotUse": {
+          "$ref": "#/$defs/BotUse"
+        },
         "Result": {
           "$ref": "#/$defs/Result"
         },
@@ -134,6 +137,7 @@
         "BotNeed",
         "BotEvent",
         "BotDoc",
+        "BotUse",
         "Result",
         "Error",
         "Event",
@@ -2415,6 +2419,68 @@
           ],
           "additionalProperties": true
         },
+        "bots.uses.list": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "cursor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bot"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "uses": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/BotUse"
+                  }
+                },
+                "nextCursor": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "observedSince": {
+                  "type": "string",
+                  "description": "ISO 8601, UTC, milliseconds",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "uses",
+                "nextCursor",
+                "observedSince"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
         "bots.tell": {
           "type": "object",
           "properties": {
@@ -2554,6 +2620,7 @@
         "bots.needs.answer",
         "bots.doc.get",
         "bots.doc.put",
+        "bots.uses.list",
         "bots.tell",
         "schedules.runs.get"
       ],
@@ -5211,6 +5278,55 @@
         "rev",
         "by",
         "at"
+      ],
+      "additionalProperties": true
+    },
+    "BotUse": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "connection",
+            "repository"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "call",
+            "checkout",
+            "mint"
+          ]
+        },
+        "first": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "last": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "suggested": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "label",
+        "operation",
+        "first",
+        "last",
+        "suggested"
       ],
       "additionalProperties": true
     },
