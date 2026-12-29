@@ -153,6 +153,37 @@ describe('ws-snapshot.sh', () => {
     }
   });
 
+  it('says none only of a worktree with no git directory or no commit: one it cannot read has failed', async () => {
+    const own = path.join(clone, '.git', 'worktrees', 'widgets', 'HEAD');
+    const alternates = path.join(clone, '.git', 'objects', 'info', 'alternates');
+    const head = readFileSync(own, 'utf8');
+    const empty = path.join(tmp, 'empty');
+    mkdirSync(path.join(empty, 'bare'), { recursive: true });
+    git(empty, 'init', '--quiet', 'widgets');
+    const of = async (dir: string) => (await run(script, [dir, 'T1-C1-1-1', `widgets=${GITHUB}`], { env })).stdout;
+    expect(await of(empty)).toBe('1\tok\tnone\t-\t-\t0\t-\n');
+    expect(await of(path.join(empty, 'bare'))).toBe('1\tok\tnone\t-\t-\t0\t-\n');
+    try {
+      writeFileSync(own, 'nonsense\n');
+      expect(await snapshot()).toMatch(/^1\tfailed\tfatal: /);
+      unlinkSync(own);
+      execFileSync('mkfifo', [own]);
+      expect(await snapshot()).toMatch(/^1\tfailed\tfatal: .* is a link or no plain file/);
+      unlinkSync(own);
+      writeFileSync(own, head);
+      writeFileSync(alternates, `${mirror}/objects\n`);
+      expect(await snapshot()).toMatch(/^1\tfailed\tfatal: .* borrows objects/);
+      unlinkSync(alternates);
+      // Detached is no failure.
+      writeFileSync(own, `${git(clone, 'rev-parse', 'sp/k1')}\n`);
+      expect((await snapshot()).split('\t').slice(1, 5)).toEqual(['ok', expect.stringMatching(/^[0-9a-f]{40}$/), git(clone, 'rev-parse', 'sp/k1'), '-']);
+    } finally {
+      rmSync(alternates, { force: true });
+      rmSync(own, { force: true });
+      writeFileSync(own, head);
+    }
+  });
+
   it("asks for the definition's repository, whatever the clone says its origin is", async () => {
     // A second line was a second command of the shell git runs a credential helper with.
     for (const origin of ['https://github.com/acme/secrets.git', 'https://github.com/a/b\nhttps://github.com/info/exclude']) {

@@ -141,9 +141,10 @@ export interface CallTarget {
   digest: string;
 }
 
+export type CallJudgement = { admitted: CallTarget } | { refused: CallRefusal; connectorName?: string };
+
 export type CallAdmission =
-  | { admitted: CallTarget }
-  | { refused: CallRefusal; connectorName?: string }
+  | CallJudgement
   /** The tools must be listed again before this call can be judged. */
   | { stale: string; connectorName: string };
 

@@ -443,8 +443,8 @@ export type HostToGateway9 =
   | { t: 'session'; report: SessionReport9 }
   /** A session checked repositories out: `owner/name` of each that is at GitHub. Answered by nothing. */
   | { t: 'checked-out'; sessionId: string; repos: string[] }
-  /** `sessionId` is absent when a helper several sessions share asks. `history` is a storage path of its own, never made from the id. */
-  | { t: 'token'; id: string; sessionId?: string; repos?: string[]; history?: string; kind?: TokenKind9 }
+  /** `sessionId` is absent when a helper several sessions share asks; `bot` names the published bot whose folder it works in. `history` is a storage path of its own, never made from the id. */
+  | { t: 'token'; id: string; sessionId?: string; bot?: string; repos?: string[]; history?: string; kind?: TokenKind9 }
   /** Register a port's public URL (`name`: one DNS label, else one is made), or release a name. */
   | { t: 'preview'; id: string; sessionId: string; req: { port: number; name?: string } }
   | { t: 'unpreview'; id: string; sessionId: string; req: { name: string } }

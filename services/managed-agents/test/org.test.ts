@@ -157,7 +157,7 @@ describe("Org.createSession", () => {
       const names = fakes.calls.map((c) => c[0]);
       expect(names).toEqual(expect.arrayContaining(["Computer.start", "Computer.setAccess", "SessionLog.setAccess", "usage.created", "Live.publish"]));
       const start = fakes.calls.find((c) => c[0] === "Computer.start")![1] as { session: { id: string }; role: unknown };
-      expect(start).toMatchObject({ session: { id: body.id }, role: null });
+      expect(start).toMatchObject({ session: { id: body.id }, role: null, bot: null });
       const push = fakes.calls.find((c) => c[0] === "Live.publish")![2] as FeedPush;
       // The organization's default access is `owner`: the owner's audience, written by the owner.
       expect(push.rows.map((r) => `${r.kind}:${r.audience}`).sort()).toEqual(["session:member:usr_a"]);

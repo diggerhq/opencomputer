@@ -1,8 +1,8 @@
 // `proposal.create`, `proposal.accept`, `proposal.dismiss` (spec 39, 19.2; design 026 5.4, 5.5).
 //
 // `args` by kind, all on a thread: `done` `{ outcome? }`; `move` `{ parent }` (the thread to go
-// under, or null); `edit` `{ baseRev, text, spans }` on the top-level thread whose Doc it is
-// (written by `doc.save`). `wrap` made a track, and is refused. A `trk_` target, or a `move`'s
+// under, or null); `edit` `{ baseRev, text }` on the top-level thread whose Doc it is
+// (written by `doc.save`; who wrote which lines is worked out on accept, `spansOnAccept`). `wrap` made a track, and is refused. A `trk_` target, or a `move`'s
 // `trackId`, from an older client names the thread that track became.
 //
 // A proposal that could not be accepted is not offered: a `move` that `thread.place` would refuse
@@ -21,7 +21,7 @@ import type { Principal } from "../../../auth/principal.js";
 import { isId } from "../../../ids/session-ids.js";
 import { byFor, isSid, isStr, isTid } from "./args.js";
 import { targetThread } from "./anchor.js";
-import { openProposal, ownsTarget } from "./doc.js";
+import { openProposal, ownsTarget, spansOnAccept } from "./doc.js";
 import { runMutation } from "./run.js";
 import { applied, refuse, refuseKeeping, type MutationFn, type MutationRefusal } from "./outcome.js";
 import type { MutationName } from "./table.js";
@@ -70,8 +70,8 @@ const proposalCreate: MutationFn = (tx, p, args) => {
   if (kind === "edit") {
     // Says itself what it is, whatever its author calls it: a yes writes the Doc.
     const said = plainLine(what, SAID_MAX);
-    const { baseRev, text, spans } = a;
-    openProposal(tx, { id: proposalId, kind, target: s.id, by, what: s.bot === 1 ? "Change this bot's instructions" : "Change this thread's Doc", args: { baseRev, text, spans, ...(said ? { said } : {}) } });
+    const { baseRev, text } = a;
+    openProposal(tx, { id: proposalId, kind, target: s.id, by, what: s.bot === 1 ? "Change this bot's instructions" : "Change this thread's Doc", args: { baseRev, text, ...(said ? { said } : {}) } });
     return applied();
   }
   // A published bot hears others than its owner, who presses the button beneath these words.
@@ -100,13 +100,14 @@ const proposalAccept: MutationFn = (tx, p, args, edge) => {
   if (isRefusal(r)) return r;
   const a = parse<Record<string, unknown>>(r.args, {});
   if (r.kind === "wrap") return refuseKeeping("refused", "Tracks are gone; this proposal is void.", {}, (k) => settle(k, r.id, "void"));
-  const sid = targetThread(tx, r.target)?.id ?? r.target;
+  const target = targetThread(tx, r.target);
+  const sid = target?.id ?? r.target;
   const [name, margs]: [string, Record<string, unknown>] =
     r.kind === "done"
       ? ["thread.done", { sid, outcome: a.outcome }]
       : r.kind === "move"
         ? ["thread.place", "parent" in a ? { sid, parent: a.parent } : { sid, trackId: a.trackId }]
-        : ["doc.save", { sid, baseRev: a.baseRev, text: a.text, spans: a.spans ?? [] }];
+        : ["doc.save", { sid, baseRev: a.baseRev, text: a.text, spans: target ? spansOnAccept(tx.sql, target, a.text as string, r.by) : [] }];
   const out = runMutation(tx, p, name, margs, r.kind === "move" && a.carried === true ? { ...edge, carried: true } : edge);
   if (!out.ok) {
     if (r.kind === "edit" && out.code === "conflict") {
