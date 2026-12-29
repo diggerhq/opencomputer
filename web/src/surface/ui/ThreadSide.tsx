@@ -299,6 +299,7 @@ function Child({ t, end }: { t: ThreadView; end?: ReactNode }) {
 
 function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
   const surface = useSurface()
+  const phone = useIsPhone()
   const s = useS((st) => st.rows.session.get(r.threadId))
   // One asked in the reader's conversation with a bot is asked on the bot's page, and goes by the bot's name anywhere.
   const where = useS((st) => pageOf(st.rows, st.me, r.threadId))
@@ -310,7 +311,13 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
     <Pressable
       type="button"
       className={SIDE_ROW}
-      onClick={() => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall })}
+      onClick={() => {
+        if (r.kind === 'need' || !s?.bot || r.threadId !== here)
+          return surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall }, r.kind === 'need' ? { need: r.id } : undefined)
+        // A turn of the bot's own that stopped is not in the conversation its page shows.
+        surface.openOwn()
+        if (phone) surface.closePane()
+      }}
     >
       <TitleMk
         mark={r.kind === 'failure' ? 'failed' : 'needs'}

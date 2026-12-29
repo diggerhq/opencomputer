@@ -254,6 +254,13 @@ export function ThreadPane({ sid, sheet = false }: {
   const [confirm, dialog] = useConfirm()
   // The question turned to above the box, when several are open (an id, so another thread's never matches).
   const [turned, setTurned] = useState<string | null>(() => (landing(surface.get().arrive, sid) ?? landing(surface.get().arrive, cid))?.need ?? null)
+  // Pressed in the side column of this page, it is turned to as well.
+  const landed = useS((s) => landing(s.arrive, sid) ?? landing(s.arrive, cid))
+  const [landedAt, setLandedAt] = useState(landed?.n)
+  if (landed && landed.n !== landedAt) {
+    setLandedAt(landed.n)
+    if (landed.need) setTurned(landed.need)
+  }
   const missing = useS((s) => s.missing[sid] === true)
   const listHidden = useS((s) => s.listHidden)
   const sideHidden = useS((s) => s.sideHidden)
@@ -338,11 +345,11 @@ export function ThreadPane({ sid, sheet = false }: {
   const settings = thread.session.settings
   const working = !lone && (status === 'running' || status === 'starting' || liveTurn)
 
-  // Proposed to the bot itself, whose thread is not the one read here: a change to its instructions.
-  const ofBot = thread.bot ? editsFor(thread, me) : []
+  // Asked on the bot's own thread, which is not the one read here (a schedule of it that failed), and proposed to it: a change to its instructions.
+  const ofBot = thread.bot ? { needs: lone || talk !== thread ? thread.needs : [], proposals: editsFor(thread, me) } : undefined
   // With no conversation yet there is nothing else to act on, and no summary to stand over it.
   const above: ThreadView = lone ? { ...thread, needs: [], proposals: [], results: [], ask: null, session: { ...thread.session, page: undefined } } : talk
-  const next = lone ? (ofBot.length ? ({ kind: 'proposal', proposal: ofBot[0] } as const) : null) : nextStep(talk, turned, refused, ofBot)
+  const next = nextStep(above, turned, lone ? [] : refused, ofBot)
   const step = next?.kind === 'merge' && held.includes(heldKey('merge', next.pull.id)) ? null : next
   const reply = replyTo(
     surface,

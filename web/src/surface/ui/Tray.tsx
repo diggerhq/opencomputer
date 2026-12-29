@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { ResultRow } from '@opencomputer/sdk/computer'
+import type { NeedRow, ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
@@ -219,9 +219,10 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   const answer = useAnswerNeed()
   const press = usePress()
   const mine = useS((s) => s.me === thread.session.owner.id)
-  const dismiss = (needId: string) => {
+  const dismiss = (need: NeedRow) => {
     const go = (e: React.MouseEvent) => {
-      surface.dismissStep(thread.id, { needId })
+      // On a bot's page it may be the bot's own, whose thread is not this one.
+      surface.dismissStep(need.sessionId, { needId: need.id })
       // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
       if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
     }
@@ -310,7 +311,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
       </>
     )
   } else if (step.kind === 'need') {
-    const { need, at, of } = step
+    const { need, at, of, next } = step
     ask = <NeedAsk need={need} />
     if (need.holds) more = `Waiting on this: ${need.holds}`
     acts = (
@@ -335,14 +336,14 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
                 tone="faint"
                 className="gap-0.5 tabular-nums"
                 aria-label={`Question ${at + 1} of ${of}. Show the next`}
-                onClick={() => onTurn(thread.needs[(at + 1) % of].id)}
+                onClick={() => onTurn(next)}
               >
                 {at + 1} of {of}
                 {I.chevR}
               </Button>
             </Tip>
           )}
-          {dismiss(need.id)}
+          {dismiss(need)}
         </div>
       </>
     )

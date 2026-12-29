@@ -3,6 +3,7 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, C
 // What the demo host answers about publishing a bot (`?fake=bot`), and about one that is published
 // (`?fake=published`; design 031 7). In the address: `uses=many` for a bot that has used forty things,
 // `publish=refused|admin|moved|already|half` for a Publish that is refused, as the publish route does; `half` leaves the bot unfinished;
+// `ask=stale|tools|schedule` for a yes that is refused, an ask for a connector, and a schedule of the bot's that was paused;
 // `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in;
 // `app=` and a state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to.
 
@@ -129,6 +130,7 @@ export function demoPublish(o: {
   }
 
   const need = 'nd_demo0relsbill00'
+  const paused = 'nd_demo0relspause0'
   let open = false
   if (o.published) {
     rows.push(...make({ doc: DOC, docRev: 4, audience: 'org', grants: [{ kind: 'repository', id: '101', rights: 'read' }] }, rows.length || 1))
@@ -151,6 +153,25 @@ export function demoPublish(o: {
       options: [{ label: 'Yes, it can read it' }, { label: 'No' }], recommend: null, holds: null, answer: null, answeredBy: null, answeredAt: null, createdAt: iso(now - 10 * 60_000),
       proposal: { kind: 'repository', id: '103', name: 'acme/billing', label: 'acme/billing', rights: 'read', audience: 'org', asked: { sessionId: 'cs_demo0relschat00', reason: 'to see whether the billing fix is in 3.11', at: iso(now - 10 * 60_000) } },
     } as unknown as Row)
+    if (asked.get('ask') === 'tools') {
+      const row = rows[rows.length - 1] as unknown as { what: string; options: object[]; proposal: object }
+      const tools = ['list_issues', 'get_issue', 'search_issues', 'create_comment', 'list_releases'].map((name) => ({ name, digest: 'demo' }))
+      labels.set('connection:conn_tracker', 'Tracker as Igor')
+      Object.assign(row, { what: 'Let Releases use Tracker as Igor?', options: [{ label: 'Yes, it can use it' }, { label: 'No' }] })
+      Object.assign(row.proposal, { kind: 'connection', id: 'conn_tracker', name: 'Tracker', label: 'Tracker as Igor', rights: 'use', tools })
+    }
+    if (asked.get('ask') === 'schedule') {
+      const input = 'Draft the release notes from what merged since the last release'
+      const at = iso(now - 5 * HOUR)
+      rows.pop()
+      rows.push(
+        { kind: 'schedule', id: 'sch_demo0relsnotes0', version: 1, sessionId: PUBLISHED, action: { type: 'turn' }, overlap: 'skip', when: { type: 'cron', cron: '0 9 * * 4', timezone: 'Europe/London' }, input, status: 'paused', statusBy: null, statusReason: 'failures', nextAt: null, endsAt: null, lastRun: null, createdBy: { kind: 'user', id: ME }, createdAt: at, updatedAt: at, endedAt: null } as unknown as Row,
+        {
+          kind: 'need', id: paused, version: 1, sessionId: PUBLISHED, state: 'open', turnId: null, atSeq: null, atCall: null, options: [{ label: 'Resume' }, { label: 'Stop it' }], recommend: null, holds: null, answer: null, answeredBy: null, answeredAt: null, createdAt: at,
+          what: `Paused after 3 failed runs in a row: "${input}". The repository acme/api could not be checked out, as the GitHub App no longer reaches it.`,
+        } as unknown as Row,
+      )
+    }
   }
 
   const answered = (r: Row | undefined, version: number, option: number): Row[] =>
@@ -164,13 +185,17 @@ export function demoPublish(o: {
     const path = url.pathname
     if (method === 'GET' && path === '/bots') return ok({ bots: [...bots.values()].filter((b) => b.maker === ME), nextCursor: null })
     const reply = /^\/(?:work|bots\/[^/]+)\/needs\/([^/]+)\/answer$/.exec(path)
+    if (reply && reply[1] === paused) {
+      const version = next()
+      return ok({ version }, answered(rows.find((r) => r.id === paused), version, body.option as number))
+    }
     if (reply && reply[1] === need && open) {
       if (asked.get('ask') === 'stale') return refuse(409, 'refused', 'It asked before who can talk to it changed.', { reason: 'stale' })
       open = false
       const version = next()
       const option = (body.option as number | undefined) ?? 1
       if (option === 0) {
-        grants = [...grants, given({ kind: 'repository', id: '103' })]
+        grants = [...grants, given(asked.get('ask') === 'tools' ? { kind: 'connection', id: 'conn_tracker' } : { kind: 'repository', id: '103' })]
         rev++
       }
       return ok({ version }, answered(rows.find((r) => r.id === need), version, option))

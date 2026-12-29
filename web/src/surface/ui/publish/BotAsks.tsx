@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { Refused } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../../hooks'
 import type { ThreadView } from '../../store/views'
 import { agoInWords } from '../bot-uses'
+import { NeedAsk } from '../NeedAsk'
 import { usePeople, type People } from './people'
 import { whyNotChanged } from './publish-form'
 import { useAsks, useGrants, type BotAsk } from './use-grants'
@@ -66,7 +68,7 @@ function AskCard({
   const [sending, setSending] = useState(false)
   // Refused as it stood: no second press gives it.
   const [over, setOver] = useState(false)
-  const { kind, label, asked, audience } = ask.proposal
+  const { kind, label, asked, audience, tools } = ask.proposal
   const from = useS((s) => s.rows.session.get(asked.sessionId)?.conversation)
   const who = people?.members.find((m) => `user:${m.id}` === from)?.name
   const answer = async (option: number) => {
@@ -93,16 +95,27 @@ function AskCard({
       aria-label={ask.what}
       className="phone:mx-0 phone:rounded-2xl mx-[max(1rem,calc(50%-22.5rem))] mb-2 rounded-lg border px-4 py-3"
     >
-      <p className="text-reading">
-        Let {name} {kind === 'repository' ? 'read' : 'act through'}{' '}
+      <div className="text-reading">
         {kind === 'repository' ? (
-          <code className="bg-muted rounded px-1 py-0.5 text-sm">{label}</code>
+          <>
+            Let {name} read{' '}
+            <code className="bg-muted rounded px-1 py-0.5 text-sm">
+              {label}
+            </code>
+            ?
+          </>
+        ) : tools ? (
+          <NeedAsk need={ask} />
         ) : (
-          label
+          `Let ${name} act through ${label}?`
         )}
-        ?
-      </p>
-      <p className="text-muted-foreground text-meta mt-1 text-pretty">
+      </div>
+      <p
+        className={cn(
+          'text-muted-foreground text-meta text-pretty',
+          tools ? 'mt-2.5' : 'mt-1',
+        )}
+      >
         It asked {who ? `while talking with ${who}, ` : ''}
         {agoInWords(asked.at)}: “{asked.reason}”.{' '}
         {kind === 'repository' ? 'Read only. ' : ''}
