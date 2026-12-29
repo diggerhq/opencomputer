@@ -237,7 +237,7 @@ describe("a session's key at the platform's door", () => {
   });
 
   it("reads no pull request a published bot's thread names in a repository the bot was not given, whoever added it", async () => {
-    const org = { result: async () => ({ id: "res_1", sessionId: WORK, type: "pr", ref: "https://github.com/acme/web/pull/7", pull: null }), reachOf: async () => null };
+    const org = { result: async () => ({ id: "res_1", sessionId: WORK, type: "pr", ref: "https://github.com/acme/web/pull/7", pull: null }), reachOf: async () => ({ none: "not_given" }) };
     // The account has no methods: a token asked for, or the organization's installations, would throw.
     await seedPull({ ACCOUNTS: { getByName: () => ({}) } } as never, member("usr_a", "door-seed"), "res_1", () => org as never, "req_1");
   });

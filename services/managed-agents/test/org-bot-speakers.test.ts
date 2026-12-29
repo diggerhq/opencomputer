@@ -295,6 +295,7 @@ describe("who may talk to it", () => {
     // A message sent before is not sent on again.
     expect(error(await call(BEN!, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hello" }, "once"))).toEqual([409, "refused", "not_in_audience"]);
     expect(await store((sql) => [readNeed(sql, asked)!.state, accessOf(sql, mine)!.closed])).toEqual(["withdrawn", "not_in_audience"]);
+    expect(await stub.reachOf(mine, "acme/web", "write")).toEqual({ none: "not_in_audience" });
 
     // A need its agent raised as they left: the answer is refused with the need still open.
     const late = await need(mine);

@@ -4,7 +4,7 @@
 import type { ActorEnv } from "../../actors/addresses.js";
 import { type ComputerInstallation, selectTokenTarget } from "../../actors/computer/held-for-org/github.js";
 import type { OrgRpc, ResultRow } from "../../actors/org/contract.js";
-import type { Principal } from "../../auth/principal.js";
+import { CLOSED_WORDS, type Principal } from "../../auth/principal.js";
 import { repoCall, type RepoCall } from "../../edge/github-pull.js";
 import type { GitHubTokenMint } from "../../protocol.js";
 import type { Reply } from "./reply.js";
@@ -39,7 +39,11 @@ export async function pullAccess(env: PullEnv, p: Principal, row: ResultRow | nu
   const unavailable = () => out.error(503, "unavailable", "GitHub did not answer. Try again shortly.", { retryAfterMs: 5_000 });
   const rights = Object.values(permissions).includes("write") ? "write" : "read";
   const reach = await org().reachOf(row!.sessionId, `${owner}/${repo}`, rights);
-  if (reach === null) return out.error(403, "forbidden", `This bot was not given ${owner}/${repo} to ${rights}.`, { reason: "not_given" });
+  if (typeof reach === "object" && "none" in reach) {
+    // Whoever may read the thread reads this, so not to them as the one who left.
+    const why = reach.none === "not_given" ? `This bot was not given ${owner}/${repo} to ${rights}.` : reach.none === "not_in_audience" ? "The person this conversation is with can no longer write to the bot." : CLOSED_WORDS[reach.none];
+    return out.error(403, "forbidden", why, { reason: reach.none });
+  }
   const as = async (installationId: string, only: { repositories: string[] } | { repositoryIds: number[] }) => {
     const minted = await account.mintGitHubInstallationToken({ installationId, ...only, permissions });
     return minted.outcome === "minted" ? { owner, repo, number, github: repoCall(minted.token, owner, repo), unavailable } : unavailable();

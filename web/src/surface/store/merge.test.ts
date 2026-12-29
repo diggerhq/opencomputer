@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { FeedFrame, ResultRow, Row } from '@opencomputer/sdk/computer'
 import type { Host } from '../host'
+import { sayMergeFailure } from './failure-text'
 import { NOWHERE } from '../host'
 import { mergeable } from './pulls'
 
@@ -99,5 +100,13 @@ describe('merge', () => {
     expect(t.text).toBe('#7 was already merged')
     expect(t.undo).toBeUndefined()
     theirs.close()
+  })
+
+  it('refused on the thread of a bot that takes no message says so, and not that a repository is missing', () => {
+    const said = (reason: string) => sayMergeFailure({ code: 'forbidden', reason, detail: {} })
+    expect(said('bot_ended')).toBe('the bot has ended')
+    expect(said('bot_suspended')).toBe('the bot is suspended, as its owner has left the organization')
+    expect(said('not_in_audience')).toBe('the person this conversation is with can no longer write to the bot')
+    expect(said('not_given')).toBe('this bot was not given write access to that repository')
   })
 })
