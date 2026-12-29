@@ -168,6 +168,7 @@ export function authConfiguration(
 export async function signedInMember(request: Request, env: ManagedAgentAuthEnv, url: URL): Promise<{ org: string; member: string } | null> {
   const it = await authenticateRequest(request, env, url);
   if (it?.kind !== "user" || it.principal || it.projectId || it.apiKey || it.userId === NO_USER) return null;
+  if (it.ocPrincipal && it.ocPrincipal.kind !== "member") return null;
   return { org: it.accountId, member: await memberId(it.userId) };
 }
 
