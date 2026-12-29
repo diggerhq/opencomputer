@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
+import type { ConnectionCall } from "../src/edge/connection-use.js";
 import type { ComputerGrantAudience } from "../src/edge/computer-grants.js";
 import type { ConnectorConnection, HeaderCredential, ToolDefinition, ToolInventory } from "../src/edge/connectors/contract.js";
 import { handleMcpRoute, listAgain, type SessionConnectors } from "../src/edge/connectors/mcp-route.js";
@@ -60,6 +61,7 @@ async function send(
   identity = MACHINE,
 ) {
   const waiting: Promise<unknown>[] = [];
+  const succeeded: ConnectionCall[] = [];
   const request = new Request("https://managedagents.test/v1/mcp", {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json", ...headers },
@@ -68,13 +70,14 @@ async function send(
   const response = await handleMcpRoute(request, identity, {
     connectors: connectors(),
     audience: async () => audience,
+    succeeded: async (used) => void succeeded.push(used),
     waitUntil: (promise) => void waiting.push(promise),
   });
   const text = await response.text();
   await Promise.all(waiting);
   const streamed = response.headers.get("content-type") === "text/event-stream";
   const messages = streamed ? [...text.matchAll(/^data: (.*)$/gm)].map((match) => JSON.parse(match[1]!)) : text ? [JSON.parse(text)] : [];
-  return { status: response.status, messages, body: messages.at(-1) };
+  return { status: response.status, messages, body: messages.at(-1), succeeded };
 }
 const toolsOf = async (audience: ComputerGrantAudience) => (await send(audience, "tools/list")).body.result.tools as Array<{ name: string; description: string }>;
 const call = (audience: ComputerGrantAudience, name: string, args: unknown = {}, headers = {}) =>
@@ -109,6 +112,18 @@ describe("who reaches a tool", () => {
       { session: "cs_2", subject: "bob", ...known, outcome: "tool_not_available", answer_bytes: null },
       { session: "cs_2", subject: "bob", alias: "no_such_tool", connection_id: null, tool: null, outcome: "tool_not_available" },
     ]);
+  });
+
+  it("tells of a call the server answered well, and of no other", async () => {
+    const { id } = await connected({ label: "Acme" });
+    await grant(id, "user", "alice");
+    const { name } = (await toolsOf(ALICE))[0]!;
+    expect((await call(ALICE, name)).succeeded).toEqual([{ service: "Test Tracker", connection: { id, label: "Acme" } }]);
+    expect((await call(BOB, name)).succeeded).toEqual([]);
+    for (const trouble of [{ answer: "asks" }, { down: true }]) {
+      await set({ tools: [echo, wipe], ...trouble });
+      expect((await call(ALICE, name)).succeeded).toEqual([]);
+    }
   });
 
   it("gives nothing to a session that is not live, a person or a browser", async () => {
