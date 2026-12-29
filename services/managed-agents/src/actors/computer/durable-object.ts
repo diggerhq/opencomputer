@@ -63,7 +63,7 @@
 
 import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
-import type { AccessCarry, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import type { AccessCarry, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
 import { SlackToken } from "./slack-token.js";
 import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode, subjectBlocked } from "./host-bridge.js";
@@ -631,10 +631,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       threadNames: (subject) => this.threadNames(subject),
       // Strict: a grant needs a known driver, so a session Org has no record of is its owner's alone.
       instructs: (key, userId) => this.instructs(key, userId, true),
-      publishedBot: async (key) => {
-        const sessionId = this.sessionIdOf(key);
-        return !!sessionId && (await this.actors.org().subjectOf(sessionId)).kind === "bot";
-      },
+      publishedBot: (key) => this.publishedBot(key),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
@@ -656,6 +653,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       userOf: (member) => this.userOf(member),
       slackOf: (member) => linkedSlackUser(this.access, member, this.userOf),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
+      owned: (ownerUserIds) => this.account().ownComputerConnections(ownerUserIds),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       granted: (sessionKey, service) => this.send({ t: "connection-granted", sessionKey, service }),
     });
@@ -2514,6 +2512,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return machine === "not_set_up" ? "gone" : machine === "asleep" ? "asleep" : "waking";
   }
 
+  connectionToAsk(q: Parameters<AppConnections["toAsk"]>[0]): Promise<ConnectionToAsk> {
+    return this.appConnections.toAsk(q);
+  }
+
+  /** Whether the session is beneath a published bot. */
+  private async publishedBot(key: string): Promise<boolean> {
+    const sessionId = this.sessionIdOf(key);
+    return !!sessionId && (await this.actors.org().subjectOf(sessionId)).kind === "bot";
+  }
+
   /** The API's `/work/results/{id}/file` (contract.ts): a parked computer is woken, and the client told to try again. */
   async workspaceFile(q: { member: string; sessionId: string; path: string; ifNoneMatch?: string | null }): Promise<Response> {
     const unavailable = (retryAfterMs: number) =>
@@ -2849,6 +2857,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         return;
       case "secret-request":
         try {
+          // The runner asks the bot's owner instead (design 031 5); this is for one that did not.
+          if (await this.publishedBot(event.from)) throw new Error("A published bot cannot be given secrets.");
           await this.secrets.request(event.from, event.req as SecretRequest);
           this.reply(ws, { t: "secret-asked", id: event.id });
         } catch (error) {

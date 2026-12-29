@@ -124,7 +124,7 @@ export function demoPublish(o: {
     rows.push({
       kind: 'need', id: need, version: 1, sessionId: PUBLISHED, state: 'open', turnId: null, atSeq: null, atCall: null, what: 'Let Releases read acme/billing?',
       options: [{ label: 'Yes, it can read it' }, { label: 'No' }], recommend: null, holds: null, answer: null, answeredBy: null, answeredAt: null, createdAt: iso(now - 10 * 60_000),
-      proposal: { kind: 'repository', id: '103', label: 'acme/billing', rights: 'read', audience: 'org', asked: { sessionId: 'cs_demo0relschat00', reason: 'to see whether the billing fix is in 3.11', at: iso(now - 10 * 60_000) } },
+      proposal: { kind: 'repository', id: '103', name: 'acme/billing', label: 'acme/billing', rights: 'read', audience: 'org', asked: { sessionId: 'cs_demo0relschat00', reason: 'to see whether the billing fix is in 3.11', at: iso(now - 10 * 60_000) } },
     } as unknown as Row)
   }
 

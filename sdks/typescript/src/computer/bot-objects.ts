@@ -39,9 +39,11 @@ export interface Bot {
  * audience, and is refused as `stale` when who can talk to the bot has changed since.
  */
 export interface BotProposal {
-  kind: GrantKind;
+  kind: "connection" | "repository";
   id: string;
-  /** "Linear as Dana". */
+  /** "Linear": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", for its owner. */
   label: string;
   /** `use` for a connection, `read` for a repository. */
   rights: string;

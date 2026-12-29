@@ -29,7 +29,7 @@
 // definition's repositories only, for no session (tokens.ts `serveHelper`),
 // and the organization memory's credential when the definition has one. A
 // published bot's helpers have their own (helper-runs.ts): for the bot's
-// repositories, in the name of a session of the bot.
+// repositories on GitHub, in the name of a live session of the bot.
 
 import type net from 'node:net';
 import path from 'node:path';
@@ -39,7 +39,7 @@ import { type RunRoot, sandboxRunFor, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
 import { runnerVars } from '../../runner-env.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
-import { definitionOf, definitionText, forkDir, isMemory, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
+import { definitionOf, definitionText, forkDir, isMemory, isOnGitHub, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
 import { launch } from '../launch.js';
 import { legacyMigration } from '../legacy-migration/migrate.js'; // ONE-TIME systemd->podman migration (work 103): delete in step 11
 import { dialSocket } from '../runner-sockets.js';
@@ -95,6 +95,8 @@ export interface SandboxHostDeps {
   historyUrls?(object: string): Promise<{ putUrl?: string; getUrl?: string }>;
   /** True while the runner with this id is connected. */
   running(id: string): boolean;
+  /** True while a runner is being started for this session. */
+  starting(sessionId: string): boolean;
   /** Take a runner found running at the host's start on as its record's (start-runner.ts `adopt`, verified). */
   adopt(record: SandboxRecord, run: RunRoot, sock: net.Socket): Promise<unknown>;
   /** A removed sandbox's preview name: tell the gateway (previews.ts `forget`). `from`: its thread, '' when it had no record. */
@@ -117,7 +119,8 @@ export function sandboxHost(d: SandboxHostDeps) {
   // Work 183: the threads' toolchains, built by the host's Nix; none on a host without it.
   const toolchains = sandboxToolchains({ dir: path.join(d.data, 'state', 'toolchains'), nix: findNix(), runRoot,
     urls: d.historyUrls && ((object) => d.historyUrls!(object)) });
-  const records = sandboxRecords(path.join(d.data, 'state', 'sandboxes'));
+  // A folder's last thread is gone: so is a published bot's token socket (helper-runs.ts).
+  const records = sandboxRecords(path.join(d.data, 'state', 'sandboxes'), (person) => helpers.forget(person));
   const locks = threadLocks();
   const ports = previewPorts(path.join(d.data, 'state', 'previews.json'));
   const as = asRunner(user.sudo);
@@ -145,7 +148,7 @@ export function sandboxHost(d: SandboxHostDeps) {
       () => (workspacesEnabled() ? loadDefinition().repos.map((r) => repoSlug(r.remote)) : []),
       () => workspacesEnabled() && loadDefinition().repos.some(isMemory),
     ),
-    serveBot: (socket, dir) => d.serveBotHelper(socket, () => definitionOf({ dir }).repos.map((r) => repoSlug(r.remote)), () => sessionIn(records.all(), dir, d.running)),
+    serveBot: (socket, dir) => d.serveBotHelper(socket, () => definitionOf({ dir }).repos.filter(isOnGitHub).map((r) => repoSlug(r.remote)), () => sessionIn(records.all(), dir, d.running, d.starting)),
   });
   const mnt = mounts({ as, root: d.root, dataDir: d.data });
   const uses = sandboxUses({ as, records, workspace: mnt.workspace, unitActive: all.unitActive });

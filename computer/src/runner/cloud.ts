@@ -22,6 +22,7 @@
 // or a write with its Idempotency-Key), and within the same time limit, so it
 // never waits longer.
 
+import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { Agent, fetch as poolFetch } from 'undici';
 
@@ -41,6 +42,8 @@ export interface CloudCall {
   key?: string;
   /** Milliseconds before the call is abandoned; default 30 s (a device start waits for Limrun). */
   timeout?: number;
+  /** What ends the call instead of `timeout`. */
+  signal?: AbortSignal;
   /** More request headers: a tool call's anchor (anchor.ts). Never the authorization or the key's. */
   headers?: Record<string, string>;
 }
@@ -55,6 +58,11 @@ export class CloudError extends Error {
 export interface CloudApi {
   /** `path` below the edge's `/api/managed-agents/computer` (spec 34.2), e.g. `/sessions`; resolves with the reply's JSON (null for an empty one). */
   call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, o?: CloudCall): Promise<any>;
+  /**
+   * A POST whose answer is bytes: resolves once it began, with its status not checked and its body unread. It waits as
+   * long as `signal` does, body included. Only for a read, which may land twice: it is sent again on a closed connection.
+   */
+  stream?(path: string, body: unknown, signal: AbortSignal): Promise<Response>;
   /** The app's origin, the key's `apiUrl` (the app serves the public API): what a link to a thread starts with. */
   origin?(): Promise<string>;
   /** Asks for the session's key now, so the first call does not wait for the host to mint it. Never throws: a call asks again. */
@@ -150,10 +158,19 @@ export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetc
         ...(c.key ? { 'idempotency-key': c.key } : {}),
       },
       ...(c.body !== undefined ? { body: JSON.stringify(c.body) } : {}),
-      signal: AbortSignal.timeout(c.timeout ?? 30_000),
+      signal: c.signal ?? AbortSignal.timeout(c.timeout ?? 30_000),
     });
   };
+  /** The answer to a call, asked again with another key when this one is refused. */
+  const send = async (method: string, path: string, c: CloudCall) => {
+    const k = await key();
+    const res = await once(method, path, c, k);
+    if (res.status !== 401) return res;
+    await res.body?.cancel().catch(() => undefined);
+    return once(method, path, c, await key(k.token));
+  };
   return {
+    stream: (path, body, signal) => send('POST', path, { body, signal, key: randomUUID() }),
     ready: () => void key().catch(() => undefined),
     async origin() {
       const k = await key();
@@ -161,9 +178,7 @@ export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetc
       return new URL(k.apiUrl).origin;
     },
     async call(method, path, c = {}) {
-      const k = await key();
-      let res = await once(method, path, c, k);
-      if (res.status === 401) res = await once(method, path, c, await key(k.token));
+      const res = await send(method, path, c);
       const text = await res.text();
       let body: any = null;
       try {

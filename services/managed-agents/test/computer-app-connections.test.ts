@@ -21,7 +21,7 @@ const caller = (subject: string): ApiRequest => ({
   requestId: "r",
 });
 
-function setup(slack?: string) {
+function setup(slack?: string, given: { connectionId: string; bot: string }[] = []) {
   const grants: Array<{ connectionId: string; ownerUserId: string; scope: string; subject: string }> = [];
   const told: string[] = [];
   const deps: AppConnectionDeps = {
@@ -30,6 +30,7 @@ function setup(slack?: string) {
     slackOf: (m) => (m === "usr_owner" ? slack : undefined),
     grantable: async (owner, service) =>
       service !== "gmail" ? [] : owner === "user_owner" ? [{ id: "conn_mine", label: "me@x.com" }] : owner === `slack:${slack}` ? [{ id: "conn_slack", label: "slack@x.com" }] : [],
+    owned: async (owners) => given.map((g) => ({ connectionId: g.connectionId, service: "gmail", label: "x", ownerUserId: owners[0]!, grants: [{ scope: "bot" as const, subject: g.bot }] })),
     grant: async (input) => void grants.push(input),
     granted: (key, service) => void told.push(`${key}:${service}`),
   };
@@ -85,5 +86,23 @@ describe("connection asks in the app (work 080)", () => {
     const audience = { sessionKey: "cs_1", ownerId: ownerIds[0]!, ownerIds };
     expect(narrowestGrantedConnections([grant("user_owner"), grant("U2")], audience).map((c) => c.id)).toEqual(["user_owner"]);
     expect(narrowestGrantedConnections([grant("U1")], audience).map((c) => c.id)).toEqual(["U1"]);
+  });
+});
+
+describe("what a published bot asks its owner for (design 031 5)", () => {
+  const ask = (over: object = {}) => ({ member: "usr_owner", service: "gmail", bot: "cs_bot", used: [] as string[], ...over });
+
+  it("is the owner's own: what the bot it was made from used, else their first", async () => {
+    const { app } = setup("U1");
+    expect(await app.toAsk(ask())).toMatchObject({ id: "conn_mine", ownerUserId: "user_owner" });
+    expect(await app.toAsk(ask({ used: ["conn_gone", "conn_slack", "conn_mine"] }))).toMatchObject({ id: "conn_slack", ownerUserId: "slack:U1" });
+    expect(await app.toAsk(ask({ member: "usr_other" }))).toBe("none");
+    expect(await app.toAsk(ask({ service: "linear" }))).toBe("none");
+    expect(await app.toAsk(ask({ service: "constructor" }))).toBe("no_service");
+  });
+
+  it("is nothing when this bot has one already, whatever another bot has", async () => {
+    expect(await setup("U1", [{ connectionId: "conn_slack", bot: "cs_bot" }]).app.toAsk(ask())).toBe("given");
+    expect(await setup("U1", [{ connectionId: "conn_mine", bot: "cs_other" }]).app.toAsk(ask())).toMatchObject({ id: "conn_mine" });
   });
 });
