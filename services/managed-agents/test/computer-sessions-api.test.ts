@@ -207,6 +207,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     host: () => (state.protocol === null ? undefined : {}),
     routeSession: options.routeSession,
     live: () => ({ publish: async () => ({ head: "" }) }) as never,
+    publishedBot: (bot) => ({ id: bot, revision: 1, repos: [] }),
     ...(options.secretsFor ? { secretsFor: options.secretsFor } : {}),
     send: (frame) => {
       if (state.protocol === null) return false;
@@ -290,6 +291,7 @@ async function created(f: ReturnType<typeof fixture>, id = SID, member = OWNER) 
     },
     settings,
     role: null,
+    bot: null,
   } as never);
 }
 
@@ -459,6 +461,7 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
         },
         settings,
         role: null,
+    bot: null,
       } as never);
     await start("cs_7f3a9k2m4q8r1t6a", OWNER, "1.1");
     await start("cs_7f3a9k2m4q8r1t6b", "slack:T1:U9", "1.2");
@@ -482,6 +485,7 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
         },
         settings,
         role: null,
+    bot: null,
       } as never);
     // Started before anyone knew whose it is, then adopted by a member's session.
     await start("cs_7f3a9k2m4q8r1t6a", "unknown");

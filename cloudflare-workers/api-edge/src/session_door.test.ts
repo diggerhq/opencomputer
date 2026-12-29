@@ -45,6 +45,7 @@ describe("a session's key at what the edge answers itself", () => {
     const asked = door(() => Response.json(REFUSAL, { status: 403 }));
     expect(await sessionKeyRefusal(ENV, SESSION, "POST", "/api/managed-agents/v1/mcp")).toBeNull();
     expect(await sessionKeyRefusal(ENV, SESSION, "GET", "/api/managed-agents/connections")).toBeNull();
+    expect(await sessionKeyRefusal(ENV, SESSION, "PUT", "/api/managed-agents/computer/work/threads/cs_1/page")).toBeNull();
     expect(await sessionKeyRefusal(ENV, PERSON, "GET", "/api/billing/credits")).toBeNull();
     expect(asked).not.toHaveBeenCalled();
   });

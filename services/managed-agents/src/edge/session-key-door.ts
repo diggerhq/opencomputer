@@ -9,7 +9,7 @@
 
 import { orgOf, type ActorEnv } from "../actors/addresses.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
-import { publishedMayCall } from "../auth/published-routes.js";
+import { publishedMayCall, readsGrants } from "../auth/published-routes.js";
 import type { RequestIdentity } from "./auth.js";
 import { aheadOfDoor } from "./computer-grants.js";
 import { API_SURFACE_HEADER, apiRefusal } from "../http/api/dispatch.js";
@@ -25,9 +25,9 @@ export async function sessionKeyDoor(request: Request, env: ActorEnv, identity: 
     return refuse(request, "session_mismatch", "This request names two sessions.");
   }
   const listed = publishedMayCall(request.method, url.pathname);
-  // The routes on the list all ask the Computer next whom the session's grants are for: asked beside Org, not after
-  // it, as each is a trip of its own. Read only past the door (computer-grants.ts `grantAudience`).
-  if (session && listed) aheadOfDoor(env as unknown as Env, identity);
+  // These routes ask the Computer next whom the session's grants are for: asked beside Org, not after it, as each is a
+  // trip of its own. Read only past the door (computer-grants.ts `grantAudience`).
+  if (session && readsGrants(request.method, url.pathname)) aheadOfDoor(env as unknown as Env, identity);
   identity.subject = session ? await orgOf(env, identity.accountId).subjectOf(session) : { kind: "none" };
   if (identity.subject.kind === "none") {
     return refuse(request, "session_ended", "This key's session does not exist, or acts as a bot that is not running.");

@@ -10,7 +10,9 @@ import { startThread } from "../src/actors/org/start-thread.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { sessionKeyDoor } from "../src/edge/session-key-door.js";
+import { MUTATION_ROUTES, MUTATION_ROUTES_ALSO } from "../src/actors/org/mutations/table.js";
 import { API_ROUTES } from "../src/http/api/route-table.js";
+import { seedPull } from "../src/http/api/result-merge.js";
 import type { Sql } from "../src/durable/sql.js";
 import { member, withActor } from "./org.test.js";
 
@@ -35,8 +37,20 @@ const PERSON_ONLY = [
   "POST /connectors", "PATCH /connectors/ctr_1", "DELETE /connectors/ctr_1", "POST /connections", "DELETE /connections/con_1",
   "POST /connections/con_1/tools/approve", "PUT /connections/con_1/grants/user/me", "DELETE /connections/con_1/grants/user/me",
 ];
-/** The session API, whole. A route added to the table is asked for here too. Its two that connect and grant are PERSON_ONLY's. */
-const SESSION_API = API_ROUTES.map(({ method, path }) => `${method} /computer/${path.replace(/^\//, "").replaceAll("{sessionId}", WORK).replace(/\{\w+\}/g, "x1")}`).filter((route) => !/^(POST|DELETE) .computer.service-connections$/.test(route));
+/** What a published bot's runner calls, of the session API and the work API. Written out here too: a row added to the list is answered for twice. */
+const RUNNER = [
+  "POST /sessions", "GET /sessions/{}", "GET /sessions/{}/events", "POST /sessions/{}/turns", "POST /sessions/{}/interrupt",
+  "GET /sessions/{}/attachments", "GET /sessions/{}/attachments/{}/url", "PUT /sessions/{}/attachments/{}", "POST /sessions/{}/attachments/{}/complete", "POST /sessions/{}/attachments/{}/fail",
+  "GET /work/overview", "GET /work/threads/{}/start", "GET /work/threads/{}/links", "GET /work/threads/{}/page", "PUT /work/threads/{}/page", "GET /work/threads/{}/doc", "PUT /work/threads/{}/doc",
+  "PUT /work/threads/{}/attention", "POST /work/needs/{}/withdraw", "PUT /work/threads/{}/ready", "PUT /work/results/{}", "PUT /work/results/{}/review", "POST /work/proposals",
+  "PUT /work/threads/{}/title", "PUT /work/threads/{}/track", "PUT /work/threads/{}/done",
+  "POST /work/threads/{}/schedules", "POST /work/threads/{}/schedules/{}", "POST /work/threads/{}/schedules/{}/end",
+].map((route) => route.replace(" ", " /computer"));
+/** Both, whole: a route added to a table is asked for here too, and refused until RUNNER has it. Its two that connect and grant are PERSON_ONLY's. */
+const SESSION_API = [...new Set([...API_ROUTES.map(({ method, path }) => [method, path] as const), ...Object.values(MUTATION_ROUTES), ...Object.values(MUTATION_ROUTES_ALSO)]
+  .map(([method, path]) => `${method} /computer/${path.replace(/^\//, "").replace(/\{\w+\}/g, "{}")}`))].filter((route) => !/^(POST|DELETE) .computer.service-connections$/.test(route));
+/** With ids that name nothing: the door is what is asked, not what is behind it. */
+const filled = (route: string) => route.replaceAll("{}", "x1");
 
 const signed = (claims: Record<string, unknown>) =>
   new SignJWT(claims)
@@ -93,10 +107,12 @@ describe("a session's key at the platform's door", () => {
   });
 
   // A request per route of the table, so more time than most.
-  it("opens none of the session API beneath a published bot, and all of it as before for a person's thread", { timeout: 20_000 }, async () => {
+  it("opens of the session API what a bot's runner calls beneath a published bot, and all of it as before for a person's thread", { timeout: 20_000 }, async () => {
+    expect(RUNNER.filter((route) => !SESSION_API.includes(route))).toEqual([]);
     await seeded("door-api", async () => {
-      expect(await each(SESSION_API, (r) => refused("door-api", WORK, r, true))).toEqual(all(SESSION_API, "403 published_bot"));
-      expect(await each(SESSION_API, (r) => refused("door-api", THREAD, r, true))).toEqual(all(SESSION_API, null));
+      const opened = Object.fromEntries(SESSION_API.map((r) => [r, RUNNER.includes(r) ? null : "403 published_bot"]));
+      expect(await each(SESSION_API, (r) => refused("door-api", WORK, filled(r), true))).toEqual(opened);
+      expect(await each(SESSION_API, (r) => refused("door-api", THREAD, filled(r), true))).toEqual(all(SESSION_API, null));
     });
   });
 
@@ -147,5 +163,37 @@ describe("a session's key at the platform's door", () => {
     for (const [method, path] of [["GET", "/v1/mcp"], ["POST", "/v1/mcp/"], ["POST", "/v1/connections"], ["POST", "/v1/connections/a/b/fetch"], ["POST", "/v1/connections/../fetch"], ["POST", "/x/v1/mcp"]] as const) {
       expect(publishedMayCall(method, path), `${method} ${path}`).toBe(false);
     }
+    for (const route of RUNNER) {
+      const [method, path] = filled(route).split(" ") as [string, string];
+      expect(publishedMayCall(method, `/v1${path}`), route).toBe(true);
+      // Its neighbours: below it, beside it, above its mount, by another method, and with an id that is a path.
+      for (const near of [...(RUNNER.includes(`${route}/{}`) ? [] : [`/v1${path}/more`]), `/v1${path}/more/more`, `/v1${path}/`, `/v1${path}s2/x`, path, `/x/v1${path}`, `/v1${path}%2Fmore`, ...(route.includes("{}") ? [`/v1${path.replace("x1", "x1/x2")}`, `/v1${path.replace("x1", "..")}`, `/v1${path.replace("x1", "")}`] : [])]) expect(publishedMayCall(method, near), near).toBe(false);
+      expect(publishedMayCall("PATCH", `/v1${path}`), route).toBe(false);
+      expect(publishedMayCall("DELETE", `/v1${path}`), route).toBe(false);
+    }
+  });
+
+  it("reads no pull request a published bot's thread names", async () => {
+    const read = async (p: Partial<Principal>, kind: string) => {
+      let asked = 0;
+      const org = { subjectOf: async () => ({ kind, bot: BOT }), result: async () => (asked++, null) };
+      await seedPull({} as never, { ...member("usr_a", "door-seed"), ...p }, "res_1", () => org as never, "req_1");
+      return asked;
+    };
+    const agent = { kind: "agent", via: "agent", session: WORK } as const;
+    expect([await read(agent, "bot"), await read(agent, "none"), await read({ ...agent, session: null as never }, "owner")]).toEqual([0, 0, 0]);
+    expect([await read(agent, "owner"), await read({}, "none")]).toEqual([1, 1]);
+  });
+
+  it("asks the Computer ahead only on a route that reads the session's grants", async () => {
+    const asked: string[] = [];
+    const env = { ORGS: { getByName: () => ({ subjectOf: async () => ({ kind: "bot", bot: BOT }) }) }, COMPUTERS: { idFromName: () => "id", getByName: () => ({ grantAudience: async () => null }), get: () => ({ grantAudience: async () => null }) } };
+    for (const [method, path] of [["GET", "/v1/connections"], ["GET", "/v1/computer/work/overview"], ["PUT", `/v1/computer/work/threads/${WORK}/page`]] as const) {
+      const identity: Record<string, unknown> = { kind: "user", accountId: "door-ahead", userId: "computer", principal: "computer", sessionKey: WORK };
+      const url = new URL(`https://managedagents.test${path}`);
+      expect(await sessionKeyDoor(new Request(url, { method }), env as never, identity as never, url)).toBeNull();
+      if (identity.audienceAhead) asked.push(path);
+    }
+    expect(asked).toEqual(["/v1/connections"]);
   });
 });

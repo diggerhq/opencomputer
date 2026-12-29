@@ -231,15 +231,15 @@ export interface SessionsApiDeps {
   admitted: (row: ApiRow) => Promise<true | { refused: string }>;
   /** Wakes a parked machine for work that is about to come, and keeps a running one from parking (durable-object.ts `wakeAhead`). */
   wakeAhead: () => Promise<Ahead>;
-  /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
-  planRefusal?: () => Promise<string | undefined>;
+  /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected), in a published bot's words for its session; undefined: they are not. */
+  planRefusal?: (ofBot: boolean) => Promise<string | undefined>;
   /**
    * Why the connected host cannot be told of this session truthfully (host-bridge.ts `deliveryRefusal`, `subjectBlocked`);
    * undefined: it can. `bot`: what its frame will name.
    */
   blocked?: (spec: CalvinSessionSpec, bot?: PublishedBot) => string | undefined;
-  /** A published bot as a frame names it. Without this a bot's session is `blocked`. */
-  publishedBot?: (bot: string) => PublishedBot;
+  /** A published bot as a frame names it. */
+  publishedBot: (bot: string) => PublishedBot;
   /** The name a published bot has. */
   botName?: (bot: string) => string | null;
   /** A message waits in a session that is `blocked`: its people are told, once. */
@@ -684,6 +684,7 @@ export class ComputerSessionsApi {
    */
   async start(spec: StartSpec): Promise<void> {
     const s = spec.session;
+    if (spec.bot === undefined) throw new Error(`the start of ${s.id} does not say whom it runs as`);
     const slack = s.origin.slack;
     const key = slack?.teamId && slack.threadTs ? sessionKey(slack.teamId, slack.channelId, slack.threadTs) : s.id;
     const member = isMemberId(s.owner.id) ? s.owner.id : null;
@@ -832,7 +833,7 @@ export class ComputerSessionsApi {
     const spending = inbox.entries.filter((entry) => SPENDS.has(entry.kind));
     const row = this.row(sessionId);
     if (spending.length === 0 || !row) return inbox;
-    const refusal = await this.deps.planRefusal?.();
+    const refusal = await this.deps.planRefusal?.(row.bot !== null);
     const admitted = refusal ? undefined : await this.deps.admitted(row);
     if (admitted === true) return inbox;
     const log = this.log(sessionId);
@@ -881,12 +882,12 @@ export class ComputerSessionsApi {
    * wait for the computer a connected plan brings, unreported and waking nothing. Billing that cannot answer is no refusal.
    */
   private async planRefused(): Promise<boolean> {
-    return (await this.deps.planRefusal?.().catch(() => undefined)) !== undefined;
+    return (await this.deps.planRefusal?.(false).catch(() => undefined)) !== undefined;
   }
 
   /** What a frame with a spec says beside it (host-protocol/frames.ts `bot`): the bot, with the repositories it has now. Nothing: a person's. */
   private runsAs(row: ApiRow): { bot?: PublishedBot } {
-    return row.bot && this.deps.publishedBot ? { bot: this.deps.publishedBot(row.bot) } : {};
+    return row.bot === null ? {} : { bot: this.deps.publishedBot(row.bot) };
   }
 
   /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
@@ -910,7 +911,8 @@ export class ComputerSessionsApi {
     let session = this.spec(row);
     this.requireSayable(session, this.runsAs(row).bot, entry);
     // Asked for beside the route and the secrets, so a message with files waits for the longest of them, and one without for nothing.
-    const passes = this.filePasses(row.sessionId, entry);
+    // None for a published bot: a pass reads with the organization's Slack app.
+    const passes = row.bot === null ? this.filePasses(row.sessionId, entry) : undefined;
     let model: RoutedApiSession["model"];
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {

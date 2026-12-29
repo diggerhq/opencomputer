@@ -43,6 +43,20 @@ describe("a published bot", () => {
     });
   });
 
+  it("tells the computer whom each session it starts runs as, by the bot's name now, and of a person's that it is a person's", async () => {
+    await withActor("state-start", async (org, fakes, sql) => {
+      const a = member("usr_a", "state-start");
+      await org.createSession(a, { id: BOT, input: "Mine" });
+      publish(sql, PUB, "state-start");
+      open(sql, PUB);
+      expect(await org.mutate(a, { name: "thread.rename", args: { sid: PUB, title: "Triage" }, idem: "r1" })).not.toHaveProperty("error");
+      await org.createSession(agentOf(a, PUB), { id: WORK, input: "Look" });
+      await org.drain();
+      const said = Object.fromEntries(fakes.calls.filter((c) => c[0] === "Computer.start").map((c) => c[1] as { session: { id: string }; bot: unknown }).map((spec) => [spec.session.id, spec.bot]));
+      expect([said[WORK], said[BOT]]).toEqual([{ id: PUB, name: "Triage" }, null]);
+    });
+  });
+
   it("takes no message while it is being published, is suspended or has ended, for any thread of it; and tells each of their logs", async () => {
     await withActor("state-closed", async (org, fakes, sql) => {
       const a = member("usr_a", "state-closed");
