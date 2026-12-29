@@ -10,7 +10,7 @@
 // entry's Slack routes.
 
 import { DurableObject } from "cloudflare:workers";
-import type { AccountStub } from "../actors/computer/durable-object.js";
+import type { AccountStub } from "../actors/computer/contract.js";
 import { seal, unseal } from "../crypto/seal.js";
 import type { SetupStatus, SetupWrite } from "./setup.js";
 
