@@ -78,7 +78,11 @@ export class ServiceGrants {
   }
 
   async #shown(service: GrantedService, grants: ComputerServiceAttachment[]): Promise<ServiceGrant[]> {
-    const owner = grants.some((grant) => grant.scope === "user") ? await this.names.grantorNames(service.ownerUserId) : [];
+    // Not known now, a person's grant is shown under the name it is stored by.
+    const owner = grants.some((grant) => grant.scope === "user") ? await this.names.grantorNames(service.ownerUserId).catch((error) => {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.grantor_names_failed", message: String(error) }));
+      return [];
+    }) : [];
     return Promise.all(
       grants.map(async ({ scope, subject, grantedBy, createdAt, updatedAt }) => {
         const named = scope === "user" && owner.includes(subject) ? service.ownerUserId

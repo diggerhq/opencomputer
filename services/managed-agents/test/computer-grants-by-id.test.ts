@@ -213,24 +213,25 @@ describe("a built-in service's account, granted over the API", () => {
       access.agents.linkOfSlack = (user: string) => (user === slack ? DANA : undefined);
     });
     const account = env.ACCOUNTS.getByName(org);
-    const id = `con_${"b".repeat(32)}`;
+    const id = crypto.randomUUID(); // As the routes that connect an account make them.
     await account.upsertManagedToolConnection({ id, provider: "linear", label: "default", ownerUserId: DANA, externalAccountId: `ca_${org}`, scopes: ["read"] });
     const named: string[] = [];
+    const down = { names: false };
     const api = async (method: string, at = "", who: Partial<RequestIdentity> = {}, { part = "/grants", sent }: { part?: string; sent?: unknown } = {}) => {
       const request = new Request(`https://managedagents.test/v1/connections/${id}${part}${at}`, { method, ...(sent ? { body: JSON.stringify(sent) } : {}) });
-      const response = (await routeConnectors(request, { kind: "user", accountId: org, userId: DANA, role: "member", ...who } as RequestIdentity, {
+      const response = await routeConnectors(request, { kind: "user", accountId: org, userId: DANA, role: "member", ...who } as RequestIdentity, {
         store: account.connectors() as never, origin: "https://app.example", sealingKey: undefined, disconnect: async () => null,
         threadAudience: (thread) => stub.grantAudience(thread) as never,
         threadNames: (thread) => (named.push(thread), threadNames(env, org, thread)),
-        grantorNames: (user) => grantorNames(env, org, user),
+        grantorNames: (user) => (down.names ? Promise.reject(new Error("down")) : grantorNames(env, org, user)),
         services: account as unknown as ServiceConnections,
-      }))!;
-      const body = await response.json() as { grants?: Array<{ scope: string; subject: string }>; stillReachedBy?: unknown[]; nextCursor?: string | null; error?: { code: string } };
-      return { status: response.status, body };
+      });
+      const body = (response ? await response.json() : {}) as { grants?: Array<{ scope: string; subject: string }>; stillReachedBy?: unknown[]; nextCursor?: string | null; error?: { code: string } };
+      return { status: response?.status ?? null, body };
     };
     const stored = async () => (await account.listComputerServiceAttachments("linear")).map((g: ComputerServiceAttachment) => `${g.scope}:${g.subject}`).sort();
     const listed = async () => (await api("GET")).body.grants!.map((g) => `${g.scope}:${g.subject}`).sort();
-    return { stub, account, id, api, stored, listed, named };
+    return { stub, account, id, api, stored, listed, named, down };
   }
 
   it("is stored under the names a thread's own grant has, once, and shown by user id and session id", async () => {
@@ -305,10 +306,18 @@ describe("a built-in service's account, granted over the API", () => {
     });
     expect((await api("GET")).status).toBe(404);
     await runInDurableObject(account, (_instance, state) => void state.storage.sql.exec("UPDATE connections SET kind = 'tool' WHERE id = ?", id));
-    for (const part of ["", "/tools"]) expect((await api("GET", "", {}, { part })).status, part).toBe(404);
+    for (const part of ["", "/tools"]) expect((await api("GET", "", {}, { part })).status, part).toBeNull(); // Left to the built-in services' own routes.
     const refused = await api("PUT", "/everyone/all", { role: "admin" }, { sent: { tools: [{ name: "x", digest: "y" }] } });
     expect([refused.status, refused.body.error?.code]).toEqual([400, "invalid_request"]);
     expect((await api("GET")).body.grants).toEqual([]);
+  });
+
+  it("is listed while the Computer cannot be asked for names, and granted to nobody", async () => {
+    const { api, down } = await granting("grants-built-in-down", "U1");
+    for (const at of ["/user/me", `/session/${ID}`]) await api("PUT", at);
+    down.names = true;
+    expect((await api("GET")).body.grants).toMatchObject([{ scope: "user", subject: "U1" }, { scope: "session", subject: ID }]);
+    await expect(api("PUT", "/user/me")).rejects.toThrow("down");
   });
 
   it("fails as a failure, not as an account that is not connected", async () => {

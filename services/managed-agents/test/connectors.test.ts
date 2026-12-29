@@ -220,6 +220,9 @@ describe("a definition that changed", () => {
     await inStore((store) => store.unapprove(id, [inventory.tools[0]!.digest]));
     expect((await call(ALICE, tool!.name)).body.error.data.code).toBe("tool_not_available");
     expect(await callsMade()).toHaveLength(0);
+    await inStore((store) => store.unapprove(id, [inventory.tools[1]!.digest]));
+    expect(await inStore((store) => store.grant({ connectionId: id, scope: "user", subject: "alice", grantedBy: "alice" }))).toHaveProperty("grant");
+    expect(await inStore((store) => store.grant({ connectionId: id, scope: "user", subject: "bob", grantedBy: "alice" }))).toEqual({ refused: "no_approved_tools" });
   });
 
   it("reaches nobody else through its owner's approval", async () => {

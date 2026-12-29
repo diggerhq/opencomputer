@@ -19,6 +19,8 @@ const ADMIN = person("root", { role: "admin" });
 const SESSION = person("computer", { principal: "computer", sessionKey: "T1:C1:1.1" });
 const PROJECT = person("alice", { projectId: "prj_1" });
 const NOBODY = person(NO_USER);
+/** A session's key as the computer's own API carries it: with no `principal`. */
+const AGENT = person("alice", { ocPrincipal: { org: "org-a", subject: ALICES, kind: "agent", via: "agent", scopes: [], audiences: [], session: ALICES, admin: false, credential: { id: "k", expiresAt: null } } });
 
 const echo = { name: "echo", description: "Says it back", inputSchema: { type: "object" } };
 const wipe = { name: "wipe", description: "Removes it", inputSchema: { type: "object" } };
@@ -133,7 +135,7 @@ describe("a connection", () => {
 
   it("is not a machine's, a project's or an unnamed key's to use; which connectors there are, is", async () => {
     const { connector, path } = await connected();
-    for (const who of [SESSION, PROJECT, NOBODY]) {
+    for (const who of [SESSION, PROJECT, NOBODY, AGENT]) {
       const asked = [
         ...every(path), ["GET", `/connections?connector=${connector}`], ["POST", "/connections", { connector }],
         ["POST", "/connectors", { name: "X", url: `https://${host}/mcp` }], ["PATCH", `/connectors/${connector}`, { name: "X" }], ["DELETE", `/connectors/${connector}`],
@@ -235,6 +237,7 @@ describe("a tool", () => {
     expect(await pinned()).toEqual(["echo", "wipe"]);
     await api(alice, "POST", `${path}/tools/unapprove`, { digests });
     expect(await refusal(alice, "PUT", `${path}/grants/everyone/all`)).toEqual([409, "no_approved_tools"]);
+    expect((await api(alice, "PUT", `${path}/grants/user/me`)).status).toBe(200); // Their own follows what they approve next.
     await api(alice, "DELETE", path);
     for (const [at, body] of [["approve", { revision, digests }], ["unapprove", { digests }]] as const) {
       expect(await refusal(alice, "POST", `${path}/tools/${at}`, body), at).toEqual([409, "connection_disconnected"]);

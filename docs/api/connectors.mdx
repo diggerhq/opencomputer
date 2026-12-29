@@ -131,7 +131,7 @@ A session can be reached by several grants. `DELETE` answers with those that are
 
 ### Built-in services
 
-The same routes grant an account at a built-in service, such as Gmail or Linear: use its connection's `con_` id. They also list and remove the grants made in a session or in Slack. These differ:
+The same routes grant an account at a built-in service, such as Gmail or Linear: use its connection's id, which is a UUID. They also list and remove the grants made in a session or in Slack. These differ:
 
 - `tools` and `scopes` are `null`: a grant gives the whole account.
 - Each scope and subject has one account per service and label. Granting another replaces it, so a grant to `everyone` can take the place of a teammate's.

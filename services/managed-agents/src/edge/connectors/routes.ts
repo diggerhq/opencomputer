@@ -37,6 +37,8 @@ const DIGESTS_MAX = 1_000;
 const LISTING_FRESH_MS = 60_000;
 
 const CONNECTION = /^\/v1\/connections\/(con_[0-9a-f]{32})(?:\/(tools|tools\/(?:un)?approve|grants)|\/grants\/([a-z]+)\/([^/]+))?$/;
+/** A built-in service's connection has a bare UUID for an id. Its grants are here; the rest of it is another route's. */
+const SERVICE_GRANTS = /^\/v1\/connections\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:(grants)|grants\/([a-z]+)\/([^/]+))$/;
 
 export interface ConnectorRoutesDeps {
   store: RemoteConnectorStore;
@@ -114,7 +116,7 @@ class ConnectorRoutes {
       if ("error" in body || asObject(body.value)?.connector === undefined) return null;
       return this.#person ? this.#connect(this.#person) : this.#peopleOnly();
     }
-    const match = CONNECTION.exec(pathname);
+    const match = CONNECTION.exec(pathname) ?? SERVICE_GRANTS.exec(pathname);
     if (!match) return null;
     const [, id = "", part, scope, named = ""] = match;
     const subject = decoded(named);
