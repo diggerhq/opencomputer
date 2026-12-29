@@ -21,7 +21,7 @@ export interface ConnectionCallbackOptions {
 }
 
 /** The look shared by the connection pages: the paper card of the dashboard. */
-const PAGE_STYLE = `    :root {
+export const PAGE_STYLE = `    :root {
       color-scheme: light;
       --paper: hsl(40 33% 97%);
       --card: hsl(40 40% 99%);
@@ -63,7 +63,7 @@ const PAGE_STYLE = `    :root {
     }
 `;
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

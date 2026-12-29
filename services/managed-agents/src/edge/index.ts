@@ -325,7 +325,10 @@ import {
   computerReachableConnections,
   grantAudience,
 } from "./computer-grants.js";
-import { handleMcpRoute, type SessionConnectors } from "./connectors/mcp-route.js";
+import { headerFormPage, submitHeaderForm } from "./connectors/header-form.js";
+import { handleMcpRoute } from "./connectors/mcp-route.js";
+import { routeConnectors } from "./connectors/routes.js";
+import type { RemoteConnectorStore } from "./connectors/store.js";
 import { connectionCallSucceeded } from "./connection-use.js";
 import { SessionLogDurableObject } from "../actors/session-log/durable-object.js";
 // Kept for the class that exists in production; removed with a deleted_classes migration (org/work-index.ts).
@@ -336,7 +339,7 @@ import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
 import { ThreadWriterDurableObject } from "../actors/thread-writer/durable-object.js";
-import type { ComputerEdgeEnv } from "../actors/computer/config.js";
+import { publicOrigin, type ComputerEdgeEnv } from "../actors/computer/config.js";
 import { computerOf, reservedName } from "../http/computer-objects.js";
 import { isPoolId } from "../ids/computer-names.js";
 import {
@@ -349,7 +352,7 @@ import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboa
 import { routeAttachmentObject } from "../http/api/attachment-objects.js";
 import { API_SURFACE_HEADER, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
-import { routeComputerServiceConnections } from "./computer-service-connections.js";
+import { routeComputerServiceConnections, threadNames } from "./computer-service-connections.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
 import { isComputerGrantRoute } from "./computer-principal.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../http/slack/webhooks.js";
@@ -11098,6 +11101,15 @@ export default {
       if (url.pathname === "/v1/computer/connect" && request.method === "POST") {
         return await computerSlackConnect(request, env);
       }
+      // Where a person enters a connector's key; its address holds the only credential.
+      if (url.pathname === "/v1/connect/header" && request.method === "GET") return headerFormPage();
+      if (url.pathname === "/v1/connect/header" && request.method === "POST") {
+        return await submitHeaderForm(
+          request,
+          (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
+          (accountId) => env.ACCOUNTS.getByName(accountId).connectors() as unknown as RemoteConnectorStore,
+        );
+      }
 
       const connectionProxyMatch = url.pathname.match(
         /^\/v1\/sessions\/([^/]+)\/connections\/([^/]+)\/fetch$/,
@@ -11480,11 +11492,24 @@ export default {
         const account = env.ACCOUNTS.getByName(identity.accountId);
         return withCors(
           await handleMcpRoute(request, identity, {
-            connectors: account.connectors() as unknown as SessionConnectors,
+            connectors: account.connectors() as unknown as RemoteConnectorStore,
             audience: () => grantAudience(env, identity),
             waitUntil: (promise) => context.waitUntil(promise),
           }),
         );
+      }
+
+      if (/^\/v1\/connect(?:ors|ions)(?:\/|$)/.test(url.pathname)) {
+        const account = env.ACCOUNTS.getByName(identity.accountId);
+        const response = await routeConnectors(request, identity, {
+          store: account.connectors() as unknown as RemoteConnectorStore,
+          origin: publicOrigin(env as Env & ComputerEdgeEnv),
+          sealingKey: (env as Env & PlatformEnv).BLUE_CHANNEL_ENCRYPTION_KEY,
+          disconnect: (connectionId) => account.disconnectConnection(connectionId),
+          threadAudience: (sessionId) => grantAudience(env, { ...identity, sessionKey: sessionId }),
+          threadNames: (sessionId) => threadNames(env, identity.accountId, sessionId),
+        });
+        if (response) return withCors(response);
       }
 
       if (
