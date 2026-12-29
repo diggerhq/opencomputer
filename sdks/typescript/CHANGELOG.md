@@ -5,6 +5,9 @@
 - `@opencomputer/sdk/computer`: a published bot's own Slack app.
   `client.bots.slack` reads, adds and removes it (`BotSlack`,
   `BotSlackFailure`, `BotSlackLeft`).
+- `@opencomputer/sdk/computer`: a published bot can write to a repository.
+  `BotGrant.rights` and `BotGrantEntry.rights` can be `write`, and so can
+  what `client.bots.grants` puts; `grant.ask` takes `rights`.
 - `@opencomputer/sdk/computer`: a refused `client.bots.publish` makes
   nothing, unless its error names a `bot`. `client.bots.delete` removes a bot
   that is still `publishing`. An audience of people takes members of the

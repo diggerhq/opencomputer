@@ -15,12 +15,14 @@ import { SIDE_ROW } from '../pane-classes'
 import { Section } from '../SideSection'
 import { useConfirm } from '../use-confirm'
 import { AddAccount } from './AddAccount'
+import { RepositoryMenu } from './RepositoryMenu'
 import { AudienceDialog } from './AudienceDialog'
 import { BotLine, Note } from './BotLine'
 import { InSlack } from './InSlack'
 import { usePeople, type People } from './people'
-import { keyOf } from './publish-form'
-import { useAsks, useGrants } from './use-grants'
+import { keyOf, rightsLine } from './publish-form'
+import { useAsks, useGrants, type Told } from './use-grants'
+import { WriteWarning } from './WriteWarning'
 
 // What a published bot's page tells its owner (design 031 7): who can talk to it, what it can use, who has.
 
@@ -49,7 +51,7 @@ function whoLine(audience: BotAudience | null, people: People | null) {
 const aboutGrant = (g: BotGrant) =>
   g.available
     ? g.kind === 'repository'
-      ? 'Read only'
+      ? rightsLine(g.rights)
       : `Added ${agoInWords(g.addedAt)}`
     : g.kind === 'repository'
       ? 'Out of reach: OpenComputer’s GitHub App is not on it'
@@ -63,11 +65,11 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
   const from = useS((s) =>
     about?.publishedFrom ? s.rows.session.get(about.publishedFrom) : undefined,
   )
-  const { grants, failed, again, add, remove } = useGrants(bot.id)
+  const { grants, failed, again, add, setRights, remove } = useGrants(bot.id)
   const asks = useAsks(bot.id)
   const [confirm, dialog] = useConfirm()
   const [changing, setChanging] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Told | null>(null)
   if (!about) return null
   const half = isUnfinished(about)
   const open = !bot.done && !about.endedAt && !half
@@ -78,12 +80,20 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
       title: `Take ${g.label} off?`,
       description: `${
         g.kind === 'repository'
-          ? `${bot.title} may still read ${g.label} for up to an hour. Commits it has not pushed to this repository will be lost.`
+          ? `${bot.title} can’t reach ${g.label} any more. Commits it has not pushed to this repository will be lost.`
           : `${bot.title} stops acting through ${g.label} at once.`
       } What it already read stays in what it knows and in its chats. For a clean break, close this bot and publish afresh.`,
       confirmLabel: 'Take it off',
       destructive: true,
       onConfirm: () => void remove(g).then(setNotice),
+    })
+
+  const letWrite = (g: BotGrant) =>
+    confirm({
+      title: `Let ${bot.title} write to ${g.label}?`,
+      description: <WriteWarning />,
+      confirmLabel: 'Let it write',
+      onConfirm: () => void setRights(g, 'write').then(setNotice),
     })
 
   return (
@@ -156,7 +166,9 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
                 icon={iconOf(proposal.kind)}
                 title={proposal.label}
               >
-                Asked for, waiting for your yes
+                {proposal.rights === 'write'
+                  ? 'Asked to write to it, waiting for your yes'
+                  : 'Asked for, waiting for your yes'}
               </BotLine>
             ))
           : null}
@@ -166,7 +178,14 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
             icon={iconOf(g.kind)}
             title={g.label}
             end={
-              open ? (
+              !open ? undefined : g.kind === 'repository' ? (
+                <RepositoryMenu
+                  grant={g}
+                  onWrite={() => letWrite(g)}
+                  onRead={() => void setRights(g, 'read').then(setNotice)}
+                  onTakeOff={() => takeOff(g)}
+                />
+              ) : (
                 <Button
                   variant="ghost"
                   size={phone ? 'icon-touch' : 'icon-xs'}
@@ -177,7 +196,7 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
                 >
                   {I.x}
                 </Button>
-              ) : undefined
+              )
             }
           >
             {aboutGrant(g)}
@@ -198,7 +217,11 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
             </Button>
           </Note>
         ) : null}
-        {notice ? <Note alert>{notice}</Note> : null}
+        {notice ? (
+          <div role={notice.failed ? undefined : 'status'}>
+            <Note alert={notice.failed}>{notice.text}</Note>
+          </div>
+        ) : null}
       </Section>
       {half ? null : (
         <>

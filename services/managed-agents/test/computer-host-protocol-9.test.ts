@@ -386,7 +386,7 @@ describe("a host at protocol 9", () => {
       state.storage.sql.exec("UPDATE sessions SET bot = 'cs_bot1' WHERE session_id = ?", ID);
       instance.publishedBots.named("cs_bot1", "Triage");
     });
-    const give = (id: number, name: string) => inside(stub, (instance) => instance.botRepos.put("cs_bot1", { id, fullName: name }));
+    const give = (id: number, name: string) => inside(stub, (instance) => instance.botRepos.put("cs_bot1", { id, fullName: name }, "read"));
     // Its runner is gone; each frame that starts one says so before it is up, as the host asks for the clones' token first.
     const over = () => inside(stub, (instance) => instance.api.ended(instance.api.row(ID).key));
     const stopped = () => inside(stub, (_, state) => void state.storage.sql.exec("UPDATE sessions SET status = 'stopped', start_sent_at = NULL"));
@@ -475,16 +475,16 @@ describe("a host at protocol 9", () => {
     const { stub } = await computer("nine-folders");
     const folders = await inside(stub, (instance, state) => {
       const now = () => instance.botRepos.of("cs_bot1").map((row: { id: number; folder: string }) => [row.id, row.folder]);
-      instance.botRepos.put("cs_bot1", { id: 1, fullName: "bob/web" });
-      instance.botRepos.put("cs_bot1", { id: 2, fullName: "Acme/Web" });
-      instance.botRepos.put("cs_bot2", { id: 2, fullName: "Acme/Web" });
+      instance.botRepos.put("cs_bot1", { id: 1, fullName: "bob/web" }, "read");
+      instance.botRepos.put("cs_bot1", { id: 2, fullName: "Acme/Web" }, "read");
+      instance.botRepos.put("cs_bot2", { id: 2, fullName: "Acme/Web" }, "read");
       const both = now();
       instance.botRepos.remove("cs_bot1", 1);
       const left = now();
       // Given again, renamed since: the folder it has.
-      instance.botRepos.put("cs_bot1", { id: 2, fullName: "Acme/site" });
+      instance.botRepos.put("cs_bot1", { id: 2, fullName: "Acme/site" }, "read");
       const again = now();
-      instance.botRepos.put("cs_bot1", { id: 1, fullName: "bob/web" });
+      instance.botRepos.put("cs_bot1", { id: 1, fullName: "bob/web" }, "read");
       const back = now();
       // A table from before folders were kept: each gets one, once.
       state.storage.sql.exec("ALTER TABLE bot_repositories DROP COLUMN folder");

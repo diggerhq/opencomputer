@@ -6290,6 +6290,13 @@
                 },
                 "reason": {
                   "type": "string"
+                },
+                "rights": {
+                  "type": "string",
+                  "enum": [
+                    "read",
+                    "write"
+                  ]
                 }
               },
               "required": [

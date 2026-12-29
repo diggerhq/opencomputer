@@ -21,6 +21,7 @@ import {
   mintGitHubInstallationToken,
   parseGitHubPermissions,
   parseGitHubRepositoryCursor,
+  revokeInstallationToken,
 } from "../src/edge/github.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -541,5 +542,28 @@ describe("GitHub self-hosted runners", () => {
       code: "github_unavailable",
       retryable: true,
     });
+  });
+
+  it("ends an installation token, asking once more when GitHub fails or does not answer", async () => {
+    const status = (code: number) => () => Promise.resolve(new Response(null, { status: code }));
+    const away = () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError"));
+    const cases: [answers: (() => Promise<Response>)[], ended: boolean, asked: number][] = [
+      [[status(204)], true, 1],
+      [[status(401)], true, 1],
+      [[status(403)], false, 1],
+      [[status(502), status(204)], true, 2],
+      [[away, status(401)], true, 2],
+      [[away, status(500)], false, 2],
+    ];
+    for (const [answers, ended, asked] of cases) {
+      const fetchMock = vi.fn();
+      for (const answer of answers) fetchMock.mockImplementationOnce(answer);
+      vi.stubGlobal("fetch", fetchMock);
+      expect(await revokeInstallationToken("ghs_x")).toBe(ended);
+      expect(fetchMock).toHaveBeenCalledTimes(asked);
+      const [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+      expect([url, init.method, new Headers(init.headers).get("authorization")]).toEqual(["https://api.github.com/installation/token", "DELETE", "Bearer ghs_x"]);
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    }
   });
 });

@@ -201,6 +201,25 @@ describe('Publish', () => {
     })
   })
 
+  it('lets it write only where that is ticked, and says what it gives', async () => {
+    await open()
+    expect(said()).not.toContain('can ask it to write there')
+    await tick('Let it write there too')
+    expect(said()).toContain('can ask it to write there')
+    expect(said()).toContain('It can write to acme/api.')
+    await press('Publish')
+    expect(sent()[1].grants).toEqual([{ ...API, rights: 'write' }])
+  })
+
+  it('starts a repository ticked again as one to read', async () => {
+    await open()
+    await tick('Let it write there too')
+    await tick('acme/api')
+    await tick('acme/api')
+    await press('Publish')
+    expect(sent()[1].grants).toEqual([API])
+  })
+
   it('is not changed by what the bot uses while it is open', async () => {
     await open()
     surface.botUses.mockResolvedValue({

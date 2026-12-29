@@ -25,7 +25,7 @@ export async function askOwner(w: Work, ask: Omit<MutationArgs['grant.ask'], 'si
   try {
     const { value } = await mutate(w, 'grant.ask', { sid: w.session().id, ...ask }, { key: keyOf(call) });
     const owner = value.owner ?? "this bot's owner";
-    return said(`Asked ${owner} to let this bot use ${value.label}. Tell the person here in one line that you cannot reach it yet and have asked ${owner}, then end your turn; you get a message when they answer.`);
+    return said(`Asked ${owner} to let this bot ${ask.rights === 'write' ? 'write to' : 'use'} ${value.label}. Tell the person here in one line that you cannot reach it yet and have asked ${owner}, then end your turn; you get a message when they answer.`);
   } catch (e) {
     if (!(e instanceof CloudError) || !e.reason || e.reason === 'not_published') return null;
     return said(REFUSED[e.reason] ?? `could not ask: ${refusal(e)}`, true);

@@ -48,7 +48,7 @@ export interface BotProposal {
   name: string;
   /** "Linear as Dana", for its owner. */
   label: string;
-  /** `use` for a connection, `read` for a repository. */
+  /** `use` for a connection, `read` or `write` for a repository. */
   rights: string;
   /** A connector's: the tools the bot could call, each as its owner had approved it when the bot asked. */
   tools?: { name: string; digest: string }[];
@@ -71,7 +71,8 @@ export interface BotGrant {
   name: string;
   /** "Linear as Dana", "acme/api", for its owner. */
   label: string;
-  rights: "use" | "read";
+  /** `use` of a connection. Of a repository `read`, or `write`: also to push, and to open and merge pull requests. */
+  rights: "use" | "read" | "write";
   /** A connector's: the tools the bot may call, each as it was approved. One that changes is not called until approved again. */
   tools?: { name: string; digest: string }[];
   /** False while the connection is disconnected, or the organization's GitHub App does not reach the repository. */
@@ -336,9 +337,9 @@ export interface BotsClient {
   /** What a published bot can use. For its owner, with a key they made. */
   grants: {
     list(bot: string): Promise<BotGrants>;
-    /** `rev`: the list's when it was read. `Refused` with `conflict` when it has moved. `tools`: of a connector, those it may call; absent, every approved one. */
-    put(bot: string, entry: Pick<BotGrant, "kind" | "id">, body: { rev: number; tools?: { name: string; digest: string }[] }, o?: WriteOptions): Promise<BotGrants>;
-    /** Taken away at once. `notice` says what is lost with a repository. */
+    /** `rev`: the list's when it was read. `Refused` with `conflict` when it has moved. `tools`: of a connector, those it may call; absent, every approved one. `rights`: of a repository; absent, `read`. `notice` says when a token to write may still work. */
+    put(bot: string, entry: Pick<BotGrant, "kind" | "id">, body: { rev: number; tools?: { name: string; digest: string }[]; rights?: BotGrant["rights"] }, o?: WriteOptions): Promise<BotGrants>;
+    /** Taken away at once. `notice` says what is lost with a repository, and when a token for it may still work. */
     remove(bot: string, entry: Pick<BotGrant, "kind" | "id">, q?: { rev?: number }, o?: WriteOptions): Promise<BotGrants>;
   };
   /** A published bot's own Slack app. */

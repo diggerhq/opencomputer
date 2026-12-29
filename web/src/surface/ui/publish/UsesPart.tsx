@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { SearchField } from '@/components/search-field'
@@ -9,6 +9,7 @@ import { when } from '../day-label'
 import { I } from '../icons'
 import { AddAccount } from './AddAccount'
 import { groupsOf, keyOf, type Entry } from './publish-form'
+import { WriteWarning } from './WriteWarning'
 
 // More than these are grouped, with a field to find in them.
 const FEW = 8
@@ -33,6 +34,8 @@ export function UsesPart({
   reading,
   ticked,
   onTick,
+  writes,
+  onWrite,
   onAdd,
   refused,
 }: {
@@ -46,6 +49,9 @@ export function UsesPart({
   reading: boolean
   ticked: (e: Entry | Used) => boolean
   onTick: (e: Entry, on: boolean) => void
+  /** The repositories it may write to, by key. */
+  writes: ReadonlySet<string>
+  onWrite: (e: Entry, on: boolean) => void
   onAdd: (e: Entry) => void
   refused: { key: string; why: string } | null
 }) {
@@ -57,7 +63,8 @@ export function UsesPart({
   const row = (e: Entry | Used) => {
     const on = ticked(e)
     const key = keyOf(e)
-    return (
+    const repository = on && e.kind === 'repository'
+    const tick = (
       <TickRow
         key={key}
         checked={on}
@@ -66,7 +73,7 @@ export function UsesPart({
         title={
           <>
             <span className="min-w-0 truncate font-medium">{e.label}</span>
-            {on && e.kind === 'repository' ? (
+            {repository && !writes.has(key) ? (
               <span className="text-muted-foreground text-xs">read only</span>
             ) : null}
           </>
@@ -81,6 +88,26 @@ export function UsesPart({
           </span>
         ) : null}
       </TickRow>
+    )
+    if (!repository) return tick
+    return (
+      <Fragment key={key}>
+        {tick}
+        <div className="pl-7">
+          <TickRow
+            checked={writes.has(key)}
+            onChange={(next) => onWrite(e, next)}
+            title={
+              <span>
+                Let it write there too
+                <span className="sr-only">: {e.label}</span>
+              </span>
+            }
+          >
+            {writes.has(key) ? <WriteWarning /> : null}
+          </TickRow>
+        </div>
+      </Fragment>
     )
   }
 

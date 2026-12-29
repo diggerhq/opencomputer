@@ -450,10 +450,10 @@ describe("GitHub for the computer", () => {
       { id: 5, installationId: "gh_acme", fullName: "Acme/old-name", defaultBranch: "main", archived: false },
       { id: 6, installationId: "gh_gone", fullName: "gone/x", defaultBranch: "main", archived: false },
     ];
-    type Row = [number, string];
-    const pick = (repos: string[] | undefined, ...rows: Row[]) => selectBotTokenTarget(repos, rows.map(([id, fullName]) => ({ id, fullName })), installations, listed);
+    type Row = [number, string, "write"?];
+    const pick = (repos: string[] | undefined, ...rows: Row[]) => selectBotTokenTarget(repos, rows.map(([id, fullName, rights]) => ({ id, fullName, rights: rights ?? "read" as const })), installations, listed);
     const [api, web, bobs, renamed, gone] = [[1, "Acme/api"], [2, "Acme/web"], [3, "bob/web"], [4, "Acme/old-name"], [6, "gone/x"]] as [Row, Row, Row, Row, Row];
-    const given = (...repositoryIds: number[]) => ({ ok: true, installationId: "gh_acme", repositoryIds });
+    const given = (...repositoryIds: number[]) => ({ ok: true, installationId: "gh_acme", repositoryIds, rights: "read" });
     const refusedFor = (error: RegExp) => ({ ok: false, error: expect.stringMatching(error) });
 
     expect(pick(["acme/api"], api, web)).toEqual(given(1));
@@ -469,12 +469,19 @@ describe("GitHub for the computer", () => {
     expect(pick(["acme/api", "bob/web"], api, bobs)).toEqual(refusedFor(/different GitHub accounts/));
     expect(pick(undefined, bobs, api)).toEqual(given(1));
     expect(pick(undefined, gone)).toEqual(refusedFor(/no repository/));
+
+    // One token has the same rights to all it covers.
+    const writes: Row = [1, "Acme/api", "write"];
+    expect(pick(["acme/api"], writes, web)).toEqual({ ...given(1), rights: "write" });
+    expect(pick(["acme/api", "acme/web"], writes, web)).toEqual(given(1, 2));
+    expect(pick(["acme/web"], writes, web)).toEqual(given(2));
+    expect(pick(undefined, web, bobs, writes)).toEqual({ ...given(1), rights: "write" });
   });
 
   // The host removes a clone whose name or remote changes, and what only it had is lost.
   it("lists a bot's repositories by the folder each was given and the name its id has now, and none that is not listed", () => {
     const listed = (...of: [number, string][]) => of.map(([id, fullName]) => ({ id, fullName, installationId: "gh", defaultBranch: "main", archived: false }));
-    const rows = [{ id: 1, fullName: "Acme/api", folder: "api" }];
+    const rows = [{ id: 1, fullName: "Acme/api", folder: "api", rights: "read" as const }];
     const at = (fullName: string) => [{ name: "api", remote: `https://github.com/${fullName}`, branch: "main" }];
 
     expect(botWorkspaceRepos(rows, listed([1, "Acme/api"]))).toEqual(at("Acme/api"));
@@ -486,7 +493,7 @@ describe("GitHub for the computer", () => {
     expect(botWorkspaceRepos(rows, [])).toEqual([]);
 
     // The host refuses a session with more. Which are listed is by the rows alone, so one that comes back moves no other.
-    const many = Array.from({ length: 502 }, (_, n) => ({ id: n + 1, fullName: `Acme/r${n + 1}`, folder: `r${n + 1}` }));
+    const many = Array.from({ length: 502 }, (_, n) => ({ id: n + 1, fullName: `Acme/r${n + 1}`, folder: `r${n + 1}`, rights: "read" as const }));
     const all = listed(...many.map(({ id, fullName }) => [id, fullName] as [number, string]));
     expect(botWorkspaceRepos(many, all).map(({ name }) => name)).toEqual(many.slice(0, 500).map(({ folder }) => folder));
     expect(botWorkspaceRepos(many, all.slice(1))).toHaveLength(499);

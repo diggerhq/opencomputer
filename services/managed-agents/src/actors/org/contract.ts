@@ -167,11 +167,11 @@ export type BotWrite =
   | { op: "tell"; bot: string; text: string }
   | { op: "publish"; bot: string; doc: string; docRev: number; audience: BotAudience; grants: BotGrantAsked[]; name?: string };
 
-/** What a bot is to be able to use, as its owner names it. `tools`: of a connector, those it may call; absent, every approved one. */
-export type BotGrantAsked = { kind: GrantKind; id: string; tools?: { name: string; digest: string }[] };
+/** What a bot is to be able to use, as its owner names it. `tools`: of a connector, those it may call; absent, every approved one. `rights`: of a repository to write to. */
+export type BotGrantAsked = { kind: GrantKind; id: string; tools?: { name: string; digest: string }[]; rights?: "write" };
 
 /** One change to what a published bot can use. `rev`: the list it was made from. */
-export type GrantWrite = { bot: string; kind: GrantKind; id: string } & ({ op: "put"; tools?: { name: string; digest: string }[]; rev: number } | { op: "delete"; rev?: number });
+export type GrantWrite = { bot: string; kind: GrantKind; id: string } & ({ op: "put"; tools?: { name: string; digest: string }[]; rights?: "write"; rev: number } | { op: "delete"; rev?: number });
 
 export type BotWritten =
   | { op: "bot"; bot: Bot; made: boolean }

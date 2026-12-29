@@ -56,6 +56,8 @@ export function PublishDialog({
   const [who, setWho] = useState<Who>({ everyone: true, named: new Set() })
   const [moved, setMoved] = useState<Record<string, boolean>>({})
   const [added, setAdded] = useState<Entry[]>([])
+  // The repositories it may write to, by key.
+  const [writes, setWrites] = useState<ReadonlySet<string>>(new Set())
   // The Doc as it was when this opened: what is published is what was read here, also when the bot writes on.
   const [base, setBase] = useState({
     text: doc?.text ?? '',
@@ -85,13 +87,21 @@ export function PublishDialog({
   const ready =
     !sending && !nobody && !reading && !docChanged && (!more || unread)
 
+  const letWrite = (e: Entry, on: boolean) => {
+    const next = new Set(writes)
+    if (on) next.add(keyOf(e))
+    else next.delete(keyOf(e))
+    setWrites(next)
+    setFailed(null)
+  }
+
   const publish = async () => {
     if (!ready) return
     const body = {
       doc: text,
       docRev: base.rev,
       audience: audienceOf(who),
-      grants: grantsOf(given),
+      grants: grantsOf(given, writes),
     }
     const said = JSON.stringify(body)
     if (attempt.current?.body !== said)
@@ -161,8 +171,11 @@ export function PublishDialog({
               ticked={ticked}
               onTick={(e, on) => {
                 setMoved((m) => ({ ...m, [keyOf(e)]: on }))
-                setFailed(null)
+                // Ticked again, it starts able to read.
+                letWrite(e, false)
               }}
+              writes={writes}
+              onWrite={letWrite}
               onAdd={(e) => setAdded((a) => [...a, e])}
               refused={
                 about && failed
@@ -216,10 +229,7 @@ export function PublishDialog({
                 ))}
               </Not>
             ) : null}
-            <Not icon={I.x}>
-              A published bot can read code but can’t push it, and can’t hold
-              secrets.
-            </Not>
+            <Not icon={I.x}>It can’t hold secrets.</Not>
             <Not icon={I.x}>
               Only members of {org} can talk to it; in Slack, only in public
               channels and direct messages.
@@ -247,8 +257,8 @@ export function PublishDialog({
                     : `${who.named.size} people`}{' '}
                 can talk to it, and you can read every chat.
               </span>{' '}
-              {canUseLine(given)} You can close it later, not make it private
-              again.
+              {canUseLine(given, writes)} You can close it later, not make it
+              private again.
             </>
           )
         }

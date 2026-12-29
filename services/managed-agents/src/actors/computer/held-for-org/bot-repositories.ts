@@ -1,12 +1,13 @@
-// The repositories a published bot may read (design 031 3.2): its rows, kept beside the GitHub installations they
-// narrow. A row names a repository by GitHub's id, so a rename neither loses it nor gives the bot whichever repository
-// takes the old name. Read is the only level there is, so a row has none.
+// The repositories a published bot may read, or also write to (design 031 3.2): its rows, kept beside the GitHub
+// installations they narrow. A row names a repository by GitHub's id, so a rename neither loses it nor gives the bot
+// whichever repository takes the old name.
 
-import type { BotRepository } from "../contract.js";
+import type { BotRepository, RepositoryRights } from "../contract.js";
 import { repositoryFolder } from "./github.js";
 
 /** A row: `fullName` as the repository was given, and the name its clone goes by. */
 export interface BotRepositoryRow extends BotRepository {
+  rights: RepositoryRights;
   folder: string;
 }
 
@@ -20,9 +21,12 @@ export class BotRepositories {
       full_name TEXT NOT NULL,
       at INTEGER NOT NULL,
       folder TEXT NOT NULL DEFAULT '',
+      rights TEXT NOT NULL DEFAULT 'read',
       PRIMARY KEY (bot, repo_id)
     )`);
-    if ([...sql.exec<{ name: string }>("PRAGMA table_info(bot_repositories)")].some((column) => column.name === "folder")) return;
+    const columns = [...sql.exec<{ name: string }>("PRAGMA table_info(bot_repositories)")].map((column) => column.name);
+    if (!columns.includes("rights")) sql.exec("ALTER TABLE bot_repositories ADD COLUMN rights TEXT NOT NULL DEFAULT 'read'");
+    if (columns.includes("folder")) return;
     sql.exec("ALTER TABLE bot_repositories ADD COLUMN folder TEXT NOT NULL DEFAULT ''");
     for (const { bot, id, fullName } of [...sql.exec<{ bot: string; id: number; fullName: string }>("SELECT bot, repo_id AS id, full_name AS fullName FROM bot_repositories ORDER BY rowid")]) {
       sql.exec("UPDATE bot_repositories SET folder = ? WHERE bot = ? AND repo_id = ?", this.freeFolder(bot, { id, fullName }), bot, id);
@@ -31,18 +35,19 @@ export class BotRepositories {
 
   /** In the order they were given. */
   of(bot: string): BotRepositoryRow[] {
-    return [...this.sql.exec<{ id: number; fullName: string; folder: string }>("SELECT repo_id AS id, full_name AS fullName, folder FROM bot_repositories WHERE bot = ? ORDER BY rowid", bot)];
+    return [...this.sql.exec<{ id: number; fullName: string; folder: string; rights: RepositoryRights }>("SELECT repo_id AS id, full_name AS fullName, folder, rights FROM bot_repositories WHERE bot = ? ORDER BY rowid", bot)];
   }
 
   /** The same with when each was added, for the list its owner reads (bot-grants.ts). */
-  rows(bot: string): (BotRepository & { at: number })[] {
-    return [...this.sql.exec<{ id: number; fullName: string; at: number }>("SELECT repo_id AS id, full_name AS fullName, at FROM bot_repositories WHERE bot = ? ORDER BY rowid", bot)];
+  rows(bot: string): (BotRepository & { rights: RepositoryRights; at: number })[] {
+    return [...this.sql.exec<{ id: number; fullName: string; rights: RepositoryRights; at: number }>("SELECT repo_id AS id, full_name AS fullName, rights, at FROM bot_repositories WHERE bot = ? ORDER BY rowid", bot)];
   }
 
-  put(bot: string, repository: BotRepository): void {
+  /** With these rights from now on, also when the bot has it. */
+  put(bot: string, repository: BotRepository, rights: RepositoryRights): void {
     this.sql.exec(
-      "INSERT INTO bot_repositories (bot, repo_id, full_name, at, folder) VALUES (?, ?, ?, ?, ?) ON CONFLICT (bot, repo_id) DO NOTHING",
-      bot, repository.id, repository.fullName, Date.now(), this.freeFolder(bot, repository),
+      "INSERT INTO bot_repositories (bot, repo_id, full_name, at, folder, rights) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (bot, repo_id) DO UPDATE SET rights = excluded.rights",
+      bot, repository.id, repository.fullName, Date.now(), this.freeFolder(bot, repository), rights,
     );
   }
 
