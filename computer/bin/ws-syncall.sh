@@ -9,8 +9,8 @@
 #
 # stdin: one line per clone, `<repo><TAB><url><TAB><base>`: the remote, from
 # the definition (ws_view in ws-lib.sh), and an empty base is origin/HEAD.
-# Each repository's git is bounded by <seconds>, so one that hangs does not
-# cost the others their turn.
+# Each repository's fetch or fast-forward is bounded by <seconds>, and every
+# other git by less, so one that hangs does not cost the others their turn.
 #
 #   fetch    find the base, fetch --prune (after ws_keep), and say whether the
 #            checkout needs a fast-forward:
@@ -35,6 +35,7 @@ bin=$(cd "$(dirname "$0")" && pwd)
 usage() { echo "usage: ws-syncall.sh fetch|forward|refresh <clones> <seconds> < <repo>TAB<url>TAB<base> lines" >&2; exit 2; }
 [ $# -eq 3 ] || usage
 mode=$1 clones=$2 secs=$3
+ws_max=$secs ws_quick=10
 case $mode in fetch | forward | refresh) ;; *) usage ;; esac
 # Milliseconds of a clock that only goes forward: the wall clock may be stepped during a fetch.
 ms() {
@@ -46,7 +47,7 @@ ms() {
 refresh_one() {
   repo=$1 url=$2 b=$3 clone=$clones/$1
   [ -d "$clone/.git" ] && [ ! -L "$clone/.git" ] || { ws_failed "$repo" "no clone at $repo"; return 0; }
-  ws_view "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; return 0; }
+  ws_clone "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; return 0; }
   [ -z "$ws_foreign" ] || { ws_failed "$repo" "$ws_foreign"; return 0; }
   if [ -z "$b" ]; then
     ws_base "$clone" || { ws_failed "$repo" "$(ws_why 'no default branch')"; return 0; }
@@ -116,7 +117,7 @@ while IFS="$ws_tab" read -r repo url b || [ -n "${repo:-}" ]; do
     continue
   fi
 
-  ws_view "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; continue; }
+  ws_clone "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; continue; }
   [ -z "$ws_foreign" ] || { ws_failed "$repo" "$ws_foreign"; continue; }
   if [ -z "$b" ]; then
     ws_base "$clone" || { ws_failed "$repo" "$(ws_why 'no default branch')"; continue; }
@@ -132,16 +133,20 @@ while IFS="$ws_tab" read -r repo url b || [ -n "${repo:-}" ]; do
     124 | 137) fetch=timeout why='fetch: timed out' ;;
     *) fetch=failed why="fetch: $(ws_why 'Command failed: git fetch --quiet --prune origin')" ;;
   esac
-  state=current
-  cur=$(ws_branch "$clone") || cur=
-  head=$(ws_q "$clone" git rev-parse --verify --quiet HEAD) || head=
-  remote=$(ws_q "$clone" git rev-parse --verify --quiet "refs/remotes/origin/$b") || remote=
-  if [ "$cur" != "$b" ]; then
+  state=current head= remote= short= rc=0
+  # One that gets no answer is the last asked: each of the others would wait as long.
+  cur=$(ws_branch "$clone") || rc=$?
+  [ "$rc" = 124 ] || short=$(ws_q "$clone" git rev-parse --short --verify "refs/remotes/origin/$b") || rc=$?
+  [ "$rc" = 124 ] || head=$(ws_q "$clone" git rev-parse --verify --quiet HEAD) || rc=$?
+  [ "$rc" = 124 ] || remote=$(ws_q "$clone" git rev-parse --verify --quiet "refs/remotes/origin/$b") || rc=$?
+  if [ "$rc" = 124 ]; then
+    state=kept
+    why=${why:+$why; }$(ws_why 'git gave no answer')
+  elif [ "$cur" != "$b" ]; then
     state=kept
     why=${why:+$why; }"checkout is on ${cur:-a detached HEAD}, not $b; not fast-forwarded"
   elif [ "$head" != "$remote" ]; then
     state=behind
   fi
-  short=$(ws_q "$clone" git rev-parse --short --verify "refs/remotes/origin/$b") || short=
   ws_ok "$repo" "$b" "$fetch" "$took" "$state" "$short" "$why"
 done

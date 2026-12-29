@@ -50,4 +50,14 @@ export const STEPS: ((sql: Sql) => void)[] = [
   (sql) => sql.exec("CREATE TABLE IF NOT EXISTS called (id TEXT PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL)"),
   // The writer of a session's Slack thread (writers.ts).
   (sql) => sql.exec("CREATE TABLE writer (session_id TEXT PRIMARY KEY, id TEXT UNIQUE, gone INTEGER NOT NULL DEFAULT 0)"),
+  // A published bot's own Slack app (bot-apps.ts): one row a bot, its latest attempt.
+  (sql) =>
+    sql.exec(`CREATE TABLE bot_apps (
+      bot TEXT PRIMARY KEY, attempt TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      state TEXT NOT NULL, since INTEGER NOT NULL, failure TEXT,
+      started_by TEXT NOT NULL, retry_key TEXT,
+      app_id TEXT, client_id TEXT, secrets TEXT,
+      team_id TEXT, team_name TEXT, bot_user TEXT, bot_token TEXT, installed_by TEXT)`),
+  // How often Slack's Allow page came back for it: a link is good for one return (bot-install.ts).
+  (sql) => sql.exec("ALTER TABLE bot_apps ADD COLUMN returns INTEGER NOT NULL DEFAULT 0"),
 ];
