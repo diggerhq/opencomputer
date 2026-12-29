@@ -86,6 +86,23 @@ describe("a thread's grants by its key or its id", () => {
     expect(narrowestGrantedConnections(await account.listComputerServiceAttachments("linear"), (await stub.grantAudience(ID))!)).toEqual([]);
   });
 
+  it("for everyone reach a live thread whose owner is not known, and no thread that has ended", async () => {
+    const org = "grants-no-owner";
+    const stub = await computer(org);
+    const { account } = await grants(org);
+    await account.grantComputerServiceConnection({ connectionId: `lin-${org}`, scope: "everyone", subject: "", grantedBy: "U1" });
+    const stored = await account.listComputerServiceAttachments("linear");
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec("UPDATE sessions SET runner_key = 'app:x', owner_id = NULL, owner_user_id = NULL WHERE session_id = ?", ID);
+      state.storage.sql.exec("UPDATE sessions SET status = 'ended' WHERE session_id = ?", RUN);
+    });
+    const audience = await stub.grantAudience(ID);
+    expect(audience).toMatchObject({ sessionId: ID });
+    expect(audience!.ownerId).toBeUndefined();
+    expect(narrowestGrantedConnections(stored, audience)).toHaveLength(1);
+    expect(await stub.grantAudience(RUN)).toBeNull();
+  });
+
   it("do not reach a thread whose id is another thread's runner key: the grant is that one's", async () => {
     const org = "grants-shared-name";
     const stub = await computer(org);

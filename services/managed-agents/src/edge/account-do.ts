@@ -212,6 +212,12 @@ const EMPTY_ACTIVITY: SessionActivity = {
   lastSettledTurn: null,
 };
 
+/** The repositories a GitHub token is narrowed to: by bare name, or by GitHub's id. Neither: all the installation grants. */
+interface OnlyRepositories {
+  repositories?: string[];
+  repositoryIds?: number[];
+}
+
 /**
  * One row of the account's session projection: what a list returns, held
  * at the revision the Session object last published. Rows written before
@@ -3448,6 +3454,8 @@ export class AccountDurableObject extends DurableObject<Env> {
     permissionsUpTo?: Record<string, GitHubAppPermission>;
     /** Narrow the token to these repositories (bare names in the installation's account). */
     repositories?: string[];
+    /** The same by GitHub's ids; an empty list is refused, not read as all. */
+    repositoryIds?: number[];
   }): Promise<GitHubTokenMint> {
     const installation = this.ctx.storage.sql
       .exec<GitHubInstallationRow>(
@@ -3457,9 +3465,9 @@ export class AccountDurableObject extends DurableObject<Env> {
       .toArray()[0];
     if (!installation) return { outcome: "not_connected" };
     if (input.permissionsUpTo && !input.permissions) {
-      return this.mintWithinGrant(installation, input.permissionsUpTo, input.repositories);
+      return this.mintWithinGrant(installation, input.permissionsUpTo, input);
     }
-    return this.mintForInstallation(installation, input.permissions, input.repositories);
+    return this.mintForInstallation(installation, input.permissions, input);
   }
 
   /**
@@ -3471,7 +3479,7 @@ export class AccountDurableObject extends DurableObject<Env> {
   private async mintWithinGrant(
     installation: GitHubInstallationRow,
     ceiling: Record<string, GitHubAppPermission>,
-    repositories?: string[],
+    only: OnlyRepositories,
   ): Promise<GitHubTokenMint> {
     const mint = async (permissions: Record<string, string>): Promise<GitHubTokenMint> => {
       const within = permissionsWithin(ceiling, permissions);
@@ -3484,7 +3492,7 @@ export class AccountDurableObject extends DurableObject<Env> {
           retryable: false,
         };
       }
-      return this.mintForInstallation(installation, within, repositories);
+      return this.mintForInstallation(installation, within, only);
     };
     let granted = await this.installationGrant(installation, false);
     if (granted.outcome !== "granted") return granted;
@@ -3549,7 +3557,7 @@ export class AccountDurableObject extends DurableObject<Env> {
   private async mintForInstallation(
     installation: GitHubInstallationRow,
     permissions: Record<string, GitHubAppPermission> | undefined,
-    repositories?: string[],
+    only: OnlyRepositories = {},
   ): Promise<GitHubTokenMint> {
     const config = this.gitHubAppConfig();
     if (!config) return { outcome: "app_not_configured" };
@@ -3559,7 +3567,8 @@ export class AccountDurableObject extends DurableObject<Env> {
         appJwt: await gitHubAppJwt(config.appId, key),
         installationId: installation.github_installation_id,
         ...(permissions ? { permissions } : {}),
-        ...(repositories?.length ? { repositories } : {}),
+        ...(only.repositories?.length ? { repositories: only.repositories } : {}),
+        ...(only.repositoryIds ? { repositoryIds: only.repositoryIds } : {}),
       });
       return { outcome: "minted", ...minted };
     } catch (error) {
@@ -7129,7 +7138,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     grantedBy: string;
   }): ComputerServiceAttachment {
     const subject = input.scope === "everyone" ? "" : input.subject;
-    if (!["session", "user", "everyone"].includes(input.scope)) throw new Error("Unknown grant scope");
+    if (!["session", "user", "everyone", "bot"].includes(input.scope)) throw new Error("Unknown grant scope");
     if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     if (!input.grantedBy) throw new Error("A grant needs who granted it");
     const { connection, service } = this.attachableService(input.connectionId, "the computer");
