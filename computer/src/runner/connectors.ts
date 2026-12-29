@@ -55,8 +55,11 @@ const FIRST_MS = 1000;
 const TURN_MS = 400;
 /** A list this recent is not asked for again when a harness lists: its start asked, or the check before the turn did. */
 const FRESH_MS = 2000;
-/** How long a platform that never had the route is not asked again. */
-const ABSENT_MS = 10 * 60_000;
+/** How long a platform that never had the route is not asked again: twice as long each time, up to the second. */
+const ABSENT_MS = 5000;
+const ABSENT_MAX_MS = 10 * 60_000;
+/** A call may go on for minutes, but not in silence: the platform streams, from the start and with a beat every 15 s. */
+const SILENT_MS = 45_000;
 const MAX_PAGES = 50;
 const MAX_TRIES = 3;
 
@@ -85,6 +88,7 @@ export interface ConnectorsOptions {
   peerCheck: boolean;
   fetch?: typeof fetch;
   now?: () => number;
+  silentMs?: number;
 }
 
 interface Message {
@@ -107,7 +111,7 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
   const links = new Map<string, { held?: Tools }>();
   let last: Listing | undefined;
   let listing: Promise<void> | undefined;
-  let absentUntil = 0;
+  let absent = { until: 0, wait: ABSENT_MS };
   /**
    * The list harnesses were last found behind of, and how often in a row: one that never catches up is left as it is.
    * Of all links together: a Codex that is behind is replaced, and the next one has a link of its own.
@@ -133,7 +137,7 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
       .finally(() => (listing = undefined)));
 
   const list = async (signal: AbortSignal) => {
-    if (now() < absentUntil) return;
+    if (now() < absent.until) return;
     const tools: unknown[] = [];
     let cursor: string | undefined;
     for (let id = 1; id <= MAX_PAGES; id++) {
@@ -145,7 +149,7 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
       if (!res) return;
       const text = await res.text();
       if (res.status === 404 && !last && !/"jsonrpc"/.test(text)) {
-        absentUntil = now() + ABSENT_MS;
+        absent = { until: now() + absent.wait, wait: Math.min(absent.wait * 2, ABSENT_MAX_MS) };
         return log.info('connectors: the platform has no MCP route; serving no tools');
       }
       const r = resultOf(text, id);
@@ -185,11 +189,14 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
   const call = async (m: Message, body: string, req: http.IncomingMessage, res: http.ServerResponse) => {
     const gone = new AbortController();
     res.on('close', () => gone.abort());
+    const silent = new AbortController();
+    const silence = setTimeout(() => silent.abort(new Error('silence')), o.silentMs ?? SILENT_MS);
+    const signal = AbortSignal.any([gone.signal, silent.signal]);
     const say = (message: string) => answer(res, m, { error: { code: -32000, message } });
     try {
       const headers: Record<string, string> = {};
       for (const h of FORWARDED) if (typeof req.headers[h] === 'string') headers[h] = req.headers[h] as string;
-      const up = await ask(body, headers, gone.signal);
+      const up = await inTime(ask(body, headers, signal), signal);
       if (!up) return say('There is no session to call this tool for.');
       const type = { 'content-type': up.headers.get('content-type') ?? 'application/json' };
       if (!up.ok) {
@@ -198,15 +205,23 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
         if (/"jsonrpc"/.test(text)) return void res.writeHead(up.status, type).end(text);
         return say(up.status < 500 ? `The connectors service refused the call (${up.status}); it was not carried out.` : `The connectors service failed (${up.status}). ${UNKNOWN}`);
       }
-      res.writeHead(up.status, type);
+      res.setHeader('content-type', type['content-type']);
+      res.writeHead(up.status);
       res.flushHeaders(); // a long call's headers come before its answer
-      if (up.body) for await (const chunk of up.body as unknown as AsyncIterable<Uint8Array>) if (!res.write(chunk)) await drained(res);
+      if (up.body) for await (const chunk of up.body as unknown as AsyncIterable<Uint8Array>) {
+        silence.refresh();
+        if (!res.write(chunk)) await drained(res);
+      }
       res.end();
     } catch (e) {
       if (gone.signal.aborted) return;
       log.warn('connectors: a call was not answered:', (e as Error).message);
-      if (res.headersSent) return void res.destroy(); // cut in the middle of an answer
-      say(`The connection was lost before an answer. ${UNKNOWN}`);
+      const message = `${silent.signal.aborted ? 'The connectors service stopped answering.' : 'The connection was lost before an answer.'} ${UNKNOWN}`;
+      if (!res.headersSent) return say(message);
+      if (!/event-stream/.test(String(res.getHeader('content-type')))) return void res.destroy(); // cut in the middle of an answer
+      res.end(`\n\nevent: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message } })}\n\n`);
+    } finally {
+      clearTimeout(silence);
     }
   };
 

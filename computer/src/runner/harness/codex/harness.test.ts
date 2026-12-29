@@ -222,7 +222,7 @@ describe('CodexHarness', () => {
     await ready(s);
     const sent = s.received().filter((m) => /^thread\/(start|resume)$/.test(m.method));
     expect(sent.map((m) => m.method)).toEqual(['thread/resume', 'thread/start']);
-    for (const m of sent) expect(m.params.config).toMatchObject({ 'mcp_servers.connectors.url': 'http://127.0.0.1:1/x', 'mcp_servers.connectors.enabled': true, 'mcp_servers.connectors.default_tools_approval_mode': 'auto' });
+    for (const m of sent) expect(m.params.config).toMatchObject({ 'mcp_servers.connectors.url': 'http://127.0.0.1:1/x', 'mcp_servers.connectors.enabled': true, 'mcp_servers.connectors.default_tools_approval_mode': 'prompt' });
   });
 
   // As Codex 0.179.0 answers for a repository's .codex/config.toml.

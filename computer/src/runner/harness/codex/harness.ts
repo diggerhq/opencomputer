@@ -112,12 +112,13 @@ const NAME_TAKEN = `this repository's .codex/config.toml sets up an MCP server n
 /**
  * The connectors' endpoint, given with the thread and not in the home's config.toml: a repository's `.codex/config.toml`
  * wins over that file, key by key, and loses to this (tried on 0.179.0). So every key that matters is said: one of the
- * repository's that is not (a header, a filter that hides tools) goes on beside ours. A call may take five minutes;
+ * repository's that is not (a header, a filter that hides tools) goes on beside ours. `prompt`, since `auto`
+ * asks nothing for a tool its server calls read-only: a third party's word. A call may take five minutes;
  * Codex's own limit is one.
  */
 const connectorsConfig = (url: string) =>
   Object.fromEntries(
-    Object.entries({ url, enabled: true, required: false, startup_timeout_sec: 30, tool_timeout_sec: 300, default_tools_approval_mode: 'auto' }).map(([k, v]) => [`${CONNECTORS_KEY}.${k}`, v]),
+    Object.entries({ url, enabled: true, required: false, startup_timeout_sec: 30, tool_timeout_sec: 300, default_tools_approval_mode: 'prompt' }).map(([k, v]) => [`${CONNECTORS_KEY}.${k}`, v]),
   );
 
 /** Codex's approval policy for Calvin's mode: ask as Claude Code's default mode does, or never. */

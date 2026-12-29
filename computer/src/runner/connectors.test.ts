@@ -8,7 +8,7 @@ const tool = (name: string, inputSchema: object = { type: 'object' }) => ({ name
 
 /** A platform whose list and behaviour the test sets, and what it was sent. */
 async function platform() {
-  const p = { tools: [tool('a')], status: 200, sse: false, cut: false, hang: false, valid: 'key-1', seen: [] as { method: string; headers: http.IncomingHttpHeaders }[], url: '', close: () => {} };
+  const p = { tools: [tool('a')], status: 200, sse: false, cut: false, hang: false, stall: false, valid: 'key-1', seen: [] as { method: string; headers: http.IncomingHttpHeaders }[], url: '', close: () => {} };
   const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
@@ -17,6 +17,7 @@ async function platform() {
     if (req.url !== '/api/managed-agents/v1/mcp') return void res.writeHead(404).end('{}');
     if (req.headers['x-api-key'] !== p.valid) return void res.writeHead(401).end();
     if (p.hang) return;
+    if (p.stall && m.method === 'tools/call') return void res.writeHead(200, { 'content-type': 'text/event-stream' }).write(': open\n\n');
     if (p.cut && m.method === 'tools/call') return void req.socket.destroy();
     if (p.status !== 200) return void res.writeHead(p.status).end();
     const at = Number(m.params?.cursor ?? 0); // a page each, so paging is always on
@@ -37,7 +38,7 @@ describe('the connectors endpoint', () => {
     for (const o of open.splice(0)) o.close();
   });
 
-  async function setup(over: { key?: (refused?: string) => Promise<CloudKey> | undefined; now?: () => number } = {}) {
+  async function setup(over: { key?: (refused?: string) => Promise<CloudKey> | undefined; now?: () => number; silentMs?: number } = {}) {
     const p = await platform();
     const key = (token: string) => Promise.resolve({ token, expiresAt: '2999-01-01T00:00:00Z', apiUrl: p.url });
     const c: Connectors = await serveConnectors({ key: (refused) => key(refused ? 'key-2' : 'key-1'), peerCheck: false, ...over });
@@ -76,6 +77,13 @@ describe('the connectors endpoint', () => {
     p.cut = true;
     expect((await (await post('tools/call', { name: 'a' })).json()).error.message).toMatch(/not known/);
     expect(p.seen.filter((s) => s.method === 'tools/call')).toHaveLength(1);
+  });
+
+  it.each([['before', { hang: true }], ['within', { stall: true }]])('gives up a call the platform falls silent on, %s its answer, in words', async (_, bad) => {
+    const { p, post, list } = await setup({ silentMs: 100 });
+    await list();
+    Object.assign(p, bad);
+    expect(await (await post('tools/call', { name: 'a' })).text()).toMatch(/"id":1,"error":.*stopped answering.*not known/);
   });
 
   it.each([false, true])('tells what changed since a harness listed (event stream: %s)', async (sse) => {
@@ -167,7 +175,13 @@ describe('the connectors endpoint', () => {
     expect(await list()).toEqual([]);
     expect(await link.drift()).toBe('none');
     expect(p.seen).toHaveLength(1);
-    now += 11 * 60_000;
+    now += 6000;
+    expect(await link.drift()).toBe('none');
+    expect(p.seen).toHaveLength(2);
+    now += 6000; // the second wait is longer
+    expect(await link.drift()).toBe('none');
+    expect(p.seen).toHaveLength(2);
+    now += 6000;
     p.status = 200;
     expect(await link.drift()).toBe('added');
 
