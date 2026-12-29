@@ -636,9 +636,7 @@ describe("a published bot's secret", () => {
     const computer = <T>(fn: (instance: any, state: DurableObjectState) => Promise<T>): Promise<T> => (runInDurableObject as any)(bindings.COMPUTERS.getByName(w.person(ANA).org), fn);
     /** What a session of `bot` starts with. */
     const has = (bot = w.BOT) => computer(async (instance) => (await instance.secrets.forBot(bot)).map((s: any) => [s.name, s.value, s.file ?? false]));
-    /** What Ben's session was told, on its way to its log or there. */
-    const told = () => w.store((sql) => JSON.stringify(sql.exec("SELECT * FROM owed")));
-    return { ...w, ben, ask, open, answer, list, put, computer, has, told };
+    return { ...w, ben, ask, open, answer, list, put, computer, has };
   };
 
   it("asked for by name, given with its value on the list, replaced, and taken off", async () => {

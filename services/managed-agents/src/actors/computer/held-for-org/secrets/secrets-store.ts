@@ -33,6 +33,7 @@ import {
   scopeLabel,
   sealSecret,
   secretModal,
+  MAX_VALUE,
   secretNameProblem,
   setBlocks,
 } from "./secrets.js";
@@ -43,9 +44,6 @@ import type { ApiReply, ApiRequest } from "../../contract.js";
 
 /** Slack's limit on a button's value, which carries the `!var` command for "Set it anyway". */
 const BUTTON_VALUE_MAX = 2000;
-
-/** Upper bound on a stored value, in bytes (Slack's input caps it at 3000 characters anyway). */
-export const MAX_VALUE = 64 * 1024;
 
 /** Rows per layer (work 095): organization, one person, one session, one published bot. */
 const MAX_ROWS: Record<SecretScope, number> = { workspace: 200, user: 64, session: 64, bot: 64 };

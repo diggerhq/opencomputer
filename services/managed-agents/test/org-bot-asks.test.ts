@@ -65,7 +65,7 @@ async function world(audience: BotAudience, fn: (w: World) => Promise<void>, fou
     open(sql, BOT);
     const agent = (sid: string): Principal => ({ ...member(ANA!, name), subject: sid, kind: "agent", via: "agent", audiences: [], session: sid });
     const objects = (o: unknown) => ({ getByName: () => o, idFromName: () => "id", get: () => o });
-    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => (found === "no_service" || (found as object).hasOwnProperty("connector") ? found : { name: "Linear", connector: false, found }), repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
+    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ botGrants: async () => [], connectionToAsk: async () => (found === "no_service" || (found as object).hasOwnProperty("connector") ? found : { name: "Linear", connector: false, found }), repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
     const call = async (p: Principal, path: string, body: object) => {
       const url = new URL(`https://blue.test/v1/computer${path}`);
       const identity = { kind: "user", userId: "user_1", accountId: name, organizationId: name, ocPrincipal: p } as unknown as RequestIdentity;
@@ -292,6 +292,19 @@ describe("a published bot asks its owner", () => {
       w.sql.exec("UPDATE _owed SET at = 0");
       expect(await texts(w)).toEqual([expect.stringContaining("Linear could not be given")]);
       expect(w.gave).toEqual([]);
+    });
+  });
+
+  it("a secret given tells whoever asked where it is, and nothing of its value", async () => {
+    await world(TWO, async (w) => {
+      for (const [id, file, where] of [["STRIPE_KEY", false, "it is in $STRIPE_KEY,"], ["CERT", true, "$CERT is the path of a file with it,"]] as const) {
+        for (const sid of [w.ben, w.cat]) expect((await w.ask(sid, { kind: "secret", id })).status).toBe(200);
+        const rev = w.sql.exec<{ r: number }>("SELECT grants_rev AS r FROM session WHERE id = ?", w.BOT)[0]!.r;
+        expect(await w.org.writeGrant(ana(), { bot: w.BOT, kind: "secret", id, op: "put", rev, secret: { value: "sk_live_1", file } }, {})).toMatchObject({ ok: true });
+        const told = await w.told();
+        expect(told.map(([, text]) => text)).toEqual([expect.stringContaining(where), expect.stringContaining(where)]);
+        expect(JSON.stringify(told)).not.toContain("sk_live_1");
+      }
     });
   });
 

@@ -8,7 +8,7 @@
 import { computerOf, type ActorEnv } from "../../actors/addresses.js";
 import type { AskFacts, MutateRequest, OrgRpc } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
-import { secretNameProblem } from "../../actors/computer/held-for-org/secrets/secrets.js";
+import { secretNameProblem } from "../../actors/computer/contract.js";
 import { SECRET_NAME } from "./bot-routes.js";
 import { refusalOf, type Reply } from "./reply.js";
 import { asObject, bodyOf } from "./request-body.js";

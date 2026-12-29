@@ -11,6 +11,9 @@ import type { AssertedApiKey } from "../../edge/auth.js";
 import type { OrgFallbackKind, OrgKeyProvider } from "./held-for-org/model-access/org-model-key.js";
 import type { CalvinCiSize, CalvinCiStatus } from "../../host-protocol/frames.js";
 
+/** What a secret can be, for a route to say why before anything is sent. */
+export { MAX_VALUE as SECRET_MAX_BYTES, secretNameProblem } from "./held-for-org/secrets/secrets.js";
+
 /** The organization's model fallbacks (work 164), as the dashboard routes name them. */
 export type { OrgFallbackKind, OrgKeyProvider };
 

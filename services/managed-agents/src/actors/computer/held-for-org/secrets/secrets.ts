@@ -51,6 +51,9 @@ const REDIRECTING =
  */
 const BASE_URL = /(_BASE_URL|_API_BASE)$/i;
 
+/** Upper bound on a stored value, in bytes (Slack's input caps it at 3000 characters anyway). */
+export const MAX_VALUE = 64 * 1024;
+
 /** Why `name` cannot be a secret's (or, with `variable`, a variable's) name, or undefined when it can. */
 export function secretNameProblem(name: string, opts: { variable?: boolean } = {}): string | undefined {
   if (!NAME.test(name)) return "use letters, digits and _, not starting with a digit (at most 64)";

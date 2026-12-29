@@ -6,8 +6,7 @@ import { areFeedTypes, isClientKey, isMember, personKey, type BotGrantAsked, typ
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { BotAudience, GrantKind } from "../../api-objects/bot.js";
 import type { Principal } from "../../auth/principal.js";
-import { secretNameProblem } from "../../actors/computer/held-for-org/secrets/secrets.js";
-import { MAX_VALUE } from "../../actors/computer/held-for-org/secrets/secrets-store.js";
+import { SECRET_MAX_BYTES, secretNameProblem } from "../../actors/computer/contract.js";
 import { botSlackRoute } from "./bot-slack-routes.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
 import { fieldsOf, intParam, invalid, oneString, type Invalid } from "./request-body.js";
@@ -117,7 +116,7 @@ async function secretOf(request: Request, entry: Pick<GrantWrite, "bot" | "kind"
   if (secretNameProblem(entry.id)) return invalid("id", SECRET_NAME);
   if (rights !== undefined && rights !== "use") return invalid("rights", "rights of a secret is use.");
   if (typeof value !== "string" || value === "") return invalid("value", "value is the secret, a string.");
-  if (new TextEncoder().encode(value).length > MAX_VALUE) return { error: [413, "payload_too_large", `A secret is at most ${MAX_VALUE} bytes.`, { field: "value" }] };
+  if (new TextEncoder().encode(value).length > SECRET_MAX_BYTES) return { error: [413, "payload_too_large", `A secret is at most ${SECRET_MAX_BYTES} bytes.`, { field: "value" }] };
   if (typeof file !== "boolean") return invalid("file", "file is true for a secret that is handed over as a file.");
   if (!Number.isInteger(rev) || (rev as number) < 0) return invalid("rev", REV);
   return { ...entry, op: "put", rev: rev as number, secret: { value, file } };
