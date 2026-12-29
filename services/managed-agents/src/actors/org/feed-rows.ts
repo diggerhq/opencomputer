@@ -21,7 +21,7 @@ const JSONS: Partial<Record<FeedTable, string[]>> = {
   doc: ["spans"],
   pref: ["value"],
   op: ["args", "inverse", "fields"],
-  need: ["options", "answer"],
+  need: ["options", "answer", "proposal"],
 };
 const camel = (column: string): string => column.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 

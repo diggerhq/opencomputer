@@ -12,8 +12,9 @@ import type { RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
 import type { ConnectionCall } from "../connection-use.js";
 import { problem } from "../http.js";
-import type { CallAdmission, CallEnd, CallNote, CallRefusal, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
+import type { CallAdmission, CallEnd, CallNote, CallRefusal, HeaderCredential, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
 import { readHeaderValue, withoutMarks } from "./mirrored-headers.js";
+import { challengeParameter, scopesIn } from "./oauth.js";
 import { MODERN_VERSION, RemoteFailure, RemoteServer, SESSION_VERSIONS, type RpcError, type RpcMessage } from "./remote.js";
 
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
@@ -36,6 +37,8 @@ export interface SessionConnectors {
   endCall(lease: string, end: CallEnd): Promise<void>;
   remoteAccess(connectionId: string, thread: string): Promise<RemoteAccess | null>;
   rememberProtocol(connectionId: string, thread: string, protocol: RemoteProtocol): Promise<void>;
+  renewed(connectionId: string, refused: HeaderCredential): Promise<HeaderCredential | null>;
+  wantScopes(connectionId: string, scopes: string[]): Promise<boolean>;
   recordListing(connectionId: string, definitions: ToolDefinition[], listedAt: number): Promise<ToolInventory | null>;
 }
 
@@ -188,12 +191,19 @@ function offer({ alias, connectorName, accountLabel, definition }: OfferedTool):
   };
 }
 
+const remoteServer = (connectors: SessionConnectors, access: RemoteAccess, connectionId: string, thread: string): RemoteServer =>
+  new RemoteServer(
+    access,
+    (protocol) => connectors.rememberProtocol(connectionId, thread, protocol),
+    (refused) => connectors.renewed(connectionId, refused),
+  );
+
 /** Lists a connection's tools at its server and records what changed. */
 export async function listAgain(connectors: SessionConnectors, connectionId: string): Promise<ToolInventory | null> {
   const access = await connectors.remoteAccess(connectionId, "");
   if (!access) return null;
   const startedAt = Date.now();
-  const server = new RemoteServer(access, (protocol) => connectors.rememberProtocol(connectionId, "", protocol));
+  const server = remoteServer(connectors, access, connectionId, "");
   return connectors.recordListing(connectionId, await server.listTools(), startedAt);
 }
 
@@ -235,7 +245,7 @@ async function callTool(
       end = { outcome: "tool_not_available", answerBytes: 0 };
       return refuse("tool_not_available");
     }
-    const server = new RemoteServer(access, (protocol) => connectors.rememberProtocol(connectionId, audience.sessionKey, protocol));
+    const server = remoteServer(connectors, access, connectionId, audience.sessionKey);
     const answer = await server.callTool(tool, call.args, {
       signal,
       ...(call.progressToken !== undefined ? { progressToken: call.progressToken } : {}),
@@ -259,6 +269,10 @@ async function callTool(
   } catch (error) {
     if (!(error instanceof RemoteFailure)) throw error;
     end = { outcome: error.trouble, answerBytes: 0 };
+    if (challengeParameter(error.challenge, "error") === "insufficient_scope") {
+      const asked = await connectors.wantScopes(connectionId, scopesIn(challengeParameter(error.challenge, "scope")));
+      if (asked) return failed(`${connectorName} wants more access for this than it was given. Whoever connected it can connect it again, and will be asked for that access then.`);
+    }
     return failed(
       `${connectorName}: ${error.message}.${error.maybeDone ? " Whether the call was carried out is not known: check before trying it again." : ""}`,
     );

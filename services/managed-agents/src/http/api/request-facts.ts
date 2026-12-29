@@ -48,7 +48,7 @@ const OPS = new Set([
   "turns.send", "turns.list", "turns.get", "turns.cancel", "events.list",
   "asks.list", "asks.get", "asks.answer", "asks.dismiss", "subagents.list", "subagents.get", "subagents.stop",
   "work.repository.get", "work.repository.put", "work.repositories",
-  "feed", "occurrences", "telemetry", "mutate", "work.threads", "work.thread", "work.overview", "work.page", "work.start", "work.links", "work.doc", "work.doc.revisions", "work.review", "work.search",
+  "feed", "occurrences", "telemetry", "mutate", "work.ask", "work.threads", "work.thread", "work.overview", "work.page", "work.start", "work.links", "work.doc", "work.doc.revisions", "work.review", "work.search",
   "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url", "attachments.slack",
   "schedules.create", "schedules.list", "schedules.listAll", "schedules.get", "schedules.update", "schedules.end", "schedules.runs.create", "schedules.runs.list", "schedules.runs.get",
 ]);

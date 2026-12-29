@@ -1,4 +1,4 @@
-import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
+import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
@@ -848,6 +848,24 @@ it("a Slack thread is one conversation for each bot, under a key no client can c
   expect(key).toBe("slack:T1:C1:100.1");
   expect(isClientKey(key)).toBe(false);
   expect(conversationId("cs_0000000000000b01", key)).not.toBe(conversationId("cs_0000000000000b02", key));
+});
+
+it("a published bot that is marked Done is taken out of Slack, also when Slack does not do it at first", async () => {
+  const w = await waiting();
+  await back(w.state, w.session);
+  answers["apps.uninstall"] = () => Promise.reject(new Error("Network connection lost."));
+  const org = bindings.ORGS.getByName(w.org);
+  expect(await runInDurableObject(org, async (o) => o.mutate(w.person(await memberId(OWNER)), { name: "thread.done", args: { sid: w.bot }, idem: "d1" }))).not.toHaveProperty("error");
+  await vi.waitFor(() => expect(calls("apps.uninstall")).toHaveLength(1));
+  // Its token is all that can take it out: kept until Slack has.
+  expect(await w.row()).toMatchObject({ state: "active", bot_token: expect.any(String) });
+
+  answers["apps.uninstall"] = () => Response.json({ ok: true });
+  await w.inOrg((sql) => sql.exec("UPDATE _owed SET at = 0 WHERE key = ?", `bot-app:${w.bot}`));
+  await runDurableObjectAlarm(org);
+  await vi.waitFor(async () => expect((await w.get()).body).toEqual({ state: "none" }));
+  expect(calls("apps.uninstall").at(-1)).toMatchObject({ auth: "Bearer xoxb-the-bots-token" });
+  expect(await w.inOrg((sql) => sql.exec("SELECT 1 FROM _owed WHERE key = ?", `bot-app:${w.bot}`))).toHaveLength(0);
 });
 
 it("a bot's name is cut to what Slack takes", () => {
