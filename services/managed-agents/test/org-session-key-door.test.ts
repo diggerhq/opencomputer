@@ -9,6 +9,7 @@ import { readSession } from "../src/actors/org/records.js";
 import { startThread } from "../src/actors/org/start-thread.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
+import type { RequestIdentity } from "../src/edge/auth.js";
 import { sessionKeyDoor } from "../src/edge/session-key-door.js";
 import { MUTATION_ROUTES, MUTATION_ROUTES_ALSO } from "../src/actors/org/mutations/table.js";
 import { API_ROUTES } from "../src/http/api/route-table.js";
@@ -48,11 +49,13 @@ const RUNNER = [
   "PUT /work/threads/{}/title", "PUT /work/threads/{}/track", "PUT /work/threads/{}/done",
   "POST /work/threads/{}/schedules", "POST /work/threads/{}/schedules/{}", "POST /work/threads/{}/schedules/{}/end",
 ].map((route) => route.replace(" ", " /computer"));
-/** Both, whole: a route added to a table is asked for here too, and refused until RUNNER has it. Its two that connect and grant are PERSON_ONLY's. */
+/** Both, whole: a route added to a table is asked for here too, and refused until RUNNER has it. Its two that connect and grant are PERSON_ONLY's, and `slackFile` is asked for by itself. */
 const SESSION_API = [...new Set([...API_ROUTES.map(({ method, path }) => [method, path] as const), ...Object.values(MUTATION_ROUTES), ...Object.values(MUTATION_ROUTES_ALSO)]
-  .map(([method, path]) => `${method} /computer/${path.replace(/^\//, "").replace(/\{\w+\}/g, "{}")}`))].filter((route) => !/^(POST|DELETE) .computer.service-connections$/.test(route));
+  .map(([method, path]) => `${method} /computer/${path.replace(/^\//, "").replace(/\{\w+\}/g, "{}")}`))].filter((route) => !/^(POST|DELETE) .computer.service-connections$/.test(route) && !route.endsWith("/slack-file"));
 /** With ids that name nothing: the door is what is asked, not what is behind it. */
 const filled = (route: string) => route.replaceAll("{}", "x1");
+/** One more a published bot has: the files sent to it in Slack. */
+const slackFile = (id: string) => `POST /computer/sessions/${id}/slack-file`;
 
 const signed = (claims: Record<string, unknown>) =>
   new SignJWT(claims)
@@ -141,6 +144,51 @@ describe("a session's key at the platform's door", () => {
     await expect(sessionKeyDoor(new Request(url), down as never, { ...identity }, url)).rejects.toThrow("Org is away");
   });
 
+  it("asks Org about every key but one that says it is a person's thread, and times it", async () => {
+    const asked: string[] = [];
+    const env = { ORGS: { getByName: () => ({ subjectOf: async (id: string) => (asked.push(id), { kind: "bot", bot: BOT }) }) } };
+    const url = new URL("https://managedagents.test/v1/projects");
+    const door = async (more: object) => {
+      const identity: RequestIdentity = { kind: "user", accountId: "o", userId: "computer", principal: "computer", sessionKey: THREAD, ...more };
+      const refusal = await sessionKeyDoor(new Request(url), env as never, identity, url);
+      return { status: refusal?.status ?? null, subject: identity.subject, timed: typeof identity.doorMs };
+    };
+    expect(await door({ sessionPerson: true })).toEqual({ status: null, subject: { kind: "owner" }, timed: "number" });
+    expect(asked).toEqual([]);
+    expect(await door({})).toEqual({ status: 403, subject: { kind: "bot", bot: BOT }, timed: "number" });
+    expect(asked).toEqual([THREAD]);
+    // The session API names the session by its agent alone.
+    const agent = (session: string) => ({ principal: undefined, sessionKey: undefined, ocPrincipal: { kind: "agent", session } });
+    expect(await door({ sessionPerson: true, ...agent(THREAD) })).toMatchObject({ status: null, subject: { kind: "owner" } });
+    expect(asked).toEqual([THREAD]);
+    expect(await door(agent(WORK))).toMatchObject({ status: 403, subject: { kind: "bot" } });
+    expect(asked).toEqual([THREAD, WORK]);
+    // The word opens nothing beside two sessions, or none.
+    expect(await door({ sessionPerson: true, ocPrincipal: { kind: "agent", session: WORK } })).toMatchObject({ status: 403, subject: undefined });
+    expect(await door({ sessionPerson: true, sessionKey: undefined })).toMatchObject({ status: 403, subject: { kind: "none" } });
+    expect(asked).toEqual([THREAD, WORK]);
+  });
+
+  it("opens to a published bot's session the files sent to it, and no other session's", async () => {
+    await seeded("door-file", async (sql) => {
+      const ask = async (key: string, id: string) => {
+        const [method, path] = slackFile(id).split(" ") as [string, string];
+        const response = await SELF.fetch(`https://managedagents.test/v1${path}`, {
+          method, headers: { "x-opencomputer-agent-token": await keyed("door-file", key), "x-opencomputer-surface": "api", "content-type": "application/json" }, body: JSON.stringify({ pass: "none" }),
+        });
+        return `${response.status} ${/pass_invalid|session_ended|published_bot|forbidden/.exec(await response.text())?.[0]}`;
+      };
+      // `pass_invalid` is the route's own answer: the door let it through.
+      for (const id of [BOT, WORK, THREAD]) expect(await ask(id, id)).toBe("403 pass_invalid");
+      expect(await ask(WORK, BOT)).toBe("403 forbidden");
+      expect(await ask(WORK, THREAD)).toBe("403 forbidden");
+      transact(sql, Date.now(), (tx) => {
+        tx.sql.exec("UPDATE session SET opened_at = NULL WHERE id = ?", BOT);
+      });
+      for (const id of [BOT, WORK]) expect(await ask(id, id)).toBe("403 session_ended");
+    });
+  });
+
   it("refuses a published bot's secrets to the person who owns it, and not their own thread's", async () => {
     await seeded("door-secrets", async () => {
       const asOwner = async (id: string) => {
@@ -160,9 +208,9 @@ describe("a session's key at the platform's door", () => {
   });
 
   it("matches a listed route whole, by its method and path", () => {
-    const calls: [string, string][] = [["POST", "/v1/mcp"], ["GET", "/v1/connections"], ["POST", "/v1/connections/linear/fetch"]];
+    const calls: [string, string][] = [["POST", "/v1/mcp"], ["GET", "/v1/connections"], ["POST", "/v1/connections/linear/fetch"], ["POST", `/v1/computer/sessions/${WORK}/slack-file`]];
     for (const [method, path] of calls) expect(publishedMayCall(method, path), path).toBe(true);
-    for (const [method, path] of [["GET", "/v1/mcp"], ["POST", "/v1/mcp/"], ["POST", "/v1/connections"], ["POST", "/v1/connections/a/b/fetch"], ["POST", "/v1/connections/../fetch"], ["POST", "/x/v1/mcp"]] as const) {
+    for (const [method, path] of [["GET", "/v1/mcp"], ["POST", "/v1/mcp/"], ["POST", "/v1/connections"], ["POST", "/v1/connections/a/b/fetch"], ["POST", "/v1/connections/../fetch"], ["POST", "/x/v1/mcp"], ["GET", `/v1/computer/sessions/${WORK}/slack-file`], ["POST", `/v1/computer/sessions/${WORK}/slack-file/x`], ["POST", "/v1/computer/sessions/x1/slack-file"]] as const) {
       expect(publishedMayCall(method, path), `${method} ${path}`).toBe(false);
     }
     for (const route of RUNNER) {

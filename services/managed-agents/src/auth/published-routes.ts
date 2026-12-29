@@ -33,6 +33,8 @@ const RUNNER: readonly Route[] = [
   ["PUT", /^\/v1\/computer\/sessions\/[a-z0-9_]+\/attachments\/[a-z0-9_]+$/],
   ["POST", /^\/v1\/computer\/sessions\/[a-z0-9_]+\/attachments\/[a-z0-9_]+\/complete$/],
   ["POST", /^\/v1\/computer\/sessions\/[a-z0-9_]+\/attachments\/[a-z0-9_]+\/fail$/],
+  // A file sent to it in Slack, by the pass its delivery carried (http/api/slack-file.ts): the session's own only.
+  ["POST", /^\/v1\/computer\/sessions\/cs_[0-9a-z]+\/slack-file$/],
   // Where it stands: what it was started with, its summary, its Doc, what is beneath it.
   ["GET", /^\/v1\/computer\/work\/overview$/],
   ["GET", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/start$/],
