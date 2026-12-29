@@ -7,6 +7,7 @@
 // is wherever it was first reached from.
 
 import { besideHosts, besideHostsById, type Candidate, type HostRegionEnv } from "../deployment-region.js";
+import { followingIn } from "../object-moved.js";
 import type { SessionLogRpc } from "./session-log/contract.js";
 import type { ComputerRpc } from "./computer/contract.js";
 import type { LiveRpc, LiveUpgrade } from "./live/contract.js";
@@ -37,7 +38,8 @@ export interface ActorEnv extends HostRegionEnv {
 const stub = <T>(objects: DurableObjectNamespace, name: string): T => objects.getByName(name) as unknown as T;
 
 export const orgOf = (env: ActorEnv, org: string) => stub<OrgRpc>(env.ORGS, org);
-export const logOf = (env: ActorEnv, sessionId: string) => stub<SessionLogRpc>(env.SESSION_LOG, sessionId);
+/** A session's log, by the name every caller can derive; its stub follows a move (object-moved.ts). */
+export const logOf = (env: ActorEnv, sessionId: string) => followingIn("log", env.SESSION_LOG, sessionId) as unknown as SessionLogRpc;
 /** A machine's Computer. The organization's first machine is named by the organization's id (spec 34.1). */
 export const computerOf = (env: ActorEnv, machine: string) => besideHosts(env.COMPUTERS, machine, env) as unknown as ComputerRpc;
 export const slackOf = (env: ActorEnv, org: string) => stub<SlackRpc>(env.SLACK, org);
