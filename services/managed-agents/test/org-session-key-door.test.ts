@@ -9,6 +9,8 @@ import { readSession } from "../src/actors/org/records.js";
 import { startThread } from "../src/actors/org/start-thread.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
+import { sessionKeyDoor } from "../src/edge/session-key-door.js";
+import { API_ROUTES } from "../src/http/api/route-table.js";
 import type { Sql } from "../src/durable/sql.js";
 import { member, withActor } from "./org.test.js";
 
@@ -28,25 +30,29 @@ const OFF_LIST = [
 ];
 /** Refused to every session's key, a person's thread's too: only a person connects and grants. */
 const PERSON_ONLY = ["DELETE /connections/linear", "POST /connections/linear", "POST /computer/service-connections"];
-const SESSION_API = ["GET /computer/sessions", "POST /computer/sessions", "GET /computer/secrets", "GET /computer/me", `GET /computer/sessions/${WORK}`];
+/** The session API, whole. A route added to the table is asked for here too. Its two that connect and grant are PERSON_ONLY's. */
+const SESSION_API = API_ROUTES.map(({ method, path }) => `${method} /computer/${path.replace(/^\//, "").replaceAll("{sessionId}", WORK).replace(/\{\w+\}/g, "x1")}`).filter((route) => !/^(POST|DELETE) .computer.service-connections$/.test(route));
 
-const keyed = (org: string, session: string | null) => {
-  const oc_principal = { org, subject: session, kind: "agent", via: "agent", session, scopes: ["sessions:read", "sessions:write"], audiences: [], admin: false, credential: { id: `sk:${org}:${session}:9999999999`, expiresAt: 9999999999 } };
-  return new SignJWT({ org_id: org, user_id: "computer", principal: "computer", ...(session ? { session_key: session, oc_principal } : {}) })
+const signed = (claims: Record<string, unknown>) =>
+  new SignJWT(claims)
     .setProtectedHeader({ alg: "HS256" }).setIssuer("opencomputer-edge").setAudience("managedagents").setExpirationTime("1h")
     .sign(new TextEncoder().encode((env as unknown as { OC_MANAGED_AGENTS_SECRET: string }).OC_MANAGED_AGENTS_SECRET));
+/** `other`: the session `session_key` names, when not the principal's. */
+const keyed = (org: string, session: string | null, other = session) => {
+  const oc_principal = { org, subject: session, kind: "agent", via: "agent", session, scopes: ["sessions:read", "sessions:write"], audiences: [], admin: false, credential: { id: `sk:${org}:${session}:9999999999`, expiresAt: 9999999999 } };
+  return signed({ org_id: org, user_id: "computer", principal: "computer", ...(session ? { session_key: other, oc_principal } : {}) });
 };
 
 /** The refusal's reason and status, or null when the door let the request through (whatever the route then said). */
-async function refused(org: string, session: string | null, route: string, api = false): Promise<string | null> {
+async function refused(org: string, session: string | null, route: string, api = false, other = session): Promise<string | null> {
   const [method, path] = route.split(" ") as [string, string];
   const response = await SELF.fetch(`https://managedagents.test/v1${path}`, {
     method,
-    headers: { "x-opencomputer-agent-token": await keyed(org, session), "content-type": "application/json", ...(api ? { "x-opencomputer-surface": "api" } : {}) },
+    headers: { "x-opencomputer-agent-token": await keyed(org, session, other), "content-type": "application/json", ...(api ? { "x-opencomputer-surface": "api" } : {}) },
     ...(method === "GET" ? {} : { body: "{}" }),
   });
   const text = await response.text();
-  const reason = /published_bot|session_ended|computer_key_forbidden/.exec(text)?.[0];
+  const reason = /published_bot|session_ended|session_mismatch|computer_key_forbidden/.exec(text)?.[0];
   return reason ? `${response.status} ${reason}` : null;
 }
 
@@ -92,6 +98,35 @@ describe("a session's key at the platform's door", () => {
         tx.sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", BOT);
       });
       expect(await each(routes, (r) => refused("door-none", WORK, r))).toEqual(all(routes, "403 session_ended"));
+    });
+  });
+
+  it("opens nothing for an assertion that names two sessions, and nothing when Org cannot say", async () => {
+    await seeded("door-two", async () => {
+      expect(await refused("door-two", THREAD, "GET /connections", false, WORK)).toBe("403 session_mismatch");
+      expect(await refused("door-two", WORK, "GET /connections", false, THREAD)).toBe("403 session_mismatch");
+    });
+    const identity = { kind: "user", accountId: "door-down", userId: "computer", principal: "computer", sessionKey: THREAD } as const;
+    const url = new URL("https://managedagents.test/v1/projects");
+    const down = { ORGS: { getByName: () => ({ subjectOf: async () => { throw new Error("Org is away"); } }) } };
+    await expect(sessionKeyDoor(new Request(url), down as never, { ...identity }, url)).rejects.toThrow("Org is away");
+  });
+
+  it("refuses a published bot's secrets to the person who owns it, and not their own thread's", async () => {
+    await seeded("door-secrets", async () => {
+      const asOwner = async (id: string) => {
+        const oc_principal = { ...member("usr_a", "door-secrets"), scopes: ["sessions:read", "sessions:write", "secrets:read", "secrets:write"] };
+        const token = await signed({ org_id: "door-secrets", user_id: "usr_a", oc_principal });
+        return Promise.all((["GET /secrets", "PUT /secrets/API", "DELETE /secrets/API"]).map(async (route) => {
+          const [method, path] = route.split(" ") as [string, string];
+          const response = await SELF.fetch(`https://managedagents.test/v1/computer/sessions/${id}${path}`, {
+            method, headers: { "x-opencomputer-agent-token": token, "x-opencomputer-surface": "api", "content-type": "application/json" }, ...(method === "PUT" ? { body: JSON.stringify({ value: "v" }) } : {}),
+          });
+          return /published_bot/.test(await response.text()) ? response.status : null;
+        }));
+      };
+      for (const id of [BOT, WORK]) expect(await asOwner(id)).toEqual([403, 403, 403]);
+      expect(await asOwner(THREAD)).toEqual([null, null, null]);
     });
   });
 

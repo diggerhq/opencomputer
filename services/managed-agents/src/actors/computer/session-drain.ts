@@ -238,7 +238,7 @@ export interface SessionsApiDeps {
   slackPerson: (slackUserId: string) => CalvinPerson;
   linkOfSlack: (slackUserId: string) => string | undefined;
   /** The vault's secrets for a session (secrets-store.ts `forSession`), sent with its `start`. Absent: none. */
-  secretsFor?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">) => Promise<SessionSecret[]>;
+  secretsFor?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId" | "bot">) => Promise<SessionSecret[]>;
   slackTeamId: () => string | undefined;
   keys: ComputerKeys;
   tunnelId: () => string | null;

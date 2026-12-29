@@ -112,7 +112,7 @@ import { BotRepositories } from "./held-for-org/bot-repositories.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { CLAUDE_OAUTH_PROFILE, MANAGED_MODEL_PROVIDER, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
-import { apiSubscriptionOwner, linkedSlackUser, routeApiSession, routeBotSession } from "./held-for-org/model-access/api-session-route.js";
+import { apiSubscriptionOwner, linkedSlackUser, routeApiSession, routeBotSession, type RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
   ORG_KEY_PROVIDERS,
@@ -403,6 +403,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   };
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
+  private readonly botRepos: BotRepositories;
   /**
    * Work 097, 6b: subscription routing behind one seam (model-access.ts).
    * `models`: members' subscriptions and each session's model route (work
@@ -2242,7 +2243,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return "up";
     }
     if (state !== "parked" && state !== "parking") return "not_set_up";
-    const allowed = async () => !(await this.needsSubscription()) && ((await this.admission()).deliver || (await this.onFallbackOnly()));
+    const allowed = async () => !(await this.needsSubscription()) && ((await this.admission()).deliver || (await this.onFallbackOnly(false)));
     if (!(await allowed().catch(() => false))) return "asleep";
     console.log(JSON.stringify({ level: "info", event: "computer.wake_ahead", accountId: this.setting("accountId") }));
     // lifecycle.wake answers false when a wake is already in flight: still on its way up.
@@ -3578,9 +3579,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** Whom the session a host names acts as now (auth/subject.ts), asked of Org at each use. No session here: no one. */
   private async runnerSubject(key: string): Promise<Subject> {
     const row = [...this.ctx.storage.sql.exec<{ id: string | null }>("SELECT session_id AS id FROM sessions WHERE runner_key = ?", key)][0];
-    if (!row) return { kind: "none" };
-    // A Slack thread from before sessions had ids: Org never knew it, and no bot is that old.
-    return row.id ? this.actors.org().subjectOf(row.id) : { kind: "owner" };
+    return row?.id ? this.actors.org().subjectOf(row.id) : { kind: "none" };
   }
 
   /** Refuses what a host asks for a published bot's session and only a person's may have. */
