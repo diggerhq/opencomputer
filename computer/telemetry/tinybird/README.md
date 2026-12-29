@@ -103,36 +103,17 @@ python3 telemetry/tinybird/scripts/computer-api-test.py
 
 For `slack_shadow`, both writers must mark text offsets as `offset_unit=shown`. Older runner rows include
 text still held by the filter. Turns with unmarked text count under `unmarked_text` and hold the gate.
-A call can cross a block boundary without recording the earlier block's end, so only a shared final block
-with identifiable ends gets a length comparison. Different final blocks fail parity. An ambiguous end
-holds the gate. Non-final blocks count as `not compared` for end parity.
+Compare the contiguous shown offsets of every block, in request order. Missing blocks, gaps,
+duplicate ranges and unequal ends fail parity. A call spanning two blocks omits the first block’s end.
+That end, or a tie between text timestamps on one side, holds the gate. Block ids shared by two A/A
+runs must appear in the same position. Different ids are matched by position. The events record
+positions only, so equal-length substitutions cannot be distinguished.
 
-Offsets name positions given to each side. The runner records text released to Segment and the writer
-records text given to the fold. The call itself can carry fewer characters and a later call can release
-the held suffix. For example, the fold can receive three units and send two. Only a sum of same-block
-writer `text_chars` exceeding that block’s last offset fails the count check. A write explicitly spanning
-blocks has no per-block count and contributes nothing to this lower bound.
-
-When a write crosses blocks, its positions start in the first block and end in the last.
-The writer includes text recovered at completion, even if the block arrived without a live delta.
-Both sides count a block as it is shown: blank lines that lead it and a `<no-reply/>` are in neither offset,
-and a block that shows nothing is named by no write.
-The two line breaks between adjacent text blocks count toward the write size but neither block’s offset.
-
-Known false `text differ`: when one side appends two blocks apart and the other recovers both whole in one
-append that spans them, the row reads two calls missing, one extra and `text differ` on equal text. It needs
-every delta of the first block lost.
-
-The 600 ms clock can split an append into two. For order and call counts, both A/A and shadow
-compare consecutive `chat.appendStream` calls ending in the same block as one run. The `appends`
-rows show the raw counts for runner and writer. A different block or intervening method starts another
-run. Every cut still contributes to the text comparison.
-
-An append that carries text is counted in its own `calls` row, `chat.appendStream with text`, apart from an
-append that carries none. Which call takes a piece of text (the start, an append or the stop) is the clock's
-doing, so `slack_gate.py` does not count a write missing or extra in that row as a difference where every
-`text` row is clean and the close (`stream`, `last_text`) does not rise. Text that no call carries shows in
-`text`, and an append without text that one side did not make is a difference as before.
+A single extra or missing text append in a turn can reflect a different cut by the 600 ms timer.
+The `calls` row for `chat.appendStream with text` records these separately. The gate allows the cut
+only when every block is comparable and equal, the sequence of text and other calls matches, and
+the close does not rise. Consecutive text appends to one block count once for order. Raw counts
+remain under `appends`. Every append without text is owed separately.
 
 The `text` lag averages the writer's added wait over the UTF-16 positions observed on both sides of a turn.
 Each pair of adjacent cuts contributes its width times the difference in request times of the writes
@@ -149,8 +130,10 @@ A stall affecting fewer than 5% of turns can appear only in the printed maximum.
 `scripts/slack_gate.py` prints design 029 4.8's gate table per cohort from `slack_chain` and `slack_shadow`, run as
 they are in `endpoints/`: over an events file (a replay's telemetry, in a local ClickHouse) or over production (read
 only, `TINYBIRD_READ_TOKEN`), so replayed and production turns land in the same rows. A rise is a `ready_lag` p50 or
-p95 above the runner's writer against itself in a second run of the same replay (`--aa NAME=SOURCE`), above zero where
-there is none. A positive delay within a single A/A allowance holds. Repeat `--aa NAME=SOURCE` with an independent
+p95 above the runner's writer against itself in a second run of the same replay (`--aa NAME=SOURCE`), with a floor of
+15 ms on first text, mean text, worst character, last text, stream and `text_edit` (both edits carry
+shown reply text). Card edits, status and other calls have a zero floor. File timing is reported separately.
+A positive delay above the floor within a single A/A allowance holds. Repeat `--aa NAME=SOURCE` with an independent
 replay to confirm it. Both bars appear in argument order and the stricter one applies. Use identical input order,
 turn sequences and block structure. Mismatched counts or ordering, unknown writer start and incomplete lag all hold.
 It exits non-zero unless every cohort passes (at least 20 turns with calls on both sides, no rise, no

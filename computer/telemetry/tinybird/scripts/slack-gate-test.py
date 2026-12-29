@@ -126,6 +126,17 @@ check("16 ms more on the close is a rise", "| `stream` | reply final | new | 1 |
 check("the working status has no allowance", slack_gate.lag([dict(measure="ready_lag", split="status", start="warm", n=20, p50=1, p95=1, max=1, missing=0)], [])[1] == ["status"]
       and slack_gate.lag([dict(measure="ready_lag", split=k, start="warm", n=20, p50=1, p95=1, max=1, missing=0) for k in ("edit", "other")], [])[1] == ["edit", "other"])
 
+def noisy(split, n):
+    return dict(measure="ready_lag", split=split, start="warm", n=20, p50=n, p95=n, max=n, missing=0)
+
+
+for split in ("text_edit", "worst_character", "last_text", "first_text", "stream", "text"):
+    noise = [[noisy(split, 20)], [noisy(split, 23)]]
+    check(f"{split} allows exactly 15 without A/A", not slack_gate.lag([noisy(split, 15)], [])[1]
+          and slack_gate.lag([noisy(split, 16)], [])[1] == [split])
+    check(f"{split} uses the higher bar, never the sum", not slack_gate.lag([noisy(split, 20)], noise)[1]
+          and slack_gate.lag([noisy(split, 21)], noise)[1] == [split])
+
 code, text = run(f"late={late}", f"ahead={good}@2026-10-14 12:00:30/2026-10-14 13:00:00")
 check("a call the writer did not make is a parity row, and a hold: its lag is not known", "| `calls` | warm | chat.stopStream | 19 | 1 |  |  |" in text
       and "**late: hold: `ready_lag` is not known for 1 runner calls. 20 turns compared, 6 `ready_lag` rows rise, 1 parity rows differ.**" in text, text)
@@ -148,7 +159,7 @@ tie = turns(20, (-20, -5), more=True)
 call = next(e for e in tie if e["event_name"] == "surface.call" and "chat.startStream" in e["data"])
 tie.append(call | {"event_id": "tie", "data": json.dumps(json.loads(call["data"]) | {"last_item": "b2"})})
 code, text = run(f"tie={file(tie)}")
-check("an ambiguous final block holds", code == 1 and "hold: 1 turns have no unambiguous final text block" in text, text)
+check("an ambiguous final block holds", code == 1 and "hold: 2 blocks have no unambiguous end" in text, text)
 lines, rises, _ = slack_gate.lag([dict(measure="ready_lag", split="worst_character", start="warm", n=1,
                                       p50=5000, p95=5000, max=5000, missing=0)], [])
 check("a stalled character fails its own timing bar", rises == ["worst_character"] and "+5,000" in str(lines), lines)
@@ -228,7 +239,7 @@ def cut(events, at):
     for e in events:
         d = json.loads(e["data"])
         if e["event_name"] == "surface.call" and e["turn_id"] == "r_tm3" and d["method"] == "chat.startStream":
-            rest = d | {"method": "chat.appendStream", "requested_at": d["requested_at"] + 100}
+            rest = d | {"method": "chat.appendStream", "requested_at": d["requested_at"] + 100, "first_offset": at}
             out += [e | {"data": json.dumps(d | {"last_offset": at})}, e | {"event_id": e["event_id"] + "-rest", "data": json.dumps(rest)}]
         else:
             out.append(e)
@@ -250,7 +261,27 @@ def again(events):
 
 
 code, text = run(f"replay={halves}", "--aa", f"replay={file(again(cut(repeat, 21)))}")
-check("A/A pairs a repeated append within a block", "A/A over 20 turns" in text and "A/A calls did not pair" not in text, text)
+check("A/A rejects a duplicate append within a block", code == 1 and "A/A calls did not pair" in text, text)
+def labels(events, count):
+    return events + [ev("surface.call", 183200 + i, data=dict(method="chat.appendStream", status="ok",
+                         requested_at=BASE + 183200 + i), turn_id="r_tm3") for i in range(count)]
+
+
+for title, left, right in [
+    ("missing label", labels(turns(20, (-20, -5), name="tm"), 2), labels(repeat, 1)),
+    ("shared block order", cut(turns(20, (-20, -5), name="tm"), 17), cut(repeat, 17)),
+]:
+    if title == "shared block order":
+        for side, names in ((left, ["a", "b"]), (right, ["b", "a"])):
+            for e in side:
+                d = json.loads(e["data"])
+                if e["turn_id"] == "r_tm3" and d.get("last_item"):
+                    item = names.pop(0)
+                    e["data"] = json.dumps(d | dict(first_item=item, last_item=item, first_offset=0))
+    code, text = run(f"replay={file(left)}", "--aa", f"replay={file(right)}")
+    check(f"A/A rejects {title}", code == 1 and "A/A mismatch" in text, text)
+
+
 short = [e | {"data": json.dumps(json.loads(e["data"]) | {"last_offset": 37})} if e["turn_id"] == "r_tm3" and "chat.startStream" in e["data"] else e for e in repeat]
 code, text = run(f"replay={slow}", "--aa", f"replay={file(short)}")
 check("A/A holds on a text that ends short", code == 1 and "A/A calls did not pair completely" in text, text)
