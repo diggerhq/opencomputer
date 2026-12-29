@@ -16,7 +16,7 @@ import { DAY_MS, RETAIN_MS } from "./limits.js";
 import { rank, refWords, wordsOf } from "./match.js";
 import { parse } from "./parse-json.js";
 import { IS_CONVERSATION, descendantsOf, isConversation, nameOfMember, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
-import { personKey, selfOf } from "./conversations.js";
+import { personKey, personOf, selfOf } from "./conversations.js";
 import { docOf } from "./mutations/doc.js";
 import { openNeeds, shownNeeds } from "./needs.js";
 import { arrangementOf, forgetThing } from "./page.js";
@@ -291,11 +291,12 @@ export function review(sql: Sql, p: Principal, resultId: string): ReviewRow | nu
   return row ? { resultId, head: row.head, parts: parse<unknown>(row.parts, null) } : null;
 }
 
-/** The top-level thread whose Doc `id` names (a thread, or the track one was), if `p` may read it. The Doc is Work proper. */
+/** The top-level thread whose Doc `id` names (a thread, or the track one was), if `p` may read it. The Doc is Work proper. A published bot's is not read by who only reads a conversation with it (design 031 2). */
 function docThread(sql: Sql, p: Principal, id: string): SessionRec | null {
   const named = id.startsWith("trk_") ? threadOfTrack(sql, id) : readSession(sql, id);
   if (!named || !seesSession(sql, p, named) || (p.kind !== "agent" && !readsWork(p))) return null;
-  return topOf(sql, named);
+  const top = topOf(sql, named);
+  return named.subject !== null && p.kind !== "agent" && !seesSession(sql, p, top) ? null : top;
 }
 
 /** doc_read (design 026 6.3): the `doc` row of the top-level thread above `id`, for whoever may see that thread; before its first save, an empty one at `rev` 0. */
@@ -410,8 +411,9 @@ export function start(sql: Sql, p: Principal, sessionId: string, now: number): S
   };
   if (!self) return { bot: true, ...standing };
   const k = own.conversation_key!;
+  const person = personOf(k);
   const told = sql.exec("SELECT 1 FROM bot_event WHERE session_id = ? AND n > ? LIMIT 1", own.id, s.told ?? 0).length === 0;
-  return { bot: false, conversation: { key: k, bot: s.id, told, who: k.startsWith("user:") ? nameOfMember(sql, k.slice(5)) : null }, ...standing };
+  return { bot: false, conversation: { key: k, bot: s.id, told, who: person === null ? null : nameOfMember(sql, person) }, ...standing };
 }
 
 /** How many messages of a bot's log from before it was one a conversation's first block quotes (design 028 5.3). */

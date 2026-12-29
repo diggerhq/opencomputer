@@ -1058,11 +1058,12 @@ export class ComputerSessionsApi {
 
   /**
    * Org's access for a session, as the host's `access` frame (kept by the host in memory; read again from Org at `hello`):
-   * `members` null for the `org` audience, else the people it is shared with (the owner is implicit).
+   * `members` null for the `org` audience, else the people it is shared with (the owner is implicit). They have its
+   * files and its terminal, which beneath a published bot are its owner's alone: none are named there (design 031 2).
    */
   setAccess(sessionId: string, access: Access, admins: string[]): void {
     if (!this.v4Host()) return;
-    const people = access.writers === "members" ? [] : access.writers.filter((by) => by.startsWith("user:") && by !== `user:${access.owner}`).map((by) => by.slice(5));
+    const people = access.published || access.writers === "members" ? [] : access.writers.filter((by) => by.startsWith("user:") && by !== `user:${access.owner}`).map((by) => by.slice(5));
     const members = access.audience === "org" ? null : people;
     this.deps.send({ t: "access", access: { sessionId, owner: access.owner, members, ...(admins.length ? { admins } : {}) } });
   }

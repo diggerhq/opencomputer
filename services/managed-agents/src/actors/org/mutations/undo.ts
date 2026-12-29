@@ -8,7 +8,7 @@
 import { actorOwner, correction, nameOf } from "../actor.js";
 import { isPerson } from "../audience.js";
 import { endedForGood, privateRows } from "../bot-state.js";
-import { conversationFree, follow, isSelf, personKey } from "../conversations.js";
+import { conversationFree, follow, holderOf, isSelf, personKey } from "../conversations.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { isConversation, readSession } from "../records.js";
@@ -34,10 +34,10 @@ function planOf(op: OpRec): Plan {
   return { fields: { rows: { [rk]: { title: fields.title ?? null, title_by: fields.title_by ?? null } } }, inverse: { rows: { [rk]: { title: inverse.title ?? null, title_by: inverse.titleBy ?? null } } } };
 }
 
-/** The member the op's row belongs to. */
+/** The member the op's row belongs to: whoever holds the thread it was done to. */
 function ownerOf(tx: Tx, op: OpRec): string | null {
   const s = op.session_id ? readSession(tx.sql, op.session_id) : null;
-  if (s) return s.owner;
+  if (s) return holderOf(s);
   return op.audience.startsWith("member:") ? op.audience.slice(7) : null;
 }
 

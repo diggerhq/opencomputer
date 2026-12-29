@@ -10,13 +10,15 @@
 // Telemetry: one `httpapi.request` per request (request-facts.ts), after the response is made, sent
 // through the caller's `waitUntil` (never awaited here).
 
-import type { RequestIdentity } from "../../edge/auth.js";
+import { isPerson } from "../../auth/principal.js";
+import { NO_USER, type RequestIdentity } from "../../edge/auth.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { orgOf } from "../../actors/addresses.js";
+import { computerOf, orgOf } from "../../actors/addresses.js";
 import { capabilities } from "../../api-objects/capabilities.js";
 import { attachmentsOf } from "../../attachments/store.js";
 import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
-import { isSessionId } from "../../ids/session-ids.js";
+import { errorText } from "../../durable/outbox.js";
+import { isSessionId, workOsUserOf } from "../../ids/session-ids.js";
 import { TICKET_MAX_SESSIONS } from "../../wire/ticket.js";
 import type { ApiOp, ApiReply, ApiRequest, ConnectionsApiOp, SessionComputerOp } from "../../actors/computer/contract.js";
 import type { SecretsApiOp } from "../../actors/computer/held-for-org/secrets/secrets-store.js";
@@ -86,6 +88,29 @@ export async function routeComputerApi(
   }
 }
 
+/** Whom this isolate has told a Computer of, oldest out first: one call per person, not one per request. */
+const NOTED = new Set<string>();
+const NOTED_MAX = 1_024;
+
+/**
+ * Has the organization's Computer know who is behind a member id nothing inverts, before anything of theirs is made: a
+ * session names its owner by that id alone, and grants and model access look the person up by it. A Computer that does
+ * not answer fails no call; the person's next one tells it again.
+ */
+async function notePerson(env: ComputerEdgeEnv, { ocPrincipal: p, userId }: RequestIdentity, accountId: string): Promise<void> {
+  if (!p || !isPerson(p) || userId === NO_USER || workOsUserOf(p.subject)) return;
+  const who = `${accountId}\0${userId}`;
+  if (NOTED.has(who)) return;
+  try {
+    await computerOf(env, accountId).notePerson(accountId, userId);
+  } catch (error) {
+    console.warn(JSON.stringify({ level: "warn", event: "computer.person_not_noted", message: errorText(error) }));
+    return;
+  }
+  if (NOTED.size >= NOTED_MAX) NOTED.delete(NOTED.values().next().value!);
+  NOTED.add(who);
+}
+
 async function routeApi(
   request: Request,
   bindings: ComputerEdgeEnv,
@@ -121,6 +146,7 @@ async function routeApi(
   if (scope && !p.scopes.includes(scope)) {
     return out.error(403, "forbidden", `This key does not have the ${scope} scope.`, { reason: "missing_scope", scope });
   }
+  await notePerson(env, identity, accountId);
   if (route.op.startsWith("service-connections.")) {
     // What the computer may use (work 080): the dashboard's route, which judges who may change it, answers as it does there.
     const response = await routeComputerServiceConnections(request, bindings as unknown as Parameters<typeof routeComputerServiceConnections>[1], identity);
