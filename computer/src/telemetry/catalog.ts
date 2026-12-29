@@ -239,7 +239,10 @@ export const CATALOG = {
   // The runner asked Org what the turn starts from. Raw times, epoch ms: asked, answered (or given up: `result` read|missed), and
   // `waited_at`, when the turn began to wait on the answer; later than `answered_at` when it never waited. None when nothing was asked.
   'start.read': runner('asked_at', 'answered_at', 'waited_at', 'result', 'role'),
+  // `bytes`: of the files that came. `attachments.held`: the files of held messages, downloaded at arrival. No turn waits on
+  // those, so they are their own event and a message's `attachments.fetched` stays one.
   'attachments.fetched': runner('count', 'bytes'),
+  'attachments.held': runner('count', 'bytes'),
   'intro.posted': runner(),
   // `claimed`: a spare's harness (work 069), up before the session was known; `parked_ms`: how long it waited.
   // `harness_version`, `spawn_ms`, `initialize_ms`, `thread_ms`: a harness that reports its own start-up (Codex's app-server, work 082).

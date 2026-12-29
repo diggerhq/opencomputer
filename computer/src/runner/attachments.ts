@@ -115,6 +115,9 @@ export async function fetchAttachments(files: Wanted[] | undefined, creds: Crede
   return atts;
 }
 
+/** What `attachments.fetched` says of a fetch: the files asked for, and the bytes of those that came (on disk; what its source declared for one still downloading). */
+export const fetched = (count: number, got: Attachment[] = []) => ({ count, bytes: got.reduce((n, a) => n + (a.bytes ?? 0), 0) });
+
 async function fetchOne(f: Wanted, creds: Credentials, dir: string, limits: Limits, late: FetchOptions['late']): Promise<Attachment> {
   const name = safeName(f.name, f.id);
   const mimetype = f.mimetype ?? 'application/octet-stream';

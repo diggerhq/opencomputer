@@ -36,7 +36,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { WebClient } from '@slack/web-api';
 import { Session, type SessionHooks } from './session.js';
-import { attachmentsDir, fetchAttachments, interruptDownloads, restoreAttachments } from './attachments.js';
+import { attachmentsDir, fetchAttachments, fetched, interruptDownloads, restoreAttachments } from './attachments.js';
 import { PersonInput, type SaidInput } from './person-input.js';
 import type { SentFrom } from './api/tap.js';
 import { SessionSecrets, redactingClient, sessionVars } from './session-secrets.js';
@@ -419,8 +419,8 @@ const people = new PersonInput({
     return s;
   },
   refusal: () => sub.refusal(),
-  fetch: (files) => turns.timed('attachments', fetchAttachments(files, { slack: byPass(work.api, ss!.sessionId) }, attachmentsOf(ss!), lateNotes), { count: files.length }),
-  stage: (files) => void fetchAttachments(files, { slack: byPass(work.api, ss!.sessionId) }, attachmentsOf(ss!)).catch((e) => log.warn('slack files: held ones not downloaded:', e?.message ?? e)),
+  fetch: (files) => turns.timed('attachments', fetchAttachments(files, { slack: byPass(work.api, ss!.sessionId) }, attachmentsOf(ss!), lateNotes), (got) => fetched(files.length, got)),
+  stage: (files) => void turns.timed('held', fetchAttachments(files, { slack: byPass(work.api, ss!.sessionId) }, attachmentsOf(ss!)), (got) => fetched(files.length, got)).catch((e) => log.warn('slack files: held ones not downloaded:', e?.message ?? e)),
 });
 
 // A Slack message is a `turns.send` with the gateway's `input` (work 118, section 40.11;
@@ -440,7 +440,7 @@ const lateNotes = { late: (note: string) => s?.notes.add(note) };
 function apiAttachments(atts: ApiAttachment[]) {
   if (!ss) return Promise.reject(new Error('this session has no id on the API yet'));
   const wanted = atts.map((a) => ({ ...a, source: 'api' as const, sessionId: ss!.sessionId }));
-  return turns.timed('attachments', fetchAttachments(wanted, { api: work.api }, attachmentsOf(ss), lateNotes), { count: atts.length });
+  return turns.timed('attachments', fetchAttachments(wanted, { api: work.api }, attachmentsOf(ss), lateNotes), (got) => fetched(atts.length, got));
 }
 
 const toHost = (m: RunnerToHost) => !!host && (out(m), true);

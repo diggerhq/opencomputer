@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, wri
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { attachmentsDir, fetchAttachments, restoreAttachments, userContent } from './attachments.js';
+import { attachmentsDir, fetchAttachments, fetched, restoreAttachments, userContent } from './attachments.js';
 
 /** A PNG's signature, then anything: what the magic-byte check wants to see behind `image/png`. */
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -169,4 +169,9 @@ describe('restoreAttachments', () => {
     expect(statSync(named.path).size).toBe(3);
     expect(files('at_', dir).sort()).toEqual([path.basename(kept.path), path.basename(named.path)].sort());
   });
+});
+
+it('reports of a fetch the files asked for and the bytes of those that came', () => {
+  expect(fetched(2, [{ name: 'a', path: '/a', mimetype: 'x', bytes: 5 }, { name: 'b', path: '', mimetype: 'x', error: 'gone' }])).toEqual({ count: 2, bytes: 5 });
+  expect(fetched(1)).toEqual({ count: 1, bytes: 0 });
 });
