@@ -7711,7 +7711,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "One of `model_rejected`, `model_unavailable`, `model_stream_failed`, `context_too_long`, `runtime_lost`, `runtime_failed`, `tool_failed`, `agent_failed`; may gain values.",
+          "description": "One of `model_rejected`, `insufficient_credits`, `model_unavailable`, `model_stream_failed`, `context_too_long`, `runtime_lost`, `runtime_failed`, `tool_failed`, `agent_failed`; may gain values.",
           "examples": [
             "model_rejected"
           ]

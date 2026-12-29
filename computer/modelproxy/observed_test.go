@@ -108,3 +108,58 @@ func (b *slowBody) Read(p []byte) (int, error) {
 }
 
 func (b *slowBody) Close() error { b.once.Do(func() { close(b.closed) }); return nil }
+
+// A refusal for credits (a 402, OpenRouter's 403 "Key limit exceeded") is
+// `refusal: credits` on model.request; any other 403 has none, so an alert on
+// refused keys does not fire for an organization out of credits.
+func TestCreditRefusal(t *testing.T) {
+	bodies := []struct {
+		status int
+		body   string
+		credit bool
+	}{
+		{403, `{"type":"error","error":{"type":"permission_error","message":"Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys"}}`, true},
+		{403, `{"error":{"message":"Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys","code":403}}`, true},
+		{402, `{"error":{"message":"This request requires more credits","code":402}}`, true},
+		{403, `{"error":{"message":"Your input was flagged","code":403}}`, false},
+		{401, `{"error":{"message":"User not found.","code":401}}`, false},
+	}
+	var n atomic.Int64
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		b := bodies[int(n.Add(1))-1]
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(b.status)
+		io.WriteString(w, b.body)
+	})
+	h := newHarness(t, up, harnessOpts{})
+	k := h.dialControl()
+	h.bindReady(k, testCaller, "s1", "tok", "fpA")
+	for i, b := range bodies {
+		if st := doReq(t, h, testCaller, h.messagesReq(context.Background())); st != b.status {
+			t.Fatalf("%d: status %d", i, st)
+		}
+		d := evData(k.waitFor(isEvent("model.request")))
+		if got := d["refusal"] == "credits"; got != b.credit || d["status"] != float64(b.status) {
+			t.Fatalf("%d: %v", i, d)
+		}
+	}
+}
+
+func TestCreditRefusalClass(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		head   string
+		want   bool
+	}{
+		{402, "", true},
+		{403, `{"error":{"message":"KEY LIMIT EXCEEDED"}}`, true},
+		{403, `{"error":{"message":"Forbidden"}}`, false},
+		{401, `Key limit exceeded`, false},
+		{429, `Key limit exceeded`, false},
+	} {
+		if got := creditRefusal(c.status, []byte(c.head)); got != c.want {
+			t.Errorf("%d %q: %v", c.status, c.head, got)
+		}
+	}
+}

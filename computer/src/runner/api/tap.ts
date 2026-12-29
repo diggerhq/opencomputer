@@ -402,6 +402,7 @@ export class Tap implements SessionTap {
 
   private failure(detail: string, t: OpenTurn): TurnError {
     if (detail === 'crashed') return { code: 'runtime_failed', message: 'the agent process ended during the turn' };
+    if (detail === 'credits') return { code: 'insufficient_credits', message: 'you are out of credits' };
     const e = t.error;
     const message = e?.message ?? `the turn ended: ${detail}`;
     if (t.context) return { code: 'context_too_long', message };

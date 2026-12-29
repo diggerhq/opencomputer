@@ -1,6 +1,6 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
-import { Translator } from './translate.js';
+import { setRouteProfile, Translator } from './translate.js';
 
 const assistant = (text: string, extra: Record<string, unknown> = {}) =>
   ({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text }] }, ...extra }) as unknown as SDKMessage;
@@ -47,15 +47,58 @@ describe('Translator', () => {
     expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'api_error' });
     t.translate(assistant('API Error: 500', { error: 'unknown' }));
     expect(end()).toMatchObject({ reason: 'error', detail: 'unknown' });
-    // A message that recovered, a subagent's error, credits and a denied model end it `done`: the last two say why themselves.
+    // A message that recovered, a subagent's error and a denied model end it `done`: the last says why itself.
     t.translate(assistant('', { error: 'max_output_tokens' }));
     t.translate(assistant('continued'));
     expect(end()).toEqual(expect.objectContaining({ reason: 'done' }));
     t.translate(assistant('API Error: 500', { error: 'server_error', parent_tool_use_id: 'task1' }));
     expect(end()).not.toHaveProperty('detail');
+    // A refusal for credits fails it as `credits`, whatever the SDK called it.
     t.translate(assistant('API Error: 402 requires more credits', { error: 'billing_error' }));
-    expect(end({ is_error: true })).toMatchObject({ reason: 'done' });
+    expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'credits' });
+    // OpenRouter's 403 once a key's limit is spent, as Claude Code 0.3.356 renders it (checked against the CLI).
+    t.translate(assistant('API Error: 403 Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys', { error: 'authentication_failed' }));
+    expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'credits' });
+    // Without `is_error` too.
+    t.translate(assistant('API Error: 402 requires more credits', { error: 'billing_error' }));
+    expect(end()).toMatchObject({ reason: 'error', detail: 'credits' });
+    // Any other 403 is still a failed turn.
+    t.translate(assistant('API Error: 403 Forbidden', { error: 'authentication_failed' }));
+    expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'authentication_failed' });
     t.translate(assistant('model not allowed', { error: 'model_not_found' }));
     expect(end({ is_error: true })).toMatchObject({ reason: 'done' });
+  });
+
+  it("OpenRouter's key-limit 403 is a credit limit, and its text (naming OpenRouter) is not the answer", () => {
+    const text = 'API Error: 403 Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys';
+    expect(tr(assistant(text, { error: 'authentication_failed' }))).toEqual([{ t: 'message' }, { t: 'limit', kind: 'credits' }]);
+    // A subagent's is its own.
+    expect(tr(assistant(text, { error: 'authentication_failed', parent_tool_use_id: 'task1' }))).toEqual([{ t: 'message', parent: 'task1' }]);
+  });
+
+  it("a refusal for credits is ours (Add credits) only on our key's profile, or an unknown one (work 216)", () => {
+    const text = 'API Error: 402 This request requires more credits';
+    const refusal = (profile: string | undefined) => {
+      setRouteProfile(() => profile);
+      const t = new Translator();
+      const out = t.translate(assistant(text, { error: 'billing_error' }));
+      return [...out, ...t.translate({ type: 'result', subtype: 'success', is_error: true, num_turns: 1 } as unknown as SDKMessage)];
+    };
+    try {
+      for (const ours of ['openrouter', undefined]) {
+        const out = refusal(ours);
+        expect(out).toContainEqual({ t: 'limit', kind: 'credits' });
+        expect(out).toContainEqual(expect.objectContaining({ t: 'turn_ended', reason: 'error', detail: 'credits' }));
+        expect(out.some((e) => e.t === 'text' || e.t === 'error')).toBe(false);
+      }
+      // The customer's own Anthropic key: their balance, the provider's text, failed as the SDK said; no paywall.
+      const own = refusal('anthropic-key');
+      expect(own.some((e) => e.t === 'limit')).toBe(false);
+      expect(own).toContainEqual({ t: 'error', kind: 'auth', code: 'billing_error', message: text });
+      expect(own).toContainEqual({ t: 'text', delta: text });
+      expect(own).toContainEqual(expect.objectContaining({ t: 'turn_ended', reason: 'error', detail: 'billing_error' }));
+    } finally {
+      setRouteProfile(() => undefined);
+    }
   });
 });

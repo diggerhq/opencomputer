@@ -7,11 +7,14 @@
 //   calls and messages arrive with `parent`, its lifecycle as `task` records;
 // - a message's text is shown from its deltas; one that never streamed (some
 //   SDK failures arrive only as a final assistant message) arrives as a whole
-//   `text` record, unless it is a refusal for credits, which is a `limit`;
+//   `text` record, unless it is a refusal for credits on our key, which is a
+//   `limit`;
 // - a turn that ended on an API error (`is_error` on a `success` result, or
 //   the main thread's last message carrying an `error`) ends `error`, so it
-//   is failed, not completed; unless it was a refusal for credits or a denied
-//   model, which their own records already report;
+//   is failed, not completed; a refusal for credits on our key ends `error`
+//   with `credits`, whatever the SDK called it, and one on the customer's own
+//   key keeps the provider's text and ends `billing_error`, an `auth` error;
+//   a denied model ends `done`, as its own record reports it;
 // - a `result` for no turn is dropped (`isNoTurn`), when the main thread said
 //   nothing since the last one: a turn that began always ends.
 
@@ -68,15 +71,32 @@ function kindOf(type?: string): BlockKind {
 
 /**
  * The model provider refused a main-turn call for credits: the SDK's
- * `billing_error`, or the 402 it renders as text (OpenRouter refuses a call
- * its key's remaining limit can't cover).
+ * `billing_error`, or what it renders as text for OpenRouter's two refusals:
+ * a 402 when the key's remaining limit can't cover the call, and a 403 "Key
+ * limit exceeded" when nothing is left (the meter caps an organization's key
+ * at its credits, so $0 of credits is a 403). Claude Code labels every 403
+ * `authentication_failed`; only this message makes it a credit refusal.
  */
 export function isOutOfCredits(m: SDKMessage): boolean {
   if (m.type !== 'assistant' || m.parent_tool_use_id) return false;
   if (m.error === 'billing_error') return true;
   const content = m.message?.content;
-  return Array.isArray(content) && (content as Array<{ type: string; text?: string }>).some((b) => b.type === 'text' && /^API Error: 402\b/m.test(b.text ?? ''));
+  return Array.isArray(content) && (content as Array<{ type: string; text?: string }>).some((b) => b.type === 'text' && OUT_OF_CREDITS.test(b.text ?? ''));
 }
+const OUT_OF_CREDITS = /^API Error: (?:402\b|403 Key limit exceeded\b)/m;
+
+/** The route's profile that is only ever our key (services' MANAGED_MODEL_PROFILE); every other is the customer's own. */
+export const MANAGED_PROFILE = 'openrouter';
+/** The route's profile, read at a refusal (main.ts sets it); undefined, unknown: the refusal is read as ours. */
+let routeProfile: () => string | undefined = () => undefined;
+export function setRouteProfile(f: () => string | undefined) {
+  routeProfile = f;
+}
+/** A refusal for credits is ours to answer (Add credits) on our key, or when the profile is unknown. */
+const oursToPay = () => {
+  const p = routeProfile();
+  return p === undefined || p === MANAGED_PROFILE;
+};
 
 /** The main thread's model was refused for this seat (not a subagent's: those name their own model). */
 export function isModelDenied(m: SDKMessage): boolean {
@@ -104,7 +124,7 @@ export class Translator {
   private streamed = false;
   /** Records a hook produced (hooks.ts), out with the next message so the stream keeps its order. */
   private held: HarnessEvent[] = [];
-  /** The main thread's last message's `error` this turn; null: one its own record reports (credits, a denied model). */
+  /** The main thread's last message's `error` this turn: `credits` for a refusal for credits; null: a denied model, which its own record reports. */
   private apiError?: string | null;
   /** The main thread said something since the last `result`: the next one ends its turn. */
   private spoke = false;
@@ -235,11 +255,14 @@ export class Translator {
     const parent = e.parent_tool_use_id ?? undefined;
     const content = (Array.isArray(e.message?.content) ? e.message.content : []) as Block[];
     const out: HarnessEvent[] = [{ t: 'message', ...(parent ? { parent } : {}) }];
-    const credits = isOutOfCredits(m);
+    const refused = isOutOfCredits(m);
+    const credits = refused && oursToPay();
     if (credits) out.push({ t: 'limit', kind: 'credits' });
+    // The customer's own key ran out: theirs to top up with their provider, not ours to sell credits for.
+    else if (refused) out.push({ t: 'error', kind: 'auth', code: 'billing_error', message: textOf(content) });
     const denied = isModelDenied(m);
     if (denied) out.push({ t: 'error', kind: 'model', code: 'model_not_found', message: textOf(content) });
-    if (!parent) this.apiError = credits || denied ? null : e.error;
+    if (!parent) this.apiError = credits ? 'credits' : refused ? 'billing_error' : denied ? null : e.error;
     if (!parent && !this.streamed && !credits) {
       const text = textOf(content);
       if (text) out.push({ t: 'text', delta: text });

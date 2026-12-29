@@ -517,7 +517,8 @@ export class Session {
     this.tell(this.display.ended()), this.emit('', true); // a stopped turn never sees its text block end: what it holds back is shown
     this.shadow.turnEnded(this.ctxTokens, !this.pending); // a held-over message may start the next turn at once
     const { silent, hidden } = this.silence.ended(!!failure);
-    const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure); // Claude Code's word for a stop (or a failure)
+    // Claude Code's word for a stop (or a failure). A refusal for credits has the gateway's paywall in Slack, not a reason.
+    const reason = failure === 'credits' ? undefined : failure && (failure === 'error_during_execution' ? 'interrupted' : failure);
     this.hooks.turns?.ended(hidden, failure), this.hooks.api?.ended(failure, silent, detail);
     clearInterval(this.ticker), this.heldSteer.cancel();
     this.thinking.clear();

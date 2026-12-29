@@ -260,8 +260,8 @@
     "actor": null,
     "data": {
      "error": {
-      "code": "agent_failed",
-      "message": "the turn ended: credits",
+      "code": "insufficient_credits",
+      "message": "you are out of credits",
       "detail": "credits"
      },
      "text": null
@@ -298,28 +298,56 @@
       "type": "task_update",
       "id": "run#1",
       "title": "Started",
-      "status": "error",
-      "details": "credits"
+      "status": "complete"
      }
-    ],
-    "blocks": [
-     {
-      "type": "context",
-      "elements": [
-       {
-        "type": "mrkdwn",
-        "text": "⏹ credits · default · default · 1s"
-       }
-      ]
-     }
-    ],
-    "session_status": "active"
+    ]
    }
   },
   {
    "at": 1200,
    "out": "result",
    "n": 5,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 1200,
+   "out": "call",
+   "n": 6,
+   "method": "chat.delete",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1"
+   }
+  },
+  {
+   "at": 1240,
+   "out": "result",
+   "n": 6,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 1240,
+   "out": "call",
+   "n": 7,
+   "method": "agents.sessions.setStatus",
+   "args": {
+    "channel_id": "C1",
+    "status": "active",
+    "thread_ts": "1.0",
+    "title": "golden",
+    "initiator_user_id": "U1"
+   }
+  },
+  {
+   "at": 1280,
+   "out": "result",
+   "n": 7,
    "ok": true,
    "value": {
     "ok": true
