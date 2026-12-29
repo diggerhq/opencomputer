@@ -112,4 +112,17 @@ describe('connection', () => {
     )
     await vi.waitFor(() => expect(el.textContent).toContain('Allowed'))
   })
+
+  it('allows only here with the account that was preselected', async () => {
+    surface.connectionOptions.mockResolvedValue(options())
+    surface.grantConnection.mockResolvedValue(undefined)
+    draw(connection)
+    await vi.waitFor(() => expect(el.textContent).toContain('me@home.com'))
+    await act(() => Promise.resolve(button('Only here').click()))
+    expect(surface.grantConnection).toHaveBeenCalledWith(
+      'cs_1',
+      { id: 'gmail', name: 'Gmail' },
+      { connectionId: 'conn_1', scope: 'session' },
+    )
+  })
 })

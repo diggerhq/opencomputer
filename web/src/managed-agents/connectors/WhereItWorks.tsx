@@ -26,7 +26,7 @@ export function WhereItWorks({
   const threads = count(grants, 'session')
   const bots = count(grants, 'bot')
   // Who is no admin can still take back what is on.
-  const mayEveryone = viewer.mayBeAdmin || has(grants, 'everyone')
+  const mayEveryone = viewer.admin || has(grants, 'everyone')
   return (
     <TaskPart title="Where it works" about={about}>
       <TickRow
@@ -50,7 +50,9 @@ export function WhereItWorks({
         >
           {mayEveryone
             ? everyoneSays
-            : 'Their threads too. Only an admin can turn this on.'}
+            : viewer.roleUnread
+              ? 'Only an admin can turn this on, and whether you are one can’t be read right now.'
+              : 'Their threads too. Only an admin can turn this on.'}
         </TickRow>
       )}
       {threads ? (

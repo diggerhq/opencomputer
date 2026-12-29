@@ -11,6 +11,7 @@ import {
   type Viewer,
 } from './accounts'
 import { startServiceEveryone, stopService, type Grant } from './api'
+import { saveAll, stops } from './save'
 import { WhereItWorks } from './WhereItWorks'
 
 /** Where an account at one of OpenComputer's own services works. It has no tools to choose. */
@@ -37,17 +38,20 @@ export function ServiceWhere({
     (p) => places[p] === before[p],
   )
   const save = useMutation({
-    mutationFn: async () => {
-      if (places.everyone && !before.everyone)
-        await startServiceEveryone(connectionId)
-      for (const grant of grants)
-        if (
-          (grant.scope === 'user' && !places.mine) ||
-          (grant.scope === 'everyone' && !places.everyone) ||
-          (grant.scope === 'session' && !places.threads)
-        )
-          await stopService(connectionId, grant)
-    },
+    mutationFn: () =>
+      saveAll([
+        ...stops(grants, places, viewer.org, (grant) =>
+          stopService(connectionId, grant),
+        ),
+        ...(places.everyone && !before.everyone
+          ? [
+              {
+                what: `everyone at ${viewer.org}, on`,
+                act: () => startServiceEveryone(connectionId),
+              },
+            ]
+          : []),
+      ]),
     onSuccess: async () => {
       await reread()
       onClose()

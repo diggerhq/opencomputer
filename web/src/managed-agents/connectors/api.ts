@@ -137,8 +137,12 @@ export const listConnections = (connector: string) =>
 export const getConnection = (id: string) =>
   apiFetch(`${BASE}/connections/${id}`, undefined, connectionSchema)
 
-export const connect = (connector: string, label?: string) =>
-  send('POST', '/connections', { connector, label }, connectionSchema)
+export const connect = (
+  connector: string,
+  label: string | undefined,
+  retryKey: string,
+) =>
+  send('POST', '/connections', { connector, label }, connectionSchema, retryKey)
 
 export const disconnect = (id: string) => send('DELETE', `/connections/${id}`)
 

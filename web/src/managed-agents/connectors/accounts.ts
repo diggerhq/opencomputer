@@ -16,7 +16,12 @@ import {
 
 /** An account at a connector, with where it works; `grants` is null when that could not be read. */
 export type Account = { connection: Connection; grants: Grant[] | null }
-export type ConnectorAccounts = { connector: Connector; accounts: Account[] }
+export type ConnectorAccounts = {
+  connector: Connector
+  accounts: Account[]
+  /** Accounts of other people, which only an admin's list has. */
+  others: number
+}
 
 const CONNECTORS = ['connectors']
 export const toolsKey = (connection: string) => [
@@ -39,8 +44,10 @@ export function useViewer() {
   )?.role
   return {
     id: user?.id ?? '',
-    /** False only when it is known: otherwise the platform is asked, and its answer shown. */
-    mayBeAdmin: role === undefined || role === 'owner' || role === 'admin',
+    /** Only once it is known: nobody is offered what they may be refused. */
+    admin: role === 'owner' || role === 'admin',
+    /** Whether they are one could not be read. */
+    roleUnread: members.isError && role === undefined,
     org: org?.name ?? 'your organization',
     alone: org?.isPersonal ?? false,
   }
@@ -53,17 +60,21 @@ export function useConnectors(me: string) {
     queryKey: [...CONNECTORS, 'list', me],
     queryFn: async (): Promise<ConnectorAccounts[]> =>
       Promise.all(
-        (await listConnectors()).map(async (connector) => ({
-          connector,
-          accounts: await Promise.all(
-            current(await listConnections(connector.id), me).map(
-              async (connection) => ({
+        (await listConnectors()).map(async (connector) => {
+          const connections = await listConnections(connector.id)
+          return {
+            connector,
+            others: connections.filter(
+              (c) => c.owner !== me && c.state !== 'disconnected',
+            ).length,
+            accounts: await Promise.all(
+              current(connections, me).map(async (connection) => ({
                 connection,
                 grants: await listGrants(connection.id).catch(() => null),
-              }),
+              })),
             ),
-          ),
-        })),
+          }
+        }),
       ),
     enabled: !!me,
     // Signing in finishes in another window.
@@ -79,8 +90,9 @@ function current(connections: Connection[], me: string) {
   return mine.filter((c) => c.next?.action === 'connect_again').slice(-1)
 }
 
-export const useServiceGrants = () =>
-  useQuery({ queryKey: SERVICE_GRANTS, queryFn: listServiceGrants })
+/** `enabled` only where the organization has threads: without them there is no such list. */
+export const useServiceGrants = (enabled: boolean) =>
+  useQuery({ queryKey: SERVICE_GRANTS, queryFn: listServiceGrants, enabled })
 
 export const useTools = (connection: string, enabled = true) =>
   useQuery({
@@ -95,6 +107,13 @@ export const useTools = (connection: string, enabled = true) =>
 export function useReread() {
   const client = useQueryClient()
   return () => client.invalidateQueries({ queryKey: CONNECTORS })
+}
+
+/** How long until a sign-in is looked at again: often at first, then less, then only on return to the page. */
+export function pollAfter(waited: number) {
+  if (waited < 60_000) return 2000
+  if (waited < 10 * 60_000) return 10_000
+  return false
 }
 
 export const isChosen = (tool: Tool) => tool.state === 'approved'

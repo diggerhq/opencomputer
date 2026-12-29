@@ -26,7 +26,7 @@ import {
   type Grant,
   type Tools,
 } from './api'
-import { changes, marked, type Input } from './describe'
+import { changes, marked, type Input, type Piece } from './describe'
 
 const BOX =
   'rounded-lg border px-3 py-2.5 text-xs text-pretty whitespace-pre-wrap break-words'
@@ -67,6 +67,9 @@ export function ToolChanged({
   const before = tool.previous.definition.description ?? ''
   const now = tool.definition.description ?? ''
   const pieces = marked(before, now)
+  const gone = marked(now, before)
+  const spacing =
+    before !== now && ![...(pieces ?? []), ...(gone ?? [])].some((p) => p.new)
   const {
     added,
     changed: altered,
@@ -109,7 +112,11 @@ export function ToolChanged({
               What you chose
             </h3>
             <div className={`${BOX} text-muted-foreground`}>
-              {before || 'No description.'}
+              {before ? (
+                <Marked text={before} pieces={gone} as="del" />
+              ) : (
+                'No description.'
+              )}
             </div>
           </div>
           <div className="min-w-0">
@@ -117,27 +124,25 @@ export function ToolChanged({
               Now
             </h3>
             <div className={BOX}>
-              {before === now
-                ? now
-                  ? 'The same words.'
-                  : 'No description.'
-                : now
-                  ? (pieces ?? [{ text: now, new: false }]).map((piece, i) =>
-                      piece.new ? (
-                        <mark
-                          key={i}
-                          className="bg-status-pending/25 text-foreground rounded px-0.5"
-                        >
-                          {piece.text}
-                        </mark>
-                      ) : (
-                        piece.text
-                      ),
-                    )
-                  : 'No description any more.'}
+              {before === now ? (
+                now ? (
+                  'The same words.'
+                ) : (
+                  'No description.'
+                )
+              ) : now ? (
+                <Marked text={now} pieces={pieces} as="mark" />
+              ) : (
+                'No description any more.'
+              )}
             </div>
           </div>
         </div>
+        {pieces && spacing ? (
+          <p className="text-muted-foreground mt-3 text-xs text-pretty">
+            The words are the same; only the space between them differs.
+          </p>
+        ) : null}
         <Inputs
           items={added}
           one="It also takes one new input:"
@@ -216,6 +221,30 @@ export function ToolChanged({
         </Button>
       </TaskFoot>
     </>
+  )
+}
+
+/** A description with the words only it has marked: taken out on the earlier side, new on the later one. */
+function Marked({
+  text,
+  pieces,
+  as: Mark,
+}: {
+  text: string
+  pieces: Piece[] | null
+  as: 'mark' | 'del'
+}) {
+  return (pieces ?? [{ text, new: false }]).map((piece, i) =>
+    piece.new ? (
+      <Mark
+        key={i}
+        className="bg-status-pending/25 text-foreground rounded px-0.5"
+      >
+        {piece.text}
+      </Mark>
+    ) : (
+      piece.text
+    ),
   )
 }
 

@@ -62,10 +62,16 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
           ))}
       </>
     )
+  // In a new tab: what it adds is picked up on return.
   const connect = surface.host.platform === 'web' && (
-    <Button asChild size="sm" phone="act">
+    <Button
+      asChild
+      size="sm"
+      phone="act"
+      variant={account ? 'ghost' : 'default'}
+    >
       <a href="/managed-agents/connections" target="_blank" rel="noreferrer">
-        Connect {name}
+        {account ? 'Connect another account' : `Connect ${name}`}
       </a>
     </Button>
   )
@@ -134,8 +140,9 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
                 </Button>
               ),
             )
-          : options.isSuccess && connect}
+          : null}
         <Dismiss ask={ask} />
+        {options.isSuccess && connect}
       </div>
     </>
   )

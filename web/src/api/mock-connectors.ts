@@ -47,7 +47,20 @@ const sentry = (state: Held['state']) => [
   tool('list_releases', 'List the releases of a project.', state),
   tool('find_releases', 'Find the release a commit shipped in.', state),
   tool('update_issue', 'Assign, resolve or ignore an issue.', state),
+  ...(scenario() === 'many' ? many(state) : []),
 ]
+
+/** `?connectors=many`: a server with forty tools, one of them long in the telling. */
+const many = (state: Held['state']) =>
+  Array.from({ length: 34 }, (_, i) =>
+    tool(
+      `query_dataset_${i + 1}`,
+      i
+        ? 'Run a saved query and read its rows.'
+        : 'Run a query over events, spans or logs and read its rows. Give the dataset, the fields to group by, the filters and a time range. Results are cut at a thousand rows; ask for fewer fields or a shorter range when that happens. Prefer a saved query when one answers the question, and say which one you used.',
+      state,
+    ),
+  )
 
 const notesTools = (): Held[] => {
   const before = tool(
@@ -284,7 +297,7 @@ export function connectorsMock(
         ? null
         : {
             action: of.auth === 'header' ? 'enter_header' : 'sign_in',
-            url: 'about:blank#sign-in',
+            url: 'https://example.com/sign-in',
             expiresAt: null,
           },
     }

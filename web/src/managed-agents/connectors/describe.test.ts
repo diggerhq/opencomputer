@@ -22,6 +22,13 @@ describe('a changed tool', () => {
     )
   })
 
+  it('marks the words that were taken out, on the earlier side', () => {
+    expect(shown('Never delete files.', 'delete files.')).toBe('delete files.')
+    expect(shown('delete files.', 'Never delete files.')).toBe(
+      '[Never ]delete files.'.replace(' ]', '] '),
+    )
+  })
+
   it('names every part of the definition that differs', () => {
     const tool = (over: object) => ({
       name: 'create_page',

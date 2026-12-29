@@ -7,7 +7,10 @@ export type Piece = { text: string; new: boolean }
 /** Past this many words a comparison word by word takes too long, and says little. */
 const WORDS_MAX = 600
 
-/** `now` in pieces, the words that `before` does not have marked; null when either is too long to compare. */
+/**
+ * `now` in pieces, the words that `before` does not have marked; null when either is too long to compare.
+ * The other way round it marks what was taken out, which can change the meaning as much: "Never delete files".
+ */
 export function marked(before: string, now: string): Piece[] | null {
   const a = before.match(/\S+/g) ?? []
   const b = now.match(/\S+/g) ?? []

@@ -96,7 +96,7 @@ export default function ManagedAgentConnections() {
         {computerEnabled ? <SlackConnection /> : null}
         {computerEnabled ? <ModelConnection /> : null}
         <GitHubConnection />
-        <ToolsAndAccounts />
+        <ToolsAndAccounts hasThreads={computerEnabled} />
       </div>
     </div>
   )

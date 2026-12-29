@@ -24,6 +24,7 @@ export function AccountRow({
   detail,
   grants,
   nowhere = 'Works nowhere yet.',
+  onReread,
   org,
   flag,
   action,
@@ -32,10 +33,12 @@ export function AccountRow({
   icon: ReactNode
   title: string
   detail?: ReactNode
-  /** Where it works. Left out when there is no account, or when it could not be read. */
+  /** Where it works; null when that could not be read. Left out when there is nothing to say yet. */
   grants?: Grant[] | null
   /** What an account that works nowhere says. */
   nowhere?: string
+  /** Reads where it works again, after that failed. */
+  onReread?: () => void
   org: string
   /** Something to look at. */
   flag?: string
@@ -116,6 +119,13 @@ export function AccountRow({
         ) : grants ? (
           <p className="text-muted-foreground mt-1 text-xs text-pretty">
             {nowhere}
+          </p>
+        ) : grants === null ? (
+          <p className="text-destructive mt-1 flex flex-wrap items-center gap-x-1 text-xs">
+            Where it works can’t be read right now.
+            <Button variant="link" size="meta" onClick={onReread}>
+              Try again
+            </Button>
           </p>
         ) : null}
       </div>

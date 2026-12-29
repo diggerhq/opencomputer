@@ -1,11 +1,11 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Plug, Plus } from 'lucide-react'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Panel } from '@/components/panel'
 import { ServiceLogo } from '@/components/service-logo'
 import { StatusBadge } from '@/components/status-badge'
-import { TaskDialog } from '@/components/task-dialog'
+import { TaskDialog, TaskFoot, TaskHead } from '@/components/task-dialog'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenuItem,
@@ -31,6 +31,7 @@ import {
   listed,
   placesOf,
   plural,
+  pollAfter,
   useConnectors,
   useReread,
   useServiceGrants,
@@ -80,7 +81,12 @@ type Removal = {
 
 const SERVICES_KEY = ['managed-agent-connections']
 
-export function ToolsAndAccounts() {
+export function ToolsAndAccounts({
+  hasThreads,
+}: {
+  /** Whether the organization has threads for its accounts to work in. */
+  hasThreads: boolean
+}) {
   const viewer = useViewer()
   const reread = useReread()
   const connectors = useConnectors(viewer.id)
@@ -90,7 +96,7 @@ export function ToolsAndAccounts() {
     // Authorization finishes in another window; pick it up on return.
     refetchOnWindowFocus: 'always',
   })
-  const serviceGrants = useServiceGrants()
+  const serviceGrants = useServiceGrants(hasThreads)
   // The last task stays while the dialog closes.
   const [task, setTask] = useState<Task>({ is: 'add' })
   const [open, setOpen] = useState(false)
@@ -106,6 +112,8 @@ export function ToolsAndAccounts() {
     void reread()
   }
 
+  // The same connect tried again after it failed finds what the first try made.
+  const keys = useRef(new Map<string, string>())
   // One's own account at a connector: sign in there, enter a key, or neither.
   const start = useMutation({
     mutationFn: async ({
@@ -115,7 +123,11 @@ export function ToolsAndAccounts() {
       connector: Connector
       label?: string
     }) => {
-      const connection = await connect(connector.id, label)
+      const of = JSON.stringify([connector.id, label])
+      const key = keys.current.get(of) ?? crypto.randomUUID()
+      keys.current.set(of, key)
+      const connection = await connect(connector.id, label, key)
+      keys.current.delete(of)
       const url = connection.next?.url
       show({
         is: 'account',
@@ -190,6 +202,7 @@ export function ToolsAndAccounts() {
           onStart={startFrom}
           onShow={show}
           onRemove={setRemoval}
+          onReread={() => void connectors.refetch()}
         />
       ))
   const accountsAt = (service: Service) =>
@@ -205,8 +218,13 @@ export function ToolsAndAccounts() {
       service={service}
       account={account}
       grants={
-        serviceGrants.data ? (serviceGrants.data.get(account.id) ?? []) : null
+        serviceGrants.data
+          ? (serviceGrants.data.get(account.id) ?? [])
+          : serviceGrants.isError
+            ? null
+            : undefined
       }
+      onReread={() => void serviceGrants.refetch()}
       viewer={viewer}
       onWhere={() =>
         show({
@@ -353,6 +371,7 @@ export function ToolsAndAccounts() {
             viewer={viewer}
             open={open}
             onShow={show}
+            onReread={() => void connectors.refetch()}
             onClose={close}
           />
         )}
@@ -386,9 +405,12 @@ export function ToolsAndAccounts() {
   )
 }
 
-/** Whether the browser let the page open by itself. */
+/** Whether the browser let the page open by itself. Only a secure page of the web is opened at all. */
 function openPage(url: string) {
   try {
+    // The address comes from a server somebody added.
+    if (new URL(url).protocol !== 'https:')
+      throw new Error('Its address isn’t a secure one.')
     navigateAuthorizationWindow(openAuthorizationWindow(), url)
     return true
   } catch {
@@ -403,6 +425,7 @@ function AccountTask({
   viewer,
   open,
   onShow,
+  onReread,
   onClose,
 }: {
   task: Extract<Task, { is: 'account' | 'changed' }>
@@ -410,9 +433,11 @@ function AccountTask({
   viewer: Viewer
   open: boolean
   onShow: (task: Task) => void
+  onReread: () => void
   onClose: () => void
 }) {
   const { connector, id } = task
+  const [since] = useState(() => Date.now())
   const waits = (c: Connection | undefined) => c?.state === 'pending'
   const connection = useQuery({
     queryKey: ['connectors', 'one', id],
@@ -420,8 +445,10 @@ function AccountTask({
     initialData: account?.connection,
     initialDataUpdatedAt: 0,
     // The other window says nothing to this one.
-    refetchInterval: ({ state }) => (open && waits(state.data) ? 2000 : false),
+    refetchInterval: ({ state }) =>
+      open && waits(state.data) ? pollAfter(Date.now() - since) : false,
     refetchIntervalInBackground: true,
+    refetchOnWindowFocus: 'always',
   })
   const tools = useTools(id, !!connection.data && !waits(connection.data))
   const now = connection.data
@@ -438,6 +465,24 @@ function AccountTask({
         onClose={onClose}
       />
     )
+  // Saving on top of places that could not be read would say, and do, the wrong thing.
+  if (account?.grants === null)
+    return (
+      <>
+        <TaskHead title={connector.name}>
+          Where it works can’t be read right now.
+        </TaskHead>
+        <TaskFoot>
+          <Button size="choice" variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+          <Button size="choice" onClick={onReread}>
+            Try again
+          </Button>
+        </TaskFoot>
+      </>
+    )
+  // One just made is not on the list yet, and works nowhere.
   const grants = account?.grants ?? []
   return task.is === 'changed' && tools.data ? (
     <ToolChanged
@@ -466,12 +511,13 @@ const PLUG = (
 )
 
 function ConnectorRows({
-  group: { connector, accounts },
+  group: { connector, accounts, others },
   viewer,
   starting,
   onStart,
   onShow,
   onRemove,
+  onReread,
 }: {
   group: ConnectorAccounts
   viewer: Viewer
@@ -479,6 +525,7 @@ function ConnectorRows({
   onStart: (connector: Connector, label?: string) => void
   onShow: (task: Task) => void
   onRemove: (removal: Removal) => void
+  onReread: () => void
 }) {
   const { id, name } = connector
   if (!accounts.length)
@@ -497,7 +544,8 @@ function ConnectorRows({
           />
         }
         menu={
-          connector.addedBy === viewer.id || viewer.mayBeAdmin ? (
+          // The platform keeps it while anyone has an account at it.
+          !others && (connector.addedBy === viewer.id || viewer.admin) ? (
             <DropdownMenuItem
               variant="destructive"
               onSelect={() =>
@@ -532,6 +580,7 @@ function ConnectorRows({
       }
       onShow={onShow}
       onRemove={onRemove}
+      onReread={onReread}
     />
   ))
 }
@@ -545,6 +594,7 @@ function ConnectorAccountRow({
   onAnother,
   onShow,
   onRemove,
+  onReread,
 }: {
   connector: Connector
   account: Account
@@ -555,6 +605,7 @@ function ConnectorAccountRow({
   onAnother: (again: boolean) => void
   onShow: (task: Task) => void
   onRemove: (removal: Removal) => void
+  onReread: () => void
 }) {
   const { id } = connection
   const { name } = connector
@@ -592,6 +643,7 @@ function ConnectorAccountRow({
         .join(' · ')}
       org={viewer.org}
       grants={ended || pending || review ? undefined : grants}
+      onReread={onReread}
       flag={
         ended
           ? `${name} ended the sign-in. Agents can’t use it until you connect it again.`
@@ -663,15 +715,18 @@ function ServiceAccountRow({
   onWhere,
   onAnother,
   onRemove,
+  onReread,
 }: {
   name: string
   service: Service | undefined
   account: ManagedAgentConnection
-  grants: Grant[] | null
+  /** Null when they could not be read; left out while they are, or where there are none to have. */
+  grants: Grant[] | null | undefined
   viewer: Viewer
   onWhere: () => void
   onAnother?: () => void
   onRemove: (removal: Removal) => void
+  onReread: () => void
 }) {
   const kind = serviceOf(account)
   const works = account.status === 'connected'
@@ -683,12 +738,13 @@ function ServiceAccountRow({
       detail={account.displayName || account.label}
       org={viewer.org}
       grants={works ? grants : undefined}
+      onReread={onReread}
       nowhere="Works nowhere yet. A thread that needs it asks you."
       action={works ? null : <StatusBadge status={account.status} />}
       menu={
         <>
           {/* Someone who is no admin can only take back what is on. */}
-          {works && grants && (viewer.mayBeAdmin || grants.length) ? (
+          {works && grants && (viewer.admin || grants.length) ? (
             <>
               <DropdownMenuItem onSelect={onWhere}>
                 Where it works
