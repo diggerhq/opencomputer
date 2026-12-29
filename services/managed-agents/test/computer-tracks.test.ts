@@ -1,5 +1,5 @@
 import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
@@ -1184,6 +1184,35 @@ describe("what a published bot's session is handed", () => {
     expect(mints).toEqual([]);
     // A person's thread asks Org nothing.
     expect(await token(PERSONS)).toBe("ghs_x");
+  });
+
+  it("is a key that says it is a person's only for a person's thread, whatever the host says of it", async () => {
+    const { stub, token } = await joined("org_bot_key");
+    const asked: unknown[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname !== "/internal/computer-keys") return new Response(null, { status: 404 });
+      asked.push(await request.json());
+      return Response.json({ key: "osb_s1_x", expiresAt: "2027-01-01T00:00:00Z" });
+    });
+    try {
+      await inside(stub, (instance) => (instance.env = { ...instance.env, OPENCOMPUTER_APP_URL: "https://app.test", OC_MANAGED_CRED_HMAC_SECRET: "s" }));
+      const kind = "opencomputer";
+      expect(await token(BOTS, { kind })).toBe("osb_s1_x");
+      expect(await token(BOTS, { kind, person: true, bot: null, subject: { kind: "owner" } })).toBe("osb_s1_x");
+      expect(await token(PERSONS, { kind })).toBe("osb_s1_x");
+      expect(asked).toEqual([
+        { org_id: "org_bot_key", session_key: BOTS },
+        { org_id: "org_bot_key", session_key: BOTS },
+        { org_id: "org_bot_key", session_key: PERSONS, person: true },
+      ]);
+      // The host itself, and a session this computer does not know, have no key at all.
+      expect(await token(undefined, { kind, person: true })).not.toBe("osb_s1_x");
+      expect(await token("cs_handout0000none", { kind, person: true })).not.toBe("osb_s1_x");
+      expect(asked).toHaveLength(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("is the organization's own model route, whoever owns the bot, and no secrets", async () => {

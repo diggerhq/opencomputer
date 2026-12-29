@@ -52,6 +52,8 @@ export interface ManagedAgentsCaller {
   principal?: "computer";
   /** The computer session (Slack thread) the key was minted for. */
   sessionKey?: string;
+  /** That key says its session is a person's thread (session_key.ts). */
+  sessionPerson?: boolean;
   /** Set only when the caller authenticated with an API key (work 084). */
   key?: AssertedAPIKey;
   /** The key creator's (or the dashboard member's) name and email, when the auth read loaded them. */
@@ -132,6 +134,7 @@ export async function mintManagedAgentsAssertion(
   if (caller.role) payload.role = caller.role;
   if (caller.principal) payload.principal = caller.principal;
   if (caller.principal && caller.sessionKey) payload.session_key = caller.sessionKey;
+  if (caller.principal && caller.sessionKey && caller.sessionPerson) payload.session_person = true;
   if (caller.key) {
     payload.key_id = caller.key.id;
     payload.key_hash = caller.key.hash;

@@ -111,6 +111,11 @@ describe("OpenComputer managed-agent assertions", () => {
     expect(await authenticate({ principal: "admin" })).toBeNull();
     expect(await authenticate({ session_key: "T1:C1:100.1" })).toBeNull();
     expect(await authenticate({ principal: "computer", session_key: 7 })).toBeNull();
+    // That the session is a person's: said as `true` beside a session, or not at all.
+    expect(await authenticate({ principal: "computer", session_key: "cs_1", session_person: true })).toMatchObject({ sessionKey: "cs_1", sessionPerson: true });
+    for (const said of ["true", 1, false, null]) expect(await authenticate({ principal: "computer", session_key: "cs_1", session_person: said })).toBeNull();
+    expect(await authenticate({ principal: "computer", session_person: true })).toBeNull();
+    expect(await authenticate({ session_person: true })).toBeNull();
   });
 
   it("rejects assertions for a different audience", async () => {

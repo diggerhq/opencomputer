@@ -35,8 +35,12 @@ export interface RequestIdentity extends ManagedAgentIdentity {
   principal?: typeof COMPUTER_PRINCIPAL;
   /** The computer's Slack session the key was minted for, if the host named one. */
   sessionKey?: string;
-  /** Whom that session acts as, looked up for this request (edge/session-key-door.ts); never from the key. */
+  /** The key says that session is a person's thread, which it is for good. Absent: not said. */
+  sessionPerson?: true;
+  /** Whom that session acts as (edge/session-key-door.ts): a person's by the key's word, any other looked up for this request. */
   subject?: Subject;
+  /** How long the door took to know that, ms; only for a session's key. */
+  doorMs?: number;
   /** The Computer's answer for that session's grants, where the door already asked (computer-grants.ts `aheadOfDoor`). */
   audienceAhead?: Promise<ComputerGrantAudience | null>;
   /**
@@ -189,13 +193,15 @@ export async function authenticateRequest(
       const role = verified.payload.role;
       const principal = verified.payload.principal;
       const sessionKey = verified.payload.session_key;
+      const sessionPerson = verified.payload.session_person;
       if (
         typeof accountId !== "string" ||
         (userId !== undefined && typeof userId !== "string") ||
         (role !== undefined && typeof role !== "string") ||
         (principal !== undefined && principal !== COMPUTER_PRINCIPAL) ||
         (sessionKey !== undefined &&
-          (principal !== COMPUTER_PRINCIPAL || typeof sessionKey !== "string"))
+          (principal !== COMPUTER_PRINCIPAL || typeof sessionKey !== "string")) ||
+        (sessionPerson !== undefined && (!sessionKey || sessionPerson !== true))
       ) {
         return null;
       }
@@ -212,7 +218,7 @@ export async function authenticateRequest(
         userId: userId ?? NO_USER,
         role,
         ...(principal === COMPUTER_PRINCIPAL
-          ? { principal, ...(sessionKey ? { sessionKey } : {}) }
+          ? { principal, ...(sessionKey ? { sessionKey } : {}), ...(sessionPerson ? { sessionPerson: true as const } : {}) }
           : {}),
         ...(apiKey ? { apiKey } : {}),
         ...(ocPrincipal ? { ocPrincipal } : {}),
