@@ -154,7 +154,7 @@ export const linkFields = (org: string, link: string): string =>
   `<input type="hidden" name="org" value="${escapeHtml(org)}"><input type="hidden" name="link" value="${escapeHtml(link)}">`;
 
 export const outcome = (provider: string, status: "success" | "error", message: string, code: number, headers: Record<string, string> = {}): Response =>
-  respond(renderConnectionCallback({ provider, status, message }), code, "", headers);
+  respond(renderConnectionCallback({ provider, status, message, terminal: false }), code, "", headers);
 
 export function page(title: string, body: string, status: number, scripts = "", headers: Record<string, string> = {}): Response {
   return respond(

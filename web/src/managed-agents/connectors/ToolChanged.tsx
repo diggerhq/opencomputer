@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight } from 'lucide-react'
 import { ApiError } from '@/api/client'
@@ -21,6 +20,7 @@ import {
 } from './accounts'
 import {
   chooseTools,
+  takeBackTools,
   type Connection,
   type Connector,
   type Grant,
@@ -48,16 +48,16 @@ export function ToolChanged({
   const client = useQueryClient()
   const reread = useReread()
   const { name } = connector
-  const [left, setLeft] = useState<string[]>([])
   const changed = inventory.tools.filter(isChanged)
-  const waiting = changed.filter((tool) => !left.includes(tool.name))
-  const tool = waiting[0]
-  const use = useMutation({
-    mutationFn: (digest: string) =>
-      chooseTools(connection.id, inventory.revision, [digest]),
+  const tool = changed[0]
+  const answer = useMutation({
+    mutationFn: ({ digest, use }: { digest: string; use: boolean }) =>
+      use
+        ? chooseTools(connection.id, inventory.revision, [digest])
+        : takeBackTools(connection.id, [digest]),
     onSuccess: async (now) => {
       client.setQueryData(toolsKey(connection.id), now)
-      if (waiting.length <= 1) onClose()
+      if (!now.tools.some(isChanged)) onClose()
       await reread()
     },
     onError: () => reread(),
@@ -82,7 +82,7 @@ export function ToolChanged({
     ...(has(grants, 'bot') ? ['bots'] : []),
   ]
   const moved =
-    use.error instanceof ApiError && use.error.type === 'revision_moved'
+    answer.error instanceof ApiError && answer.error.type === 'revision_moved'
   return (
     <>
       <TaskHead
@@ -196,27 +196,26 @@ export function ToolChanged({
         error={
           moved
             ? `${name} changed again while you were reading. This is what it says now.`
-            : use.error?.message
+            : answer.error?.message
         }
       >
         <Button
           size="choice"
           variant="ghost"
-          disabled={use.isPending}
+          disabled={answer.isPending}
           onClick={() => {
-            use.reset()
-            if (waiting.length > 1) setLeft([...left, tool.name])
-            else onClose()
+            answer.mutate({ digest: tool.digest, use: false })
           }}
         >
-          Not now
+          {answer.isPending && !answer.variables.use ? <Spinner /> : null}
+          Keep it off
         </Button>
         <Button
           size="choice"
-          disabled={use.isPending}
-          onClick={() => use.mutate(tool.digest)}
+          disabled={answer.isPending}
+          onClick={() => answer.mutate({ digest: tool.digest, use: true })}
         >
-          {use.isPending ? <Spinner /> : null}
+          {answer.isPending && answer.variables.use ? <Spinner /> : null}
           Use the new one
         </Button>
       </TaskFoot>

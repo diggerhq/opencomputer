@@ -19,10 +19,10 @@
  */
 
 import type { ComputerGrantScope, ComputerServiceAttachment, Connection } from "../protocol.js";
-import { isPerson } from "../auth/principal.js";
 import type { RequestIdentity } from "./auth.js";
 import type { AccountDurableObject } from "./account-do.js";
 import { type ActorEnv, computerOf } from "../actors/addresses.js";
+import { personOf } from "./connectors/routes.js";
 
 export const COMPUTER_SERVICE_CONNECTIONS = "/v1/computer/service-connections";
 
@@ -102,12 +102,12 @@ export async function routeComputerServiceConnections(
   if (url.pathname !== COMPUTER_SERVICE_CONNECTIONS) return null;
   // Requests through the computer API carry who asks only as `ocPrincipal` (no `principal`, no
   // `role`), so the computer's own key is refused, and admin is read, from it too.
-  const person = !identity.ocPrincipal || isPerson(identity.ocPrincipal);
-  if (identity.principal || !person || identity.kind !== "user" || identity.projectId) {
+  const person = personOf(identity);
+  if (!person) {
     return problem(403, "forbidden", "The computer's connections are managed by people, from the dashboard or Slack");
   }
   const account = env.ACCOUNTS.getByName(identity.accountId);
-  const admin = identity.role === "admin" || identity.ocPrincipal?.admin === true;
+  const { admin } = person;
 
   if (request.method === "GET") {
     const service = url.searchParams.get("service") ?? undefined;
