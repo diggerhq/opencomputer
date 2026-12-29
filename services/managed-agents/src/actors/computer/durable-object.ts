@@ -3785,15 +3785,23 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       .map((installation) => ({ id: installation.id, accountLogin: installation.accountLogin }));
   }
 
-  /** Every repository the organization's installations grant, live from GitHub; cached for token selection. */
+  /**
+   * Every repository the organization's installations grant, live from GitHub; cached for token selection. The cache keeps
+   * what it had of an installation whose token failed, which the answer lacks: a repository missing from the cache is one
+   * no longer granted, and a published bot's clone of it is removed (`botWorkspaceRepos`).
+   */
   private async refreshRepositories(installations: ComputerInstallation[], timing?: DefinitionTiming): Promise<ComputerRepository[]> {
     const repositories: ComputerRepository[] = [];
+    const unanswered = new Set<string>();
     for (const installation of installations) {
       const minted = await timed(timing, "accountMs", this.account().mintGitHubInstallationToken({
         installationId: installation.id,
         permissions: { metadata: "read" },
       }));
-      if (minted.outcome !== "minted") continue;
+      if (minted.outcome !== "minted") {
+        if (minted.outcome !== "not_connected") unanswered.add(installation.id);
+        continue;
+      }
       for (let page = 1, more = true; more && page <= REPOSITORY_PAGES; page += 1) {
         const result = await timed(timing, "githubMs", listGitHubInstallationRepositories({ token: minted.token, page, perPage: 100, details: true }));
         for (const repository of result.repositories) {
@@ -3812,7 +3820,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       }
     }
     // Token selection needs only owner, name and installation; the index metadata stays out of storage.
-    this.put("repositories", JSON.stringify(repositories.map(({ description, language, pushedAt, ...kept }) => kept)));
+    const kept = this.cachedRepositories().filter((repository) => unanswered.has(repository.installationId));
+    this.put("repositories", JSON.stringify([...repositories, ...kept].map(({ description, language, pushedAt, ...rest }) => rest)));
     return repositories;
   }
 

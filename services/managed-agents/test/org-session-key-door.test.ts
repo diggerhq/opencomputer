@@ -29,6 +29,8 @@ const OFF_LIST = [
   "GET /sessions", "POST /sessions", "GET /sessions/s1/logs", "GET /connections/linear",
   "POST /computer/memory/credentials", "GET /computer/service-connections", "GET /computer",
   "GET /mcp", "DELETE /mcp", "GET /no-such-route",
+  // What api-edge asks to learn whether a session is a bot's (its session_door.ts): on the list, it would say no of none.
+  "GET /me",
   "GET /connectors", "GET /connectors/ctr_1", "GET /connections/con_1", "GET /connections/con_1/tools", "GET /connections/con_1/grants",
 ];
 /** Refused to every session's key, a person's thread's too: only a person connects and grants. */

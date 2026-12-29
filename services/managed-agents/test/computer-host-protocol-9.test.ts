@@ -5,6 +5,8 @@ import type { ComputerDurableObject } from "../src/actors/computer/durable-objec
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
 import { openFilePass } from "../src/slack-api/file-pass.js";
+import { member, withActor } from "./org.test.js";
+import { open, publish } from "./published-bot.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 import { bot, specs, toHost } from "./fixtures/host-protocol-9.js";
 
@@ -371,6 +373,12 @@ describe("a host at protocol 9", () => {
   it("runs a bot's session as the bot, in its own folder, with the repositories it has now", async () => {
     const org = "nine-runs-bot";
     const { stub, waiting } = await computer(org);
+    // As GitHub lists them, at the host's hello too.
+    await inside(stub, (instance) => {
+      const listed = [[1, "acme/web"], [2, "acme/api"]].map(([id, fullName]) => ({ installationId: "gh", id, fullName }));
+      instance.put("repositories", JSON.stringify(listed));
+      instance.refreshRepositories = async () => listed;
+    });
     const { heard } = await host(org, 9, { features: ["published-bots"] });
     await heard("welcome");
     // A thread that ran as Ada's: her folder is on the row, and must not be the bot's.
@@ -429,6 +437,74 @@ describe("a host at protocol 9", () => {
     const turn = frames.find((frame) => frame.t === "api");
     expect(turn).toMatchObject({ bot: { id: "cs_bot1" }, input: { as: "slack-turn" } });
     expect(turn.input).not.toHaveProperty("passes");
+  });
+
+  // Every step of whom a session runs as, from Org's row to what the host is sent: lost at any, the bot runs as its owner.
+  it("runs a session Org starts beneath a published bot as that bot, by its name, in the frame", async () => {
+    const org = "nine-from-org";
+    const [PUB, WORK, OWN] = ["cs_0000000000000901", "cs_0000000000000902", "cs_0000000000000903"] as const;
+    const spec = await withActor(org, async (actor, fakes, sql) => {
+      const a = member("usr_a", org);
+      await actor.createSession(a, { id: OWN });
+      publish(sql, PUB, org);
+      open(sql, PUB);
+      await actor.mutate(a, { name: "thread.rename", args: { sid: PUB, title: "Triage" }, idem: "r1" });
+      await actor.createSession({ ...a, subject: PUB, kind: "agent", via: "agent", audiences: [], session: PUB }, { id: WORK, input: "Look" });
+      await actor.drain();
+      return fakes.calls.map((call) => call as [string, { session: { id: string } }]).find(([call, sent]) => call === "Computer.start" && sent.session.id === WORK)![1];
+    });
+    const { stub, waiting } = await computer(org);
+    const { heard } = await host(org, 9, { features: ["published-bots"] });
+    await heard("welcome");
+    waiting("in_1");
+    await stub.start(spec as never);
+    await stub.drain(WORK);
+    const [frame] = await heard("api");
+    expect(frame).toMatchObject({ bot: { id: PUB, repos: [] }, session: { sessionId: WORK, owner: { id: `bot:${PUB}`, dir: `bot-${PUB}`, gitName: "Triage" } } });
+  });
+
+  it("keeps the folder a bot's repository was given, whatever is given or taken after it", async () => {
+    const { stub } = await computer("nine-folders");
+    const folders = await inside(stub, (instance, state) => {
+      const now = () => instance.botRepos.of("cs_bot1").map((row: { id: number; folder: string }) => [row.id, row.folder]);
+      instance.botRepos.put("cs_bot1", { id: 1, fullName: "bob/web" });
+      instance.botRepos.put("cs_bot1", { id: 2, fullName: "Acme/Web" });
+      instance.botRepos.put("cs_bot2", { id: 2, fullName: "Acme/Web" });
+      const both = now();
+      instance.botRepos.remove("cs_bot1", 1);
+      const left = now();
+      // Given again, renamed since: the folder it has.
+      instance.botRepos.put("cs_bot1", { id: 2, fullName: "Acme/site" });
+      const again = now();
+      instance.botRepos.put("cs_bot1", { id: 1, fullName: "bob/web" });
+      const back = now();
+      // A table from before folders were kept: each gets one, once.
+      state.storage.sql.exec("ALTER TABLE bot_repositories DROP COLUMN folder");
+      instance.botRepos = new instance.botRepos.constructor(state.storage.sql);
+      return { both, left, again, back, old: now(), other: instance.botRepos.of("cs_bot2")[0].folder };
+    });
+    expect(folders).toEqual({
+      both: [[1, "web"], [2, "Acme-Web"]], left: [[2, "Acme-Web"]], again: [[2, "Acme-Web"]], back: [[2, "Acme-Web"], [1, "web"]],
+      old: [[2, "Web"], [1, "bob-web"]], other: "Web",
+    });
+  });
+
+  // One missing from the list is one whose clone the host removes.
+  it("keeps the repositories of a GitHub installation that gives no token now, and drops those of one that is gone", async () => {
+    const { stub } = await computer("nine-listing");
+    const outcomes = [{ outcome: "failed", code: "x", message: "GitHub is away", retryable: true }, { outcome: "app_not_configured" }, { outcome: "not_connected" }];
+    const kept = await inside(stub, async (instance) => {
+      const all = [];
+      for (const outcome of outcomes) {
+        instance.put("repositories", JSON.stringify([{ installationId: "gh_1", id: 1, fullName: "acme/web" }, { installationId: "gh_2", id: 2, fullName: "gone/api" }]));
+        instance.account = () => ({ mintGitHubInstallationToken: async () => outcome });
+        // Only what GitHub answered: a repository is given to a bot by this.
+        const answered = await instance.refreshRepositories([{ id: "gh_1", accountLogin: "acme" }]);
+        all.push([answered.length, JSON.parse(instance.setting("repositories")).map((repository: { id: number }) => repository.id)]);
+      }
+      return all;
+    });
+    expect(kept).toEqual([[0, [1]], [0, [1]], [0, []]]);
   });
 
   // The host drops a frame whose list is older than one it has seen, and refuses two lists under one revision.
