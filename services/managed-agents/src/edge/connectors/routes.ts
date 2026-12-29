@@ -168,7 +168,9 @@ class ConnectorRoutes {
     if (retry && "error" in retry) return this.#refuse(retry);
     const before = retry && (await this.#store.madeBefore(retry));
     if (before && "conflict" in before) return this.#reusedKey();
-    if (before) return this.#reply.send(201, connectorOf((await this.#store.connector(before.id))!));
+    if (before) return this.#reply.send(before.made ? 201 : 200, connectorOf((await this.#store.connector(before.id))!));
+    const there = await this.#store.connectorAt(url, retry ?? undefined);
+    if (there) return this.#reply.send(200, connectorOf(there));
 
     let challenge: string | null;
     let service: SignInService | null = null;
@@ -180,7 +182,7 @@ class ConnectorRoutes {
       if (trouble) return this.#reply.error(422, "server_not_supported", `${trouble} If the server also takes a key, add it with auth "header".`);
       return this.#serverTrouble(error);
     }
-    const connector = await this.#store.createConnector({
+    const { connector, made } = await this.#store.createConnector({
       name: asked.name,
       url,
       auth: auth === "header" ? "header" : challenge === null ? "none" : service ? "oauth" : "header",
@@ -188,7 +190,7 @@ class ConnectorRoutes {
       addedBy: person.userId,
       ...(retry ? { retry } : {}),
     });
-    return this.#reply.send(201, connectorOf(connector));
+    return this.#reply.send(made ? 201 : 200, connectorOf(connector));
   }
 
   async #oneConnector(id: string): Promise<Response> {
