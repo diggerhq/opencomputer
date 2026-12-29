@@ -44,6 +44,7 @@ export interface SessionConnectors {
   renewed(connectionId: string, refused: HeaderCredential): Promise<HeaderCredential | null>;
   wantScopes(connectionId: string, scopes: string[]): Promise<boolean>;
   recordListing(connectionId: string, definitions: ToolDefinition[], listedAt: number): Promise<ToolInventory | null>;
+  listingFailed(connectionId: string, message: string, askedAt: number): Promise<void>;
 }
 
 export interface McpRouteDeps {
@@ -212,13 +213,20 @@ const remoteServer = (connectors: SessionConnectors, access: RemoteAccess, conne
     (refused) => connectors.renewed(connectionId, refused),
   );
 
-/** Lists a connection's tools at its server and records what changed. */
+/** Lists a connection's tools at its server and records what changed, or that it could not. */
 export async function listAgain(connectors: SessionConnectors, connectionId: string): Promise<ToolInventory | null> {
   const access = await connectors.remoteAccess(connectionId, "");
   if (!access) return null;
   const startedAt = Date.now();
   const server = remoteServer(connectors, access, connectionId, "");
-  return connectors.recordListing(connectionId, await server.listTools(), startedAt);
+  let tools: ToolDefinition[];
+  try {
+    tools = await server.listTools();
+  } catch (error) {
+    if (error instanceof RemoteFailure) await connectors.listingFailed(connectionId, `${error.message}.`, startedAt);
+    throw error;
+  }
+  return connectors.recordListing(connectionId, tools, startedAt);
 }
 
 const REFUSALS: Record<CallRefusal, (connector: string) => string> = {

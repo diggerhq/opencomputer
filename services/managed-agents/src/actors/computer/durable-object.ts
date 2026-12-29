@@ -114,7 +114,7 @@ import { BotRepositories } from "./held-for-org/bot-repositories.js";
 import { PublishedBots } from "./held-for-org/published-bots.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
-import { CLAUDE_OAUTH_PROFILE, MANAGED_MODEL_PROVIDER, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
+import { CLAUDE_OAUTH_PROFILE, MANAGED_MODEL_PROVIDER, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, type ModelCredentials, BOT_FREE_PLAN_REFUSAL, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession, routeBotSession, type RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
@@ -367,6 +367,10 @@ const DEFINITION_TIMEOUT_MS = 10_000;
 const DEFINITION_RECHECK_MS = 60_000;
 /** How often a checkout of a repository not in the last listing may list them all again. */
 const NAMED_RELIST_MS = 5 * 60_000;
+/** The same for published bots' tokens, apart from it: a repository renamed holds a bot up no longer than this. */
+const BOT_RELIST_MS = 60_000;
+/** What an agent may do, reading only: `workflows` has no such level. */
+const READ_GITHUB_PERMISSIONS: typeof AGENT_GITHUB_PERMISSIONS = Object.fromEntries(Object.keys(AGENT_GITHUB_PERMISSIONS).filter((name) => name !== "workflows").map((name) => [name, "read" as const]));
 
 type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback" | "org-codex";
 
@@ -738,6 +742,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         // The host dials again within seconds, and its hello makes what waits due.
         if (old && stale) socket.close(HOST_AGAIN, "say hello again");
         if (old) return { session, error: old };
+        // A session with no row is no person's: `routeBot` refuses it.
         if (this.botOf(session.key) !== null) return this.routeBot(session);
         const routed = await routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame), userOf: this.userOf }, session, member, slackUser);
         this.routeResolved(session, routed);
@@ -748,11 +753,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       computerStatus: () => this.apiComputerStatus(),
       admitted: (row) => this.admitSpend(row),
       wakeAhead: () => this.wakeAhead(),
-      planRefusal: async () => ((await this.needsSubscription()) ? freePlanRefusal(publicOrigin(this.env)) : undefined),
+      planRefusal: async (ofBot) => ((await this.needsSubscription()) ? (ofBot ? BOT_FREE_PLAN_REFUSAL : freePlanRefusal(publicOrigin(this.env))) : undefined),
       sendOwed: (call, body) => this.sendOwed(call, body),
       slackPerson: (slackUserId) => this.person(slackUserId),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
-      secretsFor: async (row) => row.bot ? [] : this.secrets.forSession(row.key, this.secretsOwner(row), this.scheduleKey(row.key)),
+      secretsFor: async (row) => row.bot !== null ? [] : this.secrets.forSession(row.key, this.secretsOwner(row), this.scheduleKey(row.key)),
       filePasses: async (sessionId, files) => {
         const token = await this.slackToken.get();
         return token ? filePasses(files, token, { organizationId: this.accountId(), sessionId }, env.BLUE_CHANNEL_ENCRYPTION_KEY) : {};
@@ -2857,7 +2862,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         return this.diskReported(event);
       case "token":
         try {
-          this.reply(ws, { t: "token", id: event.id, result: await this.tokenFor(event) });
+          this.reply(ws, { t: "token", id: event.id, result: await this.tokenFor(event, hostFeatures(ws).includes("published-bots")) });
         } catch (error) {
           this.reply(ws, { t: "token", id: event.id, error: errorText(error) });
         }
@@ -3242,11 +3247,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   /** The organization's managed models: no key in the host's credentials; the profile route that carries it, or a refusal. */
-  private async managedModel(key: string | null, orgKey?: string | null): Promise<{ credentials: ModelCredentials; route: ModelRoute; fallback: boolean }> {
+  private async managedModel(key: string | null, orgKey?: string | null, refusal = freePlanRefusal(publicOrigin(this.env))): Promise<{ credentials: ModelCredentials; route: ModelRoute; fallback: boolean }> {
     // A free organization (trial, or no plan) never runs on the managed models, whatever its key (2026-12-01):
     // the route is a refusal that says to connect a plan. Billing that cannot answer counts as paid (plan.ts).
     const { plan, known } = isPoolId(this.setting("accountId") ?? "") ? { plan: "paid", known: false } : await this.knownPlan();
-    const freePlan = known && plan === "free" ? { origin: publicOrigin(this.env) } : undefined;
+    const freePlan = known && plan === "free" ? refusal : undefined;
     return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles, freePlan, orgKey === undefined ? await this.orgModelKey() : orgKey)) };
   }
 
@@ -3261,7 +3266,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     const key = (await this.fallbacks.serving("anthropic", "api_key"))?.value ?? null;
     if (!key && this.platformModelsOff()) return { mode: "refuse", reason: "This organization keeps its sessions off OpenComputer's models, and has connected no Anthropic API key a published bot could run on." };
-    const { route } = await this.managedModel(key ? null : (await this.organizationModelKey()).key, key);
+    const { route } = await this.managedModel(key ? null : (await this.organizationModelKey()).key, key, BOT_FREE_PLAN_REFUSAL);
     // A self-hosted gateway's own key may be a subscription's token too.
     return route.mode === "profile" && route.profile === CLAUDE_OAUTH_PROFILE ? { mode: "refuse", reason: NO_MODEL_CREDENTIAL } : route;
   }
@@ -3614,9 +3619,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return [...this.ctx.storage.sql.exec<{ id: string }>("SELECT session_id AS id FROM sessions WHERE runner_key = ?", key)][0]?.id;
   }
 
-  /** The published bot a runner key's session runs as, or null: from its row, as a session's subject never changes. */
-  private botOf(key: string): string | null {
-    return [...this.ctx.storage.sql.exec<{ bot: string | null }>("SELECT bot FROM sessions WHERE runner_key = ?", key)][0]?.bot ?? null;
+  /** The published bot a runner key's session runs as, from its row, as a session's subject never changes. Null: a person's. Undefined: no such session, which is nobody's. */
+  private botOf(key: string): string | null | undefined {
+    return [...this.ctx.storage.sql.exec<{ bot: string | null }>("SELECT bot FROM sessions WHERE runner_key = ?", key)][0]?.bot;
   }
 
   /**
@@ -3631,7 +3636,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** Refuses what a host asks for a published bot's session and only a person's may have. */
   private personsOnly(key: string, what: string): void {
-    if (this.botOf(key) !== null) throw new Error(`${what} is not available to a published bot.`);
+    const bot = this.botOf(key);
+    if (bot === undefined) throw new Error("This computer does not know that session.");
+    if (bot !== null) throw new Error(`${what} is not available to a published bot.`);
   }
 
   private session(key: string): SessionRow | undefined {
@@ -3798,15 +3805,23 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       .map((installation) => ({ id: installation.id, accountLogin: installation.accountLogin }));
   }
 
-  /** Every repository the organization's installations grant, live from GitHub; cached for token selection. */
+  /**
+   * Every repository the organization's installations grant, live from GitHub; cached for token selection. The cache keeps
+   * what it had of an installation whose token failed, which the answer lacks: a repository missing from the cache is one
+   * no longer granted, and a published bot's clone of it is removed (`botWorkspaceRepos`).
+   */
   private async refreshRepositories(installations: ComputerInstallation[], timing?: DefinitionTiming): Promise<ComputerRepository[]> {
     const repositories: ComputerRepository[] = [];
+    const unanswered = new Set<string>();
     for (const installation of installations) {
       const minted = await timed(timing, "accountMs", this.account().mintGitHubInstallationToken({
         installationId: installation.id,
         permissions: { metadata: "read" },
       }));
-      if (minted.outcome !== "minted") continue;
+      if (minted.outcome !== "minted") {
+        if (minted.outcome !== "not_connected") unanswered.add(installation.id);
+        continue;
+      }
       for (let page = 1, more = true; more && page <= REPOSITORY_PAGES; page += 1) {
         const result = await timed(timing, "githubMs", listGitHubInstallationRepositories({ token: minted.token, page, perPage: 100, details: true }));
         for (const repository of result.repositories) {
@@ -3825,7 +3840,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       }
     }
     // Token selection needs only owner, name and installation; the index metadata stays out of storage.
-    this.put("repositories", JSON.stringify(repositories.map(({ description, language, pushedAt, ...kept }) => kept)));
+    const kept = this.cachedRepositories().filter((repository) => unanswered.has(repository.installationId));
+    this.put("repositories", JSON.stringify([...repositories, ...kept].map(({ description, language, pushedAt, ...rest }) => rest)));
     return repositories;
   }
 
@@ -3897,14 +3913,19 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   /**
-   * The answer to a host's `token`. With no session named the host asks for itself. A session it names is held to its
-   * subject: a published bot's gets a GitHub token on the bot's repositories and a key of its own, and pushes nothing.
+   * The answer to a host's `token`. A session it names is held to its subject: a published bot's gets a GitHub token on
+   * the bot's repositories and a key of its own, and pushes nothing. An ask for a bot's folder may name the bot instead,
+   * and gets the first of these. One that names neither is the host's own, for a helper: `besideBots`, on a host that
+   * runs published bots, it writes to no repository and gets no key, so one that should have named a bot cannot.
    */
-  private async tokenFor(event: Extract<CalvinHostToGateway, { t: "token" }>): Promise<CalvinGitHubToken> {
+  private async tokenFor(event: Extract<CalvinHostToGateway, { t: "token" }>, besideBots: boolean): Promise<CalvinGitHubToken> {
     const sessionId = this.keySession(event.sessionKey);
-    const subject: Subject = event.sessionKey === undefined ? { kind: "owner" } : await this.runnerSubject(event.sessionKey);
-    if (subject.kind === "none") throw new Error("This session has ended, or its bot is not running.");
     const kind = event.kind ?? "github";
+    const subject = await this.tokenSubject(event);
+    if (subject.kind === "none") throw new Error("This session has ended, or its bot is not running.");
+    if (event.sessionKey === undefined && kind !== "github" && (subject.kind === "bot" || (besideBots && (kind === "opencomputer" || kind === "automation-repo")))) {
+      throw new Error("This request names no session.");
+    }
     if (subject.kind === "bot" && kind !== "github" && kind !== "opencomputer") throw new Error("A published bot has no access to this repository.");
     switch (kind) {
       case "opencomputer":
@@ -3917,8 +3938,20 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       case "thread-history":
         return this.threadHistoryCredential(event.history);
       default:
-        return subject.kind === "bot" ? this.mintBotToken(subject.bot, event.repos, sessionId) : this.mintToken(event.repos, sessionId);
+        return subject.kind === "bot" ? this.mintBotToken(subject.bot, event.repos, sessionId) : this.mintToken(event.repos, sessionId, event.sessionKey === undefined && besideBots ? READ_GITHUB_PERMISSIONS : AGENT_GITHUB_PERMISSIONS);
     }
+  }
+
+  /**
+   * Whom a `token` is for. A bot it names is one that runs now, and the one its session runs as if it names that too.
+   * No one for a bot's session that has ended; a person's stays theirs.
+   */
+  private async tokenSubject({ sessionKey, bot }: Extract<CalvinHostToGateway, { t: "token" }>): Promise<Subject> {
+    if (bot === undefined && sessionKey === undefined) return { kind: "owner" };
+    const subject = await (sessionKey === undefined ? this.actors.org().subjectOf(bot!) : this.runnerSubject(sessionKey));
+    if (sessionKey !== undefined && subject.kind === "bot" && this.api.ended(sessionKey)) return { kind: "none" };
+    if (bot === undefined) return subject;
+    return subject.kind === "bot" && subject.bot === bot ? subject : { kind: "none" };
   }
 
   /**
@@ -3928,7 +3961,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private async mintBotToken(bot: string, repos: string[] | undefined, sessionId: string | undefined): Promise<{ token: string; expiresAt: string }> {
     const installations = await this.installations();
     let refused = "";
-    for (const list of [() => this.cachedRepositories(), () => this.relist()]) {
+    for (const list of [() => this.cachedRepositories(), () => this.relist("bot_relisted_at", BOT_RELIST_MS)]) {
       const listed = await list();
       if (!listed) break;
       const target = selectBotTokenTarget(repos, this.botRepos.of(bot), installations, listed);
@@ -3976,7 +4009,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * (`AGENT_GITHUB_PERMISSIONS`, never the App's runner administration).
    * `sessionId`: whom the host asks for, when it is a session.
    */
-  private async mintToken(repos: string[] | undefined, sessionId: string | undefined): Promise<{ token: string; expiresAt: string }> {
+  private async mintToken(repos: string[] | undefined, sessionId: string | undefined, permissions: typeof AGENT_GITHUB_PERMISSIONS): Promise<{ token: string; expiresAt: string }> {
     const installations = await this.installations();
     let target = selectTokenTarget(repos, installations, this.cachedRepositories());
     if (!target.ok && installations.length && repos?.some((repo) => !repo.includes("/"))) {
@@ -3985,7 +4018,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!target.ok) throw new Error(target.error);
     const minted = await this.account().mintGitHubInstallationToken({
       installationId: target.installationId,
-      permissionsUpTo: { ...AGENT_GITHUB_PERMISSIONS },
+      permissionsUpTo: { ...permissions },
       ...(target.repositories ? { repositories: target.repositories } : {}),
     });
     if (minted.outcome === "minted") return this.minted(minted, sessionId);
@@ -4019,10 +4052,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return listed ? among(listed) : known;
   }
 
-  /** The repositories listed now, because the kept list lacks one; undefined within `NAMED_RELIST_MS` of the last such listing. */
-  private async relist(): Promise<ComputerRepository[] | undefined> {
-    if (Date.now() - Number(this.setting("named_relisted_at") ?? 0) < NAMED_RELIST_MS) return undefined;
-    this.put("named_relisted_at", String(Date.now()));
+  /** The repositories listed now, because the kept list lacks one; undefined within `every` of the last such listing, as `stamp` has it. */
+  private async relist(stamp = "named_relisted_at", every = NAMED_RELIST_MS): Promise<ComputerRepository[] | undefined> {
+    if (Date.now() - Number(this.setting(stamp) ?? 0) < every) return undefined;
+    this.put(stamp, String(Date.now()));
     return this.refreshRepositories(await this.installations());
   }
 }

@@ -170,6 +170,12 @@ export function ensureConnectorSchema(sql: SqlStorage): void {
     CREATE TABLE IF NOT EXISTS connector_lost_sign_ins (
       connection_id TEXT PRIMARY KEY
     );
+    -- Connections whose server has not listed its tools since then, and what it did instead.
+    CREATE TABLE IF NOT EXISTS connector_problems (
+      connection_id TEXT PRIMARY KEY,
+      message TEXT NOT NULL,
+      since INTEGER NOT NULL
+    );
   `);
   // Whether the request made it, or found it already there.
   if (![...sql.exec("PRAGMA table_info(connector_creates)")].some((column) => column.name === "found")) {
@@ -197,6 +203,8 @@ export interface ConnectionView {
   tools: ToolCounts;
   /** Disconnected because the service no longer took its sign-in. */
   lost: boolean;
+  /** Why its tools could not be listed again, until they are. */
+  problem: { message: string; since: string } | null;
 }
 /** From what is stored, so that a list of connections asks no server. `changed`: held, and another definition of it is approved. */
 export interface ToolCounts {
@@ -371,11 +379,13 @@ export class ConnectorStore extends RpcTarget {
     )[0]!;
     const [total, approved, changed] = [Number(counted.total), Number(counted.approved), Number(counted.changed)];
     const lost = this.#rows("SELECT 1 FROM connector_lost_sign_ins WHERE connection_id = ?", id).length > 0;
+    const problem = this.#rows("SELECT message, since FROM connector_problems WHERE connection_id = ?", id)[0];
     return {
       connection,
       connector: this.connector(connection.connectorId)!,
       tools: { total, approved, held: total - approved, changed },
       lost,
+      problem: problem ? { message: String(problem.message), since: new Date(Number(problem.since)).toISOString() } : null,
     };
   }
 
@@ -422,6 +432,7 @@ export class ConnectorStore extends RpcTarget {
     this.#sql.exec("DELETE FROM connector_grants WHERE connection_id = ?", connectionId);
     this.#sql.exec("DELETE FROM connector_remote_protocols WHERE connection_id = ?", connectionId);
     this.#sql.exec("DELETE FROM connector_sign_ins WHERE connection_id = ?", connectionId);
+    this.#sql.exec("DELETE FROM connector_problems WHERE connection_id = ?", connectionId);
     if (!removed) return;
     this.#sql.exec("DELETE FROM connector_lost_sign_ins WHERE connection_id = ?", connectionId);
     this.#sql.exec("DELETE FROM connector_tools WHERE connection_id = ?", connectionId);
@@ -571,8 +582,21 @@ export class ConnectorStore extends RpcTarget {
         "UPDATE connector_connections SET listed_at = ?, revision = revision + ? WHERE connection_id = ?",
         listedAt, moved ? 1 : 0, connectionId,
       );
+      this.#sql.exec("DELETE FROM connector_problems WHERE connection_id = ?", connectionId);
     });
     return this.inventory(connectionId);
+  }
+
+  /** The server gave no list when asked at `askedAt`; the first time since it last did is kept. */
+  listingFailed(connectionId: string, message: string, askedAt: number): void {
+    const inventory = this.inventory(connectionId);
+    // Ended meanwhile, or a list asked for later is already in.
+    if (!inventory || this.connection(connectionId)?.state === "disconnected" || Date.parse(inventory.listedAt ?? "") > askedAt) return;
+    this.#sql.exec(
+      `INSERT INTO connector_problems (connection_id, message, since) VALUES (?, ?, ?)
+       ON CONFLICT(connection_id) DO UPDATE SET message = excluded.message`,
+      connectionId, message, askedAt,
+    );
   }
 
   /** Approves definitions as they were read at `revision`; the first approval connects the connection. */

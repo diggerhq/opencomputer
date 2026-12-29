@@ -9,6 +9,9 @@
 import { publishedMayCall } from "../../../services/managed-agents/src/auth/published-routes.js";
 import { DEFAULT_MANAGED_AGENTS_API_URL, type ManagedAgentsCaller, type ManagedAgentsEnv, mintManagedAgentsAssertion } from "./managed_agents";
 
+/** How long the door is waited for: it reads one row, and a person's own session waits with it. */
+const ANSWER_MS = 10_000;
+
 const MOUNT = /^\/api\/managed-agents(?:\/v1)?(?=\/)/;
 
 /** The refusal, or null to go on. Null for every caller that is not a session. */
@@ -22,12 +25,15 @@ export async function sessionKeyRefusal(env: ManagedAgentsEnv, caller: ManagedAg
     const answer = await fetch(`${base}/v1/me`, {
       headers: { "x-opencomputer-agent-token": await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller) },
       redirect: "manual",
+      signal: AbortSignal.timeout(ANSWER_MS),
     });
-    if (answer.ok) {
-      await answer.body?.cancel();
-      return null;
+    if (answer.status === 403) return new Response(answer.body, { status: 403, headers: { "content-type": answer.headers.get("content-type") ?? "text/plain" } });
+    // Yes is the identity asked for and nothing else: something in between may answer 200 too.
+    if (answer.status === 200) {
+      const identity = (await answer.json()) as { organizationId?: unknown } | null;
+      if (identity?.organizationId === caller.orgID) return null;
+      throw new Error("answered 200 without the caller's identity");
     }
-    if (answer.status === 403) return new Response(answer.body, { status: 403, headers: { "content-type": "application/json" } });
     await answer.body?.cancel();
     throw new Error(`answered ${answer.status}`);
   } catch (error) {

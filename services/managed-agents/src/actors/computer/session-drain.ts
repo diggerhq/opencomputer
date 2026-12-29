@@ -201,11 +201,19 @@ const COLUMNS: Array<[string, string]> = [
   ["thread_writer", "TEXT"],
   // The published bot it runs as (design 031 3.2), from `start`. Whether the bot takes messages now is Org's to say.
   ["bot", "TEXT"],
+  // When a published bot's session was last sent a frame that starts its runner; null once a runner of it reports itself.
+  ["start_sent_at", "INTEGER"],
 ];
+
+/** How long after such a frame a runner may still be on its way up: its clones are fetched before it first reports. */
+const START_LASTS_MS = 10 * 60_000;
+
+/** What a session's row says of a runner that has gone: it ended, or the host lost it. */
+const isGone = (status: string | null | undefined): boolean => status === "stopped" || status === "error";
 
 /** What a report says its runner takes, as `runner_features` keeps it: nothing said is nothing taken, and no runner is null. */
 function featuresOf(report: CalvinSessionReport): string | null {
-  if (report.status === "stopped" || report.status === "error") return null;
+  if (isGone(report.status)) return null;
   return JSON.stringify(Array.isArray(report.features) ? report.features.filter((f) => typeof f === "string").slice(0, 32) : []);
 }
 
@@ -231,15 +239,15 @@ export interface SessionsApiDeps {
   admitted: (row: ApiRow) => Promise<true | { refused: string }>;
   /** Wakes a parked machine for work that is about to come, and keeps a running one from parking (durable-object.ts `wakeAhead`). */
   wakeAhead: () => Promise<Ahead>;
-  /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
-  planRefusal?: () => Promise<string | undefined>;
+  /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected), in a published bot's words for its session; undefined: they are not. */
+  planRefusal?: (ofBot: boolean) => Promise<string | undefined>;
   /**
    * Why the connected host cannot be told of this session truthfully (host-bridge.ts `deliveryRefusal`, `subjectBlocked`);
    * undefined: it can. `bot`: what its frame will name.
    */
   blocked?: (spec: CalvinSessionSpec, bot?: PublishedBot) => string | undefined;
-  /** A published bot as a frame names it. Without this a bot's session is `blocked`. */
-  publishedBot?: (bot: string) => PublishedBot;
+  /** A published bot as a frame names it. */
+  publishedBot: (bot: string) => PublishedBot;
   /** The name a published bot has. */
   botName?: (bot: string) => string | null;
   /** A message waits in a session that is `blocked`: its people are told, once. */
@@ -684,6 +692,7 @@ export class ComputerSessionsApi {
    */
   async start(spec: StartSpec): Promise<void> {
     const s = spec.session;
+    if (spec.bot === undefined) throw new Error(`the start of ${s.id} does not say whom it runs as`);
     const slack = s.origin.slack;
     const key = slack?.teamId && slack.threadTs ? sessionKey(slack.teamId, slack.channelId, slack.threadTs) : s.id;
     const member = isMemberId(s.owner.id) ? s.owner.id : null;
@@ -832,7 +841,7 @@ export class ComputerSessionsApi {
     const spending = inbox.entries.filter((entry) => SPENDS.has(entry.kind));
     const row = this.row(sessionId);
     if (spending.length === 0 || !row) return inbox;
-    const refusal = await this.deps.planRefusal?.();
+    const refusal = await this.deps.planRefusal?.(row.bot !== null);
     const admitted = refusal ? undefined : await this.deps.admitted(row);
     if (admitted === true) return inbox;
     const log = this.log(sessionId);
@@ -856,6 +865,7 @@ export class ComputerSessionsApi {
     // Routing and secrets can also yield. Only the current session may start this folder.
     if (row.originType === "slack" && !this.hasRow(sessionId)) return;
     const id = crypto.randomUUID();
+    this.startSent(row);
     const sent = this.deps.send({
       t: "start", id, session: routed?.session ?? this.spec(row), ...as, epoch: inbox.epoch, lastSeq: inbox.lastSeq,
       ...(secrets ? { secrets } : {}), role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
@@ -885,12 +895,26 @@ export class ComputerSessionsApi {
    * wait for the computer a connected plan brings, unreported and waking nothing. Billing that cannot answer is no refusal.
    */
   private async planRefused(): Promise<boolean> {
-    return (await this.deps.planRefusal?.().catch(() => undefined)) !== undefined;
+    return (await this.deps.planRefusal?.(false).catch(() => undefined)) !== undefined;
   }
 
   /** What a frame with a spec says beside it (host-protocol/frames.ts `bot`): the bot, with the repositories it has now. Nothing: a person's. */
   private runsAs(row: ApiRow): { bot?: PublishedBot } {
-    return row.bot && this.deps.publishedBot ? { bot: this.deps.publishedBot(row.bot) } : {};
+    return row.bot === null ? {} : { bot: this.deps.publishedBot(row.bot) };
+  }
+
+  /** Before a frame with a spec: what the host asks for the session from here on may be for its start (`ended`). */
+  private startSent(row: ApiRow): void {
+    if (row.bot !== null) this.deps.sql.exec("UPDATE sessions SET start_sent_at = ? WHERE session_id = ?", this.now(), row.sessionId);
+  }
+
+  /**
+   * Whether a published bot's session has ended: its runner is gone and none is being started. The row alone does not
+   * say so: it stays `stopped` or `error` until the next runner reports itself, which is after that one's clones were asked for.
+   */
+  ended(key: string): boolean {
+    const row = [...this.deps.sql.exec<{ status: string | null; at: number | null }>("SELECT status, start_sent_at AS at FROM sessions WHERE runner_key = ?", key)][0];
+    return isGone(row?.status) && (row!.at === null || row!.at < this.now() - START_LASTS_MS);
   }
 
   /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
@@ -914,7 +938,8 @@ export class ComputerSessionsApi {
     let session = this.spec(row);
     this.requireSayable(session, this.runsAs(row).bot, entry);
     // Asked for beside the route and the secrets, so a message with files waits for the longest of them, and one without for nothing.
-    const passes = this.filePasses(row.sessionId, entry);
+    // None for a published bot: a pass reads with the organization's Slack app.
+    const passes = row.bot === null ? this.filePasses(row.sessionId, entry) : undefined;
     let model: RoutedApiSession["model"];
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {
@@ -947,6 +972,7 @@ export class ComputerSessionsApi {
       this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at), session_kind: session.kind, via: apiVia(entry.actor.via) });
     };
     const filePasses = passes && (await passes);
+    this.startSent(row);
     const outcome = await this.ask({
       t: "api",
       id: crypto.randomUUID(),
@@ -1343,7 +1369,8 @@ export class ComputerSessionsApi {
       featuresOf(report),
       report.key,
     );
-    if (report.status === "stopped" || report.status === "error") {
+    if (!isGone(report.status)) this.deps.sql.exec("UPDATE sessions SET start_sent_at = NULL WHERE runner_key = ? AND start_sent_at IS NOT NULL", report.key);
+    else {
       const row = this.rowByKey(report.key);
       if (row?.activeTurnId) this.deps.waitUntil(this.deps.scheduleRecover(this.now() + RECOVER_AFTER_MS + 1_000));
     }

@@ -70,7 +70,7 @@ export function docTools(w: Work, start?: StartBlock): CalvinTool[] {
     ),
     tool(
       DOC_EDIT,
-      'Edit the Doc: replace `old`, which must occur exactly once in the text doc_read returned, with `new`. A change to lines a person wrote is proposed to them instead of made. A bot\'s Doc is written by the bot\'s own thread and the person alone.',
+      'Edit the Doc: replace `old`, which must occur exactly once in the text doc_read returned, with `new`. A change to lines a person wrote is proposed to them instead of made. A bot\'s Doc is written by the bot\'s own thread and the person alone; a published bot\'s own thread proposes every change to its owner.',
       { old: z.string().describe('The text to replace; empty to append `new` at the end'), new: z.string() },
       ({ old, new: next }, call) =>
         answer('Doc not edited', async () => {
@@ -82,7 +82,7 @@ export function docTools(w: Work, start?: StartBlock): CalvinTool[] {
             return `Saved revision ${doc.rev}.${knew ? '' : ' Someone else had changed the Doc since you last read it, and their change is in it too: doc_read it.'}`;
           } catch (e) {
             doc = undefined; // whatever was refused, the next edit starts from a fresh read
-            if (e instanceof CloudError && e.reason === 'proposed') return 'These are a person\'s lines: the change is proposed to them and applies when they accept. Do not retry it.';
+            if (e instanceof CloudError && e.reason === 'proposed') return 'Not made yet: the change is proposed to a person, and applies when they accept. Do not retry it.';
             if (e instanceof CloudError && e.code === 'conflict') throw new Error('the Doc changed since you read it; doc_read it again, then edit');
             return explain({ doc_read_only: 'only the bot\'s own thread and the person write its Doc. What is said in a conversation of the bot reaches that thread by itself; from any other thread, tell_thread it what belongs there' })(e);
           }
