@@ -8,7 +8,8 @@
 //   follows the thread, and otherwise nobody's;
 // - the answer for a message is given once and kept, whichever app's delivery came first; nothing later changes it;
 // - an app that has not yet said whether it took a message is waited for, for a bounded time;
-// - an organization with no bot in Slack stores nothing here and asks nothing.
+// - an organization with no bot in Slack stores nothing here, and every message is its own app's: what is read is only
+//   whether there is a bot, and tables that are empty.
 //
 // A direct message is for its app, and is not asked about.
 
@@ -63,6 +64,9 @@ export function namedIn(sql: Sql, text: string): Named[] {
 
 /** Whether another app than the organization's own may be spoken to at all. */
 export const anyBot = (sql: Sql): boolean => sql.exec("SELECT 1 FROM bot_apps WHERE bot_token IS NOT NULL LIMIT 1").length > 0;
+
+/** Whether it is known whom the message is for. */
+export const isKnown = (sql: Sql, channel: string, ts: string): boolean => sql.exec("SELECT 1 FROM whom WHERE channel = ? AND ts = ?", channel, ts).length > 0;
 
 /** Whom the message is for, in the caller's transaction: as it was answered before, else by the rule, and kept. */
 export function whom(tx: Sql, { key, channel, ts }: Message, named: Named[]): Whom {

@@ -14,7 +14,7 @@ import { type ActorEnv, logOf, orgOf, slackOf, computerOf, threadWriterOf } from
 import { alarms } from "../../durable/alarms.js";
 import { type Emitter, emitter } from "../../telemetry/log-emitter.js";
 import { slackTsMs, type TelemetryEnv } from "../../telemetry/gateway.js";
-import { errorText, owed, RetryAfter } from "../../durable/outbox.js";
+import { errorText, NotYet, owed, RetryAfter } from "../../durable/outbox.js";
 import { idem } from "../../durable/idempotency.js";
 import { migrate } from "../../durable/migrations.js";
 import { type Principal, platformPrincipal } from "../../auth/principal.js";
@@ -89,7 +89,7 @@ import { surfaceIdFor } from "../../ids/surface-ids.js";
 import { marks } from "./marks.js";
 import { Names } from "./names.js";
 import { links, settings, threads } from "./tables.js";
-import { anyBot, caughtUp, MAIN, mainHasIt, missedSince, namedIn, said as namedSaid, whom } from "./whom.js";
+import { anyBot, caughtUp, isKnown, MAIN, mainHasIt, missedSince, namedIn, said as namedSaid, whom } from "./whom.js";
 import { eraseGroup, writers } from "./writers.js";
 import { type OwedPost, owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
 import { STEPS } from "./schema.js";
@@ -317,7 +317,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       }
       if (!job) return null;
       if (isOther(job)) {
-        oweProcess(this.sql, threadKey!, job);
+        // A stop is for what runs now: it does not wait until it is known whom a message is for.
+        oweProcess(this.sql, job.item === "stop" && this.waitsForWhom(threadKey!) ? `stop:${job.eventId}` : threadKey!, job);
         return null;
       }
       // Slack sends both `message` and `app_mention` for one mention, with different event ids: the first is the one.
@@ -392,8 +393,18 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   /** A message owed in this thread that will run as a turn (about to start its session); an unaddressed one queued before it is not. */
   private turnOwed(threadKey: string): boolean {
-    const rows = this.sql.exec<{ body: string | null }>("SELECT body FROM _owed WHERE grp = ? AND call = 'process'", processGroup(threadKey));
-    return rows.some((r) => r.body !== null && (JSON.parse(r.body) as { acked?: boolean }).acked === true);
+    return this.owedIn(threadKey).some((job) => !isOther(job) && job.acked === true);
+  }
+
+  /** Whether all that is owed in this thread is messages of which it is not known yet whom they are for. */
+  private waitsForWhom(threadKey: string): boolean {
+    const jobs = this.owedIn(threadKey);
+    return jobs.length > 0 && jobs.every((job) => !isOther(job) && job.undecided === true && !isKnown(this.sql, job.channelId, job.messageTs));
+  }
+
+  private owedIn(threadKey: string): Job[] {
+    const rows = this.sql.exec<{ body: string }>("SELECT body FROM _owed WHERE grp = ? AND call = 'process' AND body IS NOT NULL ORDER BY n", processGroup(threadKey));
+    return rows.map((r) => JSON.parse(r.body) as Job);
   }
 
 
@@ -475,7 +486,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     if (!job.undecided || !anyBot(this.sql)) return null;
     const key = sessionKey(job.teamId, job.channelId, job.threadTs);
     const is = this.sql.transaction(() => whom(this.sql, { key, channel: job.channelId, ts: job.messageTs }, []));
-    if ("waits" in is) throw new RetryAfter("whom it is for: the app named before it has not said", is.ms);
+    if ("waits" in is) throw new NotYet("whom it is for: the app named before it has not said", is.ms);
     return is.apps.includes(MAIN) ? null : { result: "ignored", reason: "for_another_app", addressed: addressedOf(job, threads.sessionOf(this.sql, key) !== undefined) };
   }
 

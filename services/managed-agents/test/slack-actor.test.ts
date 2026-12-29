@@ -1762,7 +1762,79 @@ describe("the Slack actor: whom a message is for, with a bot's app beside it", (
     expect(got[1]).toEqual([]);
   });
 
-  it("without a bot in Slack nothing is asked or stored, and direct messages never are", async () => {
+  it("waits for as many bots as were named, and is still tried as often as any message", async () => {
+    const { org, send, say, inputs } = await beside();
+    await say("<@UBOT> one", at(1));
+    for (let i = 2; i < 8; i++) await say("<@UBOT2> you", at(i), at(1));
+    await send("so", at(8), at(1));
+    const owes = () => inSlack(org, (exec) => exec("SELECT tries FROM _owed WHERE call = 'process'"));
+    for (let i = 2; i < 7; i++) {
+      await said(org, at(i), "sp_bot", false);
+      expect(await owes()).toEqual([{ tries: 0 }]);
+    }
+    await said(org, at(7), "sp_bot", false);
+    await settled(org);
+    expect(await inputs(at(1))).toEqual(["one", "so"]);
+  });
+
+  it("a stop does not wait for whom a message is, and still comes after a message that is known to be this app's", async () => {
+    const { org, send, say } = await beside();
+    const stop = (id: string, root: string) => slackOf(org).accept({ kind: "event", id, body: { type: "event_callback", event_id: id, team_id: "T1", event: { type: "agent_session_stopped", channel: "C1", thread_ts: root, user: "U1" } } });
+    const kinds = async (root: string) => (await callsOf(logOf(await sessionIdFor(`T1:C1:${root}`)))).map((c) => (c.args[1] as { kind: string }).kind);
+    await say("<@UBOT> one", at(1));
+    await say("<@UBOT2> two", at(2), at(1));
+    await send("three", at(3), at(1));
+    await stop("EvStop1", at(1));
+    await vi.waitFor(async () => expect(await kinds(at(1))).toEqual(["turn", "interrupt"]));
+    expect(await inSlack(org, (exec) => exec("SELECT tries FROM _owed WHERE call = 'process'"))).toEqual([{ tries: 0 }]);
+    await said(org, at(2), "sp_bot", false);
+    await settled(org);
+    expect(await kinds(at(1))).toEqual(["turn", "interrupt", "turn"]);
+    // One that is this app's is owed, and not yet run: the stop is for it.
+    await say("<@UBOT> one", at(10));
+    await say("<@UBOT2> two", at(11), at(10));
+    await send("three", at(12), at(10));
+    await send("<@UBOT> four", at(13), at(10));
+    await stop("EvStop2", at(10));
+    await said(org, at(11), "sp_bot", false);
+    await settled(org);
+    expect(await kinds(at(10))).toEqual(["turn", "turn", "turn", "interrupt"]);
+    // Nor does it pass one that waited, is now known to be this app's, and is tried again.
+    await say("<@UBOT> one", at(20));
+    await say("<@UBOT2> two", at(21), at(20));
+    await send("three", at(22), at(20));
+    await logOf(await sessionIdFor(`T1:C1:${at(20)}`)).set({ failures: 1 });
+    await said(org, at(21), "sp_bot", false);
+    await vi.waitFor(async () => expect(await kinds(at(20))).toEqual(["turn", "turn"]));
+    await stop("EvStop3", at(20));
+    await settled(org);
+    expect(await kinds(at(20))).toEqual(["turn", "turn", "turn", "interrupt"]);
+  });
+
+  it("is the organization's app's when Slack says it was mentioned, however the text has it", async () => {
+    const { org, say, inputs } = await beside();
+    await say("<@UBOT> one", at(1));
+    await say("<@UBOT2> two", at(2), at(1));
+    await said(org, at(2), "sp_bot", true);
+    const m = message({ text: "", ts: at(3), thread: at(1) });
+    m.body.event.text = "three";
+    await slackOf(org).accept(m);
+    await settled(org);
+    await say("four", at(4), at(1));
+    expect(await inputs(at(1))).toEqual(["one", "three", "four"]);
+  });
+
+  it("stores nothing for an organization without a bot in Slack, whose messages are all its app's", async () => {
+    const { org, say, inputs } = await beside();
+    await inSlack(org, (exec) => exec("DELETE FROM bot_apps"));
+    await say("<@UBOT> one", at(1));
+    await say("<@UBOT2> two", at(2), at(1));
+    await say("three", at(3), at(1));
+    expect(await inputs(at(1))).toHaveLength(3);
+    expect(await inSlack(org, (exec) => exec("SELECT ts FROM named UNION SELECT ts FROM whom"))).toEqual([]);
+  });
+
+  it("does not ask it of a direct message, nor take the name of an app that was removed for one", async () => {
     const { org, say, inputs } = await beside();
     await say("<@UBOT2> in private", at(1), undefined, { channel: "D1" });
     const asked = () => inSlack(org, (exec) => exec("SELECT ts FROM named UNION SELECT ts FROM whom"));
