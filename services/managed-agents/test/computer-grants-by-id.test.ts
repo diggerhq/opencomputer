@@ -165,6 +165,11 @@ describe("a person who only ever used an API key", () => {
         threadAudience: (thread) => stub.grantAudience(thread) as never,
         threadNames: async (thread) => [thread],
       });
+    // Both are known, so what keeps them apart is who they are, not that one is nobody.
+    for (const [thread, owner] of [[mine, userId], [another, "another-api-user"]] as const) {
+      const { ownerId, ownerIds } = (await stub.grantAudience(thread))!;
+      expect([ownerId, ...(ownerIds ?? [])]).toContain(owner);
+    }
     expect((await put(`session/${mine}`))!.status).toBe(200);
     expect((await put(`session/${another}`))!.status).toBe(404);
     expect((await put("user/me"))!.status).toBe(200);
