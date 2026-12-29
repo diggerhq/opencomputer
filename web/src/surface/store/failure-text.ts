@@ -42,6 +42,7 @@ const CODES: Record<string, string> = {
   no_approved_tools: 'none of its tools is approved now, so approve some first',
   tool_not_approved: 'one of its tools has changed, so read its tools again and approve them',
   not_connected: 'it is not connected any more',
+  unknown_member: 'someone you named is not in your organization any more',
   already_published: 'it is published already',
   invalid_request: 'something in it was not accepted',
   conflict: 'it changed meanwhile',
