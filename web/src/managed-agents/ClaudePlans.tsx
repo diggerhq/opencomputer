@@ -1,3 +1,4 @@
+import { ServiceLogo } from '@/components/service-logo'
 import { Pressable } from '@/components/ui/pressable'
 import { useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
@@ -61,7 +62,7 @@ type Action =
 
 function resetTime(value: string) {
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'At limit'
+  if (Number.isNaN(date.getTime())) return null
   const today = date.toDateString() === new Date().toDateString()
   return date.toLocaleString(undefined, {
     ...(!today && { weekday: 'short' }),
@@ -101,27 +102,28 @@ function PlanRow({
   const limited = plan.health === 'limited'
   const invalid = plan.health === 'invalid'
   const active = plan.active && runs && available && plan.health === 'ok'
-  const state =
-    limited && plan.limitedUntil
-      ? 'Resets ' + resetTime(plan.limitedUntil)
-      : invalid
-        ? 'Reconnect'
-        : active
-          ? 'In use'
-          : plan.health === 'unchecked'
-            ? 'Awaiting first use'
-            : plan.health === 'paused'
-              ? 'Paused'
-              : limited
-                ? 'At limit'
-                : 'Ready'
+  const reset = limited && plan.limitedUntil && resetTime(plan.limitedUntil)
+  const state = reset
+    ? 'Resets ' + reset
+    : invalid
+      ? 'Sign-in required'
+      : active
+        ? 'In use'
+        : plan.health === 'unchecked'
+          ? 'Awaiting first use'
+          : plan.health === 'paused'
+            ? 'Paused'
+            : limited
+              ? 'At limit'
+              : 'Ready'
   return (
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        'group/plan bg-panel relative flex items-center gap-2 py-2 pr-1 pl-1 sm:gap-3 sm:pr-2',
-        isDragging && 'shadow-overlay ring-ring z-10 rounded-lg ring-1',
+        'group/plan bg-panel relative flex items-center gap-1.5 rounded-lg border py-3 pr-1 pl-1 sm:gap-3 sm:pr-2',
+        count === 1 && 'pl-3',
+        isDragging && 'shadow-overlay ring-ring z-10 ring-1',
       )}
     >
       {count > 1 && (
@@ -139,7 +141,13 @@ function PlanRow({
           <GripVertical className="text-muted-foreground" />
         </Button>
       )}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <span
+        aria-hidden
+        className="bg-background flex size-9 shrink-0 items-center justify-center rounded-lg border"
+      >
+        <ServiceLogo service="claude" className="size-5" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
         <Pressable
           type="button"
           className="focus-visible:focus-ring text-foreground group/name flex min-w-0 items-center gap-2 rounded-sm text-left font-medium"
@@ -147,14 +155,6 @@ function PlanRow({
           aria-label={`Rename ${plan.label}`}
           onClick={() => open({ kind: 'rename', plan })}
         >
-          {count > 1 && (
-            <span
-              aria-hidden
-              className="text-muted-foreground text-xs font-normal tabular-nums"
-            >
-              {index + 1}
-            </span>
-          )}
           <span className="wrap-anywhere">{plan.label}</span>
           <Pencil
             aria-hidden
@@ -164,34 +164,30 @@ function PlanRow({
             )}
           />
         </Pressable>
-        {invalid && available ? (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={busy}
-            onClick={() => open({ kind: 'reconnect', plan })}
-          >
-            <RefreshCw />
-            Reconnect
-          </Button>
-        ) : (
-          <span
-            className={cn(
-              'text-muted-foreground inline-flex items-center gap-1.5 text-xs',
-              active &&
-                'bg-status-running-bg text-status-running rounded-full px-2 py-1 font-medium',
-              limited && 'text-status-pending',
-            )}
-          >
-            {active ? (
-              <span className="size-1.5 rounded-full bg-current" />
-            ) : limited ? (
-              <Clock3 className="size-3.5" />
-            ) : null}
-            {state}
-          </span>
-        )}
+        <span
+          className={cn(
+            'text-muted-foreground inline-flex items-center gap-1.5 text-xs',
+            limited && 'text-status-pending',
+            invalid && 'text-destructive',
+          )}
+        >
+          {limited && <Clock3 className="size-3.5 shrink-0" />}
+          {active && (
+            <span className="bg-status-running size-1.5 rounded-full" />
+          )}
+          {state}
+        </span>
       </div>
+      {invalid && available && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy}
+          onClick={() => open({ kind: 'reconnect', plan })}
+        >
+          Reconnect
+        </Button>
+      )}
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <Button
@@ -254,12 +250,14 @@ function PlanRow({
 }
 
 export function ClaudePlans({
+  header,
   subscription,
   available,
   runs,
   save,
   connect,
 }: {
+  header: (add: ReactNode) => ReactNode
   subscription: AgentSubscription
   available: boolean
   runs: boolean
@@ -336,32 +334,22 @@ export function ClaudePlans({
     </p>
   )
   return (
-    <div className="text-foreground space-y-2 border-t pt-3">
-      <span className="sr-only" role="status">
-        {announcement}
-      </span>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">
-          {plans.length > 1 ? 'Plan priority' : 'Your plan'}
-        </h3>
-        {available && (
+    <>
+      {header(
+        available && (
           <Button
             variant="outline"
             size="sm"
             disabled={busy}
             onClick={() => open({ kind: 'add' })}
           >
-            <Plus />
-            Add plan
+            <Plus /> Add plan
           </Button>
-        )}
-      </div>
-      {plans.length > 1 && (
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          Drag to reorder. Claude uses the first available plan and switches
-          back automatically after a reset.
-        </p>
+        ),
       )}
+      <span className="sr-only" role="status">
+        {announcement}
+      </span>
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -388,7 +376,7 @@ export function ClaudePlans({
       >
         <SortableContext items={shown} strategy={verticalListSortingStrategy}>
           <ol
-            className="bg-panel divide-y rounded-lg border [&>li:first-child]:rounded-t-lg [&>li:last-child]:rounded-b-lg"
+            className="text-foreground space-y-2"
             aria-label="Claude plans in priority order"
           >
             {shown.map((plan, index) => (
@@ -408,6 +396,12 @@ export function ClaudePlans({
           </ol>
         </SortableContext>
       </DndContext>
+      {plans.length > 1 && (
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          Drag to reorder. Claude uses the first available plan and switches
+          back after reset.
+        </p>
+      )}
       {!action && error}
       <Dialog
         open={!!action && action.kind !== 'remove'}
@@ -432,7 +426,7 @@ export function ClaudePlans({
                 ? 'Only the name changes. Your priority order stays the same.'
                 : action?.kind === 'reconnect'
                   ? 'Sign in again to keep this plan in its current position.'
-                  : 'Sign in with another Claude account. This plan starts at the end of your list.'}
+                  : 'Sign in with another Claude account. You can change its priority after sign-in.'}
             </DialogDescription>
           </DialogHeader>
           {action?.kind === 'rename' ? (
@@ -526,6 +520,6 @@ export function ClaudePlans({
             edit.mutate({ action: 'remove', id: action.plan.id })
         }}
       />
-    </div>
+    </>
   )
 }

@@ -247,7 +247,12 @@ export async function routeComputerDashboard(
     const input = await agentBody(request);
     if (input instanceof Response) return input;
     const purpose = input.purpose ?? "connect";
-    if (purpose !== "connect" && purpose !== "link") return problem(400, "invalid_request", "purpose must be connect or link");
+    if (purpose === "claude_plan") {
+      const result = await computer.agentClaudePlanCode(accountId, identity.userId, input.label, input.replaceId);
+      if (!result.ok) return problem(result.status, result.code, result.message);
+      return json({ code: result.code, expiresAt: new Date(result.expiresAt).toISOString(), receipt: result.receipt });
+    }
+    if (purpose !== "connect" && purpose !== "link") return problem(400, "invalid_request", "Unknown connect code purpose");
     const result = await computer.agentConnectCode(accountId, identity.userId, purpose);
     if (!result.ok) return problem(result.status, result.code, result.message);
     return json({ code: result.code, expiresAt: new Date(result.expiresAt).toISOString() });
