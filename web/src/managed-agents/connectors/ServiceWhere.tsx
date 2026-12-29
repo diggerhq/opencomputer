@@ -9,7 +9,7 @@ import {
   useReread,
   type Viewer,
 } from './accounts'
-import { startServiceEveryone, stopService, type Grant } from './api'
+import { startEveryone, startMine, stop, type Grant } from './api'
 import { saveAll, stops } from './save'
 import { WhereItWorks } from './WhereItWorks'
 
@@ -39,13 +39,21 @@ export function ServiceWhere({
     mutationFn: () =>
       saveAll([
         ...stops(grants, places, viewer.org, (grant) =>
-          stopService(connectionId, grant),
+          stop(connectionId, grant),
         ),
+        ...(places.mine && !before.mine
+          ? [
+              {
+                what: 'all your threads, on',
+                act: () => startMine(connectionId),
+              },
+            ]
+          : []),
         ...(places.everyone && !before.everyone
           ? [
               {
                 what: `everyone at ${viewer.org}, on`,
-                act: () => startServiceEveryone(connectionId),
+                act: () => startEveryone(connectionId),
               },
             ]
           : []),
@@ -67,7 +75,6 @@ export function ServiceWhere({
           grants={grants}
           places={places}
           onChange={changePlace}
-          mineLocked={`Turned on in a thread: when one asks for ${name}, answer “In all my threads”.`}
         />
       </TaskBody>
       <TaskFoot

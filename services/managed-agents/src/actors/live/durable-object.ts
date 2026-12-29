@@ -37,6 +37,7 @@ import type { FeedPush } from "../org/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { besideHosts, type HostRegionEnv } from "../../deployment-region.js";
+import { followingIn } from "../../object-moved.js";
 
 export interface LiveEnv extends HostRegionEnv {
   SESSION_LOG: { getByName(name: string): SessionLogWatch };
@@ -328,7 +329,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     const before = this.heads.get(`events:${sessionId}`);
     let lease: { head: string; machine?: string } | null;
     try {
-      lease = await this.env.SESSION_LOG.getByName(sessionId).watch(principalOf(a), until);
+      lease = await this.log(sessionId).watch(principalOf(a), until);
     } catch {
       return this.send(socket, { t: "detached", stream, reason: "unavailable" });
     }
@@ -439,7 +440,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
         let lease: { head: string; machine: string } | null | void;
         try {
           lease = call.principal
-            ? await this.env.SESSION_LOG.getByName(call.sessionId).watch(call.principal, until)
+            ? await this.log(call.sessionId).watch(call.principal, until)
             : await this.computer(call.org, call.sessionId).watch(call.sessionId, until);
         } catch {
           return this.detach(call, "unavailable");
@@ -520,6 +521,11 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
   private computer(org: string, sessionId: string): ComputerWatch {
     // The organization's first machine is named by the organization's id (section 34.1).
     return besideHosts(this.env.COMPUTERS, this.machines.get(sessionId) ?? org, this.env);
+  }
+
+  /** A session's log by its name, following a move as every other caller of a log does (actors/addresses.ts `logOf`). */
+  private log(sessionId: string): SessionLogWatch {
+    return followingIn("log", this.env.SESSION_LOG, sessionId);
   }
 
   /** The edge's credential check; null when it cannot be asked. */

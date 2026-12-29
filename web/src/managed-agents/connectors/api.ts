@@ -20,6 +20,12 @@ const connectionSchema = z.object({
   account: z.object({ id: z.string(), name: z.string() }).nullable(),
   owner: z.string(),
   state: z.enum(['pending', 'review', 'connected', 'disconnected']),
+  /** How many it has, as last read; `changed` are among the held. */
+  tools: z.object({
+    total: z.number(),
+    approved: z.number(),
+    changed: z.number(),
+  }),
   /** What its owner does now; a string, since the platform may learn new ones. */
   next: z.object({ action: z.string(), url: z.string().nullable() }).nullable(),
 })
@@ -60,16 +66,6 @@ const grantSchema = z.object({
 })
 /** One place an account works. */
 export type Grant = z.infer<typeof grantSchema>
-
-const attachmentsSchema = z.object({
-  attachments: z.array(
-    z.object({
-      connectionId: z.string(),
-      scope: z.string(),
-      subject: z.string(),
-    }),
-  ),
-})
 
 const BASE = '/managed-agents'
 
@@ -161,54 +157,33 @@ export const chooseTools = (
     toolsSchema,
   )
 
+/** Agents lose these from their next use, in every place. For a tool that changed: the change is refused. */
+export const takeBackTools = (connection: string, digests: string[]) =>
+  send(
+    'POST',
+    `/connections/${connection}/tools/unapprove`,
+    { digests },
+    toolsSchema,
+  )
+
+// Where an account works, at a connector or at a service OpenComputer has itself (Gmail, Linear…).
+
 export const listGrants = (connection: string) =>
   every(`/connections/${connection}/grants`, 'grants', grantSchema)
 
 const place = ({ scope, subject }: Pick<Grant, 'scope' | 'subject'>) =>
   scope === 'everyone'
     ? 'everyone/all'
-    : scope === 'user'
-      ? 'user/me'
-      : `${scope}/${encodeURIComponent(subject)}`
+    : `${scope}/${encodeURIComponent(subject)}`
 
 export const startMine = (connection: string) =>
   send('PUT', `/connections/${connection}/grants/user/me`, {})
 
-export const startEveryone = (connection: string, tools: Pin[]) =>
+/** `tools` for a connector's account; one at a service has none to choose. */
+export const startEveryone = (connection: string, tools?: Pin[]) =>
   send('PUT', `/connections/${connection}/grants/everyone/all`, { tools })
 
 export const stop = (
   connection: string,
   grant: Pick<Grant, 'scope' | 'subject'>,
 ) => send('DELETE', `/connections/${connection}/grants/${place(grant)}`)
-
-// The accounts at the services OpenComputer has itself (Gmail, Linear…) have a route of their own.
-
-/** Where the organization's built-in accounts work, by account. */
-export async function listServiceGrants() {
-  const { attachments } = await apiFetch(
-    `${BASE}/computer/service-connections`,
-    undefined,
-    attachmentsSchema,
-  )
-  const byAccount = new Map<string, Grant[]>()
-  for (const { connectionId, scope, subject } of attachments)
-    byAccount.set(connectionId, [
-      ...(byAccount.get(connectionId) ?? []),
-      { scope, subject, tools: null },
-    ])
-  return byAccount
-}
-
-export const startServiceEveryone = (connectionId: string) =>
-  send('POST', '/computer/service-connections', { connectionId })
-
-export const stopService = (
-  connectionId: string,
-  { scope, subject }: Pick<Grant, 'scope' | 'subject'>,
-) =>
-  send('DELETE', '/computer/service-connections', {
-    connectionId,
-    scope,
-    subject,
-  })

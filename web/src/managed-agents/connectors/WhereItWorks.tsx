@@ -11,7 +11,6 @@ export function WhereItWorks({
   grants,
   places,
   onChange,
-  mineLocked,
   everyoneSays = 'Their threads too, through your account.',
   everyoneMore,
 }: {
@@ -21,8 +20,6 @@ export function WhereItWorks({
   places: Places
   /** The one place that was ticked or unticked. */
   onChange: (place: keyof Places, on: boolean) => void
-  /** Why "All my threads" cannot be ticked here. */
-  mineLocked?: string
   everyoneSays?: string
   /** What else can be chosen for everyone, under their row. */
   everyoneMore?: ReactNode
@@ -35,14 +32,11 @@ export function WhereItWorks({
     <TaskPart title="Where it works" about={about}>
       <TickRow
         checked={places.mine}
-        disabled={!!mineLocked && !places.mine}
         onChange={(on) => onChange('mine', on)}
         icon={<User aria-hidden />}
         title="All my threads"
       >
-        {mineLocked && !places.mine
-          ? mineLocked
-          : 'Every thread and private bot of yours, from now on.'}
+        Every thread and private bot of yours, from now on.
       </TickRow>
       {viewer.alone && !has(grants, 'everyone') ? null : (
         <TickRow

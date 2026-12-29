@@ -5,7 +5,7 @@ import { verifySlackSignature } from "../src/channels/slack-events.js";
 import { type ComputerEdgeEnv, gatewayUrl, sizeFor } from "../src/actors/computer/config.js";
 import { FAILURE_CODES, failureMessage, failureNotice } from "../src/actors/computer/machine/failure.js";
 import { bytesToBase64Url, seal, unseal } from "../src/crypto/seal.js";
-import { DEFINITION_REPO_LIMIT, EAGER_REPO_COUNT, botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "../src/actors/computer/held-for-org/github.js";
+import { DEFINITION_REPO_LIMIT, EAGER_REPO_COUNT, botWorkspaceRepos, repositoryFolder, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "../src/actors/computer/held-for-org/github.js";
 import { constantTimeEqual, hostAuthorized, hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { takeHarnessPrefix } from "../src/actors/computer/held-for-org/model-access/harnesses.js";
 import {
@@ -471,21 +471,35 @@ describe("GitHub for the computer", () => {
     expect(pick(undefined, gone)).toEqual(refusedFor(/no repository/));
   });
 
-  // The host makes a clone again when its name or remote changes, and what only the old one had is lost.
-  it("lists a bot's repositories by names that stay, and never one that is now another repository's", () => {
+  // The host removes a clone whose name or remote changes, and what only it had is lost.
+  it("lists a bot's repositories by the folder each was given and the name its id has now, and none that is not listed", () => {
     const listed = (...of: [number, string][]) => of.map(([id, fullName]) => ({ id, fullName, installationId: "gh", defaultBranch: "main", archived: false }));
-    const row = (id: number, fullName: string) => ({ id, fullName });
-    const names = (...args: Parameters<typeof botWorkspaceRepos>) => botWorkspaceRepos(...args).map(({ name, remote }) => [name, remote.replace("https://github.com/", "")]);
+    const rows = [{ id: 1, fullName: "Acme/api", folder: "api" }];
+    const at = (fullName: string) => [{ name: "api", remote: `https://github.com/${fullName}`, branch: "main" }];
 
-    expect(botWorkspaceRepos([row(1, "Acme/api")], listed([1, "Acme/api"]))).toEqual([{ name: "api", remote: "https://github.com/Acme/api", branch: "main" }]);
-    // Renamed, or no longer listed: as it was given.
-    expect(names([row(1, "Acme/api")], listed([1, "Acme/core"]))).toEqual([["api", "Acme/api"]]);
-    expect(names([row(1, "Acme/api")], [])).toEqual([["api", "Acme/api"]]);
-    // Its old name is another's now.
-    expect(names([row(1, "Acme/api")], listed([1, "Acme/core"], [2, "acme/API"]))).toEqual([["core", "Acme/core"]]);
-    // One given later, of the same name, leaves the first as it was.
-    expect(names([row(3, "bob/web"), row(2, "Acme/web")], [])).toEqual([["web", "bob/web"], ["Acme-web", "Acme/web"]]);
-    expect(new Set(names([row(1, "o/x"), row(2, "a/x"), row(3, "o/a-x"), row(4, "o/a-x")], []).map(([name]) => name)).size).toBe(4);
+    expect(botWorkspaceRepos(rows, listed([1, "Acme/api"]))).toEqual(at("Acme/api"));
+    // Renamed, and its old name another repository's or nobody's.
+    expect(botWorkspaceRepos(rows, listed([1, "Acme/core"]))).toEqual(at("Acme/core"));
+    expect(botWorkspaceRepos(rows, listed([2, "Acme/api"], [1, "Acme/core"]))).toEqual(at("Acme/core"));
+    // Not listed: never by its name, which may be another's.
+    expect(botWorkspaceRepos(rows, listed([2, "Acme/api"]))).toEqual([]);
+    expect(botWorkspaceRepos(rows, [])).toEqual([]);
+
+    // The host refuses a session with more. Which are listed is by the rows alone, so one that comes back moves no other.
+    const many = Array.from({ length: 502 }, (_, n) => ({ id: n + 1, fullName: `Acme/r${n + 1}`, folder: `r${n + 1}` }));
+    const all = listed(...many.map(({ id, fullName }) => [id, fullName] as [number, string]));
+    expect(botWorkspaceRepos(many, all).map(({ name }) => name)).toEqual(many.slice(0, 500).map(({ folder }) => folder));
+    expect(botWorkspaceRepos(many, all.slice(1))).toHaveLength(499);
+  });
+
+  it("names a bot's folder as the host takes it, and as no other of the bot's is named", () => {
+    const folder = (fullName: string, ...taken: string[]) => repositoryFolder({ id: 7, fullName }, new Set(taken));
+    expect([folder("Acme/web"), folder("Acme/.github"), folder("Acme/a.b_c-d")]).toEqual(["web", "github", "a.b_c-d"]);
+    for (const none of ["_", "-", "__", "."]) expect(folder(`Acme/${none}`)).toBe(`Acme-${none}`);
+    expect(folder("_/_")).toBe("repository-7");
+    expect(folder("Acme/WEB", "web")).toBe("Acme-WEB");
+    expect(folder("Acme/web", "web", "acme-web")).toBe("repository-7");
+    expect(folder("Acme/web", "web", "acme-web", "repository-7", "repository-7-2")).toBe("repository-7-3");
   });
 
   it("signs a published bot's commits by its own name, as far as git would take it", () => {

@@ -19,10 +19,10 @@ for repo in "$@"; do
     continue
   fi
   ws_q "$clone" git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null || rc=$?
-  if [ "$rc" = 124 ]; then
-    ws_failed "$repo" "$(ws_why 'git gave no answer')"
+  if [ "$rc" = 1 ]; then
+    if ws_gone "$clone" "refs/heads/$branch"; then ws_ok "$repo"; else ws_failed "$repo" "$(ws_why "could not read refs/heads/$branch")"; fi
   elif [ "$rc" != 0 ]; then
-    ws_ok "$repo"
+    ws_failed "$repo" "$(ws_why "Command failed: git rev-parse refs/heads/$branch")"
   elif ws_q "$clone" git branch -D -- "$branch" >/dev/null; then
     # What a session's `git push -u` wrote about it.
     GIT_DIR=$ws_tmp/none timeout 10 git config --file "$ws_common/config" --remove-section "branch.$branch" 2>/dev/null </dev/null || :

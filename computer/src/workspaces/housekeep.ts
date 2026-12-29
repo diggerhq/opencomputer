@@ -45,8 +45,13 @@ type RepoStatus = WorkspaceStatus['repos'][number];
 
 const housekeepingFetch = limit(HOUSEKEEPING_FETCHES);
 const housekeepingPass = limit(HOUSEKEEPING_FETCHES);
-/** A run of ws-syncall.sh for `n` clones: each one's fetch is bounded by fetchTimeout, and what is asked after it by 20 s. */
-const syncAllTimeout = (n: number) => n * (fetchTimeout() + 20e3) + 60e3;
+/**
+ * A run of ws-syncall.sh for `n` clones: for each its fetch (fetchTimeout), the question for its base (20 s) and 60 s
+ * for the rest. The script's own limits on the rest add up to more, several minutes for a clone where every look and
+ * question takes as long as it may: enough of those, and the run is stopped here. Then no clone's answer is read,
+ * those already fetched included: each is reported as failed, and the next pass asks again.
+ */
+const syncAllTimeout = (n: number) => n * (fetchTimeout() + 80e3) + 60e3;
 
 /** A fast-forward's fields (ws-sync.sh `--only=forward`): `ff` is a string that says why not, `true` that it moved; `head` is origin/<b>, short. */
 function forwarded([state, head, why]: string[]): { ff: string | boolean | undefined; head?: string } {

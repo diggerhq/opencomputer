@@ -110,6 +110,10 @@ describe("computer session secrets (ported from dash-cal)", () => {
     const said = "A published bot has no secrets or variables.";
     await expect(s.request(BOTS.key, { name: "API", reason: "to call it" })).rejects.toThrow(said);
     expect((await submit(submission("API", "bot-value", "session", { k: BOTS.key, ch: "C3", th: "500.1" }), "U_OWNER")).errors).toEqual({ scope: said });
+    // `!var`, which stores with no form.
+    const inBots = { userId: "U_OWNER", channelId: "C3", threadTs: "500.1", session: { key: BOTS.key, ownerId: "U_OWNER" } };
+    await s.variableCommand(parseVariableCommand("!var REGION=eu")!, inBots, "!var REGION=eu");
+    expect(JSON.stringify(calls.at(-1)!.body)).toContain(said);
     expect(await s.forSession(BOTS.key, undefined)).toEqual([]);
     expect(pushes).toEqual([]);
   });

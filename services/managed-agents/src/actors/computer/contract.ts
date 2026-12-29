@@ -19,8 +19,8 @@ export type StartSpec = {
   role: RoleSpec | null;
   /** For a scheduled run's thread: the thread its schedule is on, whose connections and secrets it also gets (design 027 5.6). */
   scheduledBy?: string;
-  /** The published bot the session runs as, itself or a thread beneath it, by the name it has now; absent: a person's. Set once, with the session. */
-  bot?: { id: string; name: string | null };
+  /** The published bot the session runs as, itself or a thread beneath it, by the name it has now; null: a person's. Never left out: a start that does not say is refused. */
+  bot: { id: string; name: string | null } | null;
   harness?: string;
   trace?: string;
   /** Write its row and start nothing: its runner comes up with the first entry that arrives (design 028 3.4, a bot's conversation). */
@@ -130,6 +130,8 @@ export interface ComputerRpc {
    * A name of no session here is only itself.
    */
   grantSubjects(subject: string): Promise<string[]>;
+  /** The names a person's own grants of a built-in service may be stored under, the one a new one is stored under first. */
+  grantorNames(accountId: string, userId: string): Promise<string[]>;
   /** Told who a person of the session API is, before what they ask for: their sessions name them by the member id alone. */
   notePerson(accountId: string, userId: string): Promise<void>;
 

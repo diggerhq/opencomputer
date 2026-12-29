@@ -88,7 +88,7 @@ describe("session objects beside the hosts (design 029, S4)", () => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);
         if (entry.isDirectory()) walk(path);
-        else if (entry.name.endsWith(".ts") && !path.endsWith("src/deployment-region.ts")) {
+        else if (entry.name.endsWith(".ts") && !path.endsWith("src/deployment-region.ts") && !path.endsWith("src/object-moved.ts")) {
           readFileSync(path, "utf8").split("\n").forEach((line, index) => {
             // A call, not the declaration of a binding's shape (`getByName(name: string)`).
             if (/\bgetByName\((?!\w+: )/.test(line) && /COMPUTERS|LIVE\b|THREAD_WRITERS|computers|namespace\.getByName/.test(line) && !/timedStub\(/.test(line)) bare.push(`${path.slice(service.length)}:${index + 1}`);
@@ -98,6 +98,23 @@ describe("session objects beside the hosts (design 029, S4)", () => {
             if (/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/.test(read)) bare.push(`${path.slice(service.length)}:${index + 1} (the binding, read)`);
           });
         }
+      }
+    };
+    walk(join(service, "src"));
+    expect(bare).toEqual([]);
+  });
+
+  it("reaches no SessionLog except through a stub that follows a move", () => {
+    // A bare `SESSION_LOG.getByName` would keep calling an object that gave its rows away (object-moved.ts).
+    const bare: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (entry.name.endsWith(".ts"))
+          readFileSync(path, "utf8").split("\n").forEach((line, index) => {
+            if (/\benv\.SESSION_LOG\b/.test(line.replace(/followingIn\("log", (this\.)?env\.SESSION_LOG\b/g, ""))) bare.push(`${path.slice(service.length)}:${index + 1}`);
+          });
       }
     };
     walk(join(service, "src"));

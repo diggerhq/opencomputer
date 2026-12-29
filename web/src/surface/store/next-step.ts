@@ -25,7 +25,8 @@ export function onlyMergeable(results: ResultRow[]): ResultRow | null {
 
 /** `shown`: the question the person turned to, when there are several; else the oldest. */
 /** `refused`: the person's refused messages still to act on (`refusedNow`). */
-export function nextStep(thread: ThreadView, shown?: string | null, refused: Refused[] = []): NextStep | null {
+/** `ofBot`: on a bot's page, what is proposed to the bot itself: its thread is not the one read there. */
+export function nextStep(thread: ThreadView, shown?: string | null, refused: Refused[] = [], ofBot: ProposalRow[] = []): NextStep | null {
   const { proposals, results, session } = thread
   // What a published bot asks to use has its own card (BotAsks).
   const needs = thread.needs.filter((n) => !n.proposal)
@@ -36,7 +37,7 @@ export function nextStep(thread: ThreadView, shown?: string | null, refused: Ref
     const at = Math.max(0, needs.findIndex((n) => n.id === shown))
     return { kind: 'need', need: needs[at], at, of: needs.length }
   }
-  const proposal = proposals.find((p) => p.type !== 'done')
+  const proposal = [...proposals, ...ofBot].find((p) => p.type !== 'done')
   if (proposal) return { kind: 'proposal', proposal }
   // While it works, or once it is done, neither a merge nor a reply is the next thing to do.
   if (thread.done || session.status === 'running' || session.status === 'starting') return null

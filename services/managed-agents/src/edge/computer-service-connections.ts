@@ -2,8 +2,10 @@
  * The dashboard's view of what the organization's computer may use
  * (work 080): `/v1/computer/service-connections`.
  *
- * - GET lists every grant, including thread and personal ones made in Slack, so
- *   the dashboard is one place to audit what the computer can reach.
+ * - GET lists an admin every grant, including thread and personal ones made in
+ *   Slack, so the dashboard is one place to audit what the computer can reach;
+ *   anyone else the grants for everyone and their own: of their connection,
+ *   made by them, or for them.
  * - POST grants a connection to everyone on the computer: only an organization
  *   admin, and only with a connection of their own. The dashboard has no thread
  *   or Slack user to bind a narrower grant to; those come from Slack.
@@ -17,10 +19,10 @@
  */
 
 import type { ComputerGrantScope, ComputerServiceAttachment, Connection } from "../protocol.js";
-import { isPerson } from "../auth/principal.js";
 import type { RequestIdentity } from "./auth.js";
 import type { AccountDurableObject } from "./account-do.js";
 import { type ActorEnv, computerOf } from "../actors/addresses.js";
+import { personOf } from "./connectors/routes.js";
 
 export const COMPUTER_SERVICE_CONNECTIONS = "/v1/computer/service-connections";
 
@@ -40,6 +42,21 @@ export async function threadNames(env: Env, accountId: string, subject: string):
     console.warn(JSON.stringify({ level: "warn", event: "computer.grant_subjects_failed", accountId, message: error instanceof Error ? error.message : String(error) }));
     return [subject];
   }
+}
+
+/** A person's names in a built-in service's grants. It fails with its Computer: under the wrong name a grant would be a second one. */
+export async function grantorNames(env: Env, accountId: string, userId: string): Promise<string[]> {
+  return env.COMPUTERS ? await computerOf(env as unknown as ActorEnv, accountId).grantorNames(accountId, userId) : [userId];
+}
+
+/** The grants a person who is no admin may see. A Computer that cannot say their Slack name leaves out what only that name makes theirs. */
+async function seenBy(env: Env, { accountId, userId }: RequestIdentity, attachments: ComputerServiceAttachment[]): Promise<ComputerServiceAttachment[]> {
+  const names = await grantorNames(env, accountId, userId).catch((error) => {
+    console.warn(JSON.stringify({ level: "warn", event: "computer.grantor_names_failed", accountId, message: error instanceof Error ? error.message : String(error) }));
+    return [userId];
+  });
+  return attachments.filter((a) =>
+    a.scope === "everyone" || a.connection.ownerUserId === userId || names.includes(a.grantedBy) || (a.scope === "user" && names.includes(a.subject)));
 }
 
 type PublicConnection = Omit<Connection, "ownerUserId" | "externalAccountId" | "agentId" | "alias" | "kind">;
@@ -85,17 +102,18 @@ export async function routeComputerServiceConnections(
   if (url.pathname !== COMPUTER_SERVICE_CONNECTIONS) return null;
   // Requests through the computer API carry who asks only as `ocPrincipal` (no `principal`, no
   // `role`), so the computer's own key is refused, and admin is read, from it too.
-  const person = !identity.ocPrincipal || isPerson(identity.ocPrincipal);
-  if (identity.principal || !person || identity.kind !== "user" || identity.projectId) {
+  const person = personOf(identity);
+  if (!person) {
     return problem(403, "forbidden", "The computer's connections are managed by people, from the dashboard or Slack");
   }
   const account = env.ACCOUNTS.getByName(identity.accountId);
-  const admin = identity.role === "admin" || identity.ocPrincipal?.admin === true;
+  const { admin } = person;
 
   if (request.method === "GET") {
     const service = url.searchParams.get("service") ?? undefined;
     const attachments = await account.listComputerServiceAttachments(service);
-    return Response.json({ attachments: attachments.map(computerServiceAttachmentResponse) });
+    const seen = admin ? attachments : await seenBy(env, identity, attachments);
+    return Response.json({ attachments: seen.map(computerServiceAttachmentResponse) });
   }
   if (request.method !== "POST" && request.method !== "DELETE") {
     return problem(405, "method_not_allowed", "Use GET, POST or DELETE");

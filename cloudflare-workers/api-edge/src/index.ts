@@ -68,7 +68,8 @@ import {
   handleBotSlackCallback,
   handleComputerSlackCallback,
   handleComputerSlackConnect,
-  handleConnectorKeyForm,
+  connectorPage,
+  handleConnectorPage,
   handleComputerSlackWebhook,
   handleComputerAgentConnect,
   handleManagedAgentChannelConnection,
@@ -2559,15 +2560,20 @@ const edge = {
       path === "/api/managed-agents/computer/slack/events" &&
       req.method === "POST"
     ) {
-      return reportedEdgeCall(env, ctx, req, "/computer/slack/events", "slack", (f) => handleComputerSlackWebhook(req, env, "events", f));
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/events", "slack", (f) => handleComputerSlackWebhook(req, env, "/v1/webhooks/computer/slack/events", f));
     }
     if (
       path === "/api/managed-agents/computer/slack/interactivity" &&
       req.method === "POST"
     ) {
       return reportedEdgeCall(env, ctx, req, "/computer/slack/interactivity", "slack", (f) =>
-        handleComputerSlackWebhook(req, env, "interactivity", f),
+        handleComputerSlackWebhook(req, env, "/v1/webhooks/computer/slack/interactivity", f),
       );
+    }
+    // A published bot's own Slack app (design 031, 6.2): its address is in its manifest.
+    const botApp = /^\/api\/managed-agents\/computer\/slack\/(apps\/[\w.-]+\/(?:events|interactivity))$/.exec(path)?.[1];
+    if (botApp && req.method === "POST") {
+      return reportedEdgeCall(env, ctx, req, `/computer/slack/${botApp}`, "slack", (f) => handleComputerSlackWebhook(req, env, `/v1/webhooks/computer/slack/${botApp}`, f));
     }
     // The CLI's one-command subscription connect (work 082): the
     // dashboard-minted code in the body is the only credential, so it stays
@@ -2582,8 +2588,9 @@ const edge = {
     ) {
       return reportedEdgeCall(env, ctx, req, "/computer/connect", "connect", (f) => handleComputerSlackConnect(req, env, f));
     }
-    if (path === "/api/managed-agents/connect/header" && (req.method === "GET" || req.method === "POST")) {
-      return reportedEdgeCall(env, ctx, req, "/connect/header", "connect", (f) => handleConnectorKeyForm(req, env, f));
+    const connectPage = connectorPage(path);
+    if (connectPage && (req.method === "GET" || req.method === "POST")) {
+      return reportedEdgeCall(env, ctx, req, `/connect/${connectPage.split("/").pop()}`, "connect", async (f) => handleConnectorPage(req, env, connectPage, await authDashboard(req, env), f));
     }
     if (path === "/api/managed-agents/computer/agent/connect") {
       return reportedEdgeCall(env, ctx, req, "/computer/agent/connect", "connect", (f) => handleComputerAgentConnect(req, env, f));
