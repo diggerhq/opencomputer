@@ -71,7 +71,8 @@ export class RemoteServer {
   #protocol: RemoteProtocol | undefined;
   #credential: HeaderCredential | undefined;
   #renewed = false;
-  #nextId = 1;
+  /** Calls that share a session run at once, each with its own RemoteServer, and a cancellation names only an id. */
+  #nextId = Math.floor(Math.random() * 2 ** 30);
 
   constructor(
     private readonly access: RemoteAccess,
@@ -312,8 +313,9 @@ function parse(text: string): RpcMessage | RpcMessage[] | null {
   }
 }
 
-/** No spaces, line breaks or characters nobody sees: a name is shown to people and to the model as one word. */
-const isToolName = (name: string) => name.length > 0 && name.length <= 256 && !/[\s\p{C}]/u.test(name);
+/** One word, with nothing nobody sees and nothing that ends the brackets it is shown to the model in. */
+const isToolName = (name: string) =>
+  name.length > 0 && name.length <= 256 && !/[\s\p{C}\p{Default_Ignorable_Code_Point}\u2800[\]"]/u.test(name);
 
 const brief = (text: unknown) => String(text).replace(/\s+/g, " ").slice(0, 300);
 

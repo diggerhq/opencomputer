@@ -160,9 +160,12 @@ function progressToken(params: Record<string, unknown>): string | number | undef
   return typeof token === "string" || typeof token === "number" ? token : undefined;
 }
 
+/** What closes a quote, looks as if it did, or keeps ours from closing. */
+const QUOTES = /["\\\u00ab\u00bb\u02ba\u02dd\u02ee\u05f4\u201c-\u201f\u2033\u2036\u275d\u275e\u3003\u301d-\u301f\uff02\uff3c\u{1f676}-\u{1f678}]/gu;
+
 /** A name on one line, short, and without the quotes it is put between; "" when nobody could see it. */
 const plain = (name: string): string =>
-  name.replace(/[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]+/gu, " ").replace(/["\u201c-\u201f\u00ab\u00bb]/g, "'")
+  name.replace(/[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]+/gu, " ").replace(QUOTES, "'")
     .trim().slice(0, SOURCE_MAX).replace(/\p{Cs}$/u, "").trim();
 
 /**
@@ -174,6 +177,9 @@ function sourceOf({ connectorName, accountLabel }: Pick<OfferedTool, "connectorN
   if (!name && !label) return "";
   return name && label && label !== name ? `"${name} (${label})"` : `"${name || label}"`;
 }
+
+/** A connector in a sentence of ours. */
+const named = (connectorName = ""): string => (plain(connectorName) ? `"${plain(connectorName)}"` : "The connector");
 
 /**
  * What the machine's own server tells the model before it has searched for a tool: which services
@@ -241,8 +247,8 @@ async function callTool(
   notify?: (message: RpcMessage) => void,
 ): Promise<CallOutcome> {
   const { connectors } = deps;
-  const refuse = (code: CallRefusal, connector = "The connector"): CallOutcome => ({
-    error: { code: -32602, message: REFUSALS[code](connector), data: { code } },
+  const refuse = (code: CallRefusal, connectorName?: string): CallOutcome => ({
+    error: { code: -32602, message: REFUSALS[code](named(connectorName)), data: { code } },
   });
   const note: CallNote = { requestId: call.requestId, argumentBytes: bytesOf(call.args) };
   let admission = await connectors.beginCall(audience, call.alias, note);
@@ -253,6 +259,7 @@ async function callTool(
   if ("refused" in admission) return refuse(admission.refused, admission.connectorName);
 
   const { lease, connectionId, connectorName, accountLabel, tool } = admission.admitted;
+  const connector = named(connectorName);
   let end: CallEnd = { outcome: "failed", answerBytes: 0 };
   try {
     const access = await connectors.remoteAccess(connectionId, audience.sessionKey);
@@ -269,10 +276,10 @@ async function callTool(
     const well = !answer.error && answer.result?.isError !== true && answer.result?.resultType !== "input_required";
     end = { outcome: well ? "answered" : "tool_error", answerBytes: bytesOf(answer.result ?? answer.error) };
     if (well) deps.waitUntil(deps.succeeded({ service: connectorName, connection: { id: connectionId, label: accountLabel } }));
-    if (answer.error) return failed(`${connectorName} refused the call: ${String(answer.error.message).slice(0, 2_000)}`);
+    if (answer.error) return failed(`${connector} refused the call: ${String(answer.error.message).slice(0, 2_000)}`);
     const result = answer.result ?? {};
     if (result.resultType === "input_required") {
-      return failed(`${connectorName} asked for more from the person before it goes on, which connectors do not support yet.`);
+      return failed(`${connector} asked for more from the person before it goes on, which connectors do not support yet.`);
     }
     return {
       result: {
@@ -286,10 +293,10 @@ async function callTool(
     end = { outcome: error.trouble, answerBytes: 0 };
     if (challengeParameter(error.challenge, "error") === "insufficient_scope") {
       const asked = await connectors.wantScopes(connectionId, scopesIn(challengeParameter(error.challenge, "scope")));
-      if (asked) return failed(`${connectorName} wants more access for this than it was given. Whoever connected it can connect it again, and will be asked for that access then.`);
+      if (asked) return failed(`${connector} wants more access for this than it was given. Whoever connected it can connect it again, and will be asked for that access then.`);
     }
     return failed(
-      `${connectorName}: ${error.message}.${error.maybeDone ? " Whether the call was carried out is not known: check before trying it again." : ""}`,
+      `${connector}: ${error.message}.${error.maybeDone ? " Whether the call was carried out is not known: check before trying it again." : ""}`,
     );
   } finally {
     deps.waitUntil(connectors.endCall(lease, end));

@@ -178,10 +178,24 @@ describe('the connectors endpoint', () => {
     p.status = 403;
     p.error = JSON.stringify({ error: { code: 'session_key_required', message: 'secret words' } });
     await list();
+    p.error = JSON.stringify({ error: { code: 'sk-ant-secret-words' } });
+    await list();
     const lines = said.mock.calls.map((c) => c.join(' '));
     said.mockRestore();
     expect(lines).toContain('connectors: the tools were not listed: the platform answered 403 (session_key_required) without a list');
-    expect(lines.join()).not.toContain('secret words');
+    expect(lines).toContain('connectors: the tools were not listed: the platform answered 403 without a list');
+    expect(lines.join()).not.toMatch(/secret.words/);
+  });
+
+  it('a turn waits less for a list once there is one', async () => {
+    let now = Date.now();
+    const { p, link, list } = await setup({ now: () => now });
+    await list();
+    now += 60_000;
+    p.slowMs = 700;
+    const t0 = Date.now();
+    expect(await link.drift()).toBe('none');
+    expect(Date.now() - t0).toBeLessThan(650);
   });
 
   it('a harness that never lists holds up no turn', async () => {
