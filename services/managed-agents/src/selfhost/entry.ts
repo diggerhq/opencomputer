@@ -175,11 +175,6 @@ export default {
       url.pathname = "/v1/computer/slack/callback";
       request = new Request(url, request);
     }
-    // A published bot's own Slack app names the same proxy path (webhooks.ts botAppCallback).
-    if (url.pathname === "/api/managed-agents/computer/slack/apps/callback") {
-      url.pathname = "/v1/computer/slack/apps/callback";
-      request = new Request(url, request);
-    }
     // The Slack-native Connect link (connections.ts connectUrl) names the same proxy path.
     if (url.pathname === "/api/managed-agents/computer/connect") {
       url.pathname = "/v1/computer/connect";

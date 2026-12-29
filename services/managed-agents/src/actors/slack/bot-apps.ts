@@ -3,13 +3,13 @@
 // lost leaves `unknown`, and no second app is made while the first may be there.
 
 import type { BotSlack, BotSlackFailure, BotSlackState } from "../../api-objects/bot-slack.js";
-import { createSlackAppFromManifest, SlackApiError, uninstallSlackApp } from "../../channels/slack-api.js";
+import { createSlackAppFromManifest, SlackApiError, slackTokenTeam, uninstallSlackApp } from "../../channels/slack-api.js";
 import { slackAuthorizationUrl, slackCreationFailure } from "../../channels/slack-setup.js";
 import { seal, unseal } from "../../crypto/seal.js";
 import type { Reply, Refusal } from "../../durable/rpc-reply.js";
 import type { Sql } from "../../durable/sql.js";
 import { mintId } from "../../ids/session-ids.js";
-import { sealAddress } from "../../slack-api/bot-address.js";
+import { sealAddress, sealInstallLink } from "../../slack-api/bot-address.js";
 import { BOT_SCOPES, botManifest, slackAppName } from "./bot-manifest.js";
 import { settings } from "./tables.js";
 import { slackTokenDead } from "../../slack-api/web-api.js";
@@ -32,6 +32,7 @@ interface Row {
   client_id: string | null;
   team_id: string | null;
   team_name: string | null;
+  returns: number;
 }
 
 export interface BotAppsAt {
@@ -55,15 +56,15 @@ export interface StartBotApp {
 const refused = (reason: string, message: string, more: Record<string, unknown> = {}): Refusal => ({ ok: false, code: "refused", status: 409, message, reason, ...more });
 
 function rowOf(sql: Sql, bot: string): Row | null {
-  const row = sql.exec<Row & Record<string, string | number | null>>("SELECT bot, attempt, name, state, since, failure, retry_key, app_id, client_id, team_id, team_name FROM bot_apps WHERE bot = ?", bot)[0];
+  const row = sql.exec<Row & Record<string, string | number | null>>("SELECT bot, attempt, name, state, since, failure, retry_key, app_id, client_id, team_id, team_name, returns FROM bot_apps WHERE bot = ?", bot)[0];
   if (!row) return null;
   return row.state === "creating" && row.since + CREATING_MS < Date.now() ? { ...row, state: "unknown", since: row.since + CREATING_MS } : row;
 }
 
 export const redirectOf = (at: BotAppsAt) => `${at.origin}/api/managed-agents/computer/slack/apps/callback`;
 
-/** `link`: whether who asks may put it in Slack, and so is given the link to allow it. */
-export async function botApp(at: BotAppsAt, bot: string, link: boolean): Promise<BotSlack> {
+/** `linkFor`: the member who asks, when they may put it in Slack: they are given a link to allow it, which is theirs alone. */
+export async function botApp(at: BotAppsAt, bot: string, linkFor: string | null): Promise<BotSlack> {
   const row = rowOf(at.sql, bot);
   if (!row) return { state: "none" };
   const teamId = row.team_id ?? settings.get(at.sql, "slackTeamId");
@@ -73,19 +74,18 @@ export async function botApp(at: BotAppsAt, bot: string, link: boolean): Promise
     attempt: row.attempt,
     state: row.state,
     since: new Date(row.since).toISOString(),
-    ...(link && click
+    ...(linkFor !== null && click
       ? {
           installUrl: slackAuthorizationUrl({
             clientId: row.client_id!,
             scopes: BOT_SCOPES,
-            // Good until the app is installed, as an admin may take days. It is no secret: only a code of this very app is taken with it.
-            state: await sealAddress({ org: at.org, attempt: row.attempt }, at.sealKey),
+            state: await sealInstallLink({ org: at.org, bot, attempt: row.attempt, by: linkFor, returns: row.returns }, at.sealKey),
             redirectUri: redirectOf(at),
             ...(teamId ? { teamId } : {}),
           }),
         }
       : {}),
-    ...(row.failure ? { failure: { code: row.failure, message: words(row.failure, row.name, teamName ?? "your Slack") } } : {}),
+    ...(row.failure ? { failure: { code: row.failure, message: words(row.failure, row.name, teamName ?? "your Slack", row.app_id !== null) } } : {}),
     ...(teamId ? { team: { id: teamId, name: teamName! } } : {}),
     ...(row.app_id ? { app: { id: row.app_id, name: row.name, ...(row.state === "active" && teamId ? { url: `https://slack.com/app_redirect?app=${row.app_id}&team=${teamId}` } : {}) } } : {}),
   };
@@ -94,14 +94,15 @@ export async function botApp(at: BotAppsAt, bot: string, link: boolean): Promise
 /** Makes the app, unless an attempt is there that is not `failed`: then says how that one stands. */
 export async function startBotApp(at: BotAppsAt, ask: StartBotApp): Promise<Reply<{ slack: BotSlack; made: boolean }>> {
   const there = rowOf(at.sql, ask.bot);
-  if (there && (there.state !== "failed" || (ask.retryKey !== undefined && there.retry_key === ask.retryKey))) return { ok: true, slack: await botApp(at, ask.bot, true), made: false };
-  if (!settings.get(at.sql, "slackTeamId")) return refused("slack_not_connected", "Connect your organization's Slack first. A bot is added to the same workspace.");
+  if (there && (there.state !== "failed" || (ask.retryKey !== undefined && there.retry_key === ask.retryKey))) return { ok: true, slack: await botApp(at, ask.bot, ask.by), made: false };
+  const teamId = settings.get(at.sql, "slackTeamId");
+  if (!teamId) return refused("slack_not_connected", "Connect your organization's Slack first. A bot is added to the same workspace.");
   const attempt = mintId("bsa");
   const name = slackAppName(ask.name);
   const address = `${at.origin}/api/managed-agents/computer/slack/apps/${await sealAddress({ org: at.org, attempt }, at.sealKey)}`;
   // Sealing let other calls in, and one of them may have started an attempt.
   const now = rowOf(at.sql, ask.bot);
-  if (now?.attempt !== there?.attempt) return { ok: true, slack: await botApp(at, ask.bot, true), made: false };
+  if (now?.attempt !== there?.attempt) return { ok: true, slack: await botApp(at, ask.bot, ask.by), made: false };
   at.sql.exec(
     "INSERT OR REPLACE INTO bot_apps (bot, attempt, name, state, since, started_by, retry_key) VALUES (?, ?, ?, 'creating', ?, ?, ?)",
     ask.bot,
@@ -112,6 +113,14 @@ export async function startBotApp(at: BotAppsAt, ask: StartBotApp): Promise<Repl
     ask.retryKey ?? null,
   );
   const became = (state: Row["state"], failure: FailureCode | null) => at.sql.exec("UPDATE bot_apps SET state = ?, failure = ?, since = ? WHERE attempt = ?", state, failure, Date.now(), attempt);
+  // An app is made in its token's workspace and can be added to no other. Slack does not document that it names the
+  // workspace of such a token, so one it does not name goes on, and the install is what refuses another (bot-install.ts).
+  const tokens = await slackTokenTeam(ask.configurationToken);
+  if (tokens && tokens !== teamId) {
+    became("failed", "other_workspace");
+    console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_not_made", bot: ask.bot, attempt, outcome: "failed", error: "other_workspace" }));
+    return { ok: true, slack: await botApp(at, ask.bot, ask.by), made: true };
+  }
   try {
     const app = await createSlackAppFromManifest(ask.configurationToken, botManifest(name, { events: `${address}/events`, interactivity: `${address}/interactivity`, redirect: redirectOf(at) }));
     const secrets = await seal(JSON.stringify({ client: app.clientSecret, signing: app.signingSecret }), at.sealKey, "bot-slack-app", secretContext(at.org, ask.bot, attempt));
@@ -123,7 +132,7 @@ export async function startBotApp(at: BotAppsAt, ask: StartBotApp): Promise<Repl
     // Slack's own code, and where in our manifest it points: the token is in no log.
     console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_not_made", bot: ask.bot, attempt, outcome: code ? "failed" : "unknown", error: error instanceof SlackApiError ? error.code : "internal", ...(error instanceof SlackApiError && error.manifestErrors?.[0]?.pointer ? { at: error.manifestErrors[0].pointer.slice(0, 120) } : {}) }));
   }
-  return { ok: true, slack: await botApp(at, ask.bot, true), made: true };
+  return { ok: true, slack: await botApp(at, ask.bot, ask.by), made: true };
 }
 
 /** Takes the bot's app out of Slack and forgets it, or an attempt whose answer was lost. The app itself stays in Slack's list of apps. */
@@ -181,7 +190,8 @@ function faultOf(pointer: string): FailureCode {
   return /url/.test(pointer) ? "address_not_accepted" : "app_not_accepted";
 }
 
-function words(code: FailureCode, name: string, team: string): string {
+/** `made`: the app is there, in whichever workspace. */
+function words(code: FailureCode, name: string, team: string, made: boolean): string {
   switch (code) {
     case "app_limit_reached":
       return `${team}'s Slack already has ten apps, the most a free Slack allows. Remove one there, or upgrade Slack.`;
@@ -198,15 +208,17 @@ function words(code: FailureCode, name: string, team: string): string {
     case "app_not_accepted":
       return "Slack did not accept the app as we described it. That is ours to fix: your token is fine, and so is the bot.";
     case "not_allowed":
-      return `Nobody clicked Allow for ${name}. Open Slack's page again, or ask an admin of ${team}'s Slack to.`;
+      return `Nobody clicked Allow for ${name}. Open Slack's page again. If it says an admin has to approve the app, ask one of ${team}'s Slack, then click Allow.`;
     case "not_completed":
-      return "Slack did not finish adding the app. Click Allow again.";
+      return `Slack did not finish adding the app. Click Allow again. If Slack says it cannot be added to ${team}, its token was from another workspace: remove it here and start again with a token from ${team}'s Slack.`;
     case "permissions_missing":
       return `${name} was not given everything it asked for in Slack. Click Allow again and leave all of it on.`;
     case "whole_enterprise":
       return `${name} can be added to one workspace, not to a whole Slack organization. Click Allow again and choose ${team}.`;
     case "other_workspace":
-      return `That token was from another Slack workspace. Make one in ${team}'s Slack and paste it.`;
+      return made
+        ? `That token was from another Slack workspace, so the app ${name} was made there, and it cannot be added to ${team}'s Slack. It is yours to delete, at api.slack.com/apps. Then make a token in ${team}'s Slack and paste it.`
+        : `That token is from another Slack workspace, so no app was made. Make a token in ${team}'s Slack and paste it.`;
     case "removed_from_slack":
       return `Someone removed ${name} from ${team}'s Slack. Its Slack chats stay readable here.`;
   }

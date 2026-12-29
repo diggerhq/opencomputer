@@ -91,8 +91,8 @@ export interface SlackRpc extends ThreadWriterBinder {
   startBotApp(p: Principal, ask: { bot: string; name: string; configurationToken: string; retryKey?: string }): Promise<Reply<{ slack: BotSlack; made: boolean }>>;
   /** Out of Slack too; `slack_unavailable` when Slack did not do it, and then it is still there. */
   dropBotApp(p: Principal, bot: string): Promise<Reply<object>>;
-  /** Slack's Allow page came back. Its sealed `state` named the attempt; there is no caller to name. */
-  installBotApp(attempt: string, back: InstallReturn): Promise<InstallOutcome>;
+  /** Slack's Allow page came back to the bot's owner, by a link that had seen `returns` of them. */
+  installBotApp(p: Principal, attempt: string, returns: number, back: InstallReturn): Promise<InstallOutcome>;
   // The team router: the Slack object named `slack-team:<teamId>` holds which organization a workspace links to.
   claimTeam(teamId: string, org: string): Promise<{ ok: true } | { ok: false; holder: string }>;
   teamOrg(): Promise<string | null>;

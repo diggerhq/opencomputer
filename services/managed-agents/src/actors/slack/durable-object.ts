@@ -1405,19 +1405,14 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   // ------------------------------------------------------------------ the published bots' own apps (bot-apps.ts)
 
   private async botAppsFor(p: Principal): Promise<BotAppsAt> {
-    const at = await this.botApps();
-    if (p.org !== at.org) throw new Error("forbidden: another organization's bot");
-    return at;
-  }
-
-  private async botApps(): Promise<BotAppsAt> {
     await this.ready();
     const org = this.org();
+    if (p.org !== org) throw new Error("forbidden: another organization's bot");
     return { sql: this.sql, org, origin: this.publicOrigin(), sealKey: this.env.BLUE_CHANNEL_ENCRYPTION_KEY };
   }
 
-  async botApp(p: Principal, bot: string, owner: boolean): ReturnType<SlackRpc["botApp"]> {
-    return botApp(await this.botAppsFor(p), bot, owner);
+  async botApp(p: Principal, bot: string, link: boolean): ReturnType<SlackRpc["botApp"]> {
+    return botApp(await this.botAppsFor(p), bot, link ? p.subject : null);
   }
 
   async startBotApp(p: Principal, ask: Parameters<SlackRpc["startBotApp"]>[1]): ReturnType<SlackRpc["startBotApp"]> {
@@ -1428,8 +1423,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     return dropBotApp(await this.botAppsFor(p), bot);
   }
 
-  async installBotApp(attempt: string, back: Parameters<SlackRpc["installBotApp"]>[1]): ReturnType<SlackRpc["installBotApp"]> {
-    return installBotApp(await this.botApps(), attempt, back);
+  async installBotApp(p: Principal, attempt: string, returns: number, back: Parameters<SlackRpc["installBotApp"]>[3]): ReturnType<SlackRpc["installBotApp"]> {
+    return installBotApp(await this.botAppsFor(p), attempt, returns, back);
   }
 
   // ------------------------------------------------------------------ the team router (`slack-team:<teamId>`)

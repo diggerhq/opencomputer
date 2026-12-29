@@ -1,5 +1,5 @@
 // The install of a published bot's own Slack app (design 031, 6.1): what Slack's Allow page comes back with. It is
-// taken only for the organization's own workspace. The bot's token stays here, sealed: it reaches no machine (guarantee 9).
+// taken only for the organization's own workspace, once for each link, from the owner who was given it (webhooks.ts). The bot's token stays here, sealed: it reaches no machine (guarantee 9).
 
 import type { BotSlackFailure } from "../../api-objects/bot-slack.js";
 import { exchangeSlackOAuthCode, SlackApiError, uninstallSlackApp } from "../../channels/slack-api.js";
@@ -11,8 +11,8 @@ import { settings } from "./tables.js";
 
 /** What the redirect carried. */
 export type InstallReturn = { code: string } | { error: string };
-/** `bot`: whose page the person is sent to; none when the attempt is not there any more. */
-export type InstallOutcome = { ok: true; bot: string } | { ok: false; bot?: string };
+/** `spent`: the link had its return, or its attempt is not there any more. Otherwise the bot's page says why not. */
+export type InstallOutcome = { ok: true } | { ok: false; spent?: true };
 
 interface Attempt {
   bot: string;
@@ -25,21 +25,23 @@ interface Attempt {
 
 const waiting = "state IN ('awaiting_consent', 'awaiting_approval')";
 
-/** Takes the install, or keeps why not for the bot's page. An app that is in Slack already is left as it is by a return that fails. */
-export async function installBotApp(at: BotAppsAt, attempt: string, back: InstallReturn): Promise<InstallOutcome> {
-  const row = at.sql.exec<Attempt & Record<string, string | null>>("SELECT bot, attempt, state, app_id, client_id, secrets FROM bot_apps WHERE attempt = ?", attempt)[0];
-  if (!row?.app_id || !row.client_id || !row.secrets) return { ok: false };
+/** Takes the install once for each link, or keeps why not for the bot's page. An app that is in Slack already is left as it is by a return that fails. */
+export async function installBotApp(at: BotAppsAt, attempt: string, returns: number, back: InstallReturn): Promise<InstallOutcome> {
+  const row = at.sql.exec<Attempt & Record<string, string | null>>("UPDATE bot_apps SET returns = returns + 1 WHERE attempt = ? AND returns = ? RETURNING bot, attempt, state, app_id, client_id, secrets", attempt, returns)[0];
+  if (!row?.app_id || !row.client_id || !row.secrets) return { ok: false, spent: true };
   const { bot } = row;
   const not = (code: BotSlackFailure["code"], state: "awaiting_consent" | "failed" = "awaiting_consent"): InstallOutcome => {
     at.sql.exec(`UPDATE bot_apps SET state = ?, failure = ?, since = ? WHERE attempt = ? AND ${waiting}`, state, code, Date.now(), attempt);
     console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_not_installed", bot, attempt, reason: code }));
-    return { ok: false, bot };
+    return { ok: false };
   };
   if ("error" in back) {
+    if (back.error === "access_denied") return not("not_allowed");
+    if (back.error === "invalid_team_for_non_distributed_app") return not("other_workspace", "failed");
     // Slack documents no answer for "an admin was asked"; should one come, its code names the approval.
-    if (!/approv/i.test(back.error)) return not("not_allowed");
+    if (!/approv/i.test(back.error)) return not("not_completed");
     at.sql.exec(`UPDATE bot_apps SET state = 'awaiting_approval', failure = NULL, since = ? WHERE attempt = ? AND ${waiting}`, Date.now(), attempt);
-    return { ok: false, bot };
+    return { ok: false };
   }
   if (!settings.get(at.sql, "slackTeamId")) return not("not_completed");
   const app = { clientId: row.client_id, clientSecret: (await appSecrets(at, { bot, attempt, secrets: row.secrets })).client };
@@ -77,8 +79,8 @@ export async function installBotApp(at: BotAppsAt, attempt: string, back: Instal
   if (!kept.length) {
     // Its owner took it out while Slack was asked.
     await undo();
-    return { ok: false };
+    return { ok: false, spent: true };
   }
   console.log(JSON.stringify({ level: "info", event: "slack.bot_app_installed", bot, attempt, teamId: valid.grant.teamId }));
-  return { ok: true, bot };
+  return { ok: true };
 }
