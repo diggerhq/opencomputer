@@ -50,6 +50,8 @@ const RUNNER: readonly Route[] = [
   ["PUT", /^\/v1\/computer\/work\/results\/[a-z0-9_]+$/],
   ["PUT", /^\/v1\/computer\/work\/results\/[a-z0-9_]+\/review$/],
   ["POST", /^\/v1\/computer\/work\/proposals$/],
+  // Its owner, asked for what it cannot reach (design 031 5).
+  ["POST", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/asks$/],
   // Its threads' names, places and ends, and its schedules.
   ["PUT", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/title$/],
   ["PUT", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/track$/],

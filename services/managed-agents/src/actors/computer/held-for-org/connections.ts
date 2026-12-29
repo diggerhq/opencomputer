@@ -213,6 +213,8 @@ export class ComputerConnections {
   async request(sessionKey: string, req: ConnectionRequest): Promise<void> {
     const session = this.deps.session(sessionKey);
     if (!session) throw new Error(`unknown session ${sessionKey}`);
+    // The runner asks the bot's owner instead (design 031 5); this is for one that did not.
+    if (await this.deps.publishedBot(session.key)) throw new Error(PUBLISHED_BOT_TEXT);
     if (!isService(req.service)) throw new Error(`unknown service ${String(req.service)}: use one of ${CONNECTION_SERVICES.join(", ")}`);
     const reason = typeof req.reason === "string" ? req.reason : "";
     const r = await this.deps.slack("chat.postMessage", {

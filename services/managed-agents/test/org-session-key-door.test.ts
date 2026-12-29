@@ -45,7 +45,7 @@ const RUNNER = [
   "POST /sessions", "GET /sessions/{}", "GET /sessions/{}/events", "POST /sessions/{}/turns", "POST /sessions/{}/interrupt",
   "GET /sessions/{}/attachments", "GET /sessions/{}/attachments/{}/url", "PUT /sessions/{}/attachments/{}", "POST /sessions/{}/attachments/{}/complete", "POST /sessions/{}/attachments/{}/fail",
   "GET /work/overview", "GET /work/threads/{}/start", "GET /work/threads/{}/links", "GET /work/threads/{}/page", "PUT /work/threads/{}/page", "GET /work/threads/{}/doc", "PUT /work/threads/{}/doc",
-  "PUT /work/threads/{}/attention", "POST /work/needs/{}/withdraw", "PUT /work/threads/{}/ready", "PUT /work/results/{}", "PUT /work/results/{}/review", "POST /work/proposals",
+  "PUT /work/threads/{}/attention", "POST /work/needs/{}/withdraw", "PUT /work/threads/{}/ready", "PUT /work/results/{}", "PUT /work/results/{}/review", "POST /work/proposals", "POST /work/threads/{}/asks",
   "PUT /work/threads/{}/title", "PUT /work/threads/{}/track", "PUT /work/threads/{}/done",
   "POST /work/threads/{}/schedules", "POST /work/threads/{}/schedules/{}", "POST /work/threads/{}/schedules/{}/end",
 ].map((route) => route.replace(" ", " /computer"));

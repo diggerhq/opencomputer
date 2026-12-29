@@ -108,6 +108,12 @@ function submission(connectionId: string, scope: string, m: Record<string, strin
 }
 
 describe("granting a connection from Slack (work 080)", () => {
+  it("shows nobody a button for a published bot's session (design 031 5)", async () => {
+    published = true;
+    await expect(c.request(SESSION.key, { service: "linear", reason: "To file the bug" })).rejects.toThrow(PUBLISHED_BOT_TEXT);
+    expect(calls).toEqual([]);
+  });
+
   it("request_connection posts a Grant button in the session's thread, for known services only", async () => {
     await c.request(SESSION.key, { service: "linear", reason: "To file the bug" });
     const post = last("chat.postMessage");

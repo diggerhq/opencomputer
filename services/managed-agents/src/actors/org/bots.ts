@@ -443,6 +443,10 @@ function mutation(tx: Tx, p: Principal, name: string, args: object): Refusal | n
 const WORDS: Record<string, string> = {
   conflict: "The Doc has changed since baseRev.",
   not_open: "The need is not open any more.",
+  stale: "Who can talk to the bot changed after it asked. Nothing was added.",
+  press_a_choice: "What a bot can use is answered by a choice, not in words.",
+  owner_only: "The bot's owner answers this, signed in.",
+  owner_cannot_give: "Only an organization admin can let a bot for everyone use a connection.",
   too_many_changes: "The change is too large to keep who wrote each line. Save it in smaller parts.",
   ...CLOSED_WORDS,
   owner_gone: "The bot's owner has left the organization.",
