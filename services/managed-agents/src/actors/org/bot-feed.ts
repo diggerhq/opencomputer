@@ -268,8 +268,11 @@ function placeOf(sql: Sql, bot: string, text: string, sees: Sees): number | null
   const n = parts[2];
   if (sees.part) {
     if (n === "") return 0;
-    const row = typeof n === "string" ? sql.exec<{ n: number }>("SELECT n FROM bot_event WHERE key = ? AND bot = ?", n, bot)[0] : undefined;
-    return row && feedRows(sql, bot, { before: row.n, limit: 1, sees }).rows[0]?.n === row.n ? row.n : null;
+    if (typeof n !== "string") return null;
+    const row = sql.exec<{ n: number }>("SELECT n FROM bot_event WHERE key = ? AND bot = ?", n, bot)[0];
+    if (row) return feedRows(sql, bot, { before: row.n, limit: 1, sees }).rows[0]?.n === row.n ? row.n : null;
+    // Its event went with its thread: the place is still one, so what came after it is read, not passed over.
+    return sql.exec<{ n: number }>("SELECT n FROM bot_event_gone WHERE key = ? AND bot = ?", n, bot)[0]?.n ?? null;
   }
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= given(sql) ? n : null;
 }

@@ -88,10 +88,10 @@ const arrange: MutationFn = (tx, p: Principal, args) => {
   for (const i of change) {
     const id = `${sid}:${i.id}`;
     // The default as a row, so that the op has a before to go back to.
-    if (!have.has(i.id)) tx.sql.exec("INSERT INTO arrangement (id, session_id, thing, visible, set_by, version, audience) VALUES (?, ?, ?, 1, NULL, ?, ?)", id, sid, i.id, tx.version(), s.audience);
+    if (!have.has(i.id)) tx.sql.exec("INSERT INTO arrangement (id, session_id, thing, visible, set_by, version, audience) VALUES (?, ?, ?, 1, NULL, ?, ?)", id, sid, i.id, tx.version(), heldAudience(s));
     ch.set("arrangement", id, { visible: i.visible ? 1 : 0, set_by: by });
   }
-  return applied({ op: ch.op({ name: "page.set", args: { sid, items: change }, sessionId: sid, audience: s.audience }) });
+  return applied({ op: ch.op({ name: "page.set", args: { sid, items: change }, sessionId: sid, audience: heldAudience(s) }) });
 };
 
 /** `page.set { sid, summary?, replies?, items? }`. A refusal of either part undoes the other (run.ts). */

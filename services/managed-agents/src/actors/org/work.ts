@@ -18,7 +18,7 @@ import { parse } from "./parse-json.js";
 import { IS_CONVERSATION, descendantsOf, isConversation, nameOfMember, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
 import { personKey, personOf, selfOf } from "./conversations.js";
 import { docOf } from "./mutations/doc.js";
-import { needsFor, openNeeds, shownNeeds } from "./needs.js";
+import { needsFor, openNeeds, toldTo } from "./needs.js";
 import { arrangementOf, forgetThing } from "./page.js";
 import { IN_TRACK_WHERE, LEGACY_KINDS, project } from "./legacy-projection.js";
 import { linkActor } from "./actor.js";
@@ -210,7 +210,7 @@ export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; done?: b
     found.push(...page.slice(0, limit));
   }
   const rows: (Row & { audience: string })[] = [];
-  for (const s of found) rows.push(sessionRow(sql, s));
+  for (const s of found) rows.push(sessionRow(sql, toldTo(sql, p, s)));
   for (const raw of rawResults(sql, found.map((s) => s.id))) rows.push(feedRow("result", raw));
   for (const s of found) for (const raw of arrangementOf(sql, s.id)) rows.push(feedRow("arrangement", raw));
   const last = found[found.length - 1];
@@ -221,7 +221,7 @@ export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; done?: b
 export function thread(sql: Sql, p: Principal, sessionId: string, legacy?: boolean): { rows: Row[] } | null {
   const s = readSession(sql, sessionId);
   if (!s || !seesSession(sql, p, s)) return null;
-  const rows: (Row & { audience: string })[] = [sessionRow(sql, s)];
+  const rows: (Row & { audience: string })[] = [sessionRow(sql, toldTo(sql, p, s))];
   for (const raw of rawResults(sql, [sessionId])) rows.push(feedRow("result", raw));
   for (const raw of arrangementOf(sql, sessionId)) rows.push(feedRow("arrangement", raw));
   return { rows: shaped(sql, rows, legacy) };
@@ -261,7 +261,7 @@ export function search(sql: Sql, p: Principal, q: { q: string; limit?: number; l
     (s) => rank(words, s.title ?? s.agent ?? s.first ?? "", [s.agent ?? "", s.first ?? "", ...parse<string[]>(s.former, [])].join(" ")),
     ({ id }) => {
       const s = readSession(sql, id);
-      return s && seesSession(sql, p, s) ? sessionRow(sql, s) : null;
+      return s && seesSession(sql, p, s) ? sessionRow(sql, toldTo(sql, p, s)) : null;
     },
   );
   best(
@@ -340,20 +340,16 @@ export function stateOf(sql: Sql, s: SessionRec): "done" | "needs_you" | "finish
 }
 export const nameOf = (s: SessionRec): string => s.title ?? summaryOf(s).agentTitle ?? summaryOf(s).title ?? "Untitled";
 
-/** A thread's state as `p` is told it: that all it waits on is an answer no agent hears of (`needsFor`) is not said. */
-const stateFor = (sql: Sql, p: Principal, s: SessionRec): ReturnType<typeof stateOf> =>
-  stateOf(sql, s.blocked === 1 && s.subject !== null && needsFor(sql, p, s.id).length === 0 && shownNeeds(sql, s.id).length > 0 ? { ...s, blocked: 0 } : s);
-
 /** What list_work and the start block say to `p` of each of `rows`; `results`, by thread, as the one asking wants them. */
 const lines = <R>(sql: Sql, p: Principal, rows: SessionRec[], results: Map<string, R>, none: R): ThreadLine<R>[] =>
   rows.map((s) => ({
     id: s.id,
     title: nameOf(s),
     parent: s.parent_session,
-    state: stateFor(sql, p, s),
+    state: stateOf(sql, toldTo(sql, p, s)),
     outcome: s.outcome,
     status: statusOf(summaryOf(s)),
-    needs: needsFor(sql, p, s.id).map((n) => ({ id: n.id, what: n.what })),
+    needs: needsFor(sql, p, s).map((n) => ({ id: n.id, what: n.what })),
     results: results.get(s.id) ?? none,
     schedules: liveSchedules(sql, s.id).map((l) => scheduleLine(sql, l)),
     ...(isConversation(sql, s) ? { conversation: { key: s.conversation_key!, spokeAt: s.last_active_at === null || summaryOf(s).lastSeq === 0 ? null : iso(s.last_active_at), waits: waits(sql, s) } } : {}),

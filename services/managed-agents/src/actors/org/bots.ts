@@ -24,7 +24,7 @@ import { INBOX_MAX_WAITING } from "../session-log/contract.js";
 import type { BotGrant } from "../computer/contract.js";
 import { cardOf, changeAudience, listed } from "./bot-grants.js";
 import { audienceOfBot, closedOf, isPublished, mayTalk, publishedAs, stateOf } from "./bot-state.js";
-import { conversationKeyOf, feedEnd, feedOf, needOf, type FeedPage, type Sees } from "./bot-feed.js";
+import { feedEnd, feedOf, needOf, type FeedPage, type Sees } from "./bot-feed.js";
 import { observedSince, usesOf } from "./bot-uses.js";
 import type { BotEventsQuery, BotSlackAct, BotWrite, BotWritten, CreateSession } from "./contract.js";
 import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf, keyFor, personOf, storedKey } from "./conversations.js";
@@ -34,7 +34,7 @@ import { IDEM_TTL_MS } from "./limits.js";
 import { docOf } from "./mutations/doc.js";
 import { runMutation } from "./mutations/run.js";
 import { makeBot } from "./mutations/thread.js";
-import { needsFor, readNeed } from "./needs.js";
+import { hearing, needsFor, readNeed } from "./needs.js";
 import { parse } from "./parse-json.js";
 import { descendantsOf, isConversation, readSession, topOf, type SessionRec } from "./records.js";
 import { createSession, NOT_DELETED, patchSession, refusal } from "./sessions.js";
@@ -126,24 +126,14 @@ export function carded(sql: Sql, p: Principal, id: string): SessionRec | Refusal
 /** Whether `p` reads less than all of a published bot's feed: everyone but its owner. */
 const readsPart = (p: Principal, bot: SessionRec): boolean => isPublished(bot) && p.kind !== "platform" && !ownsSession(p, bot);
 
-/**
- * The threads whose needs and events `p` reads here. Beneath a published bot an agent that is not the bot's own reads its
- * own conversation's and no other's (design 031 2, guarantee 8), whatever else it reaches: each can be made to say what it reads.
- */
-function heardBy(sql: Sql, p: Principal, bot: SessionRec): SessionRec[] {
-  const seen = [bot, ...descendantsOf(sql, bot.id)].filter((s) => seesSession(sql, p, s));
-  if (p.kind !== "agent" || !isPublished(bot) || p.session === bot.id) return seen;
-  const own = readSession(sql, p.session!);
-  const key = own && conversationKeyOf(sql, own);
-  return seen.filter((s) => s.id !== bot.id && conversationKeyOf(sql, s) === key);
-}
+/** The threads in and beneath `bot` whose needs and events `p` reads (needs.ts `hearing`). */
+const heardBy = (sql: Sql, p: Principal, bot: SessionRec): SessionRec[] => [bot, ...descendantsOf(sql, bot.id)].filter((s) => seesSession(sql, p, s)).filter(hearing(sql, p));
 
-/** Which events of `bot` `p` reads. What its owner alone is asked and told is no agent's (needs.ts `needsFor`). */
+/** Which events of `bot` `p` reads. What its owner alone is asked and told is nobody else's (needs.ts `needsFor`), also where another could see the bot's own thread. */
 function feedSees(sql: Sql, p: Principal, bot: SessionRec): Sees {
   const sees = seesSql(sql, p, () => heardBy(sql, p, bot));
   if (!readsPart(p, bot)) return sees;
-  const own = p.kind === "agent" ? " AND bot_event.type != 'bot.grants.changed' AND json_extract(bot_event.data, '$.need.proposal') IS NULL" : "";
-  return { ...sees, sql: `(${sees.sql})${own}`, part: true };
+  return { ...sees, sql: `(${sees.sql}) AND bot_event.type != 'bot.grants.changed' AND json_extract(bot_event.data, '$.need.proposal') IS NULL`, part: true };
 }
 const endFor = (sql: Sql, p: Principal, bot: SessionRec): string => feedEnd(sql, bot.id, readsPart(p, bot) ? feedSees(sql, p, bot) : undefined);
 
@@ -234,7 +224,7 @@ function conversationView(sql: Sql, p: Principal, bot: SessionRec, s: SessionRec
     botId: bot.id,
     sessionId: s.id,
     status: statusOf(summaryOf(s)),
-    needs: needsFor(sql, p, s.id).map((n) => needTo(p, needOf(sql, n))),
+    needs: needsFor(sql, p, s).map((n) => needTo(p, needOf(sql, n))),
     createdAt: iso(s.created_at),
     lastMessageAt: isoOrNull(last),
   };
@@ -318,7 +308,7 @@ export function listNeeds(sql: Sql, p: Principal, id: string, conversation?: str
   const key = conversation === undefined ? undefined : storedKey(bot, p.subject, conversation);
   const needs = heardBy(sql, p, bot)
     .filter((s) => s.done_at === null || bot.done_at !== null)
-    .flatMap((s) => needsFor(sql, p, s.id).map((n) => ({ at: n.created_at, need: needOf(sql, n) })))
+    .flatMap((s) => needsFor(sql, p, s).map((n) => ({ at: n.created_at, need: needOf(sql, n) })))
     .filter(({ need }) => key === undefined || need.conversation === key)
     .sort((a, b) => a.at - b.at || (a.need.id < b.need.id ? -1 : 1));
   return { ok: true, needs: needs.map(({ need }) => needTo(p, need)) };

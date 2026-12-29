@@ -13,7 +13,7 @@ import { RESUME } from "../schedule-need.js";
 import { ownerLeft, scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
 import type { Tx } from "../tx.js";
 import { release } from "../unattended.js";
-import { isOwnSession, seesSession, writesSession } from "../who-may.js";
+import { isOwnSession, seesSession, isWriter } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
 import { optStr } from "./args.js";
 import { applied, refuse, type MutationFn, type MutationOutcome, type MutationRefusal } from "./outcome.js";
@@ -53,7 +53,7 @@ const needAnswer: MutationFn = (tx, p, args) => {
   const found = needOf(tx, p, args.needId);
   if ("ok" in found) return found;
   const { need, s } = found;
-  if (p.kind === "agent" || !writesSession(tx.sql, p, s)) return refuse("not_found");
+  if (p.kind === "agent" || !isWriter(tx.sql, p, s)) return refuse("not_found");
   // The answer is a message, and a published bot's log would refuse it with the need already closed.
   const closed = closedOf(tx.sql, s);
   if (closed) return refuse("refused", closed);

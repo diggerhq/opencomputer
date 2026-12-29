@@ -123,6 +123,17 @@ export function authored(oldText: string, oldSpans: Span[], text: string, by: st
   return out.length > SPANS_MAX ? null : out;
 }
 
+/**
+ * The spans a Doc has once `text`, which `by` offered, is accepted over it. Worked out here, never taken from the offer:
+ * the owner is not shown them, and a line named as a person's that they did not write would be kept from every agent as
+ * theirs. A person's lines the offer left stay theirs; the others are `by`'s, which marks none when that is an agent.
+ */
+export function spansOnAccept(sql: Tx["sql"], of: SessionRec, text: string, by: string): Span[] {
+  const doc = docOf(sql, topOf(sql, of));
+  const was = parse<Span[]>(doc.spans, []);
+  return authored(doc.text, was, text, by)?.filter((s) => isPerson(s.by)) ?? relocate(doc.text, was, text).spans;
+}
+
 /** An open proposal of a kind on a target, voiding older open ones of that kind (spec 39, `proposal.create`). */
 export function openProposal(tx: Tx, o: { id: string; kind: string; target: string; by: string; what: string; args: unknown }): void {
   const anchor = anchorOf(tx, o.target)!;
@@ -203,7 +214,7 @@ const docSave: MutationFn = (tx, p, args) => {
       if (offered) return refuse("refused", "proposed", { proposalId: offered.id });
       const proposalId = asked ?? crockfordId("prp");
       return refuseKeeping("refused", "proposed", { proposalId }, (k) =>
-        openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: published ? "A change to the Doc" : "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
+        openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: published ? "Change this bot's instructions" : top.bot === 1 ? "Change lines you wrote in this bot's instructions" : "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text } }),
       );
     }
     spans = moved.spans;

@@ -56,7 +56,7 @@ export function pageOf(sql: Sql, p: Principal, sid: string): Page | null {
       {
         name: "needs",
         rows: threadsOnPage(sql, p, s).flatMap((from) =>
-          needsFor(sql, p, from.id).map((n) => ({ id: n.id, kind: "need", title: n.what, state: n.state, createdAt: isoOrNull(n.created_at), thread: via(from), ...shown })),
+          needsFor(sql, p, from).map((n) => ({ id: n.id, kind: "need", title: n.what, state: n.state, createdAt: isoOrNull(n.created_at), thread: via(from), ...shown })),
         ),
       },
       {

@@ -116,6 +116,8 @@ export interface NeedRow extends RowBase<"need">, Anchor {
   recommend: number | null;
   /** What does not proceed until it is answered. */
   holds: string | null;
+  /** The one member it asks; null when it is for whoever has the thread. Absent from an older server. */
+  asks?: string | null;
   /** Of a published bot that asks its owner for something it cannot reach: what a yes gives. Absent from an older server. */
   proposal?: BotProposal | null;
   state: NeedState;
@@ -244,7 +246,9 @@ export interface ProposalRow extends RowBase<"proposal"> {
   /** A session id or a track id. */
   target: string;
   by: By;
+  /** Of an `edit`, OpenComputer's words for what a yes changes; its author's own are `args.said`, one plain line. */
   what: string | null;
+  /** Of an `edit`: `{ baseRev, text, spans, said? }`, `text` being the whole Doc a yes writes. */
   args: Record<string, unknown> | null;
   state: "open" | "accepted" | "dismissed" | "void";
   /** The call that raised it, once the runner sends anchors; before that, the thread's last sequence number. */

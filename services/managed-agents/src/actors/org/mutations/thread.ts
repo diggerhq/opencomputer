@@ -227,8 +227,8 @@ const threadReady: MutationFn = (tx, p, args) => {
   if (!ownAgent(p, t.s)) return refuse("not_found");
   const resultId = (args.resultId as string | null | undefined) ?? null;
   if (resultId !== null && tx.sql.exec("SELECT 1 FROM result WHERE id = ? AND session_id = ?", resultId, t.s.id).length === 0) return refuse("not_found", "result");
-  const noteId = addNote(tx, { sessionId: t.s.id, what: args.what, resultId, audience: t.s.audience });
-  tx.occurFor("thread.ready", t.s, byFor(p, args));
+  const noteId = addNote(tx, { sessionId: t.s.id, what: args.what, resultId, audience: heldAudience(t.s) });
+  tx.occurFor("thread.ready", { id: t.s.id, audience: heldAudience(t.s) }, byFor(p, args));
   return applied({ noteId });
 };
 
