@@ -298,7 +298,7 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "ask
  */
 export type AskFacts = { kind: GrantKind; name: string; entry: { id: string; label: string; rights: string } | null };
 /** What the edge looks that entry up with. `used`: the connections the bot it was made from has used, the latest first. */
-export type AskStart = { bot: string; machine: string; owner: string; ownerName: string | null; used: string[] };
+export type AskStart = { bot: string; machine: string; owner: string; used: string[] };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
 export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
 /** A merge's revert: its pull request, and whether GitHub merged it (`why` not, in its words). */
@@ -444,6 +444,8 @@ export interface OrgExportTooLarge {
   table: string;
 }
 
+export type BotSlackAct = "read" | "add" | "remove";
+
 export interface OrgRpc {
   /**
    * The store as it stands, for rehearsing the things migration on a copy (work 174). Operator only
@@ -514,6 +516,12 @@ export interface OrgRpc {
   writeGrant(p: Principal, w: GrantWrite, edge: { idem?: string }): Promise<Reply<BotGrants & { replayed: boolean }>>;
   /** The same for anyone it talks to: by name, with who made it. */
   botCard(p: Principal, bot: string): Promise<Reply<{ card: BotCard }>>;
+  /**
+   * Whether the caller may do this about the bot's own Slack app, which only a published bot has (design 031, 7); the
+   * app itself is the Slack actor's. `add` and `remove` are its owner's; a bot that ended or is suspended can still have its app removed.
+   * `adds`: whether the caller may add it, now.
+   */
+  botForSlack(p: Principal, bot: string, act: BotSlackAct): Promise<Reply<{ name: string; adds: boolean }>>;
   /** Every write of the bots API, under one `Idempotency-Key` rule. */
   writeBot(p: Principal, w: BotWrite, edge: { idem?: string; trace?: string; person?: CreateSession["person"]; analyticsUserId?: string }): Promise<Reply<BotWritten & { replayed: boolean }>>;
 

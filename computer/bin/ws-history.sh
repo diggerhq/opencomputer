@@ -36,6 +36,8 @@ op=$1 home=$2
 IFS= read -r url || url=
 case $url in https://*) ;; *) ws_failed history "no URL"; exit 0 ;; esac
 tgz=$ws_tmp/history.tgz
+nl='
+'
 turn_url= index=
 if [ "$op" = push ]; then
   IFS= read -r turn_url || turn_url=
@@ -52,10 +54,10 @@ push_turn() {
   : >"$ws_tmp/new"
   # shellcheck disable=SC2086
   for d in $list; do
-    (cd "$home" && find "$d" -type f) || return 0
+    # Not a path with a line break: it is two lines here, the second a path of its own.
+    (cd "$home" && LC_ALL=C find "$d" -type f ! -path "*$nl*") || return 0
   done >"$ws_tmp/files"
   while IFS= read -r f; do
-    # A name with a line break is two lines here, the second a path of its own.
     case $f in *[[:space:]]*) continue ;; .claude/projects/* | .calvin/codex/*) ;; *) continue ;; esac
     [ -f "$home/$f" ] || continue
     size=$(wc -c <"$home/$f" | tr -d ' ')
@@ -87,6 +89,19 @@ transcripts() {
   done
   return 0
 }
+
+# linked: prints the first link on the way to the transcripts. Through one, another directory would be saved as this
+# conversation's, or written on a pull. What is linked inside them stays a link in the archive.
+linked() {
+  for d in "$home"/.claude "$home"/.claude/projects "$home"/.calvin "$home"/.calvin/codex \
+    "$home"/.calvin/codex/???????????????????????? "$home"/.calvin/codex/????????????????????????/sessions; do
+    [ -L "$d" ] || continue
+    printf '%s' "${d#"$home"/}"
+    return 0
+  done
+  return 1
+}
+if link=$(linked); then ws_failed history "$link is a link; left as it is"; exit 0; fi
 
 case $op in
 push)

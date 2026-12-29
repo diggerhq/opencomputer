@@ -121,6 +121,7 @@ describe("what a published bot can use", () => {
     expect(await put("connection/con_none")).toEqual([404, "not_found", undefined]);
     expect(await put(`connection/${anas}`, { tools: [{ name: "wipe", digest: "d_wipe" }] })).toEqual([409, "refused", "tool_not_approved"]);
     expect(await put("repository/78")).toEqual([404, "not_found", undefined]);
+    expect(error(await call(ANA, "PUT", `${at}/repository/77`, {}))).toEqual([400, "invalid_request", "rev"]);
     expect(await put("repository/77", { rights: "write" })).toEqual([400, "invalid_request", "rights"]);
     expect(await put("secret/API_KEY")).toEqual([404, "not_found", undefined]);
     expect((await call(ANA, "GET", at)).body).toEqual({ grants: [], rev: 0 });
@@ -197,6 +198,107 @@ describe("who can talk to it", () => {
     expect((await call(BEN, "GET", `/bots/${BOT}/card`)).body.canUse).toEqual(card.body.canUse);
     expect((await call(CAT, "GET", `/bots/${BOT}/card`)).status).toBe(404);
     expect((await call(BEN, "GET", `/bots/${PRIVATE}/card`)).status).toBe(404);
+    expect(error(await call(ANA, "GET", `/bots/${PRIVATE}/card`))).toEqual([409, "refused", "not_published"]);
+    // Someone taken out keeps what was said, and learns no more of what it can use.
+    await call(BEN, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" });
+    await call(ANA, "PATCH", `/bots/${BOT}`, { audience: { people: [CAT] } });
+    expect((await call(BEN, "GET", `/bots/${BOT}/conversations/me`)).status).toBe(200);
+    expect((await call(BEN, "GET", `/bots/${BOT}/card`)).status).toBe(404);
+  });
+});
+
+/**
+ * Any of a bot's sessions can be made to say what its key reads, so each key reads its own conversation: another
+ * speaker's ask, or the owner's account, read there is told there (design 031 2, guarantee 8).
+ */
+describe("what each reader is given of its needs and events", () => {
+  /** Ben and Cat each talk to it; Cat's session asked for a repository and for the owner's Linear, and has a question for Cat. */
+  const asked = async () => {
+    const w = await world({ people: [ANA, BEN, CAT] });
+    await w.connection(ANA, "Linear");
+    const say = async (who: string) => (await w.call(who, "POST", `/bots/${w.BOT}/conversations/me/messages`, { text: `I am ${who}` })).body.sessionId as string;
+    const [ben, cat] = [await say(BEN), await say(CAT)];
+    const ask = (sid: string, body: object) => w.call(w.agent(sid), "POST", `/work/threads/${sid}/asks`, { reason: "for Cat's question", ...body }, `ask-${Math.random()}`);
+    const repository = () => ask(cat, { kind: "repository", id: "acme/billing" });
+    await w.store((sql) => void sql.exec("INSERT INTO need (id, session_id, what, state, at_seq, created_at, version, audience) VALUES ('nd_question1', ?, 'Which quarter?', 'open', 0, 5, 1, ?)", cat, `member:${CAT}`));
+    // What the runner records of a message once it takes it; no runner starts here.
+    await w.store((sql) => {
+      for (const [sid, text] of [[ben, "one"], [cat, "one"], [ben, "two"], [cat, "two"], [cat, "three"]] as const)
+        sql.exec("INSERT INTO bot_event (bot, key, type, session_id, data, at) VALUES (?, ?, 'message.received', ?, ?, 5)", w.BOT, `${sid}:${text}`, sid, JSON.stringify({ messageId: `m_${text}`, text, truncated: false }));
+    });
+    const read = async (who: string | Principal, path: string) => (await w.call(who, "GET", path)).body;
+    const needs = async (who: string | Principal) => (await read(who, `/bots/${w.BOT}/needs`)).needs.map((n: any) => n.what);
+    const feed = async (who: string | Principal) => (await read(who, `/bots/${w.BOT}/events?limit=500`)).events as any[];
+    return { ...w, ben, cat, ask, repository, read, needs, feed };
+  };
+
+  it("a conversation's key and a speaker read their own; the bot's key every conversation; the owner's asks are the owner's", async () => {
+    const w = await asked();
+    expect((await w.repository()).status).toBe(200);
+    await w.call(ANA, "PUT", `${w.at}/connection/${await w.connection(ANA, "Notion")}`, { rev: 0 });
+    const ASK = "acme/billing";
+
+    expect(await w.needs(w.agent(w.ben))).toEqual([]);
+    expect(await w.needs(BEN)).toEqual([]);
+    expect(await w.needs(w.agent(w.cat))).toEqual(["Which quarter?"]);
+    expect(await w.needs(CAT)).toEqual(["Which quarter?"]);
+    expect(await w.needs(w.agent(w.BOT))).toEqual(["Which quarter?"]);
+    expect((await w.needs(ANA)).filter((n: string) => n.includes(ASK))).toHaveLength(1);
+
+    const sources = async (who: string | Principal) => [...new Set((await w.feed(who)).map((e) => e.sessionId))].sort();
+    expect(await sources(w.agent(w.ben))).toEqual([w.ben]);
+    expect(await sources(BEN)).toEqual([w.ben]);
+    expect(await sources(w.agent(w.cat))).toEqual([w.cat]);
+    expect(await sources(CAT)).toEqual([w.cat]);
+    expect(await sources(w.agent(w.BOT))).toEqual([w.ben, w.cat].sort());
+    expect(await sources(ANA)).toEqual([w.BOT, w.ben, w.cat].sort());
+
+    // Nor by the other reads an agent beneath the bot has of it.
+    for (const sid of [w.ben, w.cat, w.BOT]) {
+      for (const path of [`/bots/${w.BOT}/needs`, `/bots/${w.BOT}/events`, `/work/threads/${w.BOT}/page`, "/work"]) {
+        const body = JSON.stringify(await w.read(w.agent(sid), path));
+        expect(body, `${sid} ${path}`).not.toContain(ASK);
+        expect(body, `${sid} ${path}`).not.toContain(` as ${ANA}`);
+      }
+    }
+  });
+
+  it("nor does a cursor say that the owner was asked: it names an event of the reader's own", async () => {
+    const w = await asked();
+    const end = async (who: string | Principal) => (await w.read(who, `/bots/${w.BOT}/events?limit=500`)).cursor as string;
+    const readers = [BEN, w.agent(w.ben), CAT, w.agent(w.cat), w.agent(w.BOT)];
+    const before = await Promise.all(readers.map(end));
+    const owners = await end(ANA);
+    await w.repository();
+    expect(await Promise.all(readers.map(end))).toEqual(before);
+    expect(await end(ANA)).not.toBe(owners);
+    // It is where they read on from; and nobody else's is.
+    const after = (who: string, c: string) => w.call(who, "GET", `/bots/${w.BOT}/events?after=${encodeURIComponent(c)}`);
+    expect((await after(BEN, before[0]!)).body.events).toEqual([]);
+    for (const other of [before[2]!, owners]) expect(error(await after(BEN, other)).slice(0, 2)).toEqual([409, "reset"]);
+    const [first, ...rest] = await w.feed(CAT);
+    const page = (await w.call(CAT, "GET", `/bots/${w.BOT}/events?limit=1`)).body;
+    expect(page).toMatchObject({ events: [first], hasMore: true });
+    expect((await after(CAT, page.cursor)).body.events).toEqual(rest);
+    const back = (await w.call(CAT, "GET", `/bots/${w.BOT}/events?before=latest&limit=${rest.length}`)).body;
+    expect((await w.call(CAT, "GET", `/bots/${w.BOT}/events?before=${encodeURIComponent(back.cursor)}`)).body.events).toEqual([first]);
+  });
+
+  it("a no holds until the owner gives it on the list themselves; what they take away after may be asked for again", async () => {
+    const w = await asked();
+    const owner: Principal = { ...w.person(ANA), kind: "member", via: "app" };
+    const open = () => w.store((sql) => sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ? AND state = 'open'", w.BOT)[0]!.id);
+    const no = [(needId: string) => ({ name: "need.answer", args: { needId, option: 1 } }), (needId: string) => ({ name: "page.dismiss", args: { sid: w.BOT, needId } })];
+    for (const [i, say] of no.entries()) {
+      expect((await w.repository()).status).toBe(200);
+      expect(await w.stub.mutate(owner, { ...say(await open()), idem: `no-${i}` } as never)).not.toHaveProperty("error");
+      expect(error(await w.repository())).toEqual([409, "refused", "declined"]);
+      const { rev } = (await w.call(ANA, "GET", w.at)).body;
+      expect((await w.call(ANA, "PUT", `${w.at}/repository/77`, { rev })).body.grants).toMatchObject([{ id: "77" }]);
+      expect(error(await w.repository())).toEqual([409, "refused", "already_given"]);
+      await w.call(ANA, "DELETE", `${w.at}/repository/77`);
+    }
+    expect((await w.repository()).status).toBe(200);
   });
 });
 
@@ -223,6 +325,13 @@ describe("a key that does not say who made it", () => {
     const r = await call(NOBODY, method, path.replace("{bot}", BOT), body);
     expect(error(r).slice(0, 2)).toEqual([403, "forbidden"]);
     expect(r.body.error.message).toContain("does not say who made it");
+  });
+
+  it("has what a private bot it made used, as the other keys without a maker do", async () => {
+    const { PRIVATE, call, store } = await world();
+    await store((sql) => void sql.exec("UPDATE session SET owner = ?, audience = ? WHERE id = ?", NOBODY, `member:${NOBODY}`, PRIVATE));
+    expect(await call(NOBODY, "GET", `/bots/${PRIVATE}/uses`)).toMatchObject({ status: 200, body: { uses: [] } });
+    expect(error(await call(NOBODY, "GET", `/bots/${PRIVATE}/grants`))).toEqual([409, "refused", "not_published"]);
   });
 
   it("reads no conversation and stops nothing", async () => {

@@ -6,6 +6,7 @@ import { areFeedTypes, isClientKey, isMember, personKey, type BotWrite, type Cre
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { BotAudience, GrantKind } from "../../api-objects/bot.js";
 import type { Principal } from "../../auth/principal.js";
+import { botSlackRoute } from "./bot-slack-routes.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
 import { fieldsOf, intParam, invalid, oneString, type Invalid } from "./request-body.js";
 import { PATH_ID, type Route } from "./route-table.js";
@@ -176,6 +177,7 @@ export async function botRoute(
     if (r.replayed) out.facts.replayed = true;
     return out.send(200, { grants: r.grants, rev: r.rev, ...(r.notice ? { notice: r.notice } : {}) });
   }
+  if (route.op.startsWith("bots.slack.")) return botSlackRoute(request, env, p, route.op, bot, idem, org, out);
   if (request.method === "GET") return read(p, route.op, bot, args, query, org, out);
 
   const asked = await writeOf(request, p, route.op, bot, args);

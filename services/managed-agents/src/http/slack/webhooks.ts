@@ -9,7 +9,9 @@ import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
 import { publicOrigin, slackRedirectUri } from "../../actors/computer/config.js";
 import { randomToken, sha256Hex } from "../../crypto/seal.js";
 import type { Principal } from "../../auth/principal.js";
-import { slackOf, type ActorEnv } from "../../actors/addresses.js";
+import { type ManagedAgentAuthEnv, signedInMember } from "../../edge/auth.js";
+import { openInstallLink } from "../../slack-api/bot-address.js";
+import { orgOf, slackOf, type ActorEnv } from "../../actors/addresses.js";
 import { besideHosts } from "../../deployment-region.js";
 import { type Delivery, slackDelivery, UNVERIFIED } from "./delivery.js";
 import { coloTeamOrgs, TEAM_ORG_TTL_MS, TeamOrgCache } from "./team-orgs.js";
@@ -60,6 +62,7 @@ export async function routeSlackPublic(request: Request, env: SlackRouteEnv, con
   if (url.pathname === "/v1/webhooks/computer/slack/events" && request.method === "POST") return events(request, env, context);
   if (url.pathname === "/v1/webhooks/computer/slack/interactivity" && request.method === "POST") return interactions(request, env, context);
   if (url.pathname === "/v1/computer/slack/callback" && request.method === "GET") return callback(env, url);
+  if (url.pathname === "/v1/computer/slack/apps/callback" && request.method === "GET") return botAppCallback(request, env as SlackRouteEnv & ManagedAgentAuthEnv, url);
   return null;
 }
 
@@ -230,6 +233,29 @@ function redirect(env: SlackRouteEnv, outcome: { ok: true } | { ok: false; reaso
     if (outcome.notified !== undefined) target.searchParams.set("notified", outcome.notified ? "1" : "0");
   }
   return new Response(null, { status: 302, headers: { location: target.toString(), "cache-control": "no-store" } });
+}
+
+/** A published bot's own app comes back from Slack's Allow page (design 031, 6.1): to that bot's page, which says how it went. */
+async function botAppCallback(request: Request, env: SlackRouteEnv & ManagedAgentAuthEnv, url: URL): Promise<Response> {
+  const link = await openInstallLink(url.searchParams.get("state") ?? "", env.BLUE_CHANNEL_ENCRYPTION_KEY);
+  const code = url.searchParams.get("code");
+  const error = url.searchParams.get("error");
+  if (!link || (!code && !error)) return redirect(env, { ok: false, reason: "invalid_state" });
+  // Taken in the dashboard session of the owner who was given the link, and in no other: sent to someone else, it does
+  // nothing, whatever they click. All of this is before Slack is asked or anything is written.
+  const visitor = await signedInMember(request, env, url);
+  if (visitor?.member !== link.by || visitor.org !== link.org) return redirect(env, { ok: false, reason: "other_person" });
+  const page = (outcome: { ok: boolean; reason?: string }) => {
+    const to = new URL(`${publicOrigin(env)}/computer/work/t/${encodeURIComponent(link.bot)}`);
+    to.searchParams.set("slack", outcome.ok ? "connected" : "error");
+    if (outcome.reason) to.searchParams.set("reason", outcome.reason);
+    return new Response(null, { status: 302, headers: { location: to.toString(), "cache-control": "no-store" } });
+  };
+  // `via: "slack"`: this session does not say whether they are an admin, and Org takes no other's word for it.
+  const owner: Principal = { ...installer(link.org, link.by), via: "slack" };
+  if (!(await orgOf(env, link.org).botForSlack(owner, link.bot, "add")).ok) return page({ ok: false });
+  const outcome = await slackOf(env, link.org).installBotApp(owner, link.attempt, link.returns, error ? { error } : { code: code! });
+  return page(outcome.ok ? { ok: true } : { ok: false, ...(outcome.spent ? { reason: "invalid_state" } : {}) });
 }
 
 /** The person who started the install, as a member of the organization. */

@@ -18,7 +18,7 @@ import { parse } from "./parse-json.js";
 import { IS_CONVERSATION, descendantsOf, isConversation, nameOfMember, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
 import { personKey, personOf, selfOf } from "./conversations.js";
 import { docOf } from "./mutations/doc.js";
-import { openNeeds, shownNeeds } from "./needs.js";
+import { needsFor, openNeeds, shownNeeds } from "./needs.js";
 import { arrangementOf, forgetThing } from "./page.js";
 import { IN_TRACK_WHERE, LEGACY_KINDS, project } from "./legacy-projection.js";
 import { linkActor } from "./actor.js";
@@ -340,16 +340,20 @@ export function stateOf(sql: Sql, s: SessionRec): "done" | "needs_you" | "finish
 }
 export const nameOf = (s: SessionRec): string => s.title ?? summaryOf(s).agentTitle ?? summaryOf(s).title ?? "Untitled";
 
-/** What list_work and the start block say of each of `rows`; `results`, by thread, as the one asking wants them. */
-const lines = <R>(sql: Sql, rows: SessionRec[], results: Map<string, R>, none: R): ThreadLine<R>[] =>
+/** A thread's state as `p` is told it: that all it waits on is an answer no agent hears of (`needsFor`) is not said. */
+const stateFor = (sql: Sql, p: Principal, s: SessionRec): ReturnType<typeof stateOf> =>
+  stateOf(sql, s.blocked === 1 && s.subject !== null && needsFor(sql, p, s.id).length === 0 && shownNeeds(sql, s.id).length > 0 ? { ...s, blocked: 0 } : s);
+
+/** What list_work and the start block say to `p` of each of `rows`; `results`, by thread, as the one asking wants them. */
+const lines = <R>(sql: Sql, p: Principal, rows: SessionRec[], results: Map<string, R>, none: R): ThreadLine<R>[] =>
   rows.map((s) => ({
     id: s.id,
     title: nameOf(s),
     parent: s.parent_session,
-    state: stateOf(sql, s),
+    state: stateFor(sql, p, s),
     outcome: s.outcome,
     status: statusOf(summaryOf(s)),
-    needs: shownNeeds(sql, s.id).map((n) => ({ id: n.id, what: n.what })),
+    needs: needsFor(sql, p, s.id).map((n) => ({ id: n.id, what: n.what })),
     results: results.get(s.id) ?? none,
     schedules: liveSchedules(sql, s.id).map((l) => scheduleLine(sql, l)),
     ...(isConversation(sql, s) ? { conversation: { key: s.conversation_key!, spokeAt: s.last_active_at === null || summaryOf(s).lastSeq === 0 ? null : iso(s.last_active_at), waits: waits(sql, s) } } : {}),
@@ -406,7 +410,7 @@ export function start(sql: Sql, p: Principal, sessionId: string, now: number): S
     summary: s.page_summary,
     at: iso(now),
     doc: { rev, by, text: text.slice(0, START_DOC_MAX), length: text.length },
-    threads: lines(sql, rows, new Map(results.map((r) => [r.id, r.n])), 0),
+    threads: lines(sql, p, rows, new Map(results.map((r) => [r.id, r.n])), 0),
     open: open[0]?.total ?? 0,
   };
   if (!self) return { bot: true, ...standing };
@@ -461,7 +465,7 @@ export function overview(sql: Sql, p: Principal): Overview {
     list.push({ id: r.id, type: r.kind, ref: r.ref, title: r.title, state: r.state });
     results.set(r.session_id, list);
   }
-  return { tracks: [], threads: lines(sql, sessionRows, results, []) };
+  return { tracks: [], threads: lines(sql, p, sessionRows, results, []) };
 }
 
 // ------------------------------------------------------------------ the digest (design 026 5.5)

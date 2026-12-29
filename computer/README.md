@@ -124,7 +124,7 @@ it happens and can steer at any moment.
 |---|---|
 | tokens stream in | `chat.startStream` / `appendStream`; continuous output is batched every 600 ms; after an idle gap, the next update flushes immediately |
 | `⏺ Bash(npm test)` lines | `task_update` timeline cards, one per run of consecutive steps ([details](#tool-cards)) |
-| pasted screenshot / file | Slack uploads are downloaded with the bot token (`files:read`) into a per-session temp dir; images go to the model inline, other files by path |
+| pasted screenshot / file | Slack uploads are downloaded into the session's attachment directory: with the bot token (`files:read`) in one-machine mode, on a computer by a short-lived pass the API trades for the bytes; images go to the model inline, other files by path |
 | the agent shows you an image or file | the `send_file` tool uploads a file from the workspace or the temp dir into the thread (`files.getUploadURLExternal`, then `files.completeUploadExternal` once the previous message is closed; `files:write`); output continues below it. `bin/calvin-send-file <path> [comment]` posts the same way from a script, through the runner's `$SP_FILES_SOCKET` |
 | the agent shows you numbers, a table or a chart | the `post_card` tool posts a native Block Kit card below the current message, built from a [json-render](https://github.com/vercel-labs/json-render) spec: `@json-render/chat` validates it, Chat SDK's Slack adapter converts it. Invalid specs and ones past Slack's limits are refused with the issues; link buttons only, no click handling yet |
 | running timer on slow commands | the task's details are updated every 3 s (`running 1m12s`) |

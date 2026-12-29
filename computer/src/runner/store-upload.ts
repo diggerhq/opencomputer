@@ -42,6 +42,8 @@ export type StoreOutcome =
       quota?: string;
       /** Nothing left to try (failRow): false when `fail` did not land for a reason a later try could change, and the copy is still needed. */
       rowFailed: boolean;
+      /** The organization keeps people's Slack files in Slack (`slackFiles: 'link'`): the store takes none of them. */
+      kept?: true;
     };
 
 type Sleep = (ms: number) => Promise<void>;
@@ -154,7 +156,7 @@ export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMet
         return failed(await fail(reason), reason, quotaOf(e));
       }
       // A person's Slack file the organization keeps in Slack (`slackFiles: 'link'`): no row, the app keeps the link.
-      if (m.external && e instanceof CloudError && e.status === 403 && e.reason === 'slack_files_link') return { ok: false, reason, rowFailed: true };
+      if (m.external && e instanceof CloudError && e.status === 403 && e.reason === 'slack_files_link') return { ok: false, reason, rowFailed: true, kept: true };
       if (final(e)) break;
       if (i < STORE_TRIES - 1) await sleep(BACKOFF_MS[i] ?? 4_000);
     }

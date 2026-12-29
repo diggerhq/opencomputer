@@ -30,7 +30,7 @@ case ${1:-} in --only=*) only=${1#--only=}; shift ;; esac
 clones=$1 repo=$2 b=${3:-} url=${4:-}
 clone=$clones/$repo
 
-ws_view "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; exit 0; }
+ws_clone "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; exit 0; }
 
 if [ -z "$b" ] && [ "$only" != fetch ]; then
   ws_base "$clone" || { ws_failed "$repo" "$(ws_why 'no default branch')"; exit 0; }

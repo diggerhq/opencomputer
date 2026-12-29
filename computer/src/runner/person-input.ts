@@ -15,10 +15,10 @@ import { commandAction, commandWord } from '../access.js';
 import { type Linked, linkedFiles, slackLinked, type WithLinked, withLinked } from '../links.js';
 import type { SlackFile } from '../protocol.js';
 import type { SentFrom } from './api/tap.js';
-import type { Attachment } from './attachments.js';
+import type { Attachment, PassedFile } from './attachments.js';
 import type { Mentioned, Said } from './names.js';
 import type { Session } from './session.js';
-import { withPersonFiles } from './slack-files.js';
+import { heldFiles, withPasses, withPersonFiles } from './slack-files.js';
 
 /** The Slack message a turn's input is (contracts/host/input.ts `slack-turn`), as the Slack actor read it. `context`: the messages held for the thread since its last turn (none, or one `context` entry). */
 export interface SlackTurn {
@@ -34,7 +34,7 @@ export interface SlackTurn {
 /** Whether who sent an input has the owner's rights: the gateway's word, never worked out here. */
 export type Authority = ApiInput9['authority'];
 /** An input a person said, of either form. */
-export type SaidInput = { authority: Authority } & ({ as: 'slack-turn'; turn: SlackTurn } | { as: 'typed'; input: Exclude<TypedInput9, { kind: 'answer' }> });
+export type SaidInput = { authority: Authority } & ({ as: 'slack-turn'; turn: SlackTurn; passes?: Record<string, string> } | { as: 'typed'; input: Exclude<TypedInput9, { kind: 'answer' }> });
 
 /** `input` when it is something said: a message or a command, not a press. */
 export function saidOf(input: ApiInput9 | undefined): SaidInput | undefined {
@@ -59,7 +59,9 @@ interface Received {
   /** What people and the model read of it; absent: the session looks the names up and writes it. */
   written?: Said;
   mentioned?: Mentioned;
-  slackFiles: SlackFile[];
+  slackFiles: PassedFile[];
+  /** Files of the held messages: not for the model, and copied into the store once the agent takes the turn. */
+  heldFiles: PassedFile[];
   /** Files known only by name: told to the model as not read. */
   unread: Attachment[];
   from: SentFrom;
@@ -72,21 +74,23 @@ const isCommand = (text: string) => text.startsWith('!') && !text.startsWith('!!
 
 function read(text: string, said: SaidInput, from: SentFrom): Received {
   if (said.as === 'slack-turn') {
-    const m = said.turn;
+    const m = withPasses(said.turn, said.passes);
     const linked = slackLinked(m);
+    const slackFiles = [...(m.files ?? []), ...linkedFiles(linked)];
     return {
       userId: m.userId,
       ...(isCommand(text) && { command: text }),
       original: withLinked(text, linked),
       mentioned: mentionedAs(m.mentioned, m.mentionedInline),
-      slackFiles: [...(m.files ?? []), ...linkedFiles(linked)],
+      slackFiles,
+      heldFiles: heldFiles(m, slackFiles),
       unread: [],
       from: withPersonFiles(m, from),
       ts: m.ts,
     };
   }
   const { input } = said;
-  const base = { userId: input.sender.id, original: input.original, slackFiles: [], unread: [], from };
+  const base = { userId: input.sender.id, original: input.original, slackFiles: [], heldFiles: [], unread: [], from };
   if (input.kind === 'command') return { ...base, command: `!${input.name} ${input.args}`.trimEnd() };
   const { addressed, mentionedInline } = input.sender;
   return { ...base, written: { words: input.words, input: input.text }, mentioned: mentionedAs(addressed, mentionedInline), unread: (input.files ?? []).map(notRead) };
@@ -100,7 +104,9 @@ export interface PersonInputDeps {
   /** Why no turn can run now (model-access.ts); commands still do. */
   refusal(): string | undefined;
   /** Slack's files, downloaded for the agent. */
-  fetch(files: SlackFile[]): Promise<Attachment[]>;
+  fetch(files: PassedFile[]): Promise<Attachment[]>;
+  /** Held messages' files, downloaded for the copy the store may get. Never throws. */
+  stage(files: PassedFile[]): void;
 }
 
 export class PersonInput {
@@ -129,6 +135,9 @@ export class PersonInput {
     if (refused) return void (await s.say(refused), this.eyes(s, ts, 'remove'));
     if (s.isBusy) this.eyes(s, ts, 'add');
     else if (ts) this.awaiting.push({ s, ts });
+    // At arrival, as the message's own files are, and not when the turn is taken: behind a long turn that is after the
+    // passes have ended, and the copy would be lost. The price is the bytes of a message that is never taken.
+    if (m.heldFiles.length) this.deps.stage(m.heldFiles);
     const files = m.slackFiles.length ? this.deps.fetch(m.slackFiles) : m.unread;
     await s.send(m.original, userId, files, m.mentioned, m.from, authority, m.written);
     // The Slack actor set the status to `processing` on receipt. A reply that only
