@@ -200,14 +200,16 @@ describe("what each reader is given of its needs and events", () => {
     const w = await asked();
     expect((await w.repository()).status).toBe(200);
     // Each conversation starts work, which is placed beneath the bot, and it needs something; so does the bot itself, of its owner.
-    const work = { ben: w.id("a1"), cat: w.id("a2") };
+    const work = { ben: w.id("a1"), cat: w.id("a2"), own: w.id("a3") };
     for (const who of ["ben", "cat"] as const) expect(await w.stub.createSession(w.agent(w[who]), { id: work[who], title: `Work of ${who}` })).toMatchObject({ ok: true });
+    // Work the bot started by itself is no conversation's: its agent hears neither them nor what the bot itself needs.
+    expect(await w.stub.createSession(w.agent(w.BOT), { id: work.own, title: "Work of its own" })).toMatchObject({ ok: true });
     const saying = { [work.ben]: "Ben's work asks", [work.cat]: "Cat's work asks", [w.BOT]: "The bot asks", [w.cat]: "Which quarter?" };
     for (const sid of [work.ben, work.cat, w.BOT]) await w.raise(sid, saying[sid]!);
 
     const reads = (sid: string) => [`/bots/${w.BOT}/needs`, `/bots/${w.BOT}/events?limit=500`, `/work/threads/${w.BOT}/page`, "/work/overview", `/work/threads/${sid}/start`];
     const all = Object.values(saying);
-    const hears = { [w.ben]: ["Ben's work asks"], [work.ben]: ["Ben's work asks"], [w.cat]: ["Cat's work asks", "Which quarter?"], [work.cat]: ["Cat's work asks", "Which quarter?"], [w.BOT]: all };
+    const hears = { [w.ben]: ["Ben's work asks"], [work.ben]: ["Ben's work asks"], [w.cat]: ["Cat's work asks", "Which quarter?"], [work.cat]: ["Cat's work asks", "Which quarter?"], [work.own]: [], [w.BOT]: all };
     for (const [sid, mine] of Object.entries(hears)) {
       const said = new Set<string>();
       for (const path of reads(sid)) {
