@@ -53,15 +53,15 @@ export const ofSpeaker = (s: Pick<SessionRec, "subject" | "conversation_key">): 
 /** The member whose conversation a published bot's key is, `user:<member>` or `user:<member>:<their client's key>`; null when it names none. */
 export const personOf = (key: string): string | null => /^user:(usr_[0-9a-z]+)(?::.+)?$/.exec(key)?.[1] ?? null;
 
-/** Where in Slack people talk to a published bot. `thread`: the first message's `ts`, their own when it begins one. */
-export interface SlackPlace {
+/** Where in Slack someone wrote to a published bot. `thread`: the `ts` of the channel's thread, the message's own when it begins one; null in a direct message, which is one because Slack says so. */
+export interface SpokenAt {
   team: string;
   channel: string;
-  thread: string;
+  thread: string | null;
 }
 
 /** The key of the conversation at a place in Slack: a channel's thread is one, and a direct message is one whatever thread of it is written in. */
-export const slackKey = ({ team, channel, thread }: SlackPlace): string => `slack:${team}:${channel}${channel.startsWith("D") ? "" : `:${thread}`}`;
+export const slackKey = ({ team, channel, thread }: SpokenAt): string => `slack:${team}:${channel}${thread === null ? "" : `:${thread}`}`;
 
 export type Spoken = Pick<SessionRec, "subject" | "conversation_key" | "writers">;
 
@@ -192,7 +192,7 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
  * member's direct message. Whether they may talk to the bot, the caller has asked. In a channel's thread they speak from
  * here on, before the message goes to its log, and read what was said before they came.
  */
-export function slackConversation(tx: Tx, bot: SessionRec, at: SlackPlace, member: string, first: StartInput): { s: SessionRec; made: boolean } | null {
+export function slackConversation(tx: Tx, bot: SessionRec, at: SpokenAt, member: string, first: StartInput): { s: SessionRec; made: boolean } | null {
   const key = slackKey(at);
   const found = readSession(tx.sql, conversationId(bot.id, key));
   if (found && isThe(found, bot, key)) {

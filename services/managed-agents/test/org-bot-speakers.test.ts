@@ -363,7 +363,7 @@ async function slackWorld(audience: BotAudience = "org") {
   const w = await world(audience);
   let n = 0;
   const from = (subject: string): Principal => ({ ...w.person(subject), kind: "member", via: "slack" });
-  const wrote = async (who: string, at: { channel?: string; thread?: string; id?: string } = {}): Promise<any> =>
+  const wrote = async (who: string, at: { channel?: string; thread?: string | null; id?: string } = {}): Promise<any> =>
     w.stub.takeFromSlack(from(who), { bot: w.BOT, team: "T1", channel: "C1", thread: "100.1", text: `From ${who}`, id: `tn_${String(++n).padStart(12, "0")}`, ...at });
   const inLog = (sid: string) => runInDurableObject(bindings.SESSION_LOG.getByName(sid), (_i, state) => state.storage.sql.exec<{ writers: string; closed: string | null }>("SELECT writers, closed FROM access").one());
   const writers = (sid: string) => w.store((sql) => JSON.parse(readSession(sql, sid)!.writers) as string[]);
@@ -465,19 +465,20 @@ describe("a published bot's conversation in a Slack channel's thread", () => {
     expect(await store((sql) => readSession(sql, conversationId(BOT, KEY)))).toBeNull();
   });
 
-  it("in a direct message is one person's chat, whatever thread of it they write in", async () => {
-    const { BOT, stub, person, call, wrote, store, need, state, mutate } = await slackWorld();
-    const sid = (await wrote(BEN!, { channel: "D1" })).sessionId as string;
+  it("in a direct message is one person's chat, which runs while the bot is live and they may talk to it", async () => {
+    const { BOT, stub, person, call, wrote, store, need, state, mutate, inLog } = await slackWorld();
+    const sid = (await wrote(BEN!, { channel: "D1", thread: null })).sessionId as string;
     expect(sid).toBe(conversationId(BOT, "slack:T1:D1"));
-    expect((await wrote(BEN!, { channel: "D1", thread: "300.3" })).sessionId).toBe(sid);
-    expect(await wrote(CAT!, { channel: "D1" })).toMatchObject({ ok: false, code: "not_found" });
+    expect((await wrote(BEN!, { channel: "D1", thread: null })).sessionId).toBe(sid);
+    expect(await wrote(CAT!, { channel: "D1", thread: null })).toMatchObject({ ok: false, code: "not_found" });
     expect([(await call(BEN!, "GET", `/sessions/${sid}`)).status, (await call(ANA!, "GET", `/sessions/${sid}`)).status, (await call(CAT!, "GET", `/sessions/${sid}`)).status]).toEqual([200, 200, 404]);
+    expect(await inLog(sid)).toMatchObject({ closed: null });
     const asked = await need(sid);
     expect(((await stub.feed(person(BEN!), {})) as any).rows.filter((r: any) => r.kind === "need").map((r: any) => [r.id, r.asks])).toEqual([[asked, BEN]]);
     expect(await mutate(person(BEN!), "thread.rename", { sid, title: "Mine" })).not.toHaveProperty("code");
 
     await store((sql) => setAudience(sql, BOT, { people: [CAT!] }));
-    expect([await wrote(BEN!, { channel: "D1" }), await state(asked), (await call(BEN!, "GET", `/sessions/${sid}`)).status]).toEqual([expect.objectContaining({ reason: "not_in_audience" }), "withdrawn", 200]);
+    expect([await wrote(BEN!, { channel: "D1", thread: null }), await state(asked), (await call(BEN!, "GET", `/sessions/${sid}`)).status]).toEqual([expect.objectContaining({ reason: "not_in_audience" }), "withdrawn", 200]);
     expect(await store((sql) => accessOf(sql, sid)!.closed)).toBe("not_in_audience");
   });
 });

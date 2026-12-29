@@ -364,7 +364,8 @@ export function forSlack(sql: Sql, p: Principal, id: string, act: BotSlackAct): 
  * the same turn to its log. Someone Slack knows and we do not is no member, whatever the audience.
  */
 export function takeFromSlack(sql: Sql, now: number, p: Principal, m: SlackMessage): Reply<{ sessionId: string; made: boolean }> {
-  for (const field of ["team", "channel", "thread"] as const) if (!/^[A-Za-z0-9.]+$/.test(m[field])) return refusal("invalid_request", 400, `${field} is not Slack's.`, { field });
+  for (const field of ["team", "channel", "thread"] as const)
+    if (!(field === "thread" && m.thread === null) && !/^[A-Za-z0-9.]+$/.test(m[field] ?? "")) return refusal("invalid_request", 400, `${field} is not Slack's.`, { field });
   const bot = readSession(sql, m.bot);
   if (!bot || !isSelf(bot) || !isPublished(bot)) return noBot();
   const open = admits(sql, bot);

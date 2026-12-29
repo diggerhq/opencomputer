@@ -3,7 +3,7 @@
 
 import type { Bot, BotAudience, BotCard, BotDoc, BotEvent, BotGrants, BotNeed, BotProposal, BotUse, Conversation, GrantKind, NeedState } from "../../api-objects/bot.js";
 import type { UsedEntry } from "./bot-uses.js";
-import type { SlackPlace } from "./conversations.js";
+import type { SpokenAt } from "./conversations.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
@@ -452,7 +452,7 @@ export interface OrgExportTooLarge {
 export type BotSlackAct = "read" | "add" | "remove";
 
 /** A message someone wrote to a published bot in Slack. `id`: its turn's, which follows from the message, so that Slack's second delivery is the same turn. */
-export interface SlackMessage extends SlackPlace {
+export interface SlackMessage extends SpokenAt {
   bot: string;
   text: string;
   id: string;
