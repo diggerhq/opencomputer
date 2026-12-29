@@ -51,11 +51,17 @@ export function personForMember(userId: string, member: { name?: string; email?:
   };
 }
 
-/** A published bot, in place of a person (design 031): the id and folder the host holds its session to (`subjectRefusal`). */
-export function personForBot(bot: string): CalvinPerson {
+/**
+ * A published bot, in place of a person (design 031): the id and folder the host holds its session to (`subjectRefusal`).
+ * Its commits are signed as its own, by its `name`: with no "via Computer", which says a person asked.
+ */
+export function personForBot(bot: string, name?: string | null): CalvinPerson {
   const dir = `bot-${bot}`;
-  return { slackUserId: "", userId: `bot:${bot}`, dir, gitName: COMPUTER_GIT_NAME, gitEmail: `${dir.toLowerCase()}@users.noreply.opencomputer.dev` };
+  return { slackUserId: "", userId: `bot:${bot}`, dir, gitName: gitNameOf(name ?? "") || COMPUTER_GIT_NAME, gitEmail: `${dir.toLowerCase()}@users.noreply.opencomputer.dev` };
 }
+
+/** `name` as git would sign it: git drops these characters itself, and refuses to commit when nothing is left. */
+const gitNameOf = (name: string): string => name.replace(/[\x00-\x1f\x7f<>]+/g, " ").replace(/^[\s.,:;"\\']+|[\s.,:;"\\']+$/g, "");
 
 export function noReplyGitEmail(slackUserId: string): string {
   return `${slackUserId.toLowerCase()}@users.noreply.opencomputer.dev`;

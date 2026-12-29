@@ -237,6 +237,8 @@ export interface SessionsApiDeps {
   blocked?: (spec: CalvinSessionSpec, bot?: PublishedBot) => string | undefined;
   /** A published bot as a frame names it. Without this a bot's session is `blocked`. */
   publishedBot?: (bot: string) => PublishedBot;
+  /** The name a published bot has. */
+  botName?: (bot: string) => string | null;
   /** A message waits in a session that is `blocked`: its people are told, once. */
   tellHeld?: (sessionId: string) => void;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
@@ -522,7 +524,7 @@ export class ComputerSessionsApi {
 
   /** Who a session is for, by its origin and owner as they are now. Their `dir` is where a new session of theirs goes. */
   private owner(row: Pick<ApiRow, "originType" | "ownerId" | "ownerUserId" | "ownerName" | "ownerEmail"> & { bot?: string | null }): CalvinPerson {
-    if (row.bot) return personForBot(row.bot);
+    if (row.bot) return personForBot(row.bot, this.deps.botName?.(row.bot));
     if (row.originType === "slack" && (row.ownerId || !row.ownerUserId)) {
       const person = this.deps.slackPerson(row.ownerId ?? "");
       return row.ownerUserId ? { ...person, userId: row.ownerUserId } : person;
@@ -684,7 +686,7 @@ export class ComputerSessionsApi {
     const now = this.now();
     const role = spec.role ? JSON.stringify(spec.role) : null;
     const metadata = Object.keys(s.metadata ?? {}).length ? JSON.stringify(s.metadata) : null;
-    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null, spec.bot ?? null];
+    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null, spec.bot?.id ?? null];
     if (this.row(s.id)) {
       this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ? WHERE session_id = ?", ...set, s.id);
     } else if (this.rowByKey(key)) {
@@ -696,7 +698,7 @@ export class ComputerSessionsApi {
       );
     } else {
       const names = storageNames(key);
-      const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email, bot: spec.bot });
+      const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email, bot: spec.bot?.id });
       this.deps.sql.exec(
         `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by, bot,
            created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email, storage_dir, codex_name, owner_dir)

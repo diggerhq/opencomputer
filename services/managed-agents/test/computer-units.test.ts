@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { personForBot } from "../src/host-protocol/person.js";
 import { verifySlackSignature } from "../src/channels/slack-events.js";
 import { type ComputerEdgeEnv, gatewayUrl, sizeFor } from "../src/actors/computer/config.js";
 import { FAILURE_CODES, failureMessage, failureNotice } from "../src/actors/computer/machine/failure.js";
@@ -485,6 +486,11 @@ describe("GitHub for the computer", () => {
     // One given later, of the same name, leaves the first as it was.
     expect(names([row(3, "bob/web"), row(2, "Acme/web")], [])).toEqual([["web", "bob/web"], ["Acme-web", "Acme/web"]]);
     expect(new Set(names([row(1, "o/x"), row(2, "a/x"), row(3, "o/a-x"), row(4, "o/a-x")], []).map(([name]) => name)).size).toBe(4);
+  });
+
+  it("signs a published bot's commits by its own name, as far as git would take it", () => {
+    const names = (["Triage", "Ann's <bot>\n", " .: ", "", null] as const).map((name) => personForBot("cs_1", name).gitName);
+    expect(names).toEqual(["Triage", "Ann's  bot", "Computer", "Computer", "Computer"]);
   });
 
   it("builds the welcome definition in Calvin's shape", () => {

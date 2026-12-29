@@ -109,6 +109,7 @@ import { type DiskReport, diskDecision } from "./machine/disk-growth.js";
 import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.js";
 import { type ComputerInstallation, type ComputerRepository, botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { BotRepositories } from "./held-for-org/bot-repositories.js";
+import { PublishedBots } from "./held-for-org/published-bots.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { CLAUDE_OAUTH_PROFILE, MANAGED_MODEL_PROVIDER, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
@@ -407,6 +408,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
   private readonly botRepos: BotRepositories;
+  private readonly publishedBots: PublishedBots;
   /**
    * Work 097, 6b: subscription routing behind one seam (model-access.ts).
    * `models`: members' subscriptions and each session's model route (work
@@ -548,6 +550,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       },
     });
     this.botRepos = new BotRepositories(sql);
+    this.publishedBots = new PublishedBots(sql);
     this.secrets = new SecretsStore({
       sql,
       encryptionKey: () => env.BLUE_CHANNEL_ENCRYPTION_KEY,
@@ -721,7 +724,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         if (!socket) return undefined;
         return subjectBlocked(spec, bot, hostFeatures(socket)) ?? (socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined);
       },
-      publishedBot: (id) => ({ id, repos: botWorkspaceRepos(this.botRepos.of(id), this.cachedRepositories()) }),
+      publishedBot: (id) => this.publishedBots.having(id, botWorkspaceRepos(this.botRepos.of(id), this.cachedRepositories())),
+      botName: (id) => this.publishedBots.nameOf(id),
       tellHeld: (sessionId) => this.oweHeld(sessionId),
       routeSession: async (session, member, slackUser) => {
         const socket = this.socket();
@@ -952,6 +956,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   async start(spec: StartSpec): Promise<void> {
     this.bind(spec.session.machine);
+    if (spec.bot) this.publishedBots.named(spec.bot.id, spec.bot.name);
     await this.api.start(spec);
     this.ctx.waitUntil(this.publishMachine());
   }
