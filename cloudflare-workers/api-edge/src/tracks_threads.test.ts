@@ -6,7 +6,7 @@ import { base64url, SignJWT } from "jose";
 
 import worker, { type Env, LiveCredentials } from "./index";
 import { hashAPIKey } from "./api_keys";
-import { memberId } from "./principal";
+import { keyPrincipal, memberId } from "./principal";
 import { mintSessionKey } from "./session_key";
 import { mintSessionJWT, signJWT, verifySessionJWT } from "./jwt";
 import { mintAppToken, verifyAppToken } from "./app_auth";
@@ -121,6 +121,12 @@ describe("the principal in the assertion", () => {
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(claims(new Headers(init.headers).get("x-opencomputer-agent-token")!)).toMatchObject({ key_id: id, user_id: USER });
     expect(claims(new Headers(init.headers).get("x-opencomputer-agent-token")!).role).toBeUndefined();
+  });
+
+  it("names the member of no id for a key that records no creator, which managed agents refuses where an owner is asked for", async () => {
+    const key = { org: ORG, admin: false, keyId: "key-1", scopes: ["sessions:write"], expiresAt: null };
+    expect((await keyPrincipal({ ...key, createdBy: null }))!.subject).toBe(await memberId(""));
+    expect((await keyPrincipal({ ...key, createdBy: USER }))!.subject).toBe(SUBJECT);
   });
 
   it.each([

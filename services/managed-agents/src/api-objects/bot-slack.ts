@@ -4,7 +4,7 @@ export type BotSlackState = "none" | "creating" | "unknown" | "awaiting_consent"
 
 /** Why an app is not made, or no longer in Slack: a code, and the same in a person's words. */
 export interface BotSlackFailure {
-  code: "app_limit_reached" | "token_expired" | "token_not_accepted" | "rate_limited" | "app_not_accepted" | "removed_from_slack";
+  code: "app_limit_reached" | "token_expired" | "token_not_accepted" | "rate_limited" | "name_not_accepted" | "address_not_accepted" | "app_not_accepted" | "removed_from_slack";
   message: string;
 }
 
