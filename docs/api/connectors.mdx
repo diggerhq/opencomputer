@@ -1,0 +1,135 @@
+---
+title: "Connectors"
+description: "Give sessions the tools of any MCP server: add the server, connect to it, approve its tools, and say which sessions may use them"
+---
+
+A **connector** is an MCP server your organization has added. A **connection** is one person's access to it. A **grant** says which sessions may use a connection. A session then has the server's tools, and never the key.
+
+## Start
+
+Four calls: add the server, connect, approve its tools, grant them to your own sessions.
+
+```bash
+API=https://app.opencomputer.dev/api/managed-agents
+
+curl $API/connectors -H "x-api-key: $KEY" \
+  -d '{"name": "DeepWiki", "url": "https://mcp.deepwiki.com/mcp"}'
+# 201 {"id": "cn_...", "machineName": "deepwiki", "auth": "none", ...}
+
+curl $API/connections -H "x-api-key: $KEY" -d '{"connector": "cn_..."}'
+# 201 {"id": "con_...", "state": "review", "next": {"action": "review_tools", ...}, ...}
+
+curl $API/connections/con_.../tools -H "x-api-key: $KEY"
+# 200 {"revision": 1, "tools": [{"name": "read_wiki_structure", "digest": "sha256:...", "state": "held", "definition": {...}, ...}], ...}
+
+curl $API/connections/con_.../tools/approve -H "x-api-key: $KEY" \
+  -d '{"revision": 1, "digests": ["sha256:..."]}'
+
+curl -X PUT $API/connections/con_.../grants/user/me -H "x-api-key: $KEY"
+```
+
+## Connectors
+
+| Route | What it does |
+| --- | --- |
+| `POST /connectors` | Adds a server: `name`, `url`, and `auth` where needed. `201` |
+| `GET /connectors` | Lists them |
+| `GET /connectors/{connector}` | Reads one |
+| `PATCH /connectors/{connector}` | Changes its `name` |
+| `DELETE /connectors/{connector}` | Removes it. `204`. `409 connector_in_use`, with the number of `connections`, until they are disconnected |
+
+`url` is an `https://` address on the public internet, on the standard port. The server must speak MCP over Streamable HTTP. The address never changes: for another one, add another connector.
+
+`machineName` is made from the name when the connector is added and begins the names of its tools. Renaming does not change it.
+
+Adding a server asks it how people connect:
+
+| `auth` | Meaning |
+| --- | --- |
+| `none` | Anyone may use it |
+| `header` | It takes a key in a request header |
+
+Servers that sign people in with OAuth are not supported yet: `422 sign_in_not_supported`. If such a server also takes a key, add it with `"auth": "header"`.
+
+## Connections
+
+| Route | What it does |
+| --- | --- |
+| `POST /connections` | Connects you: `connector`, and a `label` if you want one. `201` |
+| `GET /connections?connector={connector}` | Lists yours at a connector. An admin's list has everybody's |
+| `GET /connections/{connection}` | Reads one |
+| `DELETE /connections/{connection}` | Disconnects it: its key is deleted and its grants end. Returns it, `disconnected` |
+
+| `state` | Meaning |
+| --- | --- |
+| `pending` | It waits for its key |
+| `review` | None of its tools is approved yet |
+| `connected` | Its approved tools can be used |
+| `disconnected` | It has ended. Make a new one to connect again |
+
+`next` is what its owner does now, or `null`:
+
+| `next.action` | Do this |
+| --- | --- |
+| `enter_header` | Open `next.url` in a browser and enter the key there, before `next.expiresAt`. Read the connection again for a new address. The key is kept once the server has accepted it, and no route returns it |
+| `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool has changed or is new |
+
+## Tools
+
+`GET /connections/{connection}/tools` returns the server's tools and the `revision` of the list. Each has its `definition` as the server gives it, the `digest` of that definition, the `alias` sessions call it by, and its `state`:
+
+| `state` | Meaning |
+| --- | --- |
+| `approved` | Sessions with a grant can use it |
+| `held` | They cannot. It is new, or its definition has changed since you approved it, and then `previous` has the `digest` and `definition` you approved |
+
+`POST /connections/{connection}/tools/approve` approves definitions, not names:
+
+```json
+{"revision": 3, "digests": ["sha256:..."]}
+```
+
+What you leave out stays as it was: a new tool stays held. When the list has changed since you read it, the answer is `409 revision_moved`: read it again.
+
+## Grants
+
+`PUT /connections/{connection}/grants/{scope}/{subject}` grants, `DELETE` removes, and `GET /connections/{connection}/grants` lists.
+
+| Scope and subject | Reaches | Who may |
+| --- | --- | --- |
+| `session/{session}` | One running session | The connection's owner, for a session they own |
+| `user/me` | All your sessions | The connection's owner |
+| `everyone/all` | Every session of the organization | The connection's owner, if an admin |
+
+What your own sessions can use follows your approvals. A grant that reaches other people keeps to the definitions that were approved when you made it, listed in its `tools`. When you approve a change, grant again to pass it on. For `everyone`, send `tools` to grant only some:
+
+```json
+{"tools": [{"name": "read_wiki_structure", "digest": "sha256:..."}]}
+```
+
+A session can be reached by several grants. `DELETE` answers with those that are left in `stillReachedBy`: for a session, the ones that still reach it.
+
+## In a session
+
+`/mcp` is an MCP server over Streamable HTTP. With a session's key it lists and calls the tools granted to that session, under their aliases. A removed grant, a disconnected connection or a held tool takes effect on the next call.
+
+## Requests
+
+Send an `Idempotency-Key` when you add a connector or connect. A repeat within a day returns the same connector or connection, with a new `next`. The same key with another body is `409 idempotency_conflict`.
+
+Lists take `limit`, 1 to 200, default 50, and `cursor`. Pass `nextCursor` back until it is `null`.
+
+People and their API keys use these routes. A session's key can list connectors, no more: it never connects, approves or grants. Whoever added a connector, or an admin, renames and removes it. A connection is seen by its owner and admins, who can also disconnect it and remove its grants.
+
+| Error | Cause |
+| --- | --- |
+| `400 invalid_request` | `field` names it |
+| `403 forbidden` | You may not do this |
+| `404 not_found` | No such thing, or one you cannot see |
+| `409 connection_not_connected` | None of its tools is approved, or it is disconnected |
+| `409 sign_in_refused` | The server no longer accepts the key |
+| `409 tool_not_approved` | A grant names a definition that is not approved |
+| `422 server_not_supported` | The address does not answer as an MCP server |
+| `502 server_unreachable` | The server did not answer. Try again |
+
+{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,header-form,probe,network,mcp-route}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}
