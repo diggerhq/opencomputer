@@ -90,6 +90,12 @@ describe("a conversation on home (design 028 8.1)", () => {
     const ix = d.index({ threads: talks });
     expect(talks.map((t) => d.holderOf(ix, t))).toEqual([ME, ME]);
   });
+  it("a published bot's conversation in Slack is on nobody's home, the bot's owner's neither", () => {
+    const talks = ["slack:T1:C1:100.1", "slack:T1:D1"].map((conversation) => thread(conversation, { parentSession: "bot", conversation, status: "running" }));
+    const ix = d.index({ threads: [thread("bot", { bot: true }), ...talks], needs: talks.map((t) => need(`nd_${t.id}`, t.id)), notes: talks.map((t) => note(`nt_${t.id}`, t.id, 4)) });
+    expect(talks.map((t) => d.holderOf(ix, t))).toEqual([null, null]);
+    expect([d.homeOf(ix, ME).needsYou, d.homeOf(ix, ME).toLookAt]).toEqual([[], []]);
+  });
 });
 
 describe("things and threads (3.2)", () => {

@@ -3,6 +3,7 @@
 
 import type { Bot, BotAudience, BotCard, BotDoc, BotEvent, BotGrants, BotNeed, BotProposal, BotUse, Conversation, GrantKind, NeedState } from "../../api-objects/bot.js";
 import type { UsedEntry } from "./bot-uses.js";
+import type { SlackPlace } from "./conversations.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
@@ -450,6 +451,14 @@ export interface OrgExportTooLarge {
 
 export type BotSlackAct = "read" | "add" | "remove";
 
+/** A message someone wrote to a published bot in Slack. `id`: its turn's, which follows from the message, so that Slack's second delivery is the same turn. */
+export interface SlackMessage extends SlackPlace {
+  bot: string;
+  text: string;
+  id: string;
+  trace?: string;
+}
+
 export interface OrgRpc {
   /**
    * The store as it stands, for rehearsing the things migration on a copy (work 174). Operator only
@@ -526,6 +535,11 @@ export interface OrgRpc {
    * `adds`: whether the caller may add it, now.
    */
   botForSlack(p: Principal, bot: string, act: BotSlackAct): Promise<Reply<{ name: string; adds: boolean }>>;
+  /**
+   * Takes a message from Slack into the conversation it is in, made if there is none (design 031 6.2). `p`: the member who wrote it.
+   * Refused for each message whose writer may not talk to the bot (`not_in_audience`), or when the bot takes none.
+   */
+  takeFromSlack(p: Principal, m: SlackMessage): Promise<Reply<{ sessionId: string; made: boolean }>>;
   /** Every write of the bots API, under one `Idempotency-Key` rule. */
   writeBot(p: Principal, w: BotWrite, edge: { idem?: string; trace?: string; person?: CreateSession["person"]; analyticsUserId?: string }): Promise<Reply<BotWritten & { replayed: boolean }>>;
 

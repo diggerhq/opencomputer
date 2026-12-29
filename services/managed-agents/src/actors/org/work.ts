@@ -16,7 +16,7 @@ import { DAY_MS, RETAIN_MS } from "./limits.js";
 import { rank, refWords, wordsOf } from "./match.js";
 import { parse } from "./parse-json.js";
 import { IS_CONVERSATION, descendantsOf, isConversation, nameOfMember, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
-import { personKey, personOf, selfOf } from "./conversations.js";
+import { holderOf, ofSpeaker, personKey, personOf, selfOf } from "./conversations.js";
 import { docOf } from "./mutations/doc.js";
 import { needsFor, openNeeds, toldTo } from "./needs.js";
 import { arrangementOf, forgetThing } from "./page.js";
@@ -411,7 +411,7 @@ export function start(sql: Sql, p: Principal, sessionId: string, now: number): S
   };
   if (!self) return { bot: true, ...standing };
   const k = own.conversation_key!;
-  const person = personOf(k);
+  const person = ofSpeaker(own) ? holderOf(own) : personOf(k);
   const told = sql.exec("SELECT 1 FROM bot_event WHERE session_id = ? AND n > ? LIMIT 1", own.id, s.told ?? 0).length === 0;
   return { bot: false, conversation: { key: k, bot: s.id, told, who: person === null ? null : nameOfMember(sql, person) }, ...standing };
 }

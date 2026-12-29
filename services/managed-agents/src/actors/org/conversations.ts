@@ -6,17 +6,21 @@
 //   whoever made it;
 // - it is made with its bot's owner, audience, writers and settings, and those of the bot are applied to each from then
 //   on (sessions.ts, mutations/changes.ts): a private bot is its owner's alone (bot-state.ts), and so is each of them;
-// - but one of a published bot has a person (design 031 2, guarantee 8): it is read by them and the bot's owner and
-//   written by them alone, the owner included, which is set when it is made and never again. Its key names them
-//   (`personOf`), so that a key a client chose is one member's; one whose key names nobody is written by nobody;
+// - but one of a published bot has speakers of its own (design 031 2, guarantee 8): it is read by them and the bot's
+//   owner and written by them alone, the owner included. `writers` is who they are, always; no key is asked;
+// - it has one, set when it is made and never again: the member its key names (`personOf`), so that a key a client chose
+//   is one member's, or who wrote first in a direct message in Slack. One made for nobody is written by nobody;
+// - but a thread in a Slack channel has several (`ofSeveral`, design 031 6.2): a member is one from the first message of
+//   theirs that is taken (`slackConversation`) until they may not talk to the bot (bot-state.ts). It is nobody's to
+//   look after: no one of them names it, sets it aside or has its questions on their home;
 // - making one starts no process: its computer holds its row, and its runner comes up with the first message;
 // - a thread with a key never leaves the thread it is beneath (placement.ts), and nothing is put under it. Beneath a
 //   thread that is no bot it is an ordinary thread otherwise (records.ts `isConversation`); made a bot again, the
 //   thread has it as a conversation again, and it is again as its bot is (`follow`);
 // - a thread with a conversation's id that is not that bot's thread with that key is never taken for one.
 //
-// Not here yet: a bot of a thread in Slack. Moving that binding to a conversation (4.5, steps 2 and 3) waits on the
-// machine without Slack (design 029), so there is no such bot: `thread.bot` refuses one (`slack_thread`), and the
+// Not here yet: a private bot of a thread in Slack. Moving that binding to a conversation (4.5, steps 2 and 3) waits on
+// the machine without Slack (design 029), so there is no such bot: `thread.bot` refuses one (`slack_thread`), and the
 // hourly pass un-makes any from before (`convertBots`).
 
 import type { Origin } from "../../api-objects/objects.js";
@@ -43,21 +47,52 @@ export const isClientKey = (v: unknown): v is string => typeof v === "string" &&
 /** Not keys: `me` is the caller's own conversation, which the edge resolves, and the other two are path segments. */
 const RESERVED_KEYS = new Set(["me", ".", ".."]);
 
-/** A conversation of a published bot, which has a person of its own. Neither column changes once it is made. */
+/** A conversation of a published bot, which has speakers of its own. Neither column changes once it is made. */
 export const ofSpeaker = (s: Pick<SessionRec, "subject" | "conversation_key">): boolean => s.subject !== null && s.conversation_key !== null;
 
 /** The member whose conversation a published bot's key is, `user:<member>` or `user:<member>:<their client's key>`; null when it names none. */
 export const personOf = (key: string): string | null => /^user:(usr_[0-9a-z]+)(?::.+)?$/.exec(key)?.[1] ?? null;
 
+/** Where in Slack people talk to a published bot. `thread`: the first message's `ts`, their own when it begins one. */
+export interface SlackPlace {
+  team: string;
+  channel: string;
+  thread: string;
+}
+
+/** The key of the conversation at a place in Slack: a channel's thread is one, and a direct message is one whatever thread of it is written in. */
+export const slackKey = ({ team, channel, thread }: SlackPlace): string => `slack:${team}:${channel}${channel.startsWith("D") ? "" : `:${thread}`}`;
+
+export type Spoken = Pick<SessionRec, "subject" | "conversation_key" | "writers">;
+
+/** A published bot's conversation that anyone who may talk to the bot joins by writing in it: a thread in a Slack channel. */
+export const ofSeveral = (s: Pick<SessionRec, "subject" | "conversation_key">): boolean => ofSpeaker(s) && /^slack:[^:]+:[^:]+:[^:]+$/.test(s.conversation_key!);
+
+/** The members who speak in a published bot's conversation; none in any other thread. */
+export function speakersOf(s: Spoken): string[] {
+  const writers = ofSpeaker(s) ? parse<unknown>(s.writers, null) : null;
+  return Array.isArray(writers) ? writers.map((w: string) => w.slice("user:".length)) : [];
+}
+
+/** `writers` as stored, of these members. */
+export const writersOf = (members: string[]): string => JSON.stringify(members.map(personKey));
+
 /**
  * Whose a thread is to look after (design 031 2, guarantee 8): its owner's, but a published bot's conversation is its
- * person's. What it asks, they are asked; what is changed of it, they change and undo.
+ * person's. What it asks, they are asked; what is changed of it, they change and undo. Null for one of several, and for
+ * one that has nobody.
  */
-export const holderOf = (s: Pick<SessionRec, "subject" | "conversation_key" | "owner">): string => (ofSpeaker(s) && personOf(s.conversation_key!)) || s.owner;
+export const holderOf = (s: Spoken & Pick<SessionRec, "owner">): string | null => (!ofSpeaker(s) ? s.owner : ofSeveral(s) ? null : (speakersOf(s)[0] ?? null));
+
+/** The audience of what is no one member's: nobody is sent it, and whoever reads its thread finds it there. */
+const NO_ONES = "nobody";
 
 /** The audience of what a thread asks, and of what its holder did to it: the thread's own, but in a published bot's conversation its person alone. */
-export const heldAudience = (s: Pick<SessionRec, "subject" | "conversation_key" | "owner" | "audience">): string =>
-  ofSpeaker(s) ? `member:${holderOf(s)}` : s.audience;
+export function heldAudience(s: Spoken & Pick<SessionRec, "owner" | "audience">): string {
+  if (!ofSpeaker(s)) return s.audience;
+  const holder = holderOf(s);
+  return holder === null ? NO_ONES : `member:${holder}`;
+}
 
 /** The key a conversation is kept by for the member who names it `key`: beneath a published bot a client's key is theirs, so two members' same key is two conversations. */
 export const storedKey = (bot: Pick<SessionRec, "subject">, member: string, key: string): string =>
@@ -111,16 +146,16 @@ export function conversationFree(sql: Sql, bot: SessionRec, key: string): boolea
 
 /**
  * The conversation of `bot` with `key`, made if there is none (3.4). `first`: a message to begin or go on with, from
- * `first.as`; without one a new conversation is idle. `bot` is a self: the caller has checked.
+ * `first.as`; without one a new conversation is idle. `bot` is a self: the caller has checked. `person`: who speaks in
+ * one that is made of a published bot.
  */
-export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: StartInput = {}): { s: SessionRec; made: boolean } {
+export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: StartInput = {}, person: string | null = personOf(key)): { s: SessionRec; made: boolean } {
   const id = conversationId(bot.id, key);
   const found = readSession(tx.sql, id);
   // Not adopted, and not touched: the caller's transaction ends. `thread.bot` asks first (`conversationFree`).
   if (found && !isThe(found, bot, key)) throw new ConversationIdTaken(id);
   if (!found) {
     const from = parse<Origin>(bot.origin, { type: "api", client: null, slack: null });
-    const person = personOf(key);
     const s = startThread(
       tx,
       {
@@ -150,6 +185,24 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
     tx.accept(id, { id: first.turnId ?? firstTurnId(id), kind: "turn", body: turn, trace: first.trace, runId: first.runId, cause: first.cause }, first.as);
   }
   return { s: found, made: false };
+}
+
+/**
+ * A message `member` wrote in Slack, taken into the conversation it is in (design 031 6.2); null when that is another
+ * member's direct message. Whether they may talk to the bot, the caller has asked. In a channel's thread they speak from
+ * here on, before the message goes to its log, and read what was said before they came.
+ */
+export function slackConversation(tx: Tx, bot: SessionRec, at: SlackPlace, member: string, first: StartInput): { s: SessionRec; made: boolean } | null {
+  const key = slackKey(at);
+  const found = readSession(tx.sql, conversationId(bot.id, key));
+  if (found && isThe(found, bot, key)) {
+    const speakers = speakersOf(found);
+    if (!speakers.includes(member)) {
+      if (!ofSeveral(found)) return null;
+      setRows(tx, found, { audience: found.audience, writers: writersOf([...speakers, member]) });
+    }
+  }
+  return conversationOf(tx, bot, key, first, member);
 }
 
 /**

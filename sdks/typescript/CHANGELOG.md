@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: `derive.holderOf` is null for a published
+  bot's conversation in Slack, which is nobody's on Home.
 - `@opencomputer/sdk/computer`: a published bot can write to a repository.
   `BotGrant.rights` and `BotGrantEntry.rights` can be `write`, and so can
   what `client.bots.grants` puts; `grant.ask` takes `rights`.

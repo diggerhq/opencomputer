@@ -20,14 +20,15 @@ import { idem } from "../../durable/idempotency.js";
 import type { Refusal, Reply } from "../../durable/rpc-reply.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
+import { isMemberId } from "../../ids/session-ids.js";
 import { INBOX_MAX_WAITING } from "../session-log/contract.js";
 import type { BotGrant } from "../computer/contract.js";
 import { cardOf, changeAudience, listed } from "./bot-grants.js";
-import { audienceOfBot, closedOf, isPublished, mayTalk, publishedAs, stateOf } from "./bot-state.js";
+import { admitted, audienceOfBot, closedOf, isPublished, mayTalk, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage, type Sees } from "./bot-feed.js";
 import { observedSince, usesOf } from "./bot-uses.js";
-import type { BotEventsQuery, BotSlackAct, BotWrite, BotWritten, CreateSession } from "./contract.js";
-import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf, keyFor, personOf, storedKey } from "./conversations.js";
+import type { BotEventsQuery, BotSlackAct, BotWrite, BotWritten, CreateSession, SlackMessage } from "./contract.js";
+import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf, keyFor, personOf, slackConversation, slackKey, storedKey, writersOf } from "./conversations.js";
 import { idemKey } from "./feed.js";
 import { iso, isoOrNull } from "./iso.js";
 import { IDEM_TTL_MS } from "./limits.js";
@@ -172,9 +173,9 @@ function talkTo(sql: Sql, p: Principal, id: string, named: string): { bot: Sessi
   if (isRefusal(party)) return isNobody(p) && isOpenToAll(readSession(sql, id)) ? withoutPerson() : party;
   const speaker = isPublished(party) && isMember(p);
   const key = storedKey(party, p.subject, named);
-  // One speaker a conversation: the owner too writes in theirs alone.
+  // One speaker a conversation: the owner too writes in theirs alone. One in Slack is written to there (`takeFromSlack`).
   if (speaker && personOf(key) !== p.subject) return noConversation();
-  const closed = speaker ? closedOf(sql, { subject: party.subject, conversation_key: key }) : null;
+  const closed = speaker ? closedOf(sql, { subject: party.subject, conversation_key: key, writers: writersOf([p.subject]) }) : null;
   const bot = closed ? closedFor(closed) : speaker ? party : writable(sql, p, id);
   if (isRefusal(bot)) return bot;
   const found = writtenIn(sql, p, bot, key);
@@ -355,6 +356,25 @@ export function forSlack(sql: Sql, p: Principal, id: string, act: BotSlackAct): 
   const open = admits(sql, bot);
   if (act === "add" && isRefusal(open)) return open;
   return { ok: true, name: botView(sql, p, bot).name ?? "Bot", adds: owner && !isRefusal(open) };
+}
+
+/**
+ * A message to a published bot from a thread in Slack or a direct message there (design 031 6.2): whether this member may
+ * talk to the bot is asked of each, and one that is refused changes nothing. The same message again, by its `id`, is
+ * the same turn to its log. Someone Slack knows and we do not is no member, whatever the audience.
+ */
+export function takeFromSlack(sql: Sql, now: number, p: Principal, m: SlackMessage): Reply<{ sessionId: string; made: boolean }> {
+  for (const field of ["team", "channel", "thread"] as const) if (!/^[A-Za-z0-9.]+$/.test(m[field])) return refusal("invalid_request", 400, `${field} is not Slack's.`, { field });
+  const bot = readSession(sql, m.bot);
+  if (!bot || !isSelf(bot) || !isPublished(bot)) return noBot();
+  const open = admits(sql, bot);
+  if (isRefusal(open)) return open;
+  if (p.kind !== "member" || !isMemberId(p.subject) || !admitted(sql, bot, p.subject)) return closedFor("not_in_audience");
+  if (!conversationFree(sql, bot, slackKey(m))) return taken();
+  return transact(sql, now, (tx) => {
+    const at = slackConversation(tx, bot, m, p.subject, { firstInput: m.text, turnId: m.id, as: p, ...(m.trace ? { trace: m.trace } : {}) });
+    return at ? { ok: true, sessionId: at.s.id, made: at.made } : noConversation();
+  });
 }
 
 // ------------------------------------------------------------------ writes
