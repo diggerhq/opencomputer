@@ -114,6 +114,22 @@ const api = (id: string, method: string, extra: object = {}) =>
 const results = (sent: HostToGateway[]) => sent.flatMap((m) => (m.t === 'api-result' ? [m] : []));
 
 describe('apiHost', () => {
+  it('starts no session of a published bot, whether or not the frame says it is one', async () => {
+    const t = setup();
+    t.a.onGateway(welcome());
+    const bot = { id: 'cs_bot1', repos: [] };
+    const its = { ...spec, owner: { ...owner, id: 'bot:cs_bot1', dir: 'bot-cs_bot1' } };
+    t.a.onGateway({ t: 'start', id: 's1', session: its, bot, epoch: 1, lastSeq: 0 });
+    t.a.onGateway({ t: 'start', id: 's2', session: its, epoch: 1, lastSeq: 0 }); // its folder, and not said
+    t.a.onGateway({ t: 'start', id: 's3', session: spec, bot, epoch: 1, lastSeq: 0 }); // a person's folder
+    t.a.onGateway(api('a1', 'turns.send', { session: its }));
+    await tick(5);
+    expect(t.started).toEqual([]);
+    expect(t.sent.flatMap((m) => (m.t === 'started' ? [m.error?.message] : []))).toEqual([
+      'this release runs no published bot', "a published bot's folder, and no bot named", "a published bot, and another's folder"]);
+    expect(results(t.sent)[0]?.error?.message).toMatch(/no bot named/);
+  });
+
   it('serves a session with no runner from the host writer, hands it off to a runner it mints for, then serves from the runner', async () => {
     const t = setup();
     t.a.onGateway(welcome({ wire: { key: 'k' } }));
