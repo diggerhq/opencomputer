@@ -10,7 +10,7 @@
 //   again only while its caller may still send it;
 // - it is the same write as the app's: the mutations and `sessions.ts` do the work, and nothing is decided twice.
 
-import type { Bot, BotDoc, BotNeed, Conversation, NeedState } from "../../api-objects/bot.js";
+import type { Bot, BotDoc, BotNeed, BotUse, Conversation, NeedState } from "../../api-objects/bot.js";
 import { CLOSED_WORDS, type Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { idem } from "../../durable/idempotency.js";
@@ -20,6 +20,7 @@ import { crockfordId } from "../../ids/crockford.js";
 import { INBOX_MAX_WAITING } from "../session-log/contract.js";
 import { audienceOfBot, closedOf, isPublished, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage } from "./bot-feed.js";
+import { observedSince, usesOf } from "./bot-uses.js";
 import type { BotEventsQuery, BotWrite, BotWritten, CreateSession } from "./contract.js";
 import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf } from "./conversations.js";
 import { idemKey } from "./feed.js";
@@ -147,13 +148,15 @@ export interface BotsQuery extends PageQuery {
   archived?: boolean | "all";
 }
 
+const INVALID_CURSOR = refusal("invalid_cursor", 400, "The cursor is not valid for this list.");
+
 /** One page of sessions, the latest first by `at` (SQL over `session`), then by id. `list`: what its cursor is of. */
 function pageOf(sql: Sql, list: string, where: string, args: unknown[], at: string, q: PageQuery): { rows: SessionRec[]; nextCursor: string | null } | Refusal {
   const limit = q.limit ?? 20;
   let after = "";
   if (q.cursor !== undefined) {
     const place = cursor.read("p", q.cursor);
-    if (!place || place[0] !== list || typeof place[1] !== "number" || typeof place[2] !== "string") return refusal("invalid_cursor", 400, "The cursor is not valid for this list.");
+    if (!place || place[0] !== list || typeof place[1] !== "number" || typeof place[2] !== "string") return INVALID_CURSOR;
     after = "WHERE at < ? OR (at = ? AND id < ?)";
     args = [...args, place[1], place[1], place[2]];
   }
@@ -219,6 +222,15 @@ export function listNeeds(sql: Sql, p: Principal, id: string, conversation?: str
 export function getDoc(sql: Sql, p: Principal, id: string): Reply<{ doc: BotDoc }> {
   const bot = botFor(sql, p, id);
   return isRefusal(bot) ? bot : { ok: true, doc: docView(sql, bot) };
+}
+
+/** Its owner's alone: what it used says which accounts and repositories they have. */
+export function listUses(sql: Sql, p: Principal, id: string, q: PageQuery): Reply<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }> {
+  const bot = botFor(sql, p, id);
+  if (isRefusal(bot)) return bot;
+  if (!ownsSession(p, bot)) return ownerOnly("Only the bot's owner sees what it has used.");
+  const page = usesOf(sql, bot.id, q);
+  return page ? { ok: true, ...page, observedSince: observedSince(sql, bot) } : INVALID_CURSOR;
 }
 
 // ------------------------------------------------------------------ writes

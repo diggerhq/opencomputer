@@ -13,7 +13,8 @@
 import type { ApiReply, ApiRequest, ConnectionsApiOp } from "../contract.js";
 
 export type { ConnectionsApiOp };
-import { CONNECTION_SERVICES, type GrantableConnection, type GrantScope, isService, serviceName } from "./connections.js";
+import { CONNECTION_SERVICES, type GrantableConnection, type GrantScope, isService } from "./connections.js";
+import { serviceName } from "../../../connections/service-name.js";
 import { slackOwner } from "./connection-links.js";
 
 export const isConnectionsApiOp = (op: { op: string }): op is ConnectionsApiOp => op.op.startsWith("connections.session.");
