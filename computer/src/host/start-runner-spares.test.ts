@@ -53,7 +53,7 @@ async function pair(answer: (m: HostToRunner & { id?: string }) => RunnerToHost 
   return { sock, got, say: (m: RunnerToHost) => send(runner, m) };
 }
 
-async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: Parameters<typeof pair>[0]; noSpares?: boolean; unbound?: boolean } = {}) {
+async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: Parameters<typeof pair>[0]; noSpares?: boolean; unbound?: boolean; creds?: object } = {}) {
   const log: string[] = [];
   /** What the model proxy was asked for a claim, and after which step. */
   const proxy: string[] = [];
@@ -94,7 +94,7 @@ async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: P
     serveTokens: (run: string, id: string) => (log.push(`tokens ${run} ${id}`), { close: () => void log.push('tokens closed') }),
     creds: () => undefined,
     models: {
-      up: true, canSpare: () => !o.noSpares, kind: (s: { sessionId: string }) => `kind-of-${s.sessionId}`, forRunner: () => undefined,
+      up: true, canSpare: () => !o.noSpares, kind: (s: { sessionId: string }) => `kind-of-${s.sessionId}`, forRunner: () => o.creds,
       claim: async (id: string, { sessionId }: { sessionId: string }, harness: string) => {
         proxy.push(`claim ${id} ${sessionId} ${harness} after ${log.at(-1)}`);
         if (o.unbound) throw new Error('the model proxy did not bind it');
@@ -177,5 +177,13 @@ describe('a new thread on a podman host with a spare', () => {
     expect(r.sock).toBe(t.cold.sock);
     expect(t.log.filter((l) => l.includes('handled'))).toEqual([`token handled for '${S}'`]);
     expect(t.pool.size).toBe(0);
+  });
+
+  it.each(['claude', 'codex'] as const)('a spare waits without the Slack token, and a %s thread that takes it has it before the claim', async (harness) => {
+    const t = await rig({ creds: { ...creds, model: { refused: 'x' } } });
+    await vi.waitFor(() => expect(t.spare.got).toEqual([{ t: 'credentials', credentials: { slack: null, model: { refused: 'x' } } }]));
+    await t.starts.startRunner({ ...spec, harness }, {}, creds);
+    const claim = t.spare.got.findIndex((m) => m.t === 'claim');
+    expect(t.spare.got.slice(1, claim)).toEqual([{ t: 'credentials', credentials: creds }]);
   });
 });
