@@ -311,10 +311,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       if (!give) return;
       const { bot, entry, not } = give;
       if (not) return this.settle((tx) => gave(tx, needId, not));
-      const out = await this.out.computer(bot.machine!).putBotGrant({ bot: bot.id, owner: bot.owner, kind: entry.kind, id: entry.id });
+      const out = await this.out.computer(bot.machine!).putBotGrant({ bot: bot.id, owner: bot.owner, kind: entry.kind, id: entry.id, ...(entry.tools ? { tools: entry.tools } : {}) });
       this.settle((tx) => {
         if (!("refused" in out)) grants.changed(tx, readSession(tx.sql, bot.id)!, out.changes);
-        gave(tx, needId, "refused" in out ? "gone" : null);
+        gave(tx, needId, !("refused" in out) ? null : out.refused === "tool_not_approved" || out.refused === "no_approved_tools" ? "tools" : "gone");
       });
     });
   }

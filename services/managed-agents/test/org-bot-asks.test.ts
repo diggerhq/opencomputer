@@ -65,7 +65,7 @@ async function world(audience: BotAudience, fn: (w: World) => Promise<void>, fou
     open(sql, BOT);
     const agent = (sid: string): Principal => ({ ...member(ANA!, name), subject: sid, kind: "agent", via: "agent", audiences: [], session: sid });
     const objects = (o: unknown) => ({ getByName: () => o, idFromName: () => "id", get: () => o });
-    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => found, repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
+    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => (found === "no_service" ? found : { name: "Linear", connector: false, found }), repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
     const call = async (p: Principal, path: string, body: object) => {
       const url = new URL(`https://blue.test/v1/computer${path}`);
       const identity = { kind: "user", userId: "user_1", accountId: name, organizationId: name, ocPrincipal: p } as unknown as RequestIdentity;

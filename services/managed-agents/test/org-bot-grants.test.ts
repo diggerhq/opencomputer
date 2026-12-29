@@ -1,3 +1,4 @@
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { mayRead, mayWrite, NOBODY, type Principal } from "../src/auth/principal.js";
 import { memberId } from "../src/ids/session-ids.js";
@@ -7,7 +8,8 @@ import { addNeed, hearing, needsFor } from "../src/actors/org/needs.js";
 import { readSession } from "../src/actors/org/records.js";
 import { summaryOf } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
-import { ANA, BEN, CAT, error, PEOPLE, world } from "./bot-world.js";
+import type { ConnectorStore } from "../src/edge/connectors/store.js";
+import { ANA, BEN, bindings, CAT, error, PEOPLE, world } from "./bot-world.js";
 import { open, publish } from "./published-bot.js";
 
 /**
@@ -342,6 +344,73 @@ describe("what each reader is given of its needs and events", () => {
       await w.call(ANA, "DELETE", `${w.at}/repository/77`);
     }
     expect((await w.repository()).status).toBe(200);
+  });
+});
+
+/** A yes gives everyone who can talk to the bot the owner's account at a connector, by the tools the owner saw. */
+describe("a published bot asks its owner for a connector", () => {
+  const asking = async () => {
+    const w = await world();
+    const ben = (await w.call(BEN, "POST", `/bots/${w.BOT}/conversations/me/messages`, { text: "Hello" })).body.sessionId as string;
+    const ask = (id: string) => w.call(w.agent(ben), "POST", `/work/threads/${ben}/asks`, { kind: "connection", id, reason: "to look it up" }, `ask-${Math.random()}`);
+    const open = async () => (await w.call(ANA, "GET", `/bots/${w.BOT}/needs`)).body.needs as any[];
+    const owner = { ...w.person(ANA), kind: "member", via: "app" } as Principal;
+    const yes = async (needId: string) => {
+      expect(await w.stub.mutate(owner, { name: "need.answer", args: { needId, option: 0 }, idem: `yes-${needId}` } as never)).not.toHaveProperty("error");
+      await runInDurableObject(w.stub, (org) => org.drain());
+    };
+    const account = <T>(fn: (store: ConnectorStore, sql: SqlStorage) => T) => runInDurableObject(bindings.ACCOUNTS.getByName(w.person(ANA).org), (a, state) => fn(a.connectors() as unknown as ConnectorStore, state.storage.sql));
+    /** What Ben's session, already running, may call now; and what a call of it is answered. */
+    const audience = { sessionKey: ben, sessionId: ben, ownerId: `user_${ANA}`, bot: w.BOT };
+    const tools = () => account((s) => s.offered(audience).tools.map((t) => t.alias.split("_").at(-1)));
+    const call = (alias: string) => account((s) => s.beginCallListed(audience, alias, { requestId: null, argumentBytes: 2 }));
+    const approve = (id: string, tool: string, digest: string) => account((_s, sql) => {
+      sql.exec("UPDATE connector_tools SET digest = ?, approved_digest = ?, approved_definition_json = '{}' WHERE connection_id = ? AND name = ?", digest, digest, id, tool);
+      sql.exec("INSERT OR IGNORE INTO connector_tool_aliases (alias, connection_id, tool, digest) VALUES (?, ?, ?, ?)", `${id}_${digest}_${tool}`, id, tool, digest);
+      sql.exec("UPDATE connector_connections SET listed_at = ? WHERE connection_id = ?", Date.now(), id);
+    });
+    const notes = () => w.store((sql) => sql.exec<{ what: string }>("SELECT what FROM note WHERE session_id = ?", w.BOT).map((n) => n.what));
+    return { ...w, ask, open, yes, tools, use: call, approve, notes };
+  };
+
+  it("by its name; a yes gives the tools approved when it asked and no other, until it is taken off", async () => {
+    const w = await asking();
+    const id = await w.connection(ANA, "Tracker");
+    expect(await w.ask("tracker")).toMatchObject({ status: 200, body: { value: { label: '"Tracker"' } } });
+    const [need] = await w.open();
+    expect(need).toMatchObject({ what: expect.stringContaining(`use Tracker as ${ANA} with 1 tool: read?`), proposal: { id, name: "Tracker", tools: [{ name: "read", digest: "d_read" }] } });
+    expect(await w.tools()).toEqual([]);
+    await w.approve(id, "wipe", "d_wipe");
+    await w.yes(need.id);
+    expect(await w.tools()).toEqual(["read"]);
+    expect(await w.use(`${id}_read`)).toMatchObject({ admitted: { connectionId: id } });
+    expect(await w.use(`${id}_wipe`)).toHaveProperty("refused");
+    expect(error(await w.ask("Tracker"))).toEqual([409, "refused", "already_given"]);
+
+    await w.call(ANA, "DELETE", `${w.at}/connection/${id}`);
+    expect(await w.tools()).toEqual([]);
+    expect(await w.use(`${id}_read`)).toMatchObject({ refused: "tool_not_available" });
+  });
+
+  it("gives nothing when a tool changed after it asked, and tells the owner why", async () => {
+    const w = await asking();
+    const id = await w.connection(ANA, "Tracker");
+    await w.ask("Tracker");
+    await w.approve(id, "read", "d_other");
+    await w.yes((await w.open())[0].id);
+    expect(await w.tools()).toEqual([]);
+    expect(await w.notes()).toEqual([expect.stringContaining("one of the tools it asked for has changed since")]);
+    await w.ask("Tracker");
+    expect((await w.open())[0].proposal.tools).toEqual([{ name: "read", digest: "d_other" }]);
+  });
+
+  it("answers the same when the owner has none to give, which only the owner is told", async () => {
+    const w = await asking();
+    await w.connection(BEN, "Wiki");
+    await w.connection(ANA, "Asana", null);
+    for (const name of ["Wiki", "Asana"]) expect(await w.ask(name)).toMatchObject({ status: 200, body: { value: { label: `"${name}"` } } });
+    expect([await w.open(), await w.notes()]).toEqual([[], expect.arrayContaining([expect.stringContaining("no Wiki connection with an approved tool"), expect.stringContaining("no Asana connection with an approved tool")])]);
+    expect(error(await w.ask("Nothing"))).toEqual([400, "invalid_request", "not_a_service"]);
   });
 });
 

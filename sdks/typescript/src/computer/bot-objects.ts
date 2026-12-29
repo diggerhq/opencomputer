@@ -50,6 +50,8 @@ export interface BotProposal {
   label: string;
   /** `use` for a connection, `read` for a repository. */
   rights: string;
+  /** A connector's: the tools the bot could call, each as its owner had approved it when the bot asked. */
+  tools?: { name: string; digest: string }[];
   /** Who could talk to the bot when it asked: they get answers drawn from what it can use. */
   audience: BotAudience;
   /** The session that asked first, and what it said it needs this for. */

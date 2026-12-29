@@ -1,7 +1,7 @@
 // Computer's contract (spec 36.3): the RPC methods the other actors call on a machine's Computer, and
 // their values. Implemented in durable-object.ts. Types only; nothing here runs.
 
-import type { BotConnection, GiveConnection, GiveRefusal } from "../../edge/bot-grants.js";
+import type { BotConnection, ConnectorToAsk, GiveConnection, GiveRefusal } from "../../edge/bot-grants.js";
 import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
 import type { GrantableConnection } from "./held-for-org/connections.js";
 import type { SessionSettings, SessionSurface } from "../../api-objects/objects.js";
@@ -81,8 +81,13 @@ export interface GrantsAfter {
   changes: BotGrantChange[];
 }
 
-/** One of the owner's own connections, for a published bot to ask for; `given`: the bot can use one of theirs already. */
-export type ConnectionToAsk = { id: string; label: string; displayName?: string } | "given" | "none" | "no_service";
+/**
+ * What a published bot's agent named, for it to ask its owner for: the service's or the connector's name, and one of the
+ * owner's own connections to it. `given`: the bot can use one already. `no_service`: nothing is called that.
+ */
+export type ConnectionToAsk = { name: string; connector: boolean; found: AskableConnection | "given" | "none" } | "no_service";
+/** `tools`: a connector's, all that its owner has approved. */
+export type AskableConnection = { id: string; label: string; displayName?: string; tools?: { name: string; digest: string }[] };
 
 /** Every RPC method of Computer, grouped by its caller. */
 export interface ComputerRpc {
@@ -294,6 +299,7 @@ export interface AccountStub {
   revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
   moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
   botConnections(bot: string): Promise<BotConnection[]>;
+  connectorToAsk(q: { wanted: string; owners: string[]; bot: string }): Promise<ConnectorToAsk | null>;
   giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
   takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
 }

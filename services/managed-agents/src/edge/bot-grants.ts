@@ -6,6 +6,7 @@
 //   is the Org's to decide, before it calls;
 // - an id is a connector's where the connector store has it, and a built-in service's otherwise.
 
+import { plainName } from "../../../../computer/contracts/plain-name.js";
 import { serviceName } from "../connections/service-name.js";
 import type { ComputerServiceAttachment } from "../protocol.js";
 import type { ToolPin } from "./connectors/contract.js";
@@ -33,6 +34,14 @@ export interface GiveConnection {
   /** The member who gives it. */
   grantedBy: string;
   tools?: ToolPin[];
+}
+
+/** A connector a bot's agent named. `own`: the connections to it that the bot's owner could give, each with all they approved. */
+export interface ConnectorToAsk {
+  name: string;
+  /** Whether the bot can use one already. */
+  given: boolean;
+  own: { id: string; label: string; displayName?: string; tools: ToolPin[] }[];
 }
 
 interface Services {
@@ -68,6 +77,19 @@ export class BotConnections {
       };
     });
     return [...services, ...connectors];
+  }
+
+  /** Two of one name count as one: the owner's connection says which. Null when none is called that. */
+  connectorToAsk({ wanted, owners, bot }: { wanted: string; owners: string[]; bot: string }): ConnectorToAsk | null {
+    const called = this.connectors.connectorsCalled(wanted);
+    if (!called.length) return null;
+    const given = this.connectors.grants().some((g) => g.scope === "bot" && g.subject === bot && called.some((c) => c.id === this.connectors.connection(g.connectionId)!.connectorId));
+    const own = called.flatMap((c) => owners.flatMap((owner) => this.connectors.grantable(c.id, owner)));
+    return {
+      name: plainName(called[0]!.name) || "connector",
+      given,
+      own: own.map((c) => ({ ...c, tools: this.connectors.inventory(c.id)!.tools.filter((t) => t.state === "approved").map(({ name, digest }) => ({ name, digest })) })),
+    };
   }
 
   give({ connectionId, owners, bot, grantedBy, tools }: GiveConnection): GiveRefusal | null {
