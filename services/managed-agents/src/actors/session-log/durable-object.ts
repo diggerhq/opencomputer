@@ -52,6 +52,8 @@ import { foldEvents, MemoryFoldStore } from "./memory-fold.js";
 import { summarize } from "./summary.js";
 import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
+import { guarded, Reloc, RELOC_PURPOSE, type Reservation } from "../relocate.js";
+import { movePort } from "../relocate-transport.js";
 import { bool, obj } from "./event-data.js";
 import { progressOf } from "./message-progress.js";
 import { causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
@@ -411,8 +413,66 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.db = sqlOf(ctx.storage);
-    void ctx.blockConcurrencyWhile(async () => this.open());
+    void ctx.blockConcurrencyWhile(async () => {
+      this.open();
+      this.reloc = this.makeReloc();
+    });
   }
+
+  // ---- the move of this log to another object (relocate.ts, design 029) -------------------------
+  reloc: Reloc | undefined;
+  private makeReloc(): Reloc {
+    return new Reloc(this.ctx, this.sql, this.db, {
+      identity: () => {
+        const name = this.sessionId();
+        return name ? { kind: "log", name, org: this.meta.organizationId } : null;
+      },
+      source: (id) => movePort(this.env.SESSION_LOG, id),
+      reopen: () => {
+        this.open();
+        // A purpose that was firing when the source last ran has no time of its own: the alarm is set for it too.
+        const firing = this.db.exec<{ n: number }>("SELECT COUNT(*) AS n FROM _alarm WHERE firing IS NOT NULL")[0]?.n ?? 0;
+        this.db.arm(firing ? Date.now() + 50 : (this.db.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM _alarm")[0]?.at ?? null));
+        this.kick();
+      },
+      // Idle, read from the log's own rows: no turn open, no entry waiting to be delivered, no subagent running.
+      busy: () => {
+        const n = (q: string) => this.sql.exec<{ n: number }>(q).one().n;
+        if (n("SELECT COUNT(*) AS n FROM turns WHERE status IN ('running', 'queued')")) return "turn";
+        if (n("SELECT COUNT(*) AS n FROM inbox WHERE state = 'waiting'")) return "inbox";
+        if (n("SELECT COUNT(*) AS n FROM subagents WHERE status = 'running'")) return "subagent";
+        return null;
+      },
+    });
+  }
+  async relocStatus() {
+    return { ...this.reloc!.status(), events: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM events").one().n };
+  }
+  async relocReserve(want: { attempt: string; target: string; city: string | null }) {
+    return this.reloc!.reserve(want);
+  }
+  async relocBatch(attempt: string, cursor: { t: number; after: number } | null) {
+    return this.reloc!.batch(attempt, cursor);
+  }
+  async relocCommit(attempt: string, copiedRev: number, shape: string, key: string) {
+    return this.reloc!.commit(attempt, copiedRev, shape, key);
+  }
+  async relocCancel(attempt: string, why: string, target?: string) {
+    return this.reloc!.cancel(attempt, why, target);
+  }
+  async relocDecision(attempt: string, retire?: string) {
+    return this.reloc!.decision(attempt, retire);
+  }
+  async relocPrepare(from: Reservation) {
+    return this.reloc!.prepare(from);
+  }
+  async relocRewrite(to: string, generation: number) {
+    return this.reloc!.rewrite(to, generation);
+  }
+  async relocPull() {
+    return this.reloc!.pull();
+  }
+
 
   private open() {
     this.sql.exec(SCHEMA);
@@ -424,10 +484,15 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   // ---- the one alarm, and the calls owed after a transaction (spec 36.7) ------------------------
 
   override async alarm(): Promise<void> {
-    await alarms.run(this.db, Date.now(), {
+    // Read without a wait: the object's own purposes are claimed in the alarm's first step (as #1912 has it for the Computer).
+    if (!this.reloc!.own) return void (await this.reloc!.alarm());
+    const run = alarms.run(this.db, Date.now(), {
       [OWED_PURPOSE]: () => owed.run(this.db, this.send, Date.now(), this.emit),
       [SWEEP_PURPOSE]: () => this.sweep(),
+      [RELOC_PURPOSE]: () => this.reloc!.due(),
     });
+    this.reloc!.track(run);
+    await run;
   }
 
   /** Send what is owed and due at `now`; resolves when the pass is over. Never throws. Tests await it. */
@@ -437,7 +502,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
 
   /** After a transaction that added an owed call: send it at once, without making the caller wait. */
   private kick() {
-    this.ctx.waitUntil(this.flush());
+    // Counted like the alarm's run: a send in flight is not at rest, so no move commits under it.
+    const run = this.flush();
+    this.reloc?.track(run);
+    this.ctx.waitUntil(run);
   }
 
   private readonly send = async (call: string, _body: unknown): Promise<void> => {
@@ -543,7 +611,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
 
   /** The session this log is: the object's name, or what its writer said. */
   private sessionId(): string | null {
-    return this.ctx.id.name ?? this.meta.sessionId;
+    return this.ctx.id.name ?? this.reloc?.binding?.name ?? this.meta.sessionId;
   }
 
   /**
@@ -609,10 +677,15 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       const sessionId = this.sessionId();
       if (this.blobs && organizationId && sessionId) await this.blobs.removeAll(blobPrefix(organizationId, sessionId));
       await this.ctx.storage.deleteAlarm();
-      await this.ctx.storage.deleteAll();
+      // A moved log keeps who it is: its earlier ids forward here for good, and a call through one must find an empty log, not an object nobody bound.
+      const kept = this.reloc!.destroyed();
+      const gone = this.ctx.storage.deleteAll();
       this.progressById.clear();
       this.push = null;
       this.open();
+      this.reloc = this.makeReloc();
+      this.reloc.restore(kept);
+      await gone;
     });
   }
 
@@ -729,7 +802,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   private async drained(ms: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
-    await Promise.race([owed.run(this.db, this.send, Date.now(), this.emit, "drain").catch(() => undefined), late]);
+    const run = owed.run(this.db, this.send, Date.now(), this.emit, "drain").catch(() => undefined);
+    // Counted to its own end, not the caller's: a drain still out after the wait is work in flight, and no move commits under it.
+    this.reloc?.track(run);
+    await Promise.race([run, late]);
     clearTimeout(timer);
   }
 
@@ -1168,6 +1244,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }),
     );
     const reported = run.then(() => this.spillFact(fact));
+    this.reloc?.track(run);
     this.spilling = Promise.all([this.spilling, reported]);
   }
 
@@ -1749,3 +1826,6 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     );
   }
 }
+
+// Every method passes the move's door and is counted while it runs: a log that has moved refuses, and one at work is not moved.
+guarded("log", SessionLogDurableObject.prototype, (self) => self.reloc, (name) => name.startsWith("reloc") || name === "alarm" || name === "makeReloc" || name === "sessionId");
