@@ -133,6 +133,8 @@ export type CalvinHostToGateway =
       t: "token";
       id: string;
       sessionKey?: string;
+      /** The published bot whose folder the token is for, where no one session asks. */
+      bot?: string;
       repos?: string[];
       history?: string;
       kind?: "github" | "opencomputer" | "automation-repo" | "memory-repo" | "thread-mirror" | "thread-history";

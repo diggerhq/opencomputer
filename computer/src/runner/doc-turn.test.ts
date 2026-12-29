@@ -55,6 +55,16 @@ describe("the Doc turn's limits", () => {
     expect(t.org.saves).toMatchObject([{ baseRev: 4, text: 'Both.' }]);
   });
 
+  it('is over, and not saved, once a write was only proposed', async () => {
+    const t = rig({ rev: 3, text: 'Old.', spans: [] });
+    await t.turn.message();
+    t.org.fail.push(new CloudError(403, 'refused', 'proposed', 'proposed'));
+    expect((await t.write('New.')).isError).toBe(true);
+    expect([t.turn.saved, t.turn.proposed, t.turn.over]).toEqual([false, true, true]);
+    await t.write('Again.');
+    expect(t.org.saves).toEqual([]);
+  });
+
   it('runs no other tool, by hook or by handler', async () => {
     const t = rig();
     for (const name of ['ToolSearch', 'mcp__calvin__doc_read', 'mcp__calvin__doc_edit']) expect(t.turn.allows(name)).toBe(true);
