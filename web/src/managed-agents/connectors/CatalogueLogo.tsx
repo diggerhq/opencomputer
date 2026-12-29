@@ -25,7 +25,10 @@ export function CatalogueLogo({
       decoding="async"
       draggable={false}
       onError={() => setMissing(true)}
-      className={cn('size-5 shrink-0 object-contain dark:rounded-sm dark:bg-white dark:p-px', className)}
+      className={cn(
+        'size-5 shrink-0 object-contain dark:rounded-sm dark:bg-white dark:p-px',
+        className,
+      )}
     />
   )
 }
