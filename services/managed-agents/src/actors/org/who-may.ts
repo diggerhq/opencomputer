@@ -4,7 +4,8 @@ import { byOf, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { readSession, type SessionRec } from "./records.js";
 import type { Sees } from "./bot-feed.js";
-import { selfOf } from "./conversations.js";
+import { closedOf } from "./bot-state.js";
+import { holderOf, ofSpeaker, selfOf } from "./conversations.js";
 import { sharedWith } from "./audience.js";
 import { parse } from "./parse-json.js";
 
@@ -35,6 +36,12 @@ export function audiencesOf(p: Principal): string[] {
 
 export const isMember = (p: Principal): boolean => p.kind === "member" || p.kind === "key";
 export const ownsSession = (p: Principal, s: Pick<SessionRec, "owner">): boolean => isMember(p) && s.owner === p.subject;
+/**
+ * Whether a thread is this person's to name, to keep and to put its questions away: its owner, but of a published bot's
+ * conversation its person, for as long as they may talk to the bot, and never the bot's owner (design 031 2).
+ */
+export const holdsSession = (sql: Sql, p: Principal, s: SessionRec): boolean =>
+  isMember(p) && holderOf(s) === p.subject && !(ofSpeaker(s) && closedOf(sql, s) !== null);
 export const isOwnSession = (p: Principal, sessionId: string): boolean => p.kind === "agent" && p.session === sessionId;
 
 /**
@@ -123,12 +130,13 @@ const linkedTo = (sql: Sql, id: string | undefined, target: string): boolean =>
 
 /**
  * Whether a person may write to a thread (spec 36.2, as its SessionLog decides it): its owner, or one
- * who sees it and is among its writers. The platform may; an agent is not asked here.
+ * who sees it and is among its writers. A published bot's conversation is its person's to write in, not the bot's
+ * owner's (design 031 2). The platform may; an agent is not asked here.
  */
 export function writesSession(sql: Sql, p: Principal, s: SessionRec): boolean {
   if (p.kind === "platform") return true;
   if (!isMember(p) || !seesSession(sql, p, s)) return false;
-  if (s.owner === p.subject) return true;
+  if (s.owner === p.subject && !ofSpeaker(s)) return true;
   const writers = parse<"members" | string[]>(s.writers, "members");
   return writers === "members" || writers.includes(`user:${p.subject}`);
 }

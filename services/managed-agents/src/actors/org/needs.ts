@@ -8,7 +8,8 @@
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
 import { needEvent } from "./bot-feed.js";
-import type { Raw, SessionRec } from "./records.js";
+import { heldAudience } from "./conversations.js";
+import { readSession, type Raw, type SessionRec } from "./records.js";
 import { raised } from "./schedule-result.js";
 import type { Tx } from "./tx.js";
 
@@ -54,10 +55,12 @@ export function settle(tx: Tx, sessionId: string): void {
 
 export function addNeed(
   tx: Tx,
-  n: { sessionId: string; what: string; options: unknown[] | null; recommend: number | null; holds: string | null; audience: string },
+  n: { sessionId: string; what: string; options: unknown[] | null; recommend: number | null; holds: string | null },
 ): string {
   const id = crockfordId("nd");
   const at = tx.anchorFor(n.sessionId);
+  // Whoever it asks has it on their home: in a published bot's conversation its person, not the bot's owner.
+  const audience = heldAudience(readSession(tx.sql, n.sessionId)!);
   tx.sql.exec(
     "INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)",
     id,
@@ -71,7 +74,7 @@ export function addNeed(
     at.turn,
     tx.now,
     tx.version(),
-    n.audience,
+    audience,
   );
   needEvent(tx, id, "opened");
   settle(tx, n.sessionId);
@@ -80,7 +83,7 @@ export function addNeed(
 }
 
 /** Raise one of the platform's own needs, or say in it what is so now: its id is fixed, so there is never a second. */
-export function platformNeed(tx: Tx, n: { id: string; session: Pick<SessionRec, "id" | "audience">; what: string; options: { label: string }[] | null }): void {
+export function platformNeed(tx: Tx, n: { id: string; session: SessionRec; what: string; options: { label: string }[] | null }): void {
   // Said again while it is open, it is the same opening, begun when it began: on a bot's feed (design 028 3.4) one
   // opening is one event, keyed by that time.
   const opens = tx.sql.exec("SELECT 1 FROM need WHERE id = ? AND state = 'open'", n.id).length === 0;
@@ -96,7 +99,7 @@ export function platformNeed(tx: Tx, n: { id: string; session: Pick<SessionRec, 
     tx.anchorFor(n.session.id).seq,
     tx.now,
     tx.version(),
-    n.session.audience,
+    heldAudience(n.session),
   );
   if (opens) needEvent(tx, n.id, "opened");
   settle(tx, n.session.id);

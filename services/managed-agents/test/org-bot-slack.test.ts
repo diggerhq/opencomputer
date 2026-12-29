@@ -84,8 +84,8 @@ async function world(o: { published?: boolean; slack?: boolean; name?: string; o
   return {
     org, bot, call, inOrg, inSlack, person,
     get: (by?: string | Principal) => call("GET", path, undefined, by),
-    add: (token: unknown = TOKEN, by?: string, idem?: string) => call("POST", path, { configurationToken: token }, by, idem),
-    remove: (by?: string) => call("DELETE", path, undefined, by),
+    add: (token: unknown = TOKEN, by?: string | Principal, idem?: string) => call("POST", path, { configurationToken: token }, by, idem),
+    remove: (by?: string | Principal) => call("DELETE", path, undefined, by),
   };
 }
 const EDGE_SECRET = "test-managed-agent-secret-at-least-32-bytes";
@@ -252,6 +252,29 @@ describe("a published bot's own Slack app", () => {
     expect(seen).not.toHaveProperty("installUrl");
   });
 
+  it("is taken away by an organization's admin too, who sees the bot or not, and is added by none", async () => {
+    const w = await world();
+    const admin: Principal = { ...w.person("usr_admin"), kind: "member", admin: true };
+    const member: Principal = { ...admin, subject: "usr_b", admin: false };
+    await w.add();
+    // Its owner has left, and it was for a few people only.
+    await w.inOrg((sql) => sql.exec("UPDATE session SET audience = 'member:usr_a', bot_audience = '[]' WHERE id = ?", w.bot));
+    await w.inOrg((sql) => sql.exec("INSERT INTO departed (member, at) VALUES ('usr_a', 1)"));
+    expect((await w.remove(member)).status).toBe(404);
+    await w.inOrg((sql) => sql.exec("UPDATE session SET audience = 'org' WHERE id = ?", w.bot));
+    expect(await w.remove(member)).toMatchObject({ status: 403, body: { error: { reason: "owner_only" } } });
+    expect(await w.add(TOKEN, admin)).toMatchObject({ status: 403, body: { error: { reason: "owner_only" } } });
+    await w.inOrg((sql) => sql.exec("UPDATE session SET audience = 'member:usr_a' WHERE id = ?", w.bot));
+    const seen = (await w.get(admin)).body;
+    expect(seen).toMatchObject({ state: "awaiting_consent" });
+    expect(seen).not.toHaveProperty("installUrl");
+    expect((await w.remove(admin)).status).toBe(204);
+    expect((await w.get(admin)).body).toMatchObject({ state: "none" });
+    // Before it is published it is its owner's alone.
+    const own = await world({ published: false });
+    expect((await own.remove({ ...own.person("usr_admin"), admin: true })).status).toBe(404);
+  });
+
   it.each([
     ["ended", "UPDATE session SET done_at = 1 WHERE id = ?", "bot_ended"],
     ["still being published", "UPDATE session SET opened_at = NULL WHERE id = ?", "bot_closed"],
@@ -297,12 +320,11 @@ describe("a published bot's own Slack app", () => {
     expect((await w.get("usr_a")).body).toMatchObject({ state: "awaiting_consent" });
   });
 
-  it.each([["xoxe-1-refresh"], ["xoxb-bot"], [""], [7]])("refuses %j as a token before Slack hears of it, without repeating it", async (token) => {
+  it.each([["xoxe-1-refresh"], ["xoxb-bot"], [""], [70_007_000_700]])("refuses %j as a token before Slack hears of it, without repeating it", async (token) => {
     const w = await world();
     const r = await w.add(token);
     expect(r).toMatchObject({ status: 400, body: { error: { field: "configurationToken" } } });
-    // The message alone: a request id is random and may hold a "7".
-    if (token) expect(r.body.error.message).not.toContain(String(token));
+    if (token) expect(JSON.stringify(r.body)).not.toContain(String(token));
     expect(asked).toHaveLength(0);
   });
 });
@@ -764,7 +786,9 @@ it("a Slack thread is one conversation for each bot, under a key no client can c
 it("a bot's name is cut to what Slack takes", () => {
   expect(slackAppName("  Release \n notes ")).toBe("Release notes");
   expect(slackAppName("\u202eRe\u200blea\u0007ses\ufeff\u2066")).toBe("Releases");
-  expect(slackAppName("\u200b\u0000")).toBe("Bot");
+  for (const kept of ["👩‍💻 Dev", "می‌خواهم", "क्‍ष", "🇮🇳", "❤️", "7"]) expect(slackAppName(kept)).toBe(kept);
+  for (const blank of ["\u200b\u0000", "\u3164", "\u115f\u1160", "\u2800", "\u034f", "\ufe0f", "\u200d", "\u3164".repeat(40), "—"]) expect(slackAppName(blank)).toBe("Bot");
+  expect(slackAppName(`${"a".repeat(30)}👩‍💻 and more`)).toBe(`${"a".repeat(30)}…`);
   const long = slackAppName(`${"a".repeat(33)}😀 and more`);
   expect([long.length <= 35, long]).toEqual([true, `${"a".repeat(33)}…`]);
 });
