@@ -2,8 +2,9 @@
 // judges every call that reaches it (services/managed-agents/src/edge/session-key-door.ts); what stops here, or acts
 // first, would pass a published bot by. So for a route off the bot's list, this asks that door before anything else.
 //
-// The key names a session and never whom it acts as, so the door is asked each time. An answer that is neither yes nor
-// no refuses.
+// A key that says its session is a person's thread is believed here as it is there (session_key.ts), and nothing is
+// asked. Any other names a session and not whom it acts as, so the door is asked each time. An answer that is neither
+// yes nor no refuses.
 
 import { publishedMayCall } from "../../../services/managed-agents/src/auth/published-routes.js";
 import { DEFAULT_MANAGED_AGENTS_API_URL, type ManagedAgentsCaller, type ManagedAgentsEnv, mintManagedAgentsAssertion } from "./managed_agents";
@@ -12,7 +13,7 @@ const MOUNT = /^\/api\/managed-agents(?:\/v1)?(?=\/)/;
 
 /** The refusal, or null to go on. Null for every caller that is not a session. */
 export async function sessionKeyRefusal(env: ManagedAgentsEnv, caller: ManagedAgentsCaller, method: string, path: string): Promise<Response | null> {
-  if (!caller.sessionKey) return null;
+  if (!caller.sessionKey || caller.sessionPerson) return null;
   if (MOUNT.test(path) && publishedMayCall(method, path.replace(MOUNT, "/v1"))) return null;
   try {
     if (!env.OC_MANAGED_AGENTS_SECRET) throw new Error("no assertion secret");
