@@ -14,7 +14,7 @@ const DAY = 86_400_000
 const me = { id: ME, name: 'Igor', via: 'app', client: null } as const
 const system = { id: 'platform', name: null, via: 'platform', client: null } as const
 
-type Turn = { by: 'me' | 'run' | 'report'; input: string; steps?: string[]; answer: string; at: number }
+type Turn = { by: 'me' | 'run' | 'report'; input: string; steps?: string[]; answer: string; at: number; asks?: { service: string; reason: string } }
 
 export function demoBot(o: { like: SessionRow; version: number }) {
   const now = Date.now()
@@ -34,6 +34,7 @@ export function demoBot(o: { like: SessionRow; version: number }) {
         ev('turn.started', { turn: { trigger: runId ? 'schedule' : 'message' }, trigger: runId ? 'schedule' : 'message', cause, ...(runId && { runId }) }),
         ...(t.steps ?? []).flatMap((title, i) => ['tool.started', 'tool.completed'].map((type) => ev(type, { callId: `call_${sid}_${n}_${i}`, toolName: 'Bash', title }, 5_000 * (i + 1)))),
         ev('message.completed', { text: t.answer, blockId: `bl_${sid}_${n}` }, 45_000),
+        ...(t.asks ? [ev('ask.opened', { ask: { id: `ask_${sid}_${n}`, sessionId: sid, turnId, kind: 'connection', status: 'open', createdAt: iso(t.at + 46_000), closedAt: null, closedBy: null, answer: null, approval: null, question: null, secret: null, connection: t.asks }, truncated: false }, 46_000)] : []),
         ev('turn.completed', {}, 50_000),
       ]
     })
@@ -63,6 +64,8 @@ export function demoBot(o: { like: SessionRow; version: number }) {
   const fresh = log(NEW_TALK, [
     { by: 'me', at: now - DAY, input: 'Triage what comes into #support each morning and tell me what needs an engineer.', steps: ['Write the Doc'],
       answer: 'I’ll read #support each morning at 8:30 and tell you which threads need an engineer, with a line on why.' },
+    { by: 'me', at: now - 3_600_000, input: 'File the ones that need an engineer in Linear too.', answer: 'Two threads need one this morning. I need Linear to file them.',
+      asks: { service: 'linear', reason: 'To file the threads that need an engineer, and to look for ones already filed.' } },
   ])
 
   const page = (events: ApiEvent[]) => ({ events, lastSeq: events.length, hasMore: false, syncedAt: iso(now), cursor: `e1.0.${events.length}`, earlier: null, earlierTurns: [] })
@@ -94,6 +97,8 @@ export function demoBot(o: { like: SessionRow; version: number }) {
 
   /** The reply to a read of one of these threads' events, a page of them as the server cuts it, or of what the bot has used; undefined for another path. */
   const readEvents = (url: URL): unknown => {
+    if (url.pathname === `/sessions/${NEW_TALK}/connections/linear`)
+      return { service: 'linear', name: 'Linear', scopes: ['session', 'user'], connections: [{ id: 'conn_linear', label: 'igor@acme.example', displayName: 'Igor at Acme' }] }
     if (url.pathname === `/bots/${BOT}/uses`) return { uses, nextCursor: null, observedSince: iso(now - 10 * DAY) }
     const m = /^\/sessions\/([^/]+)\/events$/.exec(url.pathname)
     const all = m ? logs[m[1]] : undefined

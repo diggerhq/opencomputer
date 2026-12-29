@@ -439,6 +439,8 @@ export interface OrgExportTooLarge {
   table: string;
 }
 
+export type BotSlackAct = "read" | "add" | "remove";
+
 export interface OrgRpc {
   /**
    * The store as it stands, for rehearsing the things migration on a copy (work 174). Operator only
@@ -504,6 +506,12 @@ export interface OrgRpc {
   botNeeds(p: Principal, bot: string, conversation?: string): Promise<Reply<{ needs: BotNeed[] }>>;
   botDoc(p: Principal, bot: string): Promise<Reply<{ doc: BotDoc }>>;
   botUses(p: Principal, bot: string, q: { limit?: number; cursor?: string }): Promise<Reply<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }>>;
+  /**
+   * Whether the caller may do this about the bot's own Slack app, which only a published bot has (design 031, 7); the
+   * app itself is the Slack actor's. `add` and `remove` are its owner's; a bot that ended or is suspended can still have its app removed.
+   * `adds`: whether the caller may add it, now.
+   */
+  botForSlack(p: Principal, bot: string, act: BotSlackAct): Promise<Reply<{ name: string; adds: boolean }>>;
   /** Every write of the bots API, under one `Idempotency-Key` rule. */
   writeBot(p: Principal, w: BotWrite, edge: { idem?: string; trace?: string; person?: CreateSession["person"]; analyticsUserId?: string }): Promise<Reply<BotWritten & { replayed: boolean }>>;
 

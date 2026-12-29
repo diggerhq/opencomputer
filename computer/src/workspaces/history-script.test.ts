@@ -118,6 +118,41 @@ describe('ws-history.sh (work 183)', () => {
     expect(execFileSync('tar', ['-tzf', '-'], { input: object }).toString().split('\n').filter((l) => l.startsWith('.calvin') && !l.includes('b'.repeat(24)))).toEqual([]);
   });
 
+  it('takes no file from outside the home by a name with a line break', async () => {
+    const home = path.join(tmp, 'n2');
+    const outside = path.join(tmp, 'outside');
+    const projects = path.join(home, '.claude', 'projects');
+    mkdirSync(outside);
+    writeFileSync(path.join(outside, 'secret'), 'secret\n');
+    mkdirSync(projects, { recursive: true });
+    symlinkSync(outside, path.join(projects, 'out'));
+    // Its path is two lines, the second one `.claude/projects/out/secret`, through the link; also with a byte that is no character.
+    for (const first of [Buffer.from('x\n'), Buffer.from([0xff, 0x0a])]) {
+      const dir = Buffer.concat([Buffer.from(`${projects}/`), first, Buffer.from('.claude/projects/out')]);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(Buffer.concat([dir, Buffer.from('/secret')]), 'bait\n');
+    }
+    writeFileSync(path.join(projects, 's.jsonl'), 's\n');
+    const { files } = await pushTurn(home, 10, '');
+    expect([...files.keys()].sort()).toEqual(['.claude/projects/s.jsonl', 'turn.json']);
+  });
+
+  it('neither saves nor writes through a link on the way to the transcripts', async () => {
+    const other = path.join(tmp, 'other');
+    const hash = 'c'.repeat(24);
+    for (const d of ['projects', 'sessions', `${hash}/sessions`, `codex/${hash}/sessions`]) {
+      mkdirSync(path.join(other, d), { recursive: true });
+      writeFileSync(path.join(other, d, 'r.jsonl'), 'theirs\n');
+    }
+    const links: [string, string][] = [['.claude', '.'], ['.claude/projects', 'projects'], ['.calvin', '.'], ['.calvin/codex', '.'], [`.calvin/codex/${hash}`, '.'], [`.calvin/codex/${hash}/sessions`, 'sessions']];
+    for (const [i, [link, to]] of links.entries()) {
+      const home = path.join(tmp, `l${i}`);
+      mkdirSync(path.dirname(path.join(home, link)), { recursive: true });
+      symlinkSync(path.join(other, to), path.join(home, link));
+      for (const op of ['push', 'pull'] as const) expect(await history(op, home), `${op} ${link}`).toBe(`history\tfailed\t${link} is a link; left as it is\n`);
+    }
+  });
+
   it('brings back an archive from before Codex (projects/ alone)', async () => {
     const old = path.join(tmp, 'old');
     mkdirSync(path.join(old, 'projects', '-workspace'), { recursive: true });

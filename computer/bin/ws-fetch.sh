@@ -1,7 +1,7 @@
 #!/bin/sh
 # ws-fetch.sh <clones> <repo> <url> <branch>…
 #
-# Fetch these branches of origin, at <url> from the definition (ws_view in
+# Fetch these branches of origin, at <url> from the definition (ws_clone in
 # ws-lib.sh), into <clones>/<repo>, and nothing else: no tags, no prune, as
 # fast as a fetch gets (forkFetch in src/workspaces/fork.ts, which asks for the
 # branch a fork starts from). With no <branch>, every branch.
@@ -17,7 +17,7 @@ for b in "$@"; do
   shift
   set -- "$@" "refs/heads/$b"
 done
-if ! ws_view "$clones/$repo" "$url"; then
+if ! ws_clone "$clones/$repo" "$url"; then
   ws_failed "$repo" "$(ws_why "no clone at $repo")"
 elif [ -n "$ws_foreign" ]; then
   ws_failed "$repo" "$ws_foreign"
