@@ -58,6 +58,7 @@ import {
   sessionGoneText,
 } from "./access.js";
 import { botApp, type BotAppsAt, dropBotApp, leaveWorkspace, startBotApp } from "./bot-apps.js";
+import { checkBotApp, hearBotApp, tellNotYet } from "./bot-events.js";
 import { installBotApp } from "./bot-install.js";
 import { ACCESS_VIEW, ownerView, readOnlyView, submittedKey, submittedPeople } from "./access-view.js";
 import {
@@ -811,6 +812,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       if (slackRateLimited(result)) throw new RetryAfter(`${method}: ${result.error}`, result.retryAfterMs ?? 0);
       return;
     }
+    if (call === "botNotice") return tellNotYet(this.botApps(), body as Parameters<typeof tellNotYet>[1]);
+    if (call === "botAppGone") return checkBotApp(this.botApps(), (body as { attempt: string }).attempt);
     console.warn(JSON.stringify({ level: "warn", event: "slack.owed_unknown", call }));
   }
 
@@ -1433,6 +1436,13 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   async installBotApp(p: Principal, attempt: string, returns: number, back: Parameters<SlackRpc["installBotApp"]>[3]): ReturnType<SlackRpc["installBotApp"]> {
     return installBotApp(await this.botAppsFor(p), attempt, returns, back);
+  }
+
+  async hearBotApp(attempt: string, d: Parameters<SlackRpc["hearBotApp"]>[1]): ReturnType<SlackRpc["hearBotApp"]> {
+    await this.ready();
+    const heard = await hearBotApp(this.botApps(), attempt, d);
+    if (heard.result === "accepted") this.ctx.waitUntil(this.sendOwedNow());
+    return heard;
   }
 
   // ------------------------------------------------------------------ the team router (`slack-team:<teamId>`)

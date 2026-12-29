@@ -131,9 +131,9 @@ const mine = { scope: 'user', subject: ME, tools: null }
 const pins = (tools: Held[]) =>
   tools.map(({ name, digest }) => ({ name, digest }))
 
-function initial() {
+function initial(): Data {
   if (scenario() === 'empty')
-    return { connectors: [], accounts: [], attachments: [] }
+    return { connectors: [], accounts: [], services: {} }
   const chosen = [
     ...sentry('approved'),
     tool('delete_project', 'Delete a project and its issues.', 'held'),
@@ -162,24 +162,17 @@ function initial() {
         mine,
       ]),
     ],
-    attachments: [
-      {
-        connectionId: 'connection_google_preview',
-        scope: 'user',
-        subject: ME,
-      },
-    ],
+    // OpenComputer's own services: where each account works, by its id.
+    services: { connection_google_preview: [mine] },
   }
 }
 
-let data: ReturnType<typeof state> | undefined
-function state(): {
+interface Data {
   connectors: ReturnType<typeof connector>[]
   accounts: Account[]
-  attachments: { connectionId: string; scope: string; subject: string }[]
-} {
-  return initial()
+  services: Record<string, Place[]>
 }
+let data: Data | undefined
 
 /** An account as the platform answers it; one that signs in is done four seconds later. */
 function shown(a: Account) {
@@ -196,6 +189,12 @@ function shown(a: Account) {
     owner: a.owner,
     state: a.state,
     next: a.next,
+    tools: {
+      total: a.tools.length,
+      approved: a.tools.filter((t) => t.state === 'approved').length,
+      held: a.tools.filter((t) => t.state === 'held').length,
+      changed: a.tools.filter((t) => t.previous).length,
+    },
     createdAt: new Date(a.since).toISOString(),
   }
 }
@@ -217,33 +216,18 @@ export function connectorsMock(
   )
     return { connections: [] }
   const at = route.match(
-    /^\/managed-agents\/(connectors|connections|computer\/service-connections)(?:\/([^/]+))?(?:\/(tools|grants)(?:\/(.+))?)?$/,
+    /^\/managed-agents\/(connectors|connections)(?:\/([^/]+))?(?:\/(tools|grants)(?:\/(.+))?)?$/,
   )
   if (!at) return undefined
   const [, kind, id, part, rest] = at
   const params = new URLSearchParams(query)
   if (kind === 'connections' && !id && method === 'GET' && !params.size)
     return undefined
-  const d = (data ??= state())
+  const d = (data ??= initial())
   const sent = (typeof body === 'string' ? JSON.parse(body) : {}) as Record<
     string,
     unknown
   >
-
-  if (kind === 'computer/service-connections') {
-    const { connectionId } = sent as { connectionId: string }
-    if (method === 'POST') {
-      d.attachments.push({ connectionId, scope: 'everyone', subject: ORG })
-      return {}
-    }
-    if (method === 'DELETE') {
-      d.attachments = d.attachments.filter(
-        (a) => a.connectionId !== connectionId || a.scope !== sent.scope,
-      )
-      return null
-    }
-    return { attachments: d.attachments }
-  }
 
   if (kind === 'connectors') {
     if (scenario() === 'error') throw new ApiError('Unavailable', 503)
@@ -305,6 +289,26 @@ export function connectorsMock(
     return shown(made)
   }
 
+  if (part === 'grants') {
+    const own = d.accounts.find((x) => x.id === id)
+    const places = own?.places ?? (d.services[id] ??= [])
+    const [scope = '', subject = ''] = (rest ?? '').split('/')
+    if (method === 'GET') return { grants: places, nextCursor: null }
+    const left = places.filter(
+      (p) =>
+        p.scope !== scope || (scope === 'session' && p.subject !== subject),
+    )
+    const place: Place = {
+      scope,
+      subject: scope === 'user' ? ME : ORG,
+      tools:
+        own && scope === 'everyone' ? (sent.tools as Place['tools']) : null,
+    }
+    if (method === 'PUT') left.push(place)
+    if (own) own.places = left
+    else d.services[id] = left
+    return method === 'PUT' ? place : { stillReachedBy: left }
+  }
   const a = d.accounts.find((x) => x.id === id)
   if (!a) {
     // The accounts at OpenComputer's own services are answered elsewhere.
@@ -314,31 +318,22 @@ export function connectorsMock(
   if (part === 'tools') {
     if (method === 'POST') {
       const digests = sent.digests as string[]
+      const back = rest === 'unapprove'
+      const named = a.tools.filter((t) => digests.includes(t.digest))
       a.tools = a.tools.map((t) =>
-        digests.includes(t.digest)
-          ? { ...t, state: 'approved', previous: null }
+        named.includes(t)
+          ? { ...t, state: back ? 'held' : 'approved', previous: null }
           : t,
       )
-      a.revision++
+      if (back)
+        for (const place of a.places)
+          place.tools =
+            place.tools?.filter(
+              ({ name }) => !named.some((t) => t.name === name),
+            ) ?? null
       a.state = 'connected'
     }
     return { revision: a.revision, tools: a.tools }
-  }
-  if (part === 'grants') {
-    const [scope = '', subject = ''] = (rest ?? '').split('/')
-    if (method === 'GET') return { grants: a.places, nextCursor: null }
-    a.places = a.places.filter(
-      (p) =>
-        p.scope !== scope || (scope === 'session' && p.subject !== subject),
-    )
-    if (method === 'DELETE') return { stillReachedBy: [] }
-    const place: Place = {
-      scope,
-      subject: scope === 'user' ? ME : ORG,
-      tools: scope === 'everyone' ? (sent.tools as Place['tools']) : null,
-    }
-    a.places.push(place)
-    return place
   }
   if (method === 'DELETE') {
     d.accounts = d.accounts.filter((x) => x !== a)

@@ -11,6 +11,7 @@ import { takesBack } from '../store/transcript'
 import { ixOf, nameOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
+import { editsFor } from '../store/doc-change'
 import { nextStep } from '../store/next-step'
 import { refusalOf } from '../store/pulls'
 import { resultDetail, resultTitle } from './result-text'
@@ -308,7 +309,11 @@ export function ThreadPane({ sid, sheet = false }: {
   const settings = thread.session.settings
   const working = !lone && (status === 'running' || status === 'starting' || liveTurn)
 
-  const next = lone ? null : nextStep(talk, turned, refused)
+  // Proposed to the bot itself, whose thread is not the one read here: a change to its instructions.
+  const ofBot = thread.bot ? editsFor(thread, me) : []
+  // With no conversation yet there is nothing else to act on, and no summary to stand over it.
+  const above: ThreadView = lone ? { ...thread, needs: [], proposals: [], results: [], ask: null, session: { ...thread.session, page: undefined } } : talk
+  const next = lone ? (ofBot.length ? ({ kind: 'proposal', proposal: ofBot[0] } as const) : null) : nextStep(talk, turned, refused, ofBot)
   const step = next?.kind === 'merge' && held.includes(heldKey('merge', next.pull.id)) ? null : next
   const reply = replyTo(
     surface,
@@ -411,7 +416,7 @@ export function ThreadPane({ sid, sheet = false }: {
                     ? 'Reply…'
                     : 'Reply in this thread…'
           }
-          above={lone ? undefined : <Tray key={cid} thread={talk} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
+          above={lone && !step ? undefined : <Tray key={cid} thread={above} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
           noFiles={lone}
           onSend={reply}
           onUp={() => {

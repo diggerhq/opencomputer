@@ -82,6 +82,7 @@ beforeEach(async () => {
         account: null,
         owner: 'usr_dana',
         state: 'pending',
+        tools: { total: 0, approved: 0, changed: 0 },
         next: { action: 'authorize', url: page },
       }
       if (method === 'DELETE')

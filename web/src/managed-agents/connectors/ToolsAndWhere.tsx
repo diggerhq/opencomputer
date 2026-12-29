@@ -29,6 +29,7 @@ import {
   startEveryone,
   startMine,
   stop,
+  takeBackTools,
   type Connection,
   type Connector,
   type Grant,
@@ -110,7 +111,9 @@ function Choose({
   // Nothing chosen yet: this is the last step of adding it, so everything starts ticked.
   // Kept from when it opened, so that a save which stopped halfway is the same step still.
   const [first] = useState(
-    () => !inventory.tools.some((t) => isChosen(t) || isChanged(t)),
+    () =>
+      connection.state !== 'connected' &&
+      !inventory.tools.some((t) => isChosen(t) || isChanged(t)),
   )
   // The list as the person was shown it. What the server says meanwhile never takes its place unasked:
   // a save sends this revision and these definitions, and no others.
@@ -128,11 +131,12 @@ function Choose({
     isFresh(tool) ? 0 : first || !isChosen(tool) ? 1 : 2
   const tools = [...shown.tools].sort((a, b) => rank(a) - rank(b))
   const ticked = (tool: Tool) =>
-    isChosen(tool) ||
-    (!isChanged(tool) && (picked[tool.digest] ?? (first && !isFresh(tool))))
+    !isChanged(tool) &&
+    (picked[tool.digest] ?? (isChosen(tool) || (first && !isFresh(tool))))
   const chosen = tools.filter(ticked)
   const adding = chosen.filter((tool) => !isChosen(tool))
-  const free = tools.filter((tool) => !isChosen(tool) && !isChanged(tool))
+  const dropping = tools.filter((tool) => isChosen(tool) && !ticked(tool))
+  const free = tools.filter((tool) => !isChanged(tool))
 
   const before = placesIn(grants)
   const [places, changePlace] = usePlaces({
@@ -158,6 +162,22 @@ function Choose({
         ...stops(grants, places, viewer.org, (grant) =>
           stop(connection.id, grant),
         ),
+        ...(dropping.length
+          ? [
+              {
+                what: `${dropping.length === 1 ? 'the tool' : `the ${dropping.length} tools`} you unticked`,
+                act: async () => {
+                  now = await takeBackTools(
+                    connection.id,
+                    dropping.map((tool) => tool.digest),
+                  )
+                  // What came meanwhile was not read: it is asked about like any other change.
+                  if (now.revision === shown.revision) setShown(now)
+                  client.setQueryData(toolsKey(connection.id), now)
+                },
+              },
+            ]
+          : []),
         ...(adding.length
           ? [
               {
@@ -221,6 +241,7 @@ function Choose({
 
   const same =
     !adding.length &&
+    !dropping.length &&
     !widens &&
     (['mine', 'everyone', 'threads'] as const).every(
       (p) => places[p] === before[p],
@@ -250,7 +271,7 @@ function Choose({
                 }${
                   first
                     ? 'Untick what agents shouldn’t use.'
-                    : 'A tool once chosen stays; to take one back, remove the account and connect it again.'
+                    : 'Untick one and agents lose it everywhere, from their next use.'
                 }`
               : `${name} has no tools for this account.`
           }
@@ -268,9 +289,7 @@ function Choose({
                 mono
                 title={tool.name}
                 checked={ticked(tool)}
-                disabled={
-                  isChosen(tool) || isChanged(tool) || moved || save.isPending
-                }
+                disabled={isChanged(tool) || moved || save.isPending}
                 onChange={(on) => setPicked({ ...picked, [tool.digest]: on })}
               >
                 {isChanged(tool) ? (

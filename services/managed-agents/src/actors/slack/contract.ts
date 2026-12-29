@@ -5,6 +5,7 @@ import type { ThreadWriterBinder } from "../thread-writer/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import type { BotSlack } from "../../api-objects/bot-slack.js";
 import type { LeftInSlack } from "./bot-apps.js";
+import type { BotDelivered, BotDelivery } from "./bot-events.js";
 import type { InstallOutcome, InstallReturn } from "./bot-install.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
@@ -94,6 +95,8 @@ export interface SlackRpc extends ThreadWriterBinder {
   dropBotApp(p: Principal, bot: string): Promise<Reply<{ left?: LeftInSlack }>>;
   /** Slack's Allow page came back to the bot's owner, by a link that had seen `returns` of them. */
   installBotApp(p: Principal, attempt: string, returns: number, back: InstallReturn): Promise<InstallOutcome>;
+  /** What Slack sent to the attempt's address, not verified yet: the app's signing secret does not leave this object. Safe to repeat. */
+  hearBotApp(attempt: string, d: BotDelivery): Promise<BotDelivered>;
   // The team router: the Slack object named `slack-team:<teamId>` holds which organization a workspace links to.
   claimTeam(teamId: string, org: string): Promise<{ ok: true } | { ok: false; holder: string }>;
   teamOrg(): Promise<string | null>;

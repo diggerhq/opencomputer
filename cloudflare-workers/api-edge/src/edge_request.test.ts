@@ -109,12 +109,15 @@ describe("edge.request", () => {
   it.each([
     ["/computer/slack/events", "slack", "slack_events"],
     ["/computer/slack/interactivity", "slack", "slack_interactivity"],
+    ["/computer/slack/apps/sealed.token/events", "slack", "slack_apps_events"],
+    ["/computer/slack/apps/sealed.token/interactivity", "slack", "slack_apps_interactivity"],
   ])("reports Slack's %s", async (path, door, route) => {
     const { data } = await call(
       new Request(`${ORIGIN}/api/managed-agents${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
     );
     expect(data).toHaveLength(1);
     expect(data[0]).toMatchObject({ door, route });
+    expect(JSON.stringify(data)).not.toContain("sealed.token");
   });
 
   it.each([
