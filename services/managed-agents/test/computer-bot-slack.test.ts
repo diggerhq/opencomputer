@@ -91,6 +91,8 @@ beforeEach(() => {
     if (url.hostname !== "slack.com") return real(request);
     const text = await request.text();
     const auth = request.headers.get("authorization");
+    // An earlier test's line, which goes out after its answer, is not this one's.
+    if (past.has(auth!)) return Response.json({ ok: true, ts: at(0) });
     expect(botOf(auth), "whose token").toBeDefined();
     return Response.json(land(url.pathname.replace("/api/", ""), auth, text.startsWith("{") ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text))));
   });
@@ -163,11 +165,17 @@ async function host(org: string): Promise<{ frames: string[]; inputs: string[]; 
 const readable = (m: { text: string }) => m.text.includes("can read this");
 
 let orgs = 0;
+/** What earlier worlds' bots call Slack with. */
+const past = new Set<string>();
 /** An organization of its own, with two published bots in its Slack, and its computer. `say`: someone writes in Slack, and it tells each bot's address of it. */
 async function world() {
   const ORG = `org_botwhole${++orgs}`;
   // A conversation's log is found by its id, which follows from the bot's.
-  for (const b of [ONE, TWO]) b.bot = b.bot.replace(/^cs_./, `cs_${orgs}`);
+  for (const b of [ONE, TWO]) {
+    b.bot = b.bot.replace(/^cs_./, `cs_${orgs}`);
+    past.add(`Bearer ${b.token}`);
+    b.token = b.token.replace(/token.*$/, `token-${orgs}`);
+  }
   const org = bindings.ORGS.getByName(ORG);
   const ana: Principal = { org: ORG, subject: "usr_a", kind: "member", via: "slack", scopes: ["sessions:read", "sessions:write"], audiences: ["org", "member:usr_a"], admin: false, credential: { id: `slack:T1:${ANA}`, expiresAt: null } };
   await org.listBots(ana, {});
@@ -234,8 +242,11 @@ async function world() {
   }) as never);
   /** The bot asks its owner for something, as Org tells it. */
   const asks = (needId: string, what = "Let Docs use <Linear>?") => slack.askOwner({ ...ana, kind: "platform" } as never, { bot: ONE.bot, owner: "usr_a", needId, what });
+  const posts = vi.spyOn(ThreadWriterDurableObject.prototype, "post");
+  /** The lines this world's writers were given, but for who can read it. */
+  const byWriters = () => posts.mock.calls.filter(([post]) => post.org === ORG && !readable({ text: JSON.stringify(post.args) }));
   const became = (session: string, said: Parameters<SlackDurableObject["progress"]>[1]) => slack.progress(session, said);
-  return { ...machine, say, shown, asks, inSlack, refuse, became, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
+  return { ...machine, say, shown, byWriters, asks, inSlack, refuse, became, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
 }
 
 it("answers a mention in its thread, and a direct message at top level or under the message it replies to", async () => {
@@ -310,18 +321,17 @@ it("a message during a turn joins it, and is answered under that turn's root", a
 it("says why it does not answer to that person alone, by the writer where the bot has one", async () => {
   const w = await world();
   const line = { by: ONE, channel: "C1", text: "Link it here", to: STRANGER };
-  const byWriters = vi.spyOn(ThreadWriterDurableObject.prototype, "post");
   // The bot has no writer there yet.
   await w.say(1, `<@${ONE.user}> hello`, { user: STRANGER });
   await w.shown(line);
-  expect(byWriters).not.toHaveBeenCalled();
+  expect(w.byWriters()).toHaveLength(0);
   await w.say(3, `<@${ONE.user}> what shipped?`);
   const answered = [line, { by: ONE, channel: "C1", under: 3, text: "Re: what shipped?" }];
   await w.shown(...answered);
   // And here it has one.
   await w.say(4, `<@${ONE.user}> and for me?`, { thread: 3, user: STRANGER });
   await w.shown(...answered, { ...line, under: 3 });
-  expect(byWriters).toHaveBeenCalledOnce();
+  expect(w.byWriters()).toHaveLength(1);
   // Slack never shows that line again to who looks for it: it is said once all the same, and holds back no answer.
   await w.say(5, "and then?", { thread: 3 });
   await w.shown(...answered, { ...line, under: 3 }, { by: ONE, channel: "C1", under: 3, text: "Re: and then?" });
@@ -348,11 +358,10 @@ it("says in its place that a message it took will not run, once for each, and ta
   await w.say(4, "hello", { channel: "D1" });
   said.push({ by: ONE, channel: "D1", text: "Re: hello" } as never);
   await w.shown(...said);
-  const byWriters = vi.spyOn(ThreadWriterDurableObject.prototype, "post");
   await w.say(5, "no credits now", { channel: "D1", thread: 2 });
   said.push({ by: ONE, channel: "D1", under: 2, text: "no OpenComputer credits left" });
   await w.shown(...said);
-  expect(byWriters).toHaveBeenCalled();
+  expect(w.byWriters()).not.toHaveLength(0);
   await off(1, 2, 3, 4, 5);
   expect(w.inputs).toHaveLength(2);
 }, 40_000);
@@ -423,10 +432,9 @@ it("asks its owner in their direct message, once, with a link and nothing to pre
   // Where they talk to it already, by its writer.
   await w.say(1, "directly", { channel: "D1" });
   await w.shown(ask, { by: ONE, channel: "D1", text: "Re: directly" });
-  const byWriters = vi.spyOn(ThreadWriterDurableObject.prototype, "post");
   await w.asks("need_2");
   await w.shown(ask, { by: ONE, channel: "D1", text: "Re: directly" }, ask);
-  expect(byWriters).toHaveBeenCalledOnce();
+  expect(w.byWriters()).toHaveLength(1);
   // Its owner is not linked, then the bot is out of Slack: the ask is in the app alone.
   await w.inSlack((sql) => sql.exec("DELETE FROM link WHERE member = 'usr_a'"));
   await w.asks("need_3");
