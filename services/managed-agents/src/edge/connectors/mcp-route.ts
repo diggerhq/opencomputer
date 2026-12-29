@@ -10,6 +10,7 @@
 
 import type { RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
+import type { ConnectionCall } from "../connection-use.js";
 import { problem } from "../http.js";
 import type { CallAdmission, CallEnd, CallNote, CallRefusal, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
 import { readHeaderValue, withoutMarks } from "./mirrored-headers.js";
@@ -36,6 +37,8 @@ export interface SessionConnectors {
 export interface McpRouteDeps {
   connectors: SessionConnectors;
   audience: () => Promise<ComputerGrantAudience | null>;
+  /** Hears of each call a server answered well (../connection-use.ts). It never rejects. */
+  succeeded: (call: ConnectionCall) => Promise<void>;
   waitUntil: (promise: Promise<unknown>) => void;
 }
 
@@ -193,7 +196,7 @@ async function callTool(
   if ("stale" in admission) return refuse("tool_not_checked");
   if ("refused" in admission) return refuse(admission.refused, admission.connectorName);
 
-  const { lease, connectionId, connectorName, tool } = admission.admitted;
+  const { lease, connectionId, connectorName, accountLabel, tool } = admission.admitted;
   let end: CallEnd = { outcome: "failed", answerBytes: 0 };
   try {
     const access = await connectors.remoteAccess(connectionId, audience.sessionKey);
@@ -209,6 +212,7 @@ async function callTool(
     });
     const well = !answer.error && answer.result?.isError !== true && answer.result?.resultType !== "input_required";
     end = { outcome: well ? "answered" : "tool_error", answerBytes: bytesOf(answer.result ?? answer.error) };
+    if (well) deps.waitUntil(deps.succeeded({ service: connectorName, connection: { id: connectionId, label: accountLabel } }));
     if (answer.error) return failed(`${connectorName} refused the call: ${String(answer.error.message).slice(0, 2_000)}`);
     const result = answer.result ?? {};
     if (result.resultType === "input_required") {
