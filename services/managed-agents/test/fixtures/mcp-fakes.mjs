@@ -64,6 +64,9 @@ export async function fakeMcpOutbound(request) {
     case "silent":
       await new Promise((resolve) => setTimeout(resolve, 3_000));
       return reply({ result: said });
+    case "stalls":
+      // Its headers and a first byte, and then nothing.
+      return new Response(new ReadableStream({ start: (body) => (body.enqueue(new TextEncoder().encode(" ")), void setTimeout(() => body.close(), 3_000)) }), { headers: { "content-type": "application/json" } });
     case "asks":
       return reply({ result: { resultType: "input_required", inputRequests: {} } });
     case "large":

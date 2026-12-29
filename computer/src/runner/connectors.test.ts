@@ -1,6 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { log } from '../log.js';
 import type { CloudKey } from './cloud.js';
 import { type Connectors, serveConnectors } from './connectors.js';
 
@@ -8,7 +9,7 @@ const tool = (name: string, inputSchema: object = { type: 'object' }) => ({ name
 
 /** A platform whose list and behaviour the test sets, and what it was sent. */
 async function platform() {
-  const p = { tools: [tool('a')], text: undefined as unknown, status: 200, sse: false, cut: false, hang: false, stall: false, valid: 'key-1', seen: [] as { method: string; headers: http.IncomingHttpHeaders }[], url: '', close: () => {} };
+  const p = { tools: [tool('a')], text: undefined as unknown, status: 200, error: '', slowMs: 0, sse: false, cut: false, hang: false, stall: false, valid: 'key-1', seen: [] as { method: string; headers: http.IncomingHttpHeaders }[], url: '', close: () => {} };
   const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
@@ -19,7 +20,8 @@ async function platform() {
     if (p.hang) return;
     if (p.stall && m.method === 'tools/call') return void res.writeHead(200, { 'content-type': 'text/event-stream' }).write(': open\n\n');
     if (p.cut && m.method === 'tools/call') return void req.socket.destroy();
-    if (p.status !== 200) return void res.writeHead(p.status).end();
+    if (p.slowMs) await new Promise((r) => setTimeout(r, p.slowMs));
+    if (p.status !== 200) return void res.writeHead(p.status).end(p.error);
     const at = Number(m.params?.cursor ?? 0); // a page each, so paging is always on
     const page = { tools: p.tools.slice(at, at + 1), ...(at + 1 < p.tools.length && { nextCursor: String(at + 1) }), ...(p.text !== undefined && { _meta: { 'dev.opencomputer/instructions': p.text } }) };
     const answer = JSON.stringify({ jsonrpc: '2.0', id: m.id, result: m.method === 'tools/list' ? page : { ran: m.method } });
@@ -159,6 +161,27 @@ describe('the connectors endpoint', () => {
     expect(await list()).toEqual([]);
     p.status = 200;
     expect(await link.drift()).toBe('added');
+  });
+
+  it('a spare has the tools in its first turn also when the first list is slow to come', async () => {
+    let claimed: Promise<CloudKey> | undefined;
+    const { p, link, list } = await setup({ key: () => claimed });
+    expect(await list()).toEqual([]);
+    p.slowMs = 600;
+    claimed = Promise.resolve({ token: 'key-1', expiresAt: '2999-01-01T00:00:00Z', apiUrl: p.url });
+    expect(await link.drift()).toBe('added');
+  });
+
+  it("logs the platform's code for a refused list, and nothing else of its answer", async () => {
+    const said = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const { p, list } = await setup();
+    p.status = 403;
+    p.error = JSON.stringify({ error: { code: 'session_key_required', message: 'secret words' } });
+    await list();
+    const lines = said.mock.calls.map((c) => c.join(' '));
+    said.mockRestore();
+    expect(lines).toContain('connectors: the tools were not listed: the platform answered 403 (session_key_required) without a list');
+    expect(lines.join()).not.toContain('secret words');
   });
 
   it('a harness that never lists holds up no turn', async () => {

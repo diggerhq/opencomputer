@@ -14,6 +14,7 @@ import type { ComputerGrantAudience } from "../computer-grants.js";
 import type {
   CallAdmission,
   CallEnd,
+  CallJudgement,
   CallNote,
   Connector,
   ConnectorAuth,
@@ -529,14 +530,19 @@ export class ConnectorStore extends RpcTarget {
     return { tools, stale };
   }
 
-  /**
-   * Judges one call and writes it down. Admitted, it holds a lease until `endCall`. `listedAgain`: the
-   * caller has just tried to list the tools, so ones listed too long ago are a refusal.
-   */
-  beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote, listedAgain: boolean): CallAdmission {
+  /** Judges one call and writes it down, unless its tools must be listed first. Admitted, it holds a lease until `endCall`. */
+  beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote): CallAdmission {
     const admission = this.#judge(audience, alias);
-    if ("stale" in admission && !listedAgain) return admission;
-    const answer: CallAdmission = "stale" in admission ? { refused: "tool_not_checked", connectorName: admission.connectorName } : admission;
+    return "stale" in admission ? admission : this.#written(audience, alias, note, admission);
+  }
+
+  /** The same after an attempt to list the tools: ones still listed too long ago are a refusal. */
+  beginCallListed(audience: ComputerGrantAudience, alias: string, note: CallNote): CallJudgement {
+    const admission = this.#judge(audience, alias);
+    return this.#written(audience, alias, note, "stale" in admission ? { refused: "tool_not_checked", connectorName: admission.connectorName } : admission);
+  }
+
+  #written(audience: ComputerGrantAudience, alias: string, note: CallNote, answer: CallJudgement): CallJudgement {
     const now = Date.now();
     this.#sql.exec("DELETE FROM connector_calls WHERE at < ?", now - AUDIT_MS);
     this.#sql.exec(

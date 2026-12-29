@@ -169,7 +169,7 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
         return log.info('connectors: the platform has no MCP route; serving no tools');
       }
       const r = resultOf(answered, id);
-      if (!res.ok || !Array.isArray(r?.tools)) throw new Error(`the platform answered ${res.status} without a list`);
+      if (!res.ok || !Array.isArray(r?.tools)) throw new Error(`the platform answered ${res.status}${codeOf(answered)} without a list`);
       tools.push(...r.tools.filter((t: any) => typeof t?.name === 'string'));
       if (id === 1) text = textOf(r); // the same on every page
       cursor = r.nextCursor;
@@ -203,6 +203,7 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
       return answer(res, m, handshake(m, modern, text), modern);
     }
     const { tools, digests } = await current(link);
+    if (!last && listing) log.warn('connectors: a harness listed before the platform had answered; it starts without the tools');
     link.held ??= digests;
     answer(res, m, { result: { tools, ...(modern && COMPLETE) } });
   };
@@ -273,7 +274,8 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
         url: `http://127.0.0.1:${port}/${id}`,
         relist: () => void (link.held = undefined),
         async drift() {
-          await within(refresh(), TURN_MS);
+          // A spare listed before it had a session, so holds nothing: its first turn waits for the first list as a cold start does.
+          await within(refresh(), last ? TURN_MS : FIRST_MS);
           // A harness that has not listed yet will be given the list as it is then, or, where a repository turned the server off, never asks.
           const d = link.held && last ? compare(link.held, last.digests) : 'none';
           if (d === 'none') return (behind = { list: '', times: 0 }), d;
@@ -318,6 +320,17 @@ export function resultOf(text: string, id: unknown): any {
     if (r) return r;
   }
   return undefined;
+}
+
+/** The platform's own word for a refusal, for the log: of an answer that is no list, only a code is worth keeping. */
+function codeOf(text: string): string {
+  try {
+    const e = JSON.parse(text)?.error;
+    const code = String(e?.data?.code ?? e?.code ?? '');
+    return /^[\w-]{1,60}$/.test(code) ? ` (${code})` : '';
+  } catch {
+    return '';
+  }
 }
 
 const UNKNOWN = 'Whether the call took effect is not known: check before calling again.';

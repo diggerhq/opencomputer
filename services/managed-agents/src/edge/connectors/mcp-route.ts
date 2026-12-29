@@ -12,12 +12,15 @@ import type { RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
 import type { ConnectionCall } from "../connection-use.js";
 import { problem } from "../http.js";
-import type { CallAdmission, CallEnd, CallNote, CallRefusal, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
+import type { CallAdmission, CallEnd, CallJudgement, CallNote, CallRefusal, OfferedTool, RemoteAccess, RemoteProtocol, ToolDefinition, ToolInventory } from "./contract.js";
 import { readHeaderValue, withoutMarks } from "./mirrored-headers.js";
 import { MODERN_VERSION, RemoteFailure, RemoteServer, SESSION_VERSIONS, type RpcError, type RpcMessage } from "./remote.js";
 
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
-/** The harnesses give up at 5 minutes. This ends first, so that the model reads that the call may have been carried out. */
+/**
+ * Below what the harnesses give a call, so that the model reads that it may have been carried out: 5 minutes, set for
+ * Codex as `tool_timeout_sec` in computer/src/runner/harness/codex/harness.ts. Change them together.
+ */
 const CALL_MS = 4 * 60_000;
 /** Below the 100 s after which a proxy gives up on a silent response. */
 const KEEPALIVE_MS = 15_000;
@@ -32,7 +35,8 @@ const VERSIONS = [MODERN_VERSION, ...SESSION_VERSIONS];
 /** What the route needs of the organization's connector store (./store.ts). */
 export interface SessionConnectors {
   offered(audience: ComputerGrantAudience): Promise<{ tools: OfferedTool[]; stale: string[] }>;
-  beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote, listedAgain: boolean): Promise<CallAdmission>;
+  beginCall(audience: ComputerGrantAudience, alias: string, note: CallNote): Promise<CallAdmission>;
+  beginCallListed(audience: ComputerGrantAudience, alias: string, note: CallNote): Promise<CallJudgement>;
   endCall(lease: string, end: CallEnd): Promise<void>;
   remoteAccess(connectionId: string, thread: string): Promise<RemoteAccess | null>;
   rememberProtocol(connectionId: string, thread: string, protocol: RemoteProtocol): Promise<void>;
@@ -153,18 +157,28 @@ function progressToken(params: Record<string, unknown>): string | number | undef
   return typeof token === "string" || typeof token === "number" ? token : undefined;
 }
 
-const sourceOf = (connectorName: string, accountLabel: string): string =>
-  accountLabel && accountLabel !== connectorName ? `${connectorName} (${accountLabel})` : connectorName;
+/** A name on one line, short, and without the quotes it is put between; "" when nobody could see it. */
+const plain = (name: string): string =>
+  name.replace(/[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]+/gu, " ").replace(/["\u201c-\u201f\u00ab\u00bb]/g, "'")
+    .trim().slice(0, SOURCE_MAX).replace(/\p{Cs}$/u, "").trim();
+
+/**
+ * Whose a tool is, as the model reads it. The names are people's words among ours, so they stand in quotes they
+ * cannot close; "" when there is nothing to read.
+ */
+function sourceOf({ connectorName, accountLabel }: Pick<OfferedTool, "connectorName" | "accountLabel">): string {
+  const [name, label] = [plain(connectorName), plain(accountLabel)];
+  if (!name && !label) return "";
+  return name && label && label !== name ? `"${name} (${label})"` : `"${name || label}"`;
+}
 
 /**
  * What the machine's own server tells the model before it has searched for a tool: which services
- * there are. Names are people's words, so each is kept to one line and short. A harness may show
- * the text once in a conversation, or only its first 247 characters: it speaks of the start, and
- * the names come first.
+ * there are. A harness may show the text once in a conversation, or only its first 247 characters:
+ * it speaks of the start, and the names come first.
  */
-function instructionsFor(tools: OfferedTool[]): string | null {
-  const short = (name: string) => name.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, SOURCE_MAX).replace(/\p{Cs}$/u, "");
-  const sources = [...new Set(tools.map(({ connectorName, accountLabel }) => sourceOf(short(connectorName), short(accountLabel))))];
+export function instructionsFor(tools: Array<Pick<OfferedTool, "connectorName" | "accountLabel">>): string | null {
+  const sources = [...new Set(tools.map(sourceOf))].filter(Boolean);
   if (!sources.length) return null;
   let text = "Services connected when this conversation started: ";
   for (const [at, source] of sources.entries()) {
@@ -176,12 +190,14 @@ function instructionsFor(tools: OfferedTool[]): string | null {
 }
 
 /** A tool as the model reads it: under its alias, and saying whose it is. */
-function offer({ alias, connectorName, accountLabel, definition }: OfferedTool): Record<string, unknown> {
+function offer(tool: OfferedTool): Record<string, unknown> {
+  const { alias, definition } = tool;
+  const source = sourceOf(tool);
   const description = typeof definition.description === "string" ? definition.description : "";
   return {
     name: alias,
     ...(typeof definition.title === "string" ? { title: definition.title } : {}),
-    description: `[${sourceOf(connectorName, accountLabel)}: ${definition.name}] ${description}`.trim(),
+    description: `[${source && `${source}: `}${definition.name}] ${description}`.trim(),
     inputSchema: withoutMarks(definition.inputSchema ?? { type: "object" }),
     ...(definition.outputSchema ? { outputSchema: definition.outputSchema } : {}),
     ...(definition.annotations ? { annotations: definition.annotations } : {}),
@@ -219,12 +235,11 @@ async function callTool(
     error: { code: -32602, message: REFUSALS[code](connector), data: { code } },
   });
   const note: CallNote = { requestId: call.requestId, argumentBytes: bytesOf(call.args) };
-  let admission = await connectors.beginCall(audience, call.alias, note, false);
+  let admission = await connectors.beginCall(audience, call.alias, note);
   if ("stale" in admission) {
     await listAgain(connectors, admission.stale).catch(() => null);
-    admission = await connectors.beginCall(audience, call.alias, note, true);
+    admission = await connectors.beginCallListed(audience, call.alias, note);
   }
-  if ("stale" in admission) return refuse("tool_not_checked", admission.connectorName);
   if ("refused" in admission) return refuse(admission.refused, admission.connectorName);
 
   const { lease, connectionId, connectorName, accountLabel, tool } = admission.admitted;

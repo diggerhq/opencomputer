@@ -25,6 +25,7 @@ export const MAX_RESULT_BYTES = 8 * 1024 * 1024;
 const MAX_ASKED = 32;
 const HANDSHAKE_MS = 15_000;
 const LISTING_MS = 30_000;
+const CANCEL_MS = 5_000;
 
 export interface RpcError {
   code: number;
@@ -119,7 +120,10 @@ export class RemoteServer {
     for (let attempt = 0; ; attempt += 1) {
       const protocol = (this.#protocol ??= await this.#handshake(options.signal));
       const id = this.#nextId++;
-      const { status, answer } = await this.#send(protocol, { jsonrpc: "2.0", id, method, params }, options);
+      const { status, answer } = await this.#send(protocol, { jsonrpc: "2.0", id, method, params }, options).catch(async (error: unknown) => {
+        if (options.signal.aborted) await this.#cancel(protocol, id);
+        throw error;
+      });
       // Both mean it was not carried out: a session the server has ended, a protocol it no longer speaks.
       const error = answer?.error;
       const movedOn =
@@ -132,6 +136,16 @@ export class RemoteServer {
       if (answer) return answer;
       throw new RemoteFailure("not_mcp", `The server answered ${status}`, status >= 500 || status < 300);
     }
+  }
+
+  /** Tells the server to stop. In 2026-07-28 the closed request says it, and before that a closed one meant nothing. */
+  async #cancel(protocol: RemoteProtocol, requestId: number): Promise<void> {
+    if (protocol.version === MODERN_VERSION) return;
+    await this.#send(
+      protocol,
+      { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId, reason: "Nobody waits for the answer any longer" } },
+      { signal: AbortSignal.timeout(CANCEL_MS), maxBytes: MAX_HANDSHAKE_BYTES },
+    ).catch(() => undefined);
   }
 
   async #handshake(outer: AbortSignal): Promise<RemoteProtocol> {
