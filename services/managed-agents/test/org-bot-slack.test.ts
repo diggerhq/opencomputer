@@ -7,7 +7,7 @@ import { BOT_SCOPES, slackAppName } from "../src/actors/slack/bot-manifest.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { forgetUntrusted } from "../src/http/slack/delivery.js";
-import type { RequestIdentity } from "../src/edge/auth.js";
+import { type RequestIdentity, signedInMember } from "../src/edge/auth.js";
 import { slackThreadKey, conversationId, isClientKey } from "../src/actors/org/conversations.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
 import { routeSlackPublic } from "../src/http/slack/webhooks.js";
@@ -90,12 +90,14 @@ async function world(o: { published?: boolean; slack?: boolean; name?: string; o
 }
 const EDGE_SECRET = "test-managed-agent-secret-at-least-32-bytes";
 const OWNER = "user_owner";
+/** What api-edge says of who sent a request. */
+const asserted = async (claims: Record<string, unknown>) => ({
+  "x-opencomputer-agent-token": await new SignJWT(claims).setProtectedHeader({ alg: "HS256" }).setIssuer("opencomputer-edge").setAudience("managedagents").setIssuedAt().setExpirationTime("2m").sign(new TextEncoder().encode(EDGE_SECRET)),
+});
 /** Slack's Allow page comes back in a browser: where the person is sent. `session`: what api-edge says of who is signed in there. */
 async function back(state: string, session: Record<string, unknown> | null, answer: Record<string, string> = { code: "good" }): Promise<string> {
   const url = `https://blue.test/v1/computer/slack/apps/callback?${new URLSearchParams({ ...answer, state })}`;
-  const headers = session && {
-    "x-opencomputer-agent-token": await new SignJWT(session).setProtectedHeader({ alg: "HS256" }).setIssuer("opencomputer-edge").setAudience("managedagents").setIssuedAt().setExpirationTime("2m").sign(new TextEncoder().encode(EDGE_SECRET)),
-  };
+  const headers = session && (await asserted(session));
   const res = await routeSlackPublic(new Request(url, headers ? { headers } : {}), { ...env, OC_MANAGED_AGENTS_SECRET: EDGE_SECRET, OC_MANAGED_AGENTS_ONLY: "true" } as never, createExecutionContext());
   expect(res!.status).toBe(302);
   const to = new URL(res!.headers.get("location")!);
@@ -477,7 +479,7 @@ describe("the install of a bot's own Slack app", () => {
     ["someone else of the organization", async (org) => ({ org_id: org, user_id: "user_other" })],
     ["an admin who is not its owner", async (org) => ({ org_id: org, user_id: "user_admin", role: "admin" })],
     ["its owner, signed in to another organization", async () => ({ org_id: "org_other", user_id: OWNER })],
-    ["an API key of its owner", async (org) => ({ org_id: org, user_id: OWNER, key_id: "k", key_hash: "h", key_name: "ci", key_kind: "standard", key_scopes: [], key_expires_at: null, key_created_at: 1 })],
+    ["an API key of its owner", async (org) => ({ org_id: org, user_id: OWNER, key_id: "k", key_hash: "a".repeat(64), key_name: "ci", key_kind: "user", key_scopes: ["agents:write"] })],
     ["the organization's computer", async (org) => ({ org_id: org, user_id: OWNER, principal: "computer" })],
     ["a bot's own session", async (org) => ({ org_id: org, user_id: OWNER, principal: "computer", session_key: "cs_0000000000000b01" })],
     ["the edge, naming no person", async (org) => ({ org_id: org })],
@@ -488,6 +490,13 @@ describe("the install of a bot's own Slack app", () => {
     expect(calls("oauth.v2.access")).toHaveLength(0);
     expect(await w.row()).toEqual(before);
     expect(await back(w.state, w.session)).toBe(`${w.page}?slack=connected`);
+  });
+
+  it("knows a person signed in to the dashboard, and nobody in the edge's own call", async () => {
+    const url = new URL("https://blue.test/v1/computer/slack/apps/callback");
+    const who = async (claims: Record<string, unknown>) => signedInMember(new Request(url, { headers: await asserted(claims) }), { OC_MANAGED_AGENTS_SECRET: EDGE_SECRET, OC_MANAGED_AGENTS_ONLY: "true" } as never, url);
+    expect(await who({ org_id: "org_a", user_id: OWNER })).toEqual({ org: "org_a", member: await memberId(OWNER) });
+    expect(await who({ org_id: "org_a" })).toBeNull();
   });
 
   it("takes one return for the links there are, also when two come together, and none after an hour", async () => {

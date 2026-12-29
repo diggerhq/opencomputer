@@ -107,6 +107,7 @@ import {
 } from "./principal";
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
 import { type SessionKey, isSignedSessionKey, mintSessionKey, sessionKeyIdExpiry, verifySessionKey } from "./session_key";
+import { sessionKeyRefusal } from "./session_door";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
 import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
@@ -188,6 +189,8 @@ interface Caller {
   // session the key was minted for.
   principal?: "computer";
   sessionKey?: string;
+  // The key says that session is a person's thread.
+  sessionPerson?: boolean;
   // The key itself, for the computer API's assertion (work 084): blue records
   // which key acted. Absent on entries cached before these fields existed (the
   // computer path re-reads those).
@@ -234,6 +237,7 @@ function callerOfSessionKey(key: SessionKey): Caller {
     userID: COMPUTER_PRINCIPAL,
     principal: "computer",
     sessionKey: key.sessionKey,
+    ...(key.person ? { sessionPerson: true } : {}),
     key: {
       id: key.id,
       hash: key.hash,
@@ -1604,6 +1608,11 @@ async function managedAgentsMount(
     facts.via = "key";
     facts.orgId = caller.orgID;
   }
+  const refused = await sessionKeyRefusal(env, caller, req.method, path);
+  if (refused) {
+    if (facts) facts.auth = "scope";
+    return refused;
+  }
   if (isSelfhost(env)) {
     // No billing on the self-hosted gateway.
   } else if (path === "/api/managed-agents/sessions" && req.method === "POST") {
@@ -1845,6 +1854,7 @@ async function computerApiCall(
       userName: caller.userName ?? null,
       userEmail: caller.userEmail ?? null,
       ocPrincipal: principal,
+      ...(caller.sessionPerson ? { sessionPerson: true } : {}),
     },
     "/api/managed-agents",
     facts,
@@ -2435,8 +2445,9 @@ const edge = {
     // (work 067): managed agents mints one when a session runs `opencomputer`,
     // instead of a long-lived key living on the VM. HMAC-auth'd with the scoped
     // OC_MANAGED_CRED_HMAC_SECRET over `${ts}.${body}`. Body: { org_id,
-    // session_key }: the `cs_…` session the key is for, signed into the key,
-    // which makes it that session's agent (spec 34.3). There is no key
+    // session_key, person? }: the `cs_…` session the key is for, signed into the
+    // key, which makes it that session's agent (spec 34.3), and `person: true`
+    // when that is a person's thread, signed into it too. There is no key
     // without a session: it would reach the whole organization.
     if (path === "/internal/computer-keys" && req.method === "POST") {
       const ts = req.headers.get("X-Timestamp") ?? "";
@@ -2447,14 +2458,14 @@ const edge = {
         : false;
       if (!ok) return json({ error: "signature mismatch" }, 401);
       if (Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) > 300) return json({ error: "timestamp out of window" }, 401);
-      const parsed = JSON.parse(body) as { org_id?: unknown; session_key?: unknown };
+      const parsed = JSON.parse(body) as { org_id?: unknown; session_key?: unknown; person?: unknown };
       if (typeof parsed.org_id !== "string" || !parsed.org_id) return json({ error: "org_id required" }, 400);
       const sessionKey = parsed.session_key;
       if (!isSessionId(sessionKey)) {
         return json({ error: "session_key must be a cs_ session id" }, 400);
       }
       // The organization is its computer's word, which signed for it: nothing is read to check it.
-      return json(await mintSessionKey(env.SESSION_JWT_SECRET, parsed.org_id, sessionKey));
+      return json(await mintSessionKey(env.SESSION_JWT_SECRET, parsed.org_id, sessionKey, parsed.person === true));
     }
 
     // Auth flows. CLI device auth is deliberately edge-brokered: WorkOS tokens
@@ -2611,12 +2622,16 @@ const edge = {
     if (path === "/api/billing/credits" && req.method === "GET") {
       const caller = await authenticate(req, env, ctx);
       if (!caller) return json({ error: "missing or invalid API key" }, 401);
+      const refused = await sessionKeyRefusal(env, caller, req.method, path);
+      if (refused) return refused;
       return handleCreditsStatus(req, env, caller, (p) => ctx.waitUntil(p));
     }
 
     if (path === "/api/whoami" && req.method === "GET") {
       const caller = await authenticate(req, env, ctx);
       if (!caller) return json({ error: "missing or invalid API key" }, 401);
+      const refused = await sessionKeyRefusal(env, caller, req.method, path);
+      if (refused) return refused;
       const identity = await env.OPENCOMPUTER_DB.prepare(
         `SELECT o.name AS org_name, u.email AS email
            FROM orgs o

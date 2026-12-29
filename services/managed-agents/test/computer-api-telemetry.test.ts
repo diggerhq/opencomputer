@@ -314,10 +314,16 @@ describe("httpapi.request: one per blue computer-API request", () => {
     await c.settle();
     expect(c.lines[0]).toMatchObject({ outcome: "failed", error_code: "not_found" });
     expect(JSON.parse(c.lines[0]!.data)).toMatchObject({ route: "other", op: "other", status: 404 });
+    expect(JSON.parse(c.lines[0]!.data)).not.toHaveProperty("door_ms");
+    // A session's key: how long the door took to know whom it acts as.
+    c.lines.length = 0;
+    await routeComputerApi(new Request("https://blue.test/v1/computer/nope"), ON as never, { ...identity, doorMs: 81.6 }, "org_1", stub, "/nope", c.waitUntil);
+    await c.settle();
+    expect(JSON.parse(c.lines[0]!.data)).toMatchObject({ door_ms: 82 });
     c.lines.length = 0;
     await routeComputerApi(new Request("https://blue.test/v1/computer/nope"), {} as never, identity, "org_1", stub, "/nope", c.waitUntil);
     await c.settle();
     expect(c.lines).toHaveLength(0);
-    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
   });
 });

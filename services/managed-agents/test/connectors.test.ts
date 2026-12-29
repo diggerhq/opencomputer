@@ -36,7 +36,7 @@ const age = () =>
 
 async function connected(input: { owner?: string; approve?: string[]; label?: string; connectorId?: string; key?: HeaderCredential } = {}) {
   const connection = await inStore((store) => {
-    const connectorId = input.connectorId ?? store.createConnector({ name: "Test Tracker", url: `https://${host}/mcp`, auth: input.key ? "header" : "none", addedBy: "alice" }).id;
+    const connectorId = input.connectorId ?? store.createConnector({ name: "Test Tracker", url: `https://${host}/mcp`, auth: input.key ? "header" : "none", addedBy: "alice" }).connector.id;
     return store.createConnection({ connectorId, ownerUserId: input.owner ?? "alice", label: input.label ?? "Test Tracker" }) as ConnectorConnection;
   });
   if (input.key) await inStore((store) => store.setHeaderCredential(connection.id, input.key!));
@@ -282,7 +282,7 @@ describe("the remote server", () => {
 
   it("gets no credential under a header the platform sets", async () => {
     const { id } = await inStore((store) => {
-      const connector = store.createConnector({ name: "Keyed", url: `https://${host}/mcp`, auth: "header", addedBy: "alice" });
+      const { connector } = store.createConnector({ name: "Keyed", url: `https://${host}/mcp`, auth: "header", addedBy: "alice" });
       return store.createConnection({ connectorId: connector.id, ownerUserId: "alice", label: "Keyed" })!;
     });
     for (const name of ["Content-Type", "host", "Cookie", "mcp-session-id", "transfer-encoding", "a b", ""]) {
@@ -302,7 +302,7 @@ describe("the remote server", () => {
 
   it("is not reached on a private network", async () => {
     const id = await inStore((store) => {
-      const connector = store.createConnector({ name: "Inside", url: "https://private.example/mcp", auth: "none", addedBy: "alice" });
+      const { connector } = store.createConnector({ name: "Inside", url: "https://private.example/mcp", auth: "none", addedBy: "alice" });
       return store.createConnection({ connectorId: connector.id, ownerUserId: "alice", label: "Inside" })!.id;
     });
     await expect(listAgain(connectors(), id)).rejects.toThrow("not on the public internet");
