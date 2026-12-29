@@ -487,10 +487,10 @@ describe("the scripts still do their work without the clone's configuration", ()
       expect(await run('ws-snapshot.sh', [root, 'T1', 'wt=https://github.com/acme/alpha']), file).toMatch(/^1\tfailed\tfatal: .* is larger than 1 MB/);
       writeFileSync(f, was);
     }
-    // Read to its first 4096 bytes only: with 200 MB of address space, whatever its size.
-    truncateSync(path.join(wt, '.git'), 2 ** 31);
-    const out = execFileSync('sh', ['-c', 'ulimit -v 200000; exec sh "$@"', 'sh', path.resolve('bin/ws-inspect.sh'), '--only=state', clones, root, 'wt'], { env, encoding: 'utf8', timeout: 9_000 });
-    expect(out).toMatch(/^1\tok\tclean\t/);
+    // One line of 250 MB, with 200 MB of address space: read to its first 4096 bytes only.
+    writeFileSync(path.join(wt, '.git'), Buffer.concat([Buffer.from('gitdir: '), Buffer.alloc(250 * 2 ** 20, 'a')]));
+    const out = execFileSync('sh', ['-c', 'ulimit -v 200000; exec sh "$@"', 'sh', path.resolve('bin/ws-snapshot.sh'), root, 'T1', 'wt=https://github.com/acme/alpha'], { env, encoding: 'utf8', timeout: 20_000 });
+    expect(out).toBe('1\tok\tnone\t-\t-\t0\t-\n'); // it names no directory, which only a script that read it can say
   });
 
   it("the question for a clone's base has its own limit, not a fetch's", async () => {
