@@ -135,6 +135,7 @@ export interface CallTarget {
   lease: string;
   connectionId: string;
   connectorName: string;
+  accountLabel: string;
   url: string;
   tool: ToolDefinition;
   digest: string;

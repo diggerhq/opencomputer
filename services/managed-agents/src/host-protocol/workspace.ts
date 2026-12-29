@@ -33,6 +33,8 @@ export interface WorkspaceRepo {
 /** The published bot a session runs as, and every repository it may have (`PublishedBot9`, computer/contracts/host/frames.ts). */
 export interface PublishedBot {
   id: string;
+  /** Which `repos` this is: grows each time the list changes. The host follows none older than one it has seen. */
+  revision: number;
   repos: Pick<WorkspaceRepo, "name" | "remote" | "branch">[];
 }
 
