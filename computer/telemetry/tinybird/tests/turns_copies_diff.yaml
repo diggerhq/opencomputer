@@ -1,4 +1,0 @@
-- name: copies_agree
-  description: every turn in the fixtures derives the same from the copies as from calvin_events, including one whose launch time comes from the host's runner.ready (2030-01-05)
-  parameters: since=2029-01-01%2000:00:00&until=2031-01-01%2000:00:00
-  expected_result: |

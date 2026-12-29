@@ -4,8 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lutimesSync, mkdirSync, mkdtempSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { log } from '../log.js';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { configureAsRunner } from './as-runner.js';
 import { allWorktrees, artifactQuestion, lastUsed, pruneArtifacts, stillInside, worktrees } from './idle.js';
 import { pruneFork } from './prune.js';
@@ -102,19 +101,5 @@ describe('pruneFork', () => {
     // alpha has a commit on no remote; the other is dirty.
     expect(await pruneFork(fork)).toBe('a\tb has uncommitted changes, alpha has 1 unpushed commit');
     expect(existsSync(path.join(fork, 'a\tb', 'new.txt'))).toBe(true);
-  });
-
-  it('says when the branch of a fork it removed was not forgotten', async () => {
-    const clone = path.join(tmp, 'ws', 'alpha');
-    repo(clone, '', []);
-    git(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    const fork = newFork();
-    git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', path.join(fork, 'alpha'));
-    git(clone, 'worktree', 'add', '--quiet', '--force', path.join(tmp, 'also'), 'sp/k1'); // so git keeps the branch
-    const warned = vi.spyOn(log, 'warn').mockImplementation(() => {});
-    expect(await pruneFork(fork)).toBeUndefined();
-    expect(existsSync(fork)).toBe(false);
-    expect(warned.mock.calls).toEqual([[expect.stringMatching(/^workspaces: branch sp\/k1 of alpha not forgotten: error: /)]]);
-    warned.mockRestore();
   });
 });

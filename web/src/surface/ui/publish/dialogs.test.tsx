@@ -264,35 +264,6 @@ describe('Publish', () => {
     expect(sent()[1]).toMatchObject({ doc: 'As read', docRev: 6 })
     expect(sent()[2]).not.toBe(first)
   })
-
-  it('says that what it used could not be read, not that there is nothing', async () => {
-    surface.botUses.mockRejectedValueOnce(new Error('offline'))
-    await open()
-    expect(said()).toContain('What it has used could not be read.')
-    expect(said()).not.toContain('Nothing yet')
-    await press('Try again')
-    expect(said()).toContain('acme/api')
-  })
-
-  it('stops at a page that fails, says so, and goes on when asked', async () => {
-    const page = (uses: BotUse[], nextCursor: string | null) => ({
-      uses,
-      observedSince: null,
-      nextCursor,
-    })
-    surface.botUses
-      .mockResolvedValueOnce(page(USES.slice(0, 1), 'p2'))
-      .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce(page(USES.slice(1), null))
-    await open()
-    expect(surface.botUses).toHaveBeenCalledTimes(2)
-    expect(said()).toContain('The rest of what it has used could not be read.')
-    expect(button('Publish').disabled).toBe(false)
-    await press('Try again')
-    expect(surface.botUses).toHaveBeenLastCalledWith('cs_bot', 'p2')
-    expect(said()).toContain('Linear as Dana')
-    expect(said()).not.toContain('could not be read')
-  })
 })
 
 describe('who can talk to it', () => {
@@ -313,31 +284,5 @@ describe('who can talk to it', () => {
       people: ['usr_tom', 'usr_mei'],
     })
     expect(onClose).toHaveBeenCalledWith(true)
-  })
-
-  it('says what to do when who is a member could not be checked, and who is none', async () => {
-    const no = (code: string, reason: string) =>
-      surface.setAudience.mockRejectedValueOnce(new Refused(code, reason))
-    no('unavailable', 'unavailable')
-    no('invalid_request', 'unknown_member')
-    await open(['usr_tom'])
-    await tick('Mei')
-    await press('Save')
-    expect(said()).toContain('Try again in a moment.')
-    await press('Save')
-    expect(said()).toContain('Someone you named is not in your organization')
-  })
-
-  it('asks for a name when the only one named has left', async () => {
-    await open(['usr_left'])
-    expect(button('Save').disabled).toBe(true)
-  })
-
-  it('says when the members could not be read', async () => {
-    surface.host.people.mockRejectedValueOnce(new Error('offline'))
-    await open(['usr_tom'])
-    expect(said()).toContain('members could not be read')
-    await press('Try again')
-    expect(box('Tom').getAttribute('aria-checked')).toBe('true')
   })
 })

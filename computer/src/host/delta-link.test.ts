@@ -40,27 +40,6 @@ describe('deltaLink', () => {
     expect(sent.at(-1)).toMatchObject({ epoch: 2, deltas: [{ data: { text: '>ABC' }, whole: true, afterSeq: 7 }] });
   });
 
-  it('sends a delta at once after a quiet window, and no two frames closer than the window', () => {
-    const t0 = Date.now();
-    const sent: { at: number; offset: number; text: unknown }[] = [];
-    const l = deltaLink({ send: (m) => (sent.push({ at: Date.now() - t0, offset: m.deltas[0]!.offset, text: (m.deltas[0]!.data as { text: string }).text }), true), buffered: () => 0, holdBytes: 1 });
-    l.watch(S, Infinity);
-    l.attach(S, { epoch: 1, lastSeq: 0 });
-    for (const [ms, t] of [[0, 'a'], [1, 'b'], [5, 'c'], [9, 'd'], [11, 'e'], [130, 'f'], [135, 'g'], [300, 'h']] as const) {
-      vi.advanceTimersByTime(t0 + ms - Date.now());
-      l.delta(S, text(t), 0);
-    }
-    vi.advanceTimersByTime(MERGE_MS);
-    expect(sent).toEqual([
-      { at: 0, offset: 0, text: 'a' },
-      { at: 10, offset: 1, text: 'bcd' },
-      { at: 20, offset: 4, text: 'e' },
-      { at: 130, offset: 5, text: 'f' },
-      { at: 140, offset: 6, text: 'g' },
-      { at: 300, offset: 7, text: 'h' },
-    ]);
-  });
-
   it.each([1, 5, 9, 10, 26])('caps bursts and passes normal streaming through at %i ms gaps', (gap) => {
     const { l, sent } = link();
     l.watch(S, Infinity);

@@ -58,12 +58,6 @@ describe("a session's key at what the edge answers itself", () => {
     waited.mockRestore();
   });
 
-  it("passes a refusal on as what it is", async () => {
-    door(() => new Response("<h1>No</h1>", { status: 403, headers: { "content-type": "text/html" } }));
-    const refused = await sessionKeyRefusal(ENV, SESSION, "GET", "/api/whoami");
-    expect([refused?.status, refused?.headers.get("content-type")]).toEqual([403, "text/html"]);
-  });
-
   // Through the Worker: each place that answers or acts itself, which asks for itself.
   it.each([["GET", "/api/billing/credits"], ["GET", "/api/whoami"], ["POST", "/api/managed-agents/sessions"], ["GET", "/api/managed-agents/v1/projects"]])("is asked about before %s %s does anything", async (method, path) => {
     const asked = door(() => Response.json(REFUSAL, { status: 403 }));

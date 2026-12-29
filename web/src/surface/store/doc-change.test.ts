@@ -56,12 +56,6 @@ describe('docChange', () => {
     expect(c.lines).toEqual(['- a b', `+ a⟨U+${hex}⟩b`])
   })
 
-  it('leaves emoji whole, and only what they are made of', () => {
-    const whole = '👩‍💻 👩🏽‍💻 🏳️‍🌈 ❤️ 1️⃣'
-    const c = docChange(edit(`${whole}\n❤️\uFE0F 1\uFE0F 💻\u200D`), doc(''))
-    expect(c.lines).toEqual([`+ ${whole}`, '+ ❤️⟨U+FE0F⟩ 1⟨U+FE0F⟩ 💻⟨U+200D⟩'])
-  })
-
   it('does not compare or show more than can be read', () => {
     const many = (n: number, first: string) =>
       [

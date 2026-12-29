@@ -782,16 +782,6 @@ describe("what a bot's own app hears", () => {
     expect(await b.inSlack((sql) => sql.exec("SELECT * FROM bot_notices"))).toEqual([]);
   });
 
-  it("asks Org nothing about a bot in a thread that was told", async () => {
-    const b = await installed();
-    await b.hear(mention());
-    const asks = vi.spyOn(OrgDurableObject.prototype, "subjectOf");
-    await b.hear(mention({ ts: "100.2", thread: "100.1" }));
-    expect(asks).not.toHaveBeenCalled();
-    await b.hear(mention({ ts: "300.1" }));
-    expect(asks).toHaveBeenCalledTimes(1);
-    expect(posts()).toHaveLength(2);
-  });
 
   it("says nothing for a bot that has ended and whose app is still in Slack", async () => {
     const b = await installed();

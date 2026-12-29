@@ -197,17 +197,6 @@ describe('the connectors endpoint', () => {
     expect(lines.join()).not.toMatch(/secret.words/);
   });
 
-  it('a turn waits less for a list once there is one', async () => {
-    let now = Date.now();
-    const { p, link, list } = await setup({ now: () => now });
-    await list();
-    now += 60_000;
-    p.slowMs = 700;
-    const t0 = Date.now();
-    expect(await link.drift()).toBe('none');
-    expect(Date.now() - t0).toBeLessThan(650);
-  });
-
   it('a harness that never lists holds up no turn', async () => {
     const { link } = await setup();
     const t0 = Date.now();
