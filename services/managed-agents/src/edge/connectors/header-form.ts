@@ -5,7 +5,7 @@
 
 import { escapeHtml } from "../connection-callback.js";
 import { readBoundedText } from "../http.js";
-import { connectHeading, GONE, linkFields, openForm, outcome, page, type ConnectDeps } from "./connect-page.js";
+import { connectActions, connectHeading, GONE, linkFields, openForm, outcome, page, type ConnectDeps, type Visitor } from "./connect-page.js";
 import type { HeaderCredential } from "./contract.js";
 import { mayCarryKey } from "./network.js";
 import { RemoteFailure, RemoteServer } from "./remote.js";
@@ -20,11 +20,11 @@ export async function submitHeaderForm(request: Request, deps: ConnectDeps): Pro
   const form = new URLSearchParams((await readBoundedText(request, MAX_FORM_BYTES)) ?? "");
   const opened = await openForm(form, "header", deps);
   if (opened instanceof Response) return opened;
-  const { org, link, store, view } = opened;
-  if (!form.has("value")) return formPage(view, { org, link, name: "Authorization" }, 200);
+  const { org, link, store, view, visitor } = opened;
+  if (!form.has("value")) return formPage(view, visitor, { org, link, name: "Authorization" }, 200);
 
   const name = (form.get("name") ?? "").trim();
-  const refuse = (message: string) => formPage(view, { org, link, name, message }, 422);
+  const refuse = (message: string) => formPage(view, visitor, { org, link, name, message }, 422);
   const header = headerOf(name, (form.get("value") ?? "").trim());
   if (typeof header === "string") return refuse(header);
   // Kept only once the server has taken it.
@@ -52,6 +52,7 @@ function headerOf(name: string, value: string): HeaderCredential | string {
 
 function formPage(
   view: ConnectionView,
+  visitor: Visitor,
   { org, link, name, message }: { org: string; link: string; name: string; message?: string },
   status: number,
 ): Response {
@@ -60,7 +61,7 @@ function formPage(
     `Connect ${connector.name}`,
     `<form class="card" method="post" autocomplete="off">
       <section class="summary">
-        ${connectHeading(view)}
+        ${connectHeading(view, visitor)}
         <p>The key is sent to <code>${escapeHtml(connector.url)}</code> and nowhere else.</p>
         ${message ? `<p class="error" role="alert">${escapeHtml(message)}</p>` : ""}
         <label for="value">Key</label>
@@ -69,7 +70,7 @@ function formPage(
         <input class="field" id="name" name="name" value="${escapeHtml(name)}" required autocomplete="off" spellcheck="false">
         ${linkFields(org, link)}
       </section>
-      <div class="actions"><button class="button primary" type="submit">Connect</button></div>
+      ${connectActions("Connect")}
     </form>`,
     status,
   );

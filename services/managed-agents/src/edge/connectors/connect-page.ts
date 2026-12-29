@@ -14,6 +14,7 @@
 
 import { seal, unseal } from "../../crypto/seal.js";
 import { escapeHtml, PAGE_STYLE, renderConnectionCallback } from "../connection-callback.js";
+import type { Connector } from "./contract.js";
 import type { ConnectionView, RemoteConnectorStore } from "./store.js";
 
 const LINK_MS = 30 * 60_000;
@@ -24,12 +25,21 @@ export type ConnectWay = "header" | "oauth";
 const PATHS: Record<ConnectWay, string> = { header: "header", oauth: "sign-in" };
 const PAGES = "/api/managed-agents/connect";
 
+export interface Visitor {
+  userId: string;
+  admin: boolean;
+  accountId: string;
+  name?: string;
+  email?: string;
+  organization?: string;
+}
+
 export interface ConnectDeps {
   sealingKey: string | undefined;
   /** Where people open this deployment. */
   origin: string;
-  /** Who is signed in to the dashboard in this browser. */
-  userId: string | null;
+  /** Who is signed in to the dashboard in this browser, and in which organization. */
+  visitor: Visitor | null;
   storeOf: (accountId: string) => RemoteConnectorStore;
 }
 
@@ -50,12 +60,19 @@ export async function connectLink(
 
 const pageAddress = (way: ConnectWay, org: string, link: string): string => `${PAGES}/${PATHS[way]}#${new URLSearchParams({ org, link })}`;
 
-/** The connection a link is for, or null for one that is not this organization's or this page's, or has expired. */
-async function openLink(sealingKey: string | undefined, way: ConnectWay, accountId: string, link: string): Promise<string | null> {
-  const opened = await unseal(link, sealingKey, "connector-form", accountId).catch(() => null);
-  if (opened === null) return null;
-  const sealed = JSON.parse(opened) as { way: ConnectWay; connectionId: string; expiresAt: number };
-  return sealed.way === way && sealed.expiresAt > Date.now() ? sealed.connectionId : null;
+interface Link {
+  way: ConnectWay;
+  connectionId: string;
+  expiresAt: number;
+}
+
+/** What a link says, or null for one that is not this organization's, or no link: a sign-in's cookie is sealed with the same key. */
+async function openLink(sealingKey: string | undefined, accountId: string, link: string): Promise<Link | null> {
+  try {
+    return JSON.parse(await unseal(link, sealingKey, "connector-form", accountId)) as Link;
+  } catch {
+    return null;
+  }
 }
 
 /** What a page's post is for, once its link is good and the person is who started the connection; else what to answer. */
@@ -63,20 +80,33 @@ export async function openForm(
   form: URLSearchParams,
   way: ConnectWay,
   deps: ConnectDeps,
-): Promise<{ org: string; link: string; store: RemoteConnectorStore; view: ConnectionView } | Response> {
+): Promise<{ org: string; link: string; store: RemoteConnectorStore; view: ConnectionView; visitor: Visitor } | Response> {
   const org = form.get("org") ?? "";
   const link = form.get("link") ?? "";
-  const connectionId = await openLink(deps.sealingKey, way, org, link);
-  if (!connectionId) return outcome("The service", "error", GONE, 404);
-  if (!deps.userId) return signInFirst(pageAddress(way, org, link));
+  const opened = await openLink(deps.sealingKey, org, link);
+  if (!opened) return outcome("The service", "error", GONE, 400);
+  if (opened.way !== way || opened.expiresAt <= Date.now()) return outcome("The service", "error", GONE, 404);
+  const { visitor } = deps;
+  if (!visitor) return signInFirst(pageAddress(way, org, link));
   const store = deps.storeOf(org);
-  const view = await store.waiting(connectionId, way);
+  const view = await store.waiting(opened.connectionId, way);
   if (!view) return outcome("The service", "error", GONE, 404);
-  if (view.connection.ownerUserId !== deps.userId) return outcome("The service", "error", NOT_YOURS, 403);
-  return { org, link, store, view };
+  const stranger = strangerTo(view, org, visitor);
+  if (stranger) return outcome("The service", "error", stranger, 403);
+  return { org, link, store, view, visitor };
 }
 
-export const NOT_YOURS = "Another person started this connection, and only they can finish it. If that was you, sign in to OpenComputer as the person who started it.";
+/** Why a connection is not this visitor's to finish, or null when it is. */
+export function strangerTo({ connection }: ConnectionView, org: string, visitor: Visitor): string | null {
+  if (connection.ownerUserId !== visitor.userId) return NOT_YOURS;
+  return visitor.accountId === org ? null : "This connection belongs to another of your organizations. Switch to that one in OpenComputer, then start again.";
+}
+
+/** Who may rename or remove a connector, and say which OAuth app it signs in with. */
+export const mayChange = (connector: Connector, person: { userId: string; admin: boolean }): boolean =>
+  connector.addedBy === person.userId || person.admin;
+
+const NOT_YOURS = "Another person started this connection, and only they can finish it. If that was you, sign in to OpenComputer as the person who started it.";
 
 function signInFirst(returnTo: string): Response {
   const title = "Sign in to OpenComputer";
@@ -99,11 +129,22 @@ export function openingPage(title: string): Response {
   );
 }
 
-/** The heading of a page about one connection. */
-export function connectHeading({ connector, connection }: ConnectionView): string {
+/**
+ * The heading of a page about one connection, and to whom it gives the account: a person can be signed
+ * in as somebody else without knowing, and would hand that one the use of their account.
+ */
+export function connectHeading({ connector, connection }: ConnectionView, visitor: Visitor): string {
   const account = connection.label && connection.label !== connector.name ? ` (${escapeHtml(connection.label)})` : "";
-  return `<h1>Connect ${escapeHtml(connector.name)}${account}</h1>`;
+  const { name, email, organization, userId } = visitor;
+  const person = `<strong>${escapeHtml(name || email || userId)}</strong>${name && email ? ` (${escapeHtml(email)})` : ""}`;
+  const at = organization ? ` in <strong>${escapeHtml(organization)}</strong>` : "";
+  return `<h1>Connect ${escapeHtml(connector.name)}${account}</h1>
+        <p>You are signed in to OpenComputer as ${person}${at}, who will be able to use the account you connect.</p>`;
 }
+
+/** The page's own step, and the way out for somebody who is not the person it names. */
+export const connectActions = (label: string, autofocus = false): string =>
+  `<div class="actions"><button class="button primary" type="submit"${autofocus ? " autofocus" : ""}>${label}</button><a class="button" href="/">This is not me</a></div>`;
 
 /** What carries the link through a form. */
 export const linkFields = (org: string, link: string): string =>

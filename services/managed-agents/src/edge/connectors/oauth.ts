@@ -7,7 +7,7 @@
  */
 
 import { base64UrlToBytes, bytesToBase64Url } from "../../crypto/seal.js";
-import { AddressRefused, publicFetch, publicHttpsUrl } from "./network.js";
+import { AddressRefused, SentElsewhere, publicFetch, publicHttpsUrl } from "./network.js";
 import { readText } from "./remote.js";
 
 const REQUEST_MS = 10_000;
@@ -21,6 +21,9 @@ export const CLIENT_NAME = "OpenComputer";
 
 /** The server's sign-in cannot be used; the message says why, to the person. */
 export class SignInUnusable extends Error {}
+/** The tokens' endpoint answered, and not as one: trying it again gives nothing. */
+class NoTokensThere extends SignInUnusable {}
+export const noTokensThere = (error: unknown): boolean => error instanceof NoTokensThere || error instanceof SentElsewhere;
 
 export type ClientAuthMethod = "none" | "client_secret_basic" | "client_secret_post";
 
@@ -66,7 +69,8 @@ export interface SignedIn {
 /** What finishing a sign-in takes, kept while the person is at the service. */
 export interface SignIn {
   verifier: string;
-  origin: string;
+  /** Where the service sends the person back to. */
+  callback: string;
   issuer: string;
   namesItself: boolean;
   tokenEndpoint: string;
@@ -206,42 +210,54 @@ async function exchange(address: string, init: { method?: string; headers: Recor
 
 // ── The platform as a client ─────────────────────────────────────────────────
 
-export const callbackAddress = (origin: string) => `${origin}/api/managed-agents/connect/callback`;
-const clientDocumentAddress = (origin: string) => `${origin}/api/managed-agents/connect/client.json`;
+/** Where the platform is a client of one connector's service. */
+export interface ClientPlace {
+  origin: string;
+  connectorId: string;
+}
 
-const clientMetadata = (origin: string) => ({
+/**
+ * Each connector has an address of its own to come back to, and is a client of its own. A service that
+ * passes a person on to another connector's service then has the code sent to that other connector, where
+ * this sign-in's state is refused (RFC 9700 4.4). People register it in their own apps, so it stays.
+ */
+const placeAddress = ({ origin, connectorId }: ClientPlace, page: string) => `${origin}/api/managed-agents/connect/${connectorId}/${page}`;
+export const callbackAddress = (place: ClientPlace) => placeAddress(place, "callback");
+const clientDocumentAddress = (place: ClientPlace) => placeAddress(place, "client.json");
+
+const clientMetadata = (place: ClientPlace) => ({
   client_name: CLIENT_NAME,
-  client_uri: origin,
-  redirect_uris: [callbackAddress(origin)],
+  client_uri: place.origin,
+  redirect_uris: [callbackAddress(place)],
   grant_types: ["authorization_code", "refresh_token"],
   response_types: ["code"],
 });
 
 /** What the platform is, for a service that reads it from us instead of registering us. */
-export const clientDocument = (origin: string) => ({
-  client_id: clientDocumentAddress(origin),
-  ...clientMetadata(origin),
+export const clientDocument = (place: ClientPlace) => ({
+  client_id: clientDocumentAddress(place),
+  ...clientMetadata(place),
   token_endpoint_auth_method: "none",
 });
 
 /** The client a service will read about at our address, when it does that and can reach it. */
-export function documentedClient(service: SignInService, origin: string): OAuthClient | null {
+export function documentedClient(service: SignInService, place: ClientPlace): OAuthClient | null {
   if (!service.readsClientDocument) return null;
   try {
-    return { id: publicHttpsUrl(clientDocumentAddress(origin)).href, method: "none" };
+    return { id: publicHttpsUrl(clientDocumentAddress(place)).href, method: "none" };
   } catch {
     return null;
   }
 }
 
 /** Registers the platform at a service that lets anyone; null when it will not have us. */
-export async function registerClient(service: SignInService, origin: string): Promise<{ client: OAuthClient; expiresAt?: number } | null> {
+export async function registerClient(service: SignInService, place: ClientPlace): Promise<{ client: OAuthClient; expiresAt?: number } | null> {
   if (!service.registrationEndpoint) return null;
   const method = service.methods?.includes("none") ? "none" : methodWithSecret(service);
   const { status, document } = await exchange(service.registrationEndpoint, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
-    body: JSON.stringify({ ...clientMetadata(origin), application_type: "web", token_endpoint_auth_method: method }),
+    body: JSON.stringify({ ...clientMetadata(place), application_type: "web", token_endpoint_auth_method: method }),
   });
   if (status >= 500 || status === 429) throw new SignInUnusable("The service that signs people in could not register us now. Try again later");
   if (status >= 300 || typeof document?.client_id !== "string") return null;
@@ -266,14 +282,14 @@ const methodWithSecret = ({ methods }: SignInService): ClientAuthMethod =>
 
 export async function authorizationAddress(
   service: SignInService,
-  input: { client: OAuthClient; origin: string; state: string; verifier: string; scopes: string[] },
+  input: { client: OAuthClient; callback: string; state: string; verifier: string; scopes: string[] },
 ): Promise<string> {
   const url = new URL(service.authorizationEndpoint);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input.verifier));
   const parameters: Record<string, string> = {
     response_type: "code",
     client_id: input.client.id,
-    redirect_uri: callbackAddress(input.origin),
+    redirect_uri: input.callback,
     state: input.state,
     code_challenge: bytesToBase64Url(new Uint8Array(digest)),
     code_challenge_method: "S256",
@@ -302,7 +318,10 @@ async function requestTokens(endpoint: string, client: OAuthClient, parameters: 
   const { status, document } = await exchange(endpoint, { method: "POST", headers, body: body.toString() });
   // Some say what is wrong under a 200.
   if (typeof document?.error === "string" && status < 500 && status !== 429) return { refused: document.error.slice(0, 100) };
-  if (status !== 200 || !document) throw new SignInUnusable(`The service that signs people in answered ${status}`);
+  if (status !== 200 || !document) {
+    const later = status >= 500 || status === 429 || status === 408;
+    throw new (later ? SignInUnusable : NoTokensThere)(`The service that signs people in answered ${status}`);
+  }
   return { document };
 }
 
@@ -310,7 +329,7 @@ function credentialFrom(document: Document, kept: Omit<OAuthCredential, "accessT
   const { access_token: accessToken, refresh_token: refreshToken, token_type: type, expires_in: lasts } = document;
   const usable = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_TOKEN && /^[\x21-\x7e]+$/.test(value);
   if (!usable(accessToken) || (type !== undefined && !/^bearer$/i.test(String(type)))) {
-    throw new SignInUnusable("The service that signs people in gave no token that can be used");
+    throw new NoTokensThere("The service that signs people in gave no token that can be used");
   }
   const seconds = Number(lasts);
   return {
@@ -326,7 +345,7 @@ export async function redeemCode(input: SignIn, code: string): Promise<{ signedI
   const answer = await requestTokens(tokenEndpoint, client, {
     grant_type: "authorization_code",
     code,
-    redirect_uri: callbackAddress(input.origin),
+    redirect_uri: input.callback,
     code_verifier: input.verifier,
     resource,
   });

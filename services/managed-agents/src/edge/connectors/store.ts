@@ -32,7 +32,8 @@ import type {
 } from "./contract.js";
 import { aliasCandidates, definitionDigest, nameStem } from "./definition.js";
 import { mayCarryKey } from "./network.js";
-import { RENEW_BEFORE_MS, renewTokens, type OAuthClient, type OAuthCredential, type SignedIn, type SignIn } from "./oauth.js";
+import { discoverSignIn, noTokensThere, RENEW_BEFORE_MS, renewTokens, type OAuthClient, type OAuthCredential, type SignedIn, type SignIn } from "./oauth.js";
+import { challengeOf } from "./probe.js";
 import { gives, grantsInReach } from "./reach.js";
 
 /** How long a listing is trusted: a call after it lists the tools again first. */
@@ -48,8 +49,8 @@ const AUDIT_MS = 90 * 24 * 60 * 60_000;
 const RETRY_MS = 24 * 60 * 60_000;
 /** How long a person has to open the page they connect on, and then to finish at the service. */
 export const CONNECT_MS = 30 * 60_000;
-/** The service's word that a sign-in is over, whatever is tried again. */
-const SIGN_IN_OVER = ["invalid_grant", "invalid_client", "unauthorized_client"];
+/** The refusals that a later try may pass; any other says the sign-in is over. */
+const REFUSED_FOR_NOW = ["temporarily_unavailable", "server_error", "slow_down", "ratelimited", "rate_limited", "internal_error"];
 
 const WANTED_SCOPES_MAX = 200;
 
@@ -140,17 +141,14 @@ export function ensureConnectorSchema(sql: SqlStorage): void {
       created_at INTEGER NOT NULL,
       PRIMARY KEY(caller, retry_key)
     );
-    -- The platform as an issuer knows it. One per server too: consent once given to a client at a
-    -- service that does not tell servers apart must not let another server's sign-in pass unseen.
+    -- The platform as a connector's service knows it (./oauth.ts, ClientPlace).
     CREATE TABLE IF NOT EXISTS connector_clients (
-      issuer TEXT NOT NULL,
-      resource TEXT NOT NULL,
+      connector_id TEXT PRIMARY KEY,
       origin TEXT NOT NULL,
       entered INTEGER NOT NULL,
       client_ciphertext TEXT NOT NULL,
       client_iv TEXT NOT NULL,
-      expires_at INTEGER,
-      PRIMARY KEY(issuer, resource)
+      expires_at INTEGER
     );
     -- A person on their way through a service's sign-in; the row goes when they come back.
     CREATE TABLE IF NOT EXISTS connector_sign_ins (
@@ -269,6 +267,7 @@ export class ConnectorStore extends RpcTarget {
         this.#sql.exec("DELETE FROM connections WHERE id = ?", row.id!);
       }
       this.#sql.exec("DELETE FROM connector_wanted_scopes WHERE connector_id = ?", id);
+      this.#sql.exec("DELETE FROM connector_clients WHERE connector_id = ?", id);
       this.#sql.exec("DELETE FROM connectors WHERE id = ?", id);
       return { deleted: true };
     });
@@ -378,31 +377,31 @@ export class ConnectorStore extends RpcTarget {
 
   // ── Signing in ─────────────────────────────────────────────────────────────
 
-  /** The client an issuer knows us by, for one server; none when it was made for another origin or has ended. */
-  async signInClient(issuer: string, resource: string, origin: string): Promise<{ client: OAuthClient; entered: boolean } | null> {
+  /** The client a connector's service knows us by; none when it was made for another origin or has ended. */
+  async signInClient(connectorId: string, origin: string): Promise<{ client: OAuthClient; entered: boolean } | null> {
     const row = this.#rows(
-      "SELECT * FROM connector_clients WHERE issuer = ? AND resource = ? AND origin = ? AND (expires_at IS NULL OR expires_at > ?)",
-      issuer, resource, origin, Date.now() + CONNECT_MS,
+      "SELECT * FROM connector_clients WHERE connector_id = ? AND origin = ? AND (expires_at IS NULL OR expires_at > ?)",
+      connectorId, origin, Date.now() + CONNECT_MS,
     )[0];
     if (!row) return null;
     const client = JSON.parse(await this.#deps.decrypt(String(row.client_ciphertext), String(row.client_iv))) as OAuthClient;
     return { client, entered: row.entered === 1 };
   }
 
-  async keepSignInClient(input: { issuer: string; resource: string; origin: string; client: OAuthClient; entered: boolean; expiresAt?: number }): Promise<void> {
+  async keepSignInClient(input: { connectorId: string; origin: string; client: OAuthClient; entered: boolean; expiresAt?: number }): Promise<void> {
     const sealed = await this.#deps.encrypt(JSON.stringify(input.client));
     this.#sql.exec(
-      `INSERT OR REPLACE INTO connector_clients (issuer, resource, origin, entered, client_ciphertext, client_iv, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      input.issuer, input.resource, input.origin, input.entered ? 1 : 0, sealed.ciphertext, sealed.iv, input.expiresAt ?? null,
+      `INSERT OR REPLACE INTO connector_clients (connector_id, origin, entered, client_ciphertext, client_iv, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      input.connectorId, input.origin, input.entered ? 1 : 0, sealed.ciphertext, sealed.iv, input.expiresAt ?? null,
     );
   }
 
-  /** Forgets a client its issuer no longer knows, unless another has taken its place. */
-  async dropSignInClient(issuer: string, resource: string, clientId: string): Promise<void> {
-    const row = this.#rows("SELECT * FROM connector_clients WHERE issuer = ? AND resource = ?", issuer, resource)[0];
-    if (!row) return;
+  /** Forgets a client its service no longer knows, unless another has taken its place; one a person typed in only when `entered`. */
+  async dropSignInClient(connectorId: string, clientId: string, entered: boolean): Promise<void> {
+    const row = this.#rows("SELECT * FROM connector_clients WHERE connector_id = ?", connectorId)[0];
+    if (!row || (row.entered === 1 && !entered)) return;
     const { id } = JSON.parse(await this.#deps.decrypt(String(row.client_ciphertext), String(row.client_iv))) as OAuthClient;
-    if (id === clientId) this.#sql.exec("DELETE FROM connector_clients WHERE issuer = ? AND resource = ? AND client_iv = ?", issuer, resource, row.client_iv!);
+    if (id === clientId) this.#sql.exec("DELETE FROM connector_clients WHERE connector_id = ? AND client_iv = ?", connectorId, row.client_iv!);
   }
 
   /** The client of a sign-in this connection began and never came back from, which may be why. */
@@ -759,9 +758,19 @@ export class ConnectorStore extends RpcTarget {
     if (!held || !("oauth" in held)) return null;
     const { refreshToken } = held.oauth;
     if (!refreshToken) return null;
-    const answer = await renewTokens({ ...held.oauth, refreshToken });
+    const renewAt = (tokenEndpoint: string) =>
+      renewTokens({ ...held.oauth, refreshToken, tokenEndpoint }).catch((error) => {
+        if (noTokensThere(error)) return null;
+        throw error;
+      });
+    let answer = await renewAt(held.oauth.tokenEndpoint);
+    if (!answer) {
+      const moved = await this.#tokenEndpointNow(connectionId);
+      if (moved && moved !== held.oauth.tokenEndpoint) answer = await renewAt(moved);
+    }
+    if (!answer) return null;
     if ("refused" in answer) {
-      if (SIGN_IN_OVER.includes(answer.refused)) return null;
+      if (!REFUSED_FOR_NOW.includes(answer.refused)) return null;
       throw new Error(`Renewing was refused: ${answer.refused}`);
     }
     const sealed = await this.#deps.encrypt(JSON.stringify({ oauth: answer.credential } satisfies Credential));
@@ -774,6 +783,17 @@ export class ConnectorStore extends RpcTarget {
     // On disk before anybody uses it: the service may already have ended the pair it replaces.
     await this.#deps.storage().sync();
     return answer.credential;
+  }
+
+  /** Where the connector's own service gives tokens now, when it says. */
+  async #tokenEndpointNow(connectionId: string): Promise<string | undefined> {
+    const { url, issuer } = this.connector(this.connection(connectionId)?.connectorId ?? "") ?? {};
+    if (!url || !issuer) return undefined;
+    try {
+      return (await discoverSignIn(url, (await challengeOf(url)) ?? "", issuer))?.tokenEndpoint;
+    } catch {
+      return undefined;
+    }
   }
 
   async #credential(connectionId: string): Promise<Credential | null> {

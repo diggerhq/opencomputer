@@ -16,7 +16,7 @@ import { isSessionId } from "../../ids/session-ids.js";
 import type { ComputerGrantScope } from "../../protocol.js";
 import { NO_USER, type RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
-import { connectLink } from "./connect-page.js";
+import { connectLink, mayChange } from "./connect-page.js";
 import type { Connector, ConnectorGrant, RetryKey, ToolInventory, ToolPin } from "./contract.js";
 import { knownNameElsewhere } from "./known-names.js";
 import { listAgain } from "./mcp-route.js";
@@ -198,7 +198,7 @@ class ConnectorRoutes {
     if (this.#method !== "GET" && !this.#person) return this.#peopleOnly();
     if (!connector) return this.#notFound("Connector");
     if (this.#method === "GET") return this.#reply.send(200, connectorOf(connector));
-    if (connector.addedBy !== this.#person!.userId && !this.#person!.admin) {
+    if (!mayChange(connector, this.#person!)) {
       return this.#reply.error(403, "forbidden", "Only who added a connector, or an admin, changes it.");
     }
     if (this.#method === "PATCH") {
