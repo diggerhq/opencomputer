@@ -190,7 +190,7 @@ export function appendText(s: Writer, delta: string, at: number) {
   const last = s.items.at(-1);
   // A message's first text goes out on the event, as the first thing after the opening card does: behind a
   // card it would wait a whole flush interval. What follows keeps the cadence.
-  if (!s.items.some((i) => i.kind === 'text')) s.started = false;
+  if (last?.kind !== 'text' && !s.items.some((i) => i.kind === 'text')) s.started = false;
   if (last?.kind === 'text') last.text += delta;
   else s.items.push({ kind: 'text', text: delta });
   const lp = s.pending.at(-1);
@@ -219,7 +219,7 @@ export function step(s: Writer, i: Input): Out {
       if (!s.pending.some((c) => c.type === 'task' && c.id === t.id)) s.pending.push({ type: 'task', id: t.id });
       out.wake = schedule(s, i.at);
       // The opening card goes out at once and so does the first real thing after it, not a flush interval later.
-      if (t.opening && t.status === 'in_progress') s.started = false;
+      if (t.opening && t.status === 'in_progress' && !item && s.items.length === 1) s.started = false;
       break;
     }
     case 'wake':
@@ -321,6 +321,9 @@ export const isOpened = (t: Task) => !!t.opening && t.status === 'complete';
 // ---- the steps ----
 
 function emit(s: Writer, out: Out, intent: Intent, carried: Omit<NonNullable<Writer['call']>, 'op'>) {
+  // A held flush or a replacement stream can take the first text without scheduling another wake.
+  // Consume its immediate write here as well, so the next delta keeps the normal cadence.
+  if (!s.started && carried.queued?.some((c) => c.type === 'markdown_text')) s.started = true;
   s.call = { op: intent.op, ...carried };
   out.intent = intent;
 }

@@ -211,4 +211,39 @@ describe("a message's first text", () => {
     expect(step(s, { type: 'done', at: 1030 }).wake).toBe(0);
     expect(step(s, { type: 'wake', at: 1030 }).intent).toMatchObject({ op: 'append', chunks: [{ text: 'one' }] });
   });
+
+  it.each([true, false])('consumes first text queued behind a held gate (streaming %s)', (streaming) => {
+    const s = writer({ streaming, flushMs: 600, gated: true });
+    step(s, { type: 'task', task: task('in_progress'), at: 0 });
+    step(s, { type: 'wake', at: 0 });
+    expect(step(s, { type: 'text', delta: '', at: 1 }).wake).toBeUndefined();
+    step(s, { type: 'text', delta: 'one', at: 2 });
+    expect(step(s, { type: 'release', show: true, at: 10 }).intent?.op).toBe(streaming ? 'start' : 'post');
+    step(s, { type: 'done', ts: '1', at: 15 });
+    expect(step(s, { type: 'text', delta: ' two', at: 20 }).wake).toBe(streaming ? 590 : 1195);
+  });
+
+  it('does not accelerate a second text block after the stream restarts with the first', () => {
+    const s = afterCard();
+    step(s, { type: 'task', task: { ...task('complete'), output: 'ok' }, at: 1600 });
+    step(s, { type: 'wake', at: 1600 });
+    step(s, { type: 'text', delta: 'one', at: 1601 });
+    expect(step(s, { type: 'failed', code: 'message_not_in_streaming_state', at: 1610 }).intent?.op).toBe('start');
+    step(s, { type: 'done', ts: '2', at: 1615 });
+    expect(step(s, { type: 'task', task: { ...task('complete'), id: 't2' }, at: 1620 }).wake).toBe(580);
+    expect(step(s, { type: 'text', delta: ' two', at: 1621 }).wake).toBeUndefined();
+  });
+
+  it('spends the first-text wake once when a refused card falls back to an edit', () => {
+    const s = writer({ streaming: true, flushMs: 600, gated: false });
+    step(s, { type: 'task', task: task('in_progress'), at: 0 });
+    step(s, { type: 'wake', at: 0 });
+    step(s, { type: 'text', delta: 'one', at: 10 });
+    expect(step(s, { type: 'failed', code: 'missing_scope', at: 15 }).intent?.op).toBe('post');
+    step(s, { type: 'done', ts: '1', at: 20 });
+    expect(step(s, { type: 'text', delta: ' two', at: 30 }).wake).toBe(1190);
+    step(s, { type: 'task', task: { ...task('in_progress'), opening: true, id: 'late' }, at: 40 });
+    expect(step(s, { type: 'text', delta: ' three', at: 50 }).wake).toBeUndefined();
+    expect(s.due).toBe(1220);
+  });
 });
