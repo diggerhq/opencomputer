@@ -37,7 +37,7 @@ function setup(answer: (call: number, script: string) => Promise<string>, histor
   const scripts = (id: string): ScriptRunner => ({
     run: async (script: string, args: string[]) => (calls.push({ script, args, in: id }), answer(calls.length, script)),
   }) as unknown as ScriptRunner;
-  const s = sandboxSnapshots({ records, mounts, helper, scripts, home: (id) => `sp-home-${id}`, history, toolchain, fetch: bucket.fetch, dir: mkdtempSync(path.join(tmpdir(), 'snapshots-')) });
+  const s = sandboxSnapshots({ records, mounts, helper, scripts, remote: (name) => (name === 'gone' ? '' : `https://github.com/acme/${name}`), home: (id) => `sp-home-${id}`, history, toolchain, fetch: bucket.fetch, dir: mkdtempSync(path.join(tmpdir(), 'snapshots-')) });
   return { s, calls, bucket };
 }
 
@@ -73,7 +73,7 @@ describe('thread snapshots (work 183)', () => {
     const fresh = { ...record, id: 'r2' };
     expect(await s.restore('r2', fresh, ['alpha', 'beta', 'gamma'])).toEqual(new Map([['alpha', 'restored on sp/k at def']]));
     expect(calls.slice(1)).toEqual([
-      { script: 'ws-restore-fetch.sh', args: ['/workspace', 'T1-C1-1-1', 'alpha=abc'], binds: [{ src: '/data/people/p/sessions/T1-C1-1-1', dst: '/workspace' }] },
+      { script: 'ws-restore-fetch.sh', args: ['/workspace', 'T1-C1-1-1', 'alpha=abc=https://github.com/acme/alpha'], binds: [{ src: '/data/people/p/sessions/T1-C1-1-1', dst: '/workspace' }] },
       { script: 'ws-restore.sh', args: ['/workspace', 'T1-C1-1-1', 'alpha=abc:bbb:sp/k'], in: 'r2' },
     ]);
   });
@@ -92,7 +92,7 @@ describe('thread snapshots (work 183)', () => {
     const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tabd\tdef\tsp/k\t0\tbbb\n' : 'alpha\tok\nbeta\tok\n'));
     expect(await s.verify(record, Date.now())).toBeUndefined();
     expect(calls.map((c) => c.script)).toEqual(['ws-snapshot.sh', 'ws-restore-fetch.sh']);
-    expect(calls[1]).toMatchObject({ args: ['/tmp/verify', 'T1-C1-1-1', 'alpha=abc', 'beta=abd'], binds: [] });
+    expect(calls[1]).toMatchObject({ args: ['/tmp/verify', 'T1-C1-1-1', 'alpha=abc=https://github.com/acme/alpha', 'beta=abd=https://github.com/acme/beta'], binds: [] });
     expect(await s.verify(record, 0)).toBeUndefined();
     expect(calls.length).toBe(3); // no new snapshot
   });
@@ -175,7 +175,7 @@ describe('thread snapshots (work 183)', () => {
     const { s, calls } = setup(answer, urls, undefined, bucket);
     expect(await s.restore('r2', { ...record, id: 'r2' }, ['alpha', 'beta'])).toEqual(new Map([['alpha', `restored on sp/k at ${head.slice(0, 8)}`]]));
     expect(calls.map((c) => [c.script, c.args])).toEqual([
-      ['ws-restore-fetch.sh', ['/workspace', 'T1-C1-1-1', `alpha=${snap}`]],
+      ['ws-restore-fetch.sh', ['/workspace', 'T1-C1-1-1', `alpha=${snap}=https://github.com/acme/alpha`]],
       ['ws-restore.sh', ['/workspace', 'T1-C1-1-1', `alpha=${snap}:${base}:sp/k`]],
     ]);
     // what the bucket holds becomes a script's arguments: anything but a sha or a plain branch is left out
