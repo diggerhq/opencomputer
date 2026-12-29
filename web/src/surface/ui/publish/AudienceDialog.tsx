@@ -9,10 +9,9 @@ import {
   TaskHead,
 } from '@/components/task-dialog'
 import { useSurface } from '../../hooks'
-import { whyNot } from '../../store/bot-calls'
 import { AudienceChoice } from './AudienceChoice'
 import { usePeople } from './people'
-import { audienceOf, sentence, stillHere, type Who } from './publish-form'
+import { audienceOf, stillHere, whyNotChanged, type Who } from './publish-form'
 
 /** Changes who can talk to a published bot. */
 export function AudienceDialog({
@@ -42,7 +41,7 @@ export function AudienceDialog({
       await surface.setAudience(bot.id, audienceOf(who))
       onClose(true)
     } catch (e) {
-      setFailed(`Not changed. ${sentence(whyNot(e))}`)
+      setFailed(`Not changed. ${whyNotChanged(e)}`)
       setSaving(false)
     }
   }

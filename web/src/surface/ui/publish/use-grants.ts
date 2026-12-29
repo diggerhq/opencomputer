@@ -5,8 +5,7 @@ import {
   type NeedRow,
 } from '@opencomputer/sdk/computer'
 import { useS, useSurface } from '../../hooks'
-import { sayFailure } from '../../store/failure-text'
-import { keyOf, sentence, type Entry } from './publish-form'
+import { keyOf, whyNotChanged, type Entry } from './publish-form'
 
 // A yes to an ask is answered before what it gives is on the list.
 const UNTIL_GIVEN_MS = [0, 1_000, 2_000, 4_000, 8_000]
@@ -43,7 +42,7 @@ export function useGrants(bot: string) {
       if (e instanceof Refused && e.code === 'conflict')
         return 'Not changed: this list had changed meanwhile. This is how it is now.'
       return e instanceof Refused
-        ? `Not changed. ${sentence(sayFailure(e))}`
+        ? `Not changed. ${whyNotChanged(e)}`
         : 'We couldn’t reach the service, so we don’t know whether it changed.'
     }
   }

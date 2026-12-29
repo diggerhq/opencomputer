@@ -5,6 +5,7 @@ import type {
   GrantKind,
 } from '@opencomputer/sdk/computer'
 import { listed, plural } from '@/managed-agents/connectors/accounts'
+import { whyNot } from '../../store/bot-calls'
 import { sayFailure } from '../../store/failure-text'
 import type { Used } from '../bot-uses'
 
@@ -91,6 +92,14 @@ export function docMoved(e: unknown): number | null {
 export const sentence = (s: string) =>
   `${s.charAt(0).toUpperCase()}${s.slice(1).replace(/\.$/, '')}.`
 
+/** Not a no: the platform could not say just now, and the same request may pass in a moment. */
+export const passing = (e: unknown): boolean =>
+  e instanceof Refused && e.code === 'unavailable'
+
+/** Why a change was not made, and what to do where waiting is all it takes. */
+export const whyNotChanged = (e: unknown): string =>
+  `${sentence(whyNot(e))}${passing(e) ? ' Try again in a moment.' : ''}`
+
 /** Said on the entry that was refused. */
 export const whyNotGiven = (entry: Entry, e: unknown): string =>
   e instanceof Refused && e.code === 'not_found' && entry.kind === 'repository'
@@ -105,5 +114,5 @@ export function whyNotPublished(e: unknown, onEntry: boolean): string {
     return 'Not published yet: its Doc changed meanwhile. Choose above which one the new bot starts with.'
   if (e.reason === 'already_published')
     return 'It’s published already. Close this to find the published one, and change that.'
-  return `Not published yet. ${onEntry ? 'One thing above needs you.' : sentence(sayFailure(e))}`
+  return `Not published yet. ${onEntry ? 'One thing above needs you.' : whyNotChanged(e)}`
 }

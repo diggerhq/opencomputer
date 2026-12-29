@@ -3,11 +3,10 @@ import { TriangleAlert } from 'lucide-react'
 import { Refused } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { useS, useSurface } from '../../hooks'
-import { sayFailure } from '../../store/failure-text'
 import type { ThreadView } from '../../store/views'
 import { agoInWords } from '../bot-uses'
 import { usePeople, type People } from './people'
-import { sentence } from './publish-form'
+import { whyNotChanged } from './publish-form'
 import { useAsks, useGrants, type BotAsk } from './use-grants'
 
 /** What a published bot asks its owner to let it use, above their box (design 031 7). */
@@ -85,7 +84,7 @@ function AskCard({
       onRefused(
         e.reason === 'stale'
           ? `Not added. Who can talk to ${name} changed after it asked, so this no longer says what you’d be agreeing to. It will ask again if it still needs it.`
-          : `Not added. ${sentence(sayFailure(e))}`,
+          : `Not added. ${whyNotChanged(e)}`,
       )
     }
   }

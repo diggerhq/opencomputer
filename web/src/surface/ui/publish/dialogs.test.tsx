@@ -171,6 +171,22 @@ describe('Publish', () => {
     expect(surface.openThread).toHaveBeenCalledWith('cs_new')
   })
 
+  it('asks the same again when the platform could not answer yet, and anew after a no', async () => {
+    const no = (code: string) =>
+      surface.publishBot.mockRejectedValueOnce(new Refused(code, code))
+    no('unavailable')
+    no('invalid_request')
+    await open()
+    await press('Publish')
+    expect(said()).toContain('Try again in a moment.')
+    const [, , first] = sent()
+    await press('Publish')
+    expect(sent()[2]).toBe(first)
+    expect(said()).not.toContain('Try again in a moment.')
+    await press('Publish')
+    expect(sent()[2]).not.toBe(first)
+  })
+
   it('gives what is ticked, not what is unticked, to the people named', async () => {
     await open()
     await tick('acme/api')
@@ -278,6 +294,19 @@ describe('who can talk to it', () => {
       people: ['usr_tom', 'usr_mei'],
     })
     expect(onClose).toHaveBeenCalledWith(true)
+  })
+
+  it('says what to do when who is a member could not be checked, and who is none', async () => {
+    const no = (code: string, reason: string) =>
+      surface.setAudience.mockRejectedValueOnce(new Refused(code, reason))
+    no('unavailable', 'unavailable')
+    no('invalid_request', 'unknown_member')
+    await open(['usr_tom'])
+    await tick('Mei')
+    await press('Save')
+    expect(said()).toContain('Try again in a moment.')
+    await press('Save')
+    expect(said()).toContain('Someone you named is not in your organization')
   })
 
   it('asks for a name when the only one named has left', async () => {

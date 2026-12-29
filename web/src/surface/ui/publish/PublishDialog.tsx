@@ -26,6 +26,7 @@ import {
   keyOf,
   refusedEntry,
   suggested,
+  passing,
   whyNotGiven,
   whyNotPublished,
   type Entry,
@@ -102,8 +103,8 @@ export function PublishDialog({
       onClose()
       surface.openThread(made.id)
     } catch (e) {
-      // Answered, so the next press is another request.
-      if (e instanceof Refused) attempt.current = null
+      // Answered, so the next press is another request; one that could not be answered yet is asked again.
+      if (e instanceof Refused && !passing(e)) attempt.current = null
       setNamed(docMoved(e) ?? 0)
       setFailed({ e })
       setSending(false)
