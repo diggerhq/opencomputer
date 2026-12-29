@@ -8,6 +8,7 @@ import { Pressable } from '@/components/ui/pressable'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { AddByAddress } from './AddByAddress'
+import { CatalogueLogo } from './CatalogueLogo'
 import {
   addFromCatalogue,
   listCatalogue,
@@ -137,7 +138,12 @@ export function AddService({
                     onClick={() => add.mutate(service)}
                     className="hover:bg-muted/60 flex w-full items-center justify-between gap-3 px-5 py-2.5 text-left text-sm disabled:opacity-60"
                   >
-                    <span className="truncate">{service.name}</span>
+                    <span className="flex min-w-0 items-center gap-3">
+                      <span className="flex size-6 shrink-0 items-center justify-center">
+                        <CatalogueLogo service={service.id} />
+                      </span>
+                      <span className="truncate">{service.name}</span>
+                    </span>
                     {pending ? (
                       <Spinner />
                     ) : service.connector ? (
