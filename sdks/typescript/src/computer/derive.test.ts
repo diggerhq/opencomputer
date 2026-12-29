@@ -77,6 +77,15 @@ describe("a conversation on home (design 028 8.1)", () => {
     expect(d.homeOf(ix(), ME).toLookAt).toEqual([]);
     expect(d.homeOf(ix(), OTHER).toLookAt.map((r) => [r.topId, r.note.id])).toEqual([["bot", "nt_theirs"]]);
   });
+  it("a question of another's published bot is on the home of the one it asks, who is sent it without its thread", () => {
+    const ix = d.index({ threads: [], needs: [need("nd_asked", "talk"), need("nd_answered", "talk", { state: "answered" })] });
+    expect(d.homeOf(ix, ME).needsYou.map((r) => [r.id, r.threadId, r.topId])).toEqual([["nd_asked", "talk", "talk"]]);
+  });
+  it("a conversation with another's published bot is its member's when the bot is not among the rows, under any key", () => {
+    const talks = [thread("talk", { parentSession: "gone", conversation: `user:${ME}`, owner: { id: OTHER } }), thread("ticket", { parentSession: "gone", conversation: `user:${ME}:ticket-1`, owner: { id: OTHER } })];
+    const ix = d.index({ threads: talks });
+    expect(talks.map((t) => d.holderOf(ix, t))).toEqual([ME, ME]);
+  });
 });
 
 describe("things and threads (3.2)", () => {

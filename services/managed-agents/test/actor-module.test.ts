@@ -100,6 +100,18 @@ describe("alarms", () => {
       ]);
     });
   });
+  it("waits longer each time a purpose fails, up to five minutes, and starts over once it has run", async () => {
+    await withSql("alarms-back-off", async (sql) => {
+      const wait = (ok: boolean) => {
+        alarms.set(sql, "bad", 1);
+        alarms.due(sql, 1);
+        alarms.done(sql, "bad", ok, 0);
+        return sql.exec<{ at: number }>("SELECT at FROM _alarm WHERE purpose = 'bad'")[0]?.at;
+      };
+      expect(Array.from({ length: 11 }, () => wait(false))).toEqual([1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300].map((s) => s * 1_000));
+      expect([wait(true), wait(false)]).toEqual([undefined, 1_000]);
+    });
+  });
 });
 
 const quiet: Emitter = () => undefined;
