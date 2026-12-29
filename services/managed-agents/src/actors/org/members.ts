@@ -2,13 +2,18 @@
 // so could not tell a member who never has from an id that is nobody's. Signed as a key is asked for (opencomputer-key.ts).
 
 import { hmacSha256Hex } from "../../edge/runtime-usage.js";
-import type { ProvisionEnv } from "../computer/held-for-org/model-access/model-key.js";
 
 export const MEMBERS_PATH = "/internal/members";
 const TIMEOUT_MS = 10_000;
 
+/** Where the edge is, and the secret it knows this gateway by. */
+export interface MembersEnv {
+  OPENCOMPUTER_APP_URL?: string;
+  OC_MANAGED_CRED_HMAC_SECRET?: string;
+}
+
 /** Those of `people` (member ids) who are members now; null where this gateway has no edge to ask. Throws when it does not answer. */
-export async function membersAmong(env: ProvisionEnv, org: string, people: string[], fetcher: typeof fetch = fetch): Promise<string[] | null> {
+export async function membersAmong(env: MembersEnv, org: string, people: string[], fetcher: typeof fetch = fetch): Promise<string[] | null> {
   if (!env.OPENCOMPUTER_APP_URL || !env.OC_MANAGED_CRED_HMAC_SECRET) return null;
   const body = JSON.stringify({ org_id: org, members: people });
   const timestamp = String(Math.floor(Date.now() / 1_000));

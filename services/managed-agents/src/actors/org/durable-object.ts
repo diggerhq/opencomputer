@@ -16,7 +16,6 @@ import type { Subject } from "../../auth/subject.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type GrantsAfter, type StartSpec } from "../computer/contract.js";
-import type { ProvisionEnv } from "../computer/held-for-org/model-access/model-key.js";
 import type { BotAudience } from "../../api-objects/bot.js";
 import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type GrantWrite, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Refusal, type Reply } from "../../durable/rpc-reply.js";
@@ -28,6 +27,7 @@ import { audienceOfBot, subjectOf } from "./bot-state.js";
 import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as grants from "./bot-grants.js";
 import * as bots from "./bots.js";
+import type { MembersEnv } from "./members.js";
 import * as publishing from "./publish.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
@@ -62,7 +62,7 @@ import * as work from "./work.js";
 
 export type { OrgOut } from "./out.js";
 
-export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & ProvisionEnv & {
+export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & MembersEnv & {
   SERVERLESS_AGENTS_DB?: D1Database;
   /** The edge's AccountDurableObject, addressed by the organization's id: GitHub tokens. */
   ACCOUNTS?: DurableObjectNamespace;

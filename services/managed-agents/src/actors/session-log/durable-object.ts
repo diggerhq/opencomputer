@@ -36,7 +36,7 @@ import { withoutNames } from "../../slack-api/turn-input.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
-import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, putsToWork, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type MessageProgress, type Summary } from "./contract.js";
+import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, isMessage, putsToWork, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type MessageProgress, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
@@ -637,7 +637,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const sessionId = this.sessionId()!;
     const starts = opts.starts === true && entry.kind === "turn" && this.holdsOnly(entry.id);
     // Whether they are among those who write; that it is closed to them has its own reason, which a message is told below.
-    const writes = (a: Access) => mayWrite(p, entry.kind, putsToWork(entry.kind) ? { ...a, closed: undefined } : a, sessionId);
+    const writes = (a: Access) => mayWrite(p, entry.kind, isMessage(entry.kind) ? { ...a, closed: undefined } : a, sessionId);
     if (!starts && !writes(access)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
     const body = entry.body ?? null;
     const hash = await hashOf({ kind: entry.kind, body: p.via === "slack" ? withoutNames(body) : body });

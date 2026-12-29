@@ -269,7 +269,10 @@ describe("publishing a bot", () => {
     expect(await made()).toEqual([]);
     expect(await (bindings.COMPUTERS.getByName(person(ANA).org) as unknown as ComputerRpc).botGrants(id)).toEqual([]);
     const open = (await publish()).body.id as string;
+    const has = (await call(ANA, "GET", `/bots/${open}/grants`)).body;
+    expect(has.grants).not.toEqual([]);
     for (const bot of [open, BOT]) expect(error(await call(ANA, "DELETE", `/bots/${bot}`))).toEqual([409, "refused", "published"]);
+    expect((await call(ANA, "GET", `/bots/${open}/grants`)).body).toEqual(has);
     // Ended as any session is, and for good.
     expect((await call(ANA, "PATCH", `/sessions/${open}`, { archived: true })).status).toBe(200);
     expect((await call(ANA, "GET", `/bots/${open}`)).body.endedAt).not.toBeNull();
