@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Plug, Plus } from 'lucide-react'
+import { ApiError } from '@/api/errors'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Panel } from '@/components/panel'
 import { ServiceLogo } from '@/components/service-logo'
@@ -28,6 +29,7 @@ import {
   hostOf,
   isChanged,
   isChosen,
+  isSecurePage,
   listed,
   placesOf,
   plural,
@@ -405,12 +407,10 @@ export function ToolsAndAccounts({
   )
 }
 
-/** Whether the browser let the page open by itself. Only a secure page of the web is opened at all. */
+/** Whether the browser let the page open. */
 function openPage(url: string) {
+  if (!isSecurePage(url)) return false
   try {
-    // The address comes from a server somebody added.
-    if (new URL(url).protocol !== 'https:')
-      throw new Error('Its address isn’t a secure one.')
     navigateAuthorizationWindow(openAuthorizationWindow(), url)
     return true
   } catch {
@@ -459,9 +459,12 @@ function AccountTask({
         connector={connector}
         connection={now}
         opened={task.is === 'account' && task.opened}
-        onOpen={(url) =>
-          onShow({ is: 'account', connector, id, opened: openPage(url) })
-        }
+        onOpen={(url) => {
+          const opened = openPage(url)
+          if (!opened)
+            notifyError('Allow pop-ups for OpenComputer, then try again.')
+          onShow({ is: 'account', connector, id, opened })
+        }}
         onClose={onClose}
       />
     )
@@ -553,7 +556,18 @@ function ConnectorRows({
                   title: `Remove ${name} from ${viewer.org}?`,
                   description: `Nobody at ${viewer.org} can connect an account to it any more. It can be added again by its address.`,
                   confirm: `Remove ${name}`,
-                  act: () => removeConnector(id),
+                  act: () =>
+                    removeConnector(id).catch((error: unknown) => {
+                      // Only an admin's list says beforehand that others have accounts.
+                      if (
+                        error instanceof ApiError &&
+                        error.type === 'connector_in_use'
+                      )
+                        throw new Error(
+                          `Someone else at ${viewer.org} has an account at ${name}. It can go once they’ve removed theirs.`,
+                        )
+                      throw error
+                    }),
                 })
               }
             >

@@ -118,8 +118,10 @@ function Choose({
   const moved = inventory.revision !== shown.revision
   // By definition, so that a tick is never carried over to words that were not read.
   const [picked, setPicked] = useState<Record<string, boolean>>({})
+  // What came while they were choosing. It stays so however often the list moves: only the person ticks it.
   const [fresh, setFresh] = useState<string[]>([])
   const [asked, setAsked] = useState<Partial<Places>>({})
+  const [widen, setWiden] = useState(false)
 
   const isFresh = (tool: Tool) => fresh.includes(tool.digest) && !isChosen(tool)
   // What waits on the person comes first.
@@ -147,6 +149,9 @@ function Choose({
         .length
     : 0
   const behind = !!theirs && theyHave < chosen.length
+  // A save sends only what the person changed: what everyone has grows when that itself is ticked.
+  const mayWiden = behind && viewer.admin && places.everyone
+  const widens = mayWiden && widen
 
   const save = useMutation({
     mutationFn: () => {
@@ -179,7 +184,7 @@ function Choose({
               },
             ]
           : []),
-        ...(places.everyone && (!before.everyone || (behind && viewer.admin))
+        ...(places.everyone && (!before.everyone || widens)
           ? [
               {
                 what: `everyone at ${viewer.org}, ${before.everyone ? 'with the new tools' : 'on'}`,
@@ -202,18 +207,19 @@ function Choose({
   })
   const lookAgain = () => {
     const had = shown.tools.map((tool) => tool.digest)
-    setFresh(
-      inventory.tools
+    setFresh([
+      ...fresh,
+      ...inventory.tools
         .map((tool) => tool.digest)
         .filter((digest) => !had.includes(digest)),
-    )
+    ])
     setShown(inventory)
     save.reset()
   }
 
   const same =
     !adding.length &&
-    !(behind && places.everyone && viewer.admin) &&
+    !widens &&
     (['mine', 'everyone', 'threads'] as const).every(
       (p) => places[p] === before[p],
     )
@@ -325,14 +331,22 @@ function Choose({
           onChange={setAsked}
           everyoneSays={
             behind && has(grants, 'everyone')
-              ? `They have ${theyHave} of these ${chosen.length} tools. ${
-                  viewer.admin
-                    ? `Saving gives them all ${chosen.length}.`
-                    : 'Only an admin can give them the rest.'
+              ? `They have ${theyHave} of these ${chosen.length} tools.${
+                  viewer.admin ? '' : ' Only an admin can give them the rest.'
                 }`
               : connector.auth === 'none'
                 ? 'Their threads too.'
                 : undefined
+          }
+          everyoneMore={
+            mayWiden ? (
+              <TickRow
+                checked={widen}
+                disabled={save.isPending}
+                onChange={setWiden}
+                title={`Give them all ${chosen.length} tools`}
+              />
+            ) : null
           }
         />
       </TaskBody>

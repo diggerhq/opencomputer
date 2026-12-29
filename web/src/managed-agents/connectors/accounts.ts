@@ -130,6 +130,15 @@ export const count = (grants: Grant[], scope: string) =>
 export const plural = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`
 
+/** The address comes from a server somebody added: only a secure page of the web is opened. */
+export function isSecurePage(url: string) {
+  try {
+    return new URL(url).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 export const hostOf = (url: string) => {
   try {
     return new URL(url).host

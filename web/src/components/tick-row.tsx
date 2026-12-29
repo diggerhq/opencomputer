@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
 
@@ -21,23 +21,28 @@ export function TickRow({
   mono?: boolean
   children?: ReactNode
 }) {
+  const about = useId()
   return (
-    <label
+    <div
       className={cn(
-        'phone:min-h-12 flex min-h-9 items-start gap-3 rounded-md px-2 py-1.5',
+        'phone:min-h-12 relative flex min-h-9 items-start gap-3 rounded-md px-2 py-1.5',
         !disabled && 'hover:bg-hover',
       )}
     >
       <Checkbox
+        id={`${about}-tick`}
         checked={checked}
         disabled={disabled}
         onCheckedChange={(next) => onChange(next === true)}
+        aria-describedby={children ? about : undefined}
         className="mt-0.5"
       />
-      <span className="min-w-0 flex-1">
-        <span
+      <div className="min-w-0 flex-1">
+        {/* Named by its title alone, and laid over the whole row so that all of it is pressed. */}
+        <label
+          htmlFor={`${about}-tick`}
           className={cn(
-            'flex items-center gap-1.5 text-sm',
+            'flex items-center gap-1.5 text-sm after:absolute after:inset-0',
             mono && 'text-meta font-mono break-all',
           )}
         >
@@ -47,13 +52,17 @@ export function TickRow({
             </span>
           ) : null}
           {title}
-        </span>
+        </label>
         {children ? (
-          <span className="text-muted-foreground block text-xs text-pretty">
+          // A button in it stands above the label.
+          <div
+            id={about}
+            className="text-muted-foreground text-xs text-pretty [&_button]:relative [&_button]:z-1"
+          >
             {children}
-          </span>
+          </div>
         ) : null}
-      </span>
-    </label>
+      </div>
+    </div>
   )
 }

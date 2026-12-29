@@ -11,6 +11,7 @@ import type { Connection, Connector, Grant, Tool } from './api'
 import { ServiceWhere } from './ServiceWhere'
 import { ToolChanged } from './ToolChanged'
 import { ToolsAndWhere } from './ToolsAndWhere'
+import { SignIn } from './SignIn'
 
 const connector: Connector = {
   id: 'mcp_1',
@@ -131,13 +132,21 @@ const row = (text: string) => {
     label.textContent?.includes(text),
   )
   if (!found) throw new Error(`no row ${text}`)
-  return found.querySelector<HTMLButtonElement>('[role=checkbox]')!
+  return document.getElementById(found.htmlFor) as HTMLButtonElement
 }
 const tick = (text: string) => act(() => row(text).click())
 const button = (text: string) =>
   [...document.querySelectorAll('button')].find((b) =>
     b.textContent?.startsWith(text),
   )
+const isTicked = (text: string) =>
+  row(text).getAttribute('aria-checked') === 'true'
+/** The server lists other tools, and the page reads them again by itself. */
+const moves = async (revision: number, tools: Tool[]) => {
+  inventory = { revision, tools }
+  await act(() => client.invalidateQueries())
+  await settle()
+}
 const press = async (text: string) => {
   const found = button(text)
   if (!found || found.disabled) throw new Error(`cannot press ${text}`)
@@ -211,20 +220,51 @@ describe('adding a connector', () => {
 
   it('asks again when the tools changed while the person was choosing', async () => {
     await draw(tools([]))
-    // The server describes one differently, and the page reads it again by itself.
-    inventory = {
-      revision: 5,
-      tools: [tool('read', 'held'), tool('write', 'held', 'write-2')],
-    }
-    await act(() => client.invalidateQueries())
-    await settle()
+    await moves(5, [tool('read', 'held'), tool('write', 'held', 'write-2')])
     expect(said()).toContain('changed while you were choosing')
     expect(button('Add Sentry')).toBeUndefined()
     await press('See what changed')
-    expect(row('write').getAttribute('aria-checked')).toBe('false')
-    expect(row('read').getAttribute('aria-checked')).toBe('true')
+    expect(isTicked('write')).toBe(false)
+    expect(isTicked('read')).toBe(true)
     await press('Add Sentry')
     expect(sent[0]).toBe(`${APPROVE} {"revision":5,"digests":["read"]}`)
+  })
+
+  it('never ticks by itself what was new, however often the tools change', async () => {
+    await draw(tools([]))
+    const write = tool('write', 'held', 'write-2')
+    await moves(5, [tool('read', 'held'), write])
+    await press('See what changed')
+    await moves(6, [
+      tool('read', 'held', 'read-2'),
+      write,
+      tool('list', 'held'),
+    ])
+    await press('See what changed')
+    expect(['read', 'write', 'list'].filter(isTicked)).toEqual([])
+    tick('list')
+    await press('Add Sentry')
+    expect(sent[0]).toBe(`${APPROVE} {"revision":6,"digests":["list"]}`)
+  })
+
+  it('does not carry a tick over to words that were not read', async () => {
+    inventory.tools = [tool('read', 'held'), tool('write', 'held')]
+    await draw(tools([]))
+    tick('write')
+    tick('write')
+    await moves(5, [tool('read', 'held'), tool('write', 'held', 'write-2')])
+    await press('See what changed')
+    expect(isTicked('write')).toBe(false)
+  })
+
+  it('gives everyone only the tools ticked', async () => {
+    await draw(tools([]))
+    tick('write')
+    tick('Everyone at Acme')
+    await press('Add Sentry')
+    expect(sent[sent.length - 1]).toBe(
+      `${ON}/everyone/all ${JSON.stringify({ tools: [pin('read')] })}`,
+    )
   })
 
   it('does not offer everyone to who is no admin, or not known to be one', async () => {
@@ -262,6 +302,45 @@ describe('changing where a connector works', () => {
     },
   )
 
+  describe('when everyone has fewer tools than were chosen', () => {
+    beforeEach(() => {
+      inventory.tools = [tool('read', 'approved'), tool('write', 'approved')]
+    })
+    const more = 'Give them all 2 tools'
+
+    it('leaves what they have alone when something else is changed', async () => {
+      await draw(tools(all))
+      expect(document.body.textContent).toContain('They have 1 of these 2')
+      expect(button('Save')!.disabled).toBe(true)
+      tick('All my threads')
+      await press('Save')
+      expect(sent).toEqual([`${OFF}/user/me`])
+    })
+
+    it('leaves it alone when a tool is added', async () => {
+      inventory.tools = [tool('read', 'approved'), tool('write', 'held')]
+      await draw(tools(all))
+      tick('write')
+      await press('Save')
+      expect(sent).toEqual([`${APPROVE} {"revision":1,"digests":["write"]}`])
+    })
+
+    it('gives them the rest when that is ticked', async () => {
+      await draw(tools(all))
+      tick(more)
+      await press('Save')
+      expect(sent).toEqual([
+        `${ON}/everyone/all ${JSON.stringify({ tools: [pin('read'), pin('write')] })}`,
+      ])
+    })
+
+    it('offers that to an admin only', async () => {
+      await draw(tools(all, { ...viewer, admin: false }))
+      expect(() => row(more)).toThrow()
+      expect(document.body.textContent).toContain('Only an admin can give them')
+    })
+  })
+
   it('takes away before it gives, and says what was done when it stops halfway', async () => {
     refuse[APPROVE] = [503, { error: { message: 'Try again shortly.' } }]
     await draw(tools(all))
@@ -287,6 +366,25 @@ describe('where a built-in account works', () => {
     tick('Everyone at Acme')
     await press('Save')
     expect(sent).toEqual([`POST ${PATH} {"connectionId":"con_lin"}`])
+  })
+
+  it('takes away before it gives', async () => {
+    await draw(service([grant('user', 'usr_dana')]))
+    tick('Everyone at Acme')
+    tick('All my threads')
+    await press('Save')
+    expect(sent.map((request) => request.split(' ')[0])).toEqual([
+      'DELETE',
+      'POST',
+    ])
+  })
+
+  it('leaves everyone alone when it was on and something else is changed', async () => {
+    await draw(service([grant('user', 'usr_dana'), grant('everyone', '')]))
+    tick('All my threads')
+    await press('Save')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatch(/^DELETE .*"scope":"user"/)
   })
 
   it.each([
@@ -339,5 +437,25 @@ describe('a tool its server changed', () => {
     )
     expect(document.querySelector('del')?.textContent).toBe('Never')
     expect(document.querySelector('mark')).toBeNull()
+  })
+})
+
+describe('signing in', () => {
+  it('says why a page that is not secure cannot be opened', async () => {
+    await draw(
+      <SignIn
+        connector={connector}
+        connection={{
+          ...connection,
+          state: 'pending',
+          next: { action: 'authorize', url: 'http://sentry.example/in' },
+        }}
+        opened={false}
+        onOpen={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(said()).toContain('isn’t a secure one')
+    expect(button('Open the page')).toBeUndefined()
   })
 })

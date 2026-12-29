@@ -113,6 +113,16 @@ describe('connection', () => {
     await vi.waitFor(() => expect(el.textContent).toContain('Allowed'))
   })
 
+  it('links to where another account is connected', async () => {
+    surface.connectionOptions.mockResolvedValue(options())
+    draw(connection)
+    await vi.waitFor(() => expect(el.textContent).toContain('me@home.com'))
+    const link = [...el.querySelectorAll('a')].find(
+      (a) => a.textContent === 'Connect another account',
+    )
+    expect(link?.getAttribute('href')).toBe('/managed-agents/connections')
+  })
+
   it('allows only here with the account that was preselected', async () => {
     surface.connectionOptions.mockResolvedValue(options())
     surface.grantConnection.mockResolvedValue(undefined)

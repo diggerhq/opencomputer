@@ -1,5 +1,5 @@
 // Where each built-in account works (work 218): the dashboard's Connections page reads and changes it
-// through its own mount, as the person signed in, and never with the computer's own key.
+// through its own mount, as the person signed in, and never changes it with the computer's own key.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { proxyManagedAgents } from "./managed_agents";
@@ -10,6 +10,7 @@ const ENV = {
   COMPUTER_ENABLED_FOR_ALL: "true",
 };
 const PERSON = { orgID: "org_test", userID: "usr_dana", role: "admin" };
+const COMPUTER = { orgID: "org_test", userID: "computer", principal: "computer", sessionKey: "s" };
 const DASHBOARD = "/api/dashboard/managed-agents";
 
 const attachment = {
@@ -33,9 +34,9 @@ const shown = {
   createdAt: "2026-12-29T00:00:00Z",
 };
 
-function send(method: string, caller: object, body?: object) {
+function send(method: string, caller: object, body?: object, under = "") {
   return proxyManagedAgents(
-    new Request(`https://app.opencomputer.dev${DASHBOARD}/computer/service-connections`, {
+    new Request(`https://app.opencomputer.dev${DASHBOARD}/computer/service-connections${under}`, {
       method,
       ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
     }),
@@ -100,10 +101,32 @@ describe("where a built-in account works", () => {
     });
   });
 
+  it.each([
+    ["PUT", ""],
+    ["PATCH", ""],
+    ["GET", "/con_1"],
+    ["POST", "/con_1"],
+    ["DELETE", "/con_1"],
+  ])("%s %s is no route here", async (method, under) => {
+    const calls = platform(() => Response.json({}));
+    const res = await send(method, PERSON, method === "GET" ? undefined : { connectionId: "con_1" }, under);
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(calls).toEqual([]);
+  });
+
   it.each(["POST", "DELETE"])("%s is refused to the computer's own key", async (method) => {
     const calls = platform(() => Response.json({}));
-    const res = await send(method, { orgID: "org_test", userID: "computer", principal: "computer", sessionKey: "s" }, { connectionId: "con_1" });
+    const res = await send(method, COMPUTER, { connectionId: "con_1" });
     expect(res.status).toBe(403);
     expect(calls).toEqual([]);
+  });
+
+  // Reads stay open to a key (see isGrantRoute); the platform is told it is the computer that asks.
+  it("is read by a key as the computer, never as a person", async () => {
+    const calls = platform(() => Response.json({ attachments: [attachment] }));
+    const res = await send("GET", COMPUTER);
+    expect(res.status).toBe(200);
+    expect(calls[0]!.claims).toMatchObject({ principal: "computer", session_key: "s", user_id: "computer" });
+    expect(calls[0]!.claims).not.toHaveProperty("role");
   });
 });

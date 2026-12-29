@@ -13,6 +13,7 @@ export function WhereItWorks({
   onChange,
   mineLocked,
   everyoneSays = 'Their threads too, through your account.',
+  everyoneMore,
 }: {
   about: ReactNode
   viewer: Viewer
@@ -22,6 +23,8 @@ export function WhereItWorks({
   /** Why "All my threads" cannot be ticked here. */
   mineLocked?: string
   everyoneSays?: string
+  /** What else can be chosen for everyone, under their row. */
+  everyoneMore?: ReactNode
 }) {
   const threads = count(grants, 'session')
   const bots = count(grants, 'bot')
@@ -55,6 +58,7 @@ export function WhereItWorks({
               : 'Their threads too. Only an admin can turn this on.'}
         </TickRow>
       )}
+      {everyoneMore ? <div className="pl-7">{everyoneMore}</div> : null}
       {threads ? (
         <TickRow
           checked={places.threads}
