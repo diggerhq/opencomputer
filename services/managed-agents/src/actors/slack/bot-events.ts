@@ -245,7 +245,7 @@ export const oweNotice = (tx: Sql, group: string, notice: Omit<Notice, "until">)
  * Owed: the bot's app says a line, as to one person why it does not answer them (6.3). `byWriter`: has the writer of that place
  * post it, in its order (6.4), and says whether it took it; it does not where there is none.
  */
-export async function tellNotice(at: BotAppsAt, { attempt, place, channel, thread, to, text: open, until }: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key: string }) => Promise<boolean>): Promise<void> {
+export async function tellNotice(at: BotAppsAt, { attempt, place, channel, thread, to, text: open, until }: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key?: string }) => Promise<boolean>): Promise<void> {
   /** Not said, so the place is not one that was told. */
   const unsaid = () => at.sql.exec("DELETE FROM bot_notices WHERE attempt = ? AND place = ?", attempt, place);
   const app = await tokenOf(at, attempt);
@@ -261,7 +261,9 @@ export async function tellNotice(at: BotAppsAt, { attempt, place, channel, threa
       ? `I can't answer you yet. I answer people whose Slack is linked to OpenComputer, and yours isn't. Link it here: ${at.origin}/managed-agents/connections`
       : "I can't answer you. My owner chose whom I answer, and you are not on that list.");
   const args = { channel, ...(thread ? { thread_ts: thread } : {}), ...(alone ? { user: to.user } : {}), text, unfurl_links: false };
-  if ((thread || direct) && (await byWriter({ bot: app.bot, team: app.team, channel, thread: direct ? null : thread! }, { method, args, key: `notice:${place}:${until}` }))) return;
+  // With a key the writer looks for what it posted, and posts it again when it is not there. What one person alone sees never is.
+  const key = alone ? {} : { key: `notice:${place}:${until}` };
+  if ((thread || direct) && (await byWriter({ bot: app.bot, team: app.team, channel, thread: direct ? null : thread! }, { method, args, ...key }))) return;
   const answer = await slackApi(app.token, method, args);
   if (slackRateLimited(answer) && Date.now() < until) throw new RetryAfter(`${method}: ${answer.error}`, answer.retryAfterMs ?? 0);
   if (answer.ok) return;

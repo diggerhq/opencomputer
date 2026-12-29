@@ -60,7 +60,7 @@ function land(method: string, auth: string | null, args: any): object {
       if (method === "chat.startStream" && !args.thread_ts) return { ok: false, error: "invalid_thread_ts" };
       const ts = `${began + 500}.${String(++posted).padStart(6, "0")}`;
       messages.push({ ts, auth, channel: args.channel, root: args.thread_ts, text: said(), open: method === "chat.startStream", ...(args.user ? { to: args.user } : {}) });
-      return { ok: true, ts };
+      return method === "chat.postEphemeral" ? { ok: true, message_ts: ts } : { ok: true, ts };
     }
     case "chat.appendStream":
     case "chat.stopStream":
@@ -314,6 +314,9 @@ it("says why it does not answer to that person alone, by the writer where the bo
   await w.say(4, `<@${ONE.user}> and for me?`, { thread: 3, user: STRANGER });
   await w.shown(...answered, { ...line, under: 3 });
   expect(byWriters).toHaveBeenCalledOnce();
+  // Slack never shows that line again to who looks for it: it is said once all the same, and holds back no answer.
+  await w.say(5, "and then?", { thread: 3 });
+  await w.shown(...answered, { ...line, under: 3 }, { by: ONE, channel: "C1", under: 3, text: "Re: and then?" });
 }, 40_000);
 
 it("says in its place that a message it took will not run, once for each, and takes 👀 off", async () => {
