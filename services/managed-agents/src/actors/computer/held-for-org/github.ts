@@ -4,6 +4,7 @@
 // Durable Object fetches installations and repositories and mints through
 // AccountDurableObject.
 
+import type { BotRepository } from "../contract.js";
 import type { WorkspaceDefinition, WorkspaceRepo } from "../../../host-protocol/workspace.js";
 
 export interface ComputerInstallation {
@@ -77,6 +78,43 @@ export function selectTokenTarget(
     return { ok: false, error: `repositories ${wanted.join(", ")} belong to different GitHub accounts; ask for one account's at a time` };
   }
   return { ok: true, installationId: [...chosen][0]!, repositories: [...new Set(names)].sort() };
+}
+
+/**
+ * A published bot's token: the repositories asked for that are also its `rows`, or all its rows when none is named.
+ * Never an installation unnarrowed. By id: a name is only how the bot says which of its rows it means, so an old name
+ * still reaches the repository that had it. A name off its rows is left out; with none left there is no token.
+ */
+export function selectBotTokenTarget(
+  repos: string[] | undefined,
+  rows: readonly BotRepository[],
+  installations: ComputerInstallation[],
+  repositories: ComputerRepository[],
+): { ok: true; installationId: string; repositoryIds: number[] } | { ok: false; error: string } {
+  const accounts = new Map(installations.map((installation) => [installation.id, installation.accountLogin]));
+  const reachable = rows.flatMap((row) => {
+    const listed = repositories.find((r) => r.id === row.id && accounts.has(r.installationId));
+    return listed ? [{ id: row.id, installationId: listed.installationId, now: listed.fullName.toLowerCase(), seen: row.fullName.toLowerCase() }] : [];
+  });
+  const wanted = [...new Set((repos ?? []).map((repo) => repo.trim().replace(/\.git$/, "").toLowerCase()).filter(Boolean))];
+  const named = (repo: string) => {
+    const has = (fullName: string) => (repo.includes("/") ? fullName === repo : fullName.split("/")[1] === repo);
+    const current = reachable.filter((r) => has(r.now));
+    return current.length ? current : reachable.filter((r) => has(r.seen));
+  };
+  let chosen = reachable;
+  if (wanted.length) {
+    const matches = wanted.map(named);
+    const ambiguous = matches.findIndex((match) => match.length > 1);
+    if (ambiguous >= 0) return { ok: false, error: `repository name ${wanted[ambiguous]} is ambiguous; use owner/name` };
+    chosen = matches.flat();
+  }
+  if (!chosen.length) return { ok: false, error: wanted.length ? `This bot was not given ${wanted.join(", ")}.` : "This bot was given no repository." };
+  const from = [...new Set(chosen.map((r) => r.installationId))].sort((a, b) => accounts.get(a)!.localeCompare(accounts.get(b)!));
+  if (wanted.length && from.length > 1) {
+    return { ok: false, error: `repositories ${wanted.join(", ")} belong to different GitHub accounts; ask for one account's at a time` };
+  }
+  return { ok: true, installationId: from[0]!, repositoryIds: [...new Set(chosen.filter((r) => r.installationId === from[0]).map((r) => r.id))].sort((a, b) => a - b) };
 }
 
 /** At most this many repositories are listed on the computer, the most recently pushed. */

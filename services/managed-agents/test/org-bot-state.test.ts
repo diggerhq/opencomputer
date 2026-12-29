@@ -129,7 +129,7 @@ describe("a bot shared before it was private to its owner", () => {
       share(THEIRS, "org", '"members"');
       sql.exec("UPDATE session SET owner = 'usr_b' WHERE id = ?", THEIRS);
       sql.exec("UPDATE session SET done_at = 5 WHERE id = ?", DEEP);
-      const need = transact(sql, Date.now(), (tx) => addNeed(tx, { sessionId: theirs, what: "Which one?", options: null, recommend: null, holds: null, audience: "org" }));
+      const need = transact(sql, Date.now(), (tx) => addNeed(tx, { sessionId: theirs, what: "Which one?", options: null, recommend: null, holds: null }));
       expect(await org.botNeeds(b, BOT)).toMatchObject({ ok: true, needs: [{ id: need }] });
 
       sql.exec("DROP INDEX session_published_from");

@@ -5,24 +5,27 @@
 // - a bot here is a self (conversations.ts `isSelf`) the caller sees; anything else is `not_found`. One that was ended
 //   is read as before, with what it had, and every write but its ending and its opening again is refused (`bot_ended`);
 // - seeing a bot is not seeing each session beneath it: every read asks for each (`seesSession`, or its SQL);
+// - a published bot's own thread is its owner's to read, and whom it is for reach the conversations they have with it and
+//   nothing else of it (`partyTo`, `talkTo`; design 031 2). The key a client chose is kept as its member's
+//   (conversations.ts `storedKey`), and they are given it back as they wrote it;
 // - a write runs in one transaction with the answer kept for its `Idempotency-Key`, and only an answer that did
 //   something is kept: a refusal that would pass later, as a full inbox does, is tried again. A message's is given
 //   again only while its caller may still send it;
 // - it is the same write as the app's: the mutations and `sessions.ts` do the work, and nothing is decided twice.
 
-import type { Bot, BotDoc, BotNeed, BotUse, Conversation, NeedState } from "../../api-objects/bot.js";
-import { CLOSED_WORDS, type Principal } from "../../auth/principal.js";
+import type { Bot, BotDoc, BotEvent, BotNeed, BotUse, Conversation, NeedState } from "../../api-objects/bot.js";
+import { CLOSED_WORDS, type Closed, type Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { idem } from "../../durable/idempotency.js";
 import type { Refusal, Reply } from "../../durable/rpc-reply.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { INBOX_MAX_WAITING } from "../session-log/contract.js";
-import { audienceOfBot, closedOf, isPublished, publishedAs, stateOf } from "./bot-state.js";
+import { audienceOfBot, closedOf, isPublished, mayTalk, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage } from "./bot-feed.js";
 import { observedSince, usesOf } from "./bot-uses.js";
 import type { BotEventsQuery, BotSlackAct, BotWrite, BotWritten, CreateSession } from "./contract.js";
-import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf } from "./conversations.js";
+import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf, keyFor, personOf, storedKey } from "./conversations.js";
 import { idemKey } from "./feed.js";
 import { iso, isoOrNull } from "./iso.js";
 import { IDEM_TTL_MS } from "./limits.js";
@@ -32,11 +35,11 @@ import { makeBot } from "./mutations/thread.js";
 import { readNeed, shownNeeds } from "./needs.js";
 import { parse } from "./parse-json.js";
 import { descendantsOf, isConversation, readSession, topOf, type SessionRec } from "./records.js";
-import { createSession, patchSession, refusal } from "./sessions.js";
+import { createSession, NOT_DELETED, patchSession, refusal } from "./sessions.js";
 import { emptySummary, statusOf, summaryOf } from "./summary.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import { transact, type Tx } from "./tx.js";
-import { isMember, ownsSession, seesSession, seesSql, writesSession } from "./who-may.js";
+import { isMember, memberSees, ownsSession, seesSession, seesSql, writesSession } from "./who-may.js";
 
 // ------------------------------------------------------------------ what a caller may reach
 
@@ -54,6 +57,22 @@ function botFor(sql: Sql, p: Principal, id: string): SessionRec | Refusal {
   return s && isSelf(s) && seesSession(sql, p, s) ? s : noBot();
 }
 
+/** The bot of this id, for one who has to do with it: who reads it, or a member who may talk to a published one or has. */
+function partyTo(sql: Sql, p: Principal, id: string): SessionRec | Refusal {
+  const s = readSession(sql, id);
+  if (!s || !isSelf(s)) return noBot();
+  if (seesSession(sql, p, s) || (isPublished(s) && isMember(p) && (mayTalk(s, p.subject) || talked(sql, p, s)))) return s;
+  return noBot();
+}
+
+/** Whether a member has a conversation with `bot`. */
+function talked(sql: Sql, p: Principal, bot: SessionRec): boolean {
+  const sees = memberSees(p);
+  return sql.exec(`SELECT 1 FROM session WHERE parent_session = ? AND conversation_key IS NOT NULL AND ${sees.sql} LIMIT 1`, bot.id, ...sees.args).length > 0;
+}
+
+const closedFor = (closed: Closed): Refusal => refusal("refused", 409, CLOSED_WORDS[closed], { reason: closed });
+
 /** `bot` as one that is written to: who may is asked before this. */
 const unlessEnded = (bot: SessionRec): SessionRec | Refusal =>
   bot.done_at === null ? bot : refusal("refused", 409, isPublished(bot) ? CLOSED_WORDS.bot_ended : "The bot has ended. POST /bots with its id as from opens it again.", { reason: "bot_ended" });
@@ -61,7 +80,7 @@ const unlessEnded = (bot: SessionRec): SessionRec | Refusal =>
 /** `bot` as one that is sent something: a published one says no for the reason its threads' logs would (bot-state.ts). */
 function admits(sql: Sql, bot: SessionRec): SessionRec | Refusal {
   const closed = closedOf(sql, bot);
-  return closed ? refusal("refused", 409, CLOSED_WORDS[closed], { reason: closed }) : unlessEnded(bot);
+  return closed ? closedFor(closed) : unlessEnded(bot);
 }
 
 /** The bot of this id, for one who writes to it. */
@@ -91,7 +110,30 @@ function writtenIn(sql: Sql, p: Principal, bot: SessionRec, key: string): Sessio
   return s && !seesSession(sql, p, s) ? noConversation() : s;
 }
 
+/** The conversation a caller writes in, by the key they name it with: the bot, the key it is kept by, and its row if there is one. */
+function talkTo(sql: Sql, p: Principal, id: string, named: string): { bot: SessionRec; key: string; found: SessionRec | null } | Refusal {
+  const party = partyTo(sql, p, id);
+  if (isRefusal(party)) return party;
+  const speaker = isPublished(party) && isMember(p);
+  const key = storedKey(party, p.subject, named);
+  // One speaker a conversation: the owner too writes in theirs alone.
+  if (speaker && personOf(key) !== p.subject) return noConversation();
+  const closed = speaker ? closedOf(sql, { subject: party.subject, conversation_key: key }) : null;
+  const bot = closed ? closedFor(closed) : speaker ? party : writable(sql, p, id);
+  if (isRefusal(bot)) return bot;
+  const found = writtenIn(sql, p, bot, key);
+  return found && isRefusal(found) ? found : { bot, key, found };
+}
+
 // ------------------------------------------------------------------ rows as the API says them
+
+/** A conversation's key as `p` is given it: their client's own as they wrote it. */
+const keyTo = <K extends string | null>(p: Principal, key: K): K | string => (key === null ? key : keyFor(p.subject, key));
+
+const needTo = (p: Principal, need: BotNeed): BotNeed => ({ ...need, conversation: keyTo(p, need.conversation) });
+
+const eventTo = (p: Principal, e: BotEvent): BotEvent =>
+  ({ ...e, conversation: keyTo(p, e.conversation), ...(e.data.need ? { data: { ...e.data, need: needTo(p, e.data.need as BotNeed) } } : {}) });
 
 function botView(sql: Sql, p: Principal, s: SessionRec): Bot {
   const summary = summaryOf(s);
@@ -124,14 +166,14 @@ function docView(sql: Sql, s: SessionRec): BotDoc {
 /** When a conversation was last written in, by either side. */
 const LAST_MESSAGE = "(SELECT MAX(at) FROM bot_event WHERE session_id = session.id AND type IN ('message.received', 'message.sent'))";
 
-function conversationView(sql: Sql, bot: SessionRec, s: SessionRec): Conversation {
+function conversationView(sql: Sql, p: Principal, bot: SessionRec, s: SessionRec): Conversation {
   const last = sql.exec<{ at: number | null }>(`SELECT ${LAST_MESSAGE} AS at FROM session WHERE id = ?`, s.id)[0]?.at ?? null;
   return {
-    key: s.conversation_key!,
+    key: keyTo(p, s.conversation_key!),
     botId: bot.id,
     sessionId: s.id,
     status: statusOf(summaryOf(s)),
-    needs: shownNeeds(sql, s.id).map((n) => needOf(sql, n)),
+    needs: shownNeeds(sql, s.id).map((n) => needTo(p, needOf(sql, n))),
     createdAt: iso(s.created_at),
     lastMessageAt: isoOrNull(last),
   };
@@ -182,41 +224,43 @@ export function getBot(sql: Sql, p: Principal, id: string): Reply<{ bot: Bot }> 
 }
 
 export function readFeed(sql: Sql, p: Principal, id: string, q: BotEventsQuery): Extract<FeedPage, { ok: true }> | Refusal {
-  const bot = botFor(sql, p, id);
+  const bot = partyTo(sql, p, id);
   if (isRefusal(bot)) return bot;
   // Seeing the bot is not seeing all beneath it: work there may be its owner's alone, and access is as it is now.
-  const page = feedOf(sql, bot.id, q, seesSql(sql, p, () => [bot, ...descendantsOf(sql, bot.id)]));
-  if (page.ok) return page;
+  const named = q.conversation === undefined ? q : { ...q, conversation: storedKey(bot, p.subject, q.conversation) };
+  const page = feedOf(sql, bot.id, named, seesSql(sql, p, () => [bot, ...descendantsOf(sql, bot.id)]));
+  if (page.ok) return { ...page, events: page.events.map((e) => eventTo(p, e)) };
   return { ...page, message: page.code === "reset" ? "The cursor is not of this bot's feed. Read on from the one here, or from the start." : `${page.field} is not valid.` };
 }
 
 export function listConversations(sql: Sql, p: Principal, id: string, q: PageQuery): Reply<{ conversations: Conversation[]; nextCursor: string | null }> {
-  const bot = botFor(sql, p, id);
+  const bot = partyTo(sql, p, id);
   if (isRefusal(bot)) return bot;
   const where = ["parent_session = ?", "conversation_key IS NOT NULL"];
   if (bot.done_at === null) where.push("done_at IS NULL");
   const sees = seesSql(sql, p, () => conversationsOf(sql, bot));
   // One nobody has written in comes after every one somebody has.
   const page = pageOf(sql, `conversations:${bot.id}`, [...where, sees.sql].join(" AND "), [bot.id, ...sees.args], `COALESCE(${LAST_MESSAGE}, created_at - 1000000000000000)`, q);
-  return isRefusal(page) ? page : { ok: true, conversations: page.rows.map((s) => conversationView(sql, bot, s)), nextCursor: page.nextCursor };
+  return isRefusal(page) ? page : { ok: true, conversations: page.rows.map((s) => conversationView(sql, p, bot, s)), nextCursor: page.nextCursor };
 }
 
 export function getConversation(sql: Sql, p: Principal, id: string, key: string): Reply<{ conversation: Conversation }> {
-  const bot = botFor(sql, p, id);
+  const bot = partyTo(sql, p, id);
   if (isRefusal(bot)) return bot;
-  const s = conversationWith(sql, bot, key);
-  return s && seesSession(sql, p, s) ? { ok: true, conversation: conversationView(sql, bot, s) } : noConversation();
+  const s = conversationWith(sql, bot, storedKey(bot, p.subject, key));
+  return s && seesSession(sql, p, s) ? { ok: true, conversation: conversationView(sql, p, bot, s) } : noConversation();
 }
 
 export function listNeeds(sql: Sql, p: Principal, id: string, conversation?: string): Reply<{ needs: BotNeed[] }> {
-  const bot = botFor(sql, p, id);
+  const bot = partyTo(sql, p, id);
   if (isRefusal(bot)) return bot;
+  const key = conversation === undefined ? undefined : storedKey(bot, p.subject, conversation);
   const needs = [bot, ...descendantsOf(sql, bot.id)]
     .filter((s) => (s.done_at === null || bot.done_at !== null) && seesSession(sql, p, s))
     .flatMap((s) => shownNeeds(sql, s.id).map((n) => ({ at: n.created_at, need: needOf(sql, n) })))
-    .filter(({ need }) => conversation === undefined || need.conversation === conversation)
+    .filter(({ need }) => key === undefined || need.conversation === key)
     .sort((a, b) => a.at - b.at || (a.need.id < b.need.id ? -1 : 1));
-  return { ok: true, needs: needs.map(({ need }) => need) };
+  return { ok: true, needs: needs.map(({ need }) => needTo(p, need)) };
 }
 
 export function getDoc(sql: Sql, p: Principal, id: string): Reply<{ doc: BotDoc }> {
@@ -266,9 +310,8 @@ export function write(sql: Sql, now: number, p: Principal, w: BotWrite, key: str
     if (first && "conflict" in first) return refusal("idempotency_conflict", 409, "This Idempotency-Key was used for another request.");
     // The edge sends a message on again, which may be the first time its log takes it: only where it may be sent now.
     if (first && w.op === "message") {
-      const bot = writable(sql, p, w.bot);
-      const at = isRefusal(bot) ? bot : writtenIn(sql, p, bot, w.key);
-      if (at && isRefusal(at)) return at;
+      const at = talkTo(sql, p, w.bot, w.key);
+      if (isRefusal(at)) return at;
     }
     if (first) return { ...(first.result as { ok: true } & BotWritten), replayed: true };
   }
@@ -301,29 +344,30 @@ function run(tx: Tx, p: Principal, w: BotWrite, edge: WriteEdge): Reply<BotWritt
       const bot = botFor(sql, p, w.bot);
       if (isRefusal(bot)) return bot;
       if (!ownsSession(p, bot)) return ownerOnly("Only the bot's owner ends it.");
+      if (isPublished(bot)) return refusal("refused", 409, NOT_DELETED, { reason: "published" });
       return (bot.done_at === null ? mutation(tx, p, "thread.done", { sid: bot.id }) : null) ?? { ok: true, op: "deleted" };
     }
     case "conversation": {
-      const bot = writable(sql, p, w.bot);
-      if (isRefusal(bot)) return bot;
-      const found = writtenIn(sql, p, bot, w.key);
-      if (found && isRefusal(found)) return found;
-      const { s } = conversationOf(tx, bot, w.key);
-      return { ok: true, op: "conversation", conversation: conversationView(sql, bot, s), made: found === null };
+      const at = talkTo(sql, p, w.bot, w.key);
+      if (isRefusal(at)) return at;
+      const { bot, key, found } = at;
+      const { s } = conversationOf(tx, bot, key);
+      return { ok: true, op: "conversation", conversation: conversationView(sql, p, bot, s), made: found === null };
     }
     case "message": {
-      const bot = writable(sql, p, w.bot);
-      if (isRefusal(bot)) return bot;
-      const found = writtenIn(sql, p, bot, w.key);
-      if (found && isRefusal(found)) return found;
+      const at = talkTo(sql, p, w.bot, w.key);
+      if (isRefusal(at)) return at;
+      const { bot, key, found } = at;
       const end = feedEnd(sql, bot.id);
       const messageId = crockfordId("tn", 12);
       // One made here is owed its first message with it. To one there was, the edge sends it, and hears if it is full.
-      const { s } = conversationOf(tx, bot, w.key, found ? {} : { firstInput: w.text, turnId: messageId, as: p, ...(edge.trace ? { trace: edge.trace } : {}) });
+      const { s } = conversationOf(tx, bot, key, found ? {} : { firstInput: w.text, turnId: messageId, as: p, ...(edge.trace ? { trace: edge.trace } : {}) });
       return { ok: true, op: "message", conversation: w.key, sessionId: s.id, messageId, cursor: end, owed: found === null };
     }
     case "answer": {
-      const bot = writable(sql, p, w.bot);
+      const party = partyTo(sql, p, w.bot);
+      // Whose a published bot's needs are to answer, the mutation asks of each.
+      const bot = isRefusal(party) || isPublished(party) ? party : writable(sql, p, w.bot);
       if (isRefusal(bot)) return bot;
       const need = readNeed(sql, w.need);
       const s = need && readSession(sql, need.session_id);
@@ -397,7 +441,7 @@ const WORDS: Record<string, string> = {
   conflict: "The Doc has changed since baseRev.",
   not_open: "The need is not open any more.",
   too_many_changes: "The change is too large to keep who wrote each line. Save it in smaller parts.",
-  bot_ended: CLOSED_WORDS.bot_ended,
+  ...CLOSED_WORDS,
   owner_gone: "The bot's owner has left the organization.",
   is_conversation: "This is a conversation of a bot.",
   conversation_taken: "Another session has the id its owner's conversation with it would have.",
