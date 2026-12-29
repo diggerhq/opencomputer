@@ -41,8 +41,9 @@ describe("a session's key at what the edge answers itself", () => {
     expect((await sessionKeyRefusal({ MANAGED_AGENTS_API_URL: ENV.MANAGED_AGENTS_API_URL }, SESSION, "GET", "/api/whoami"))?.status).toBe(503);
   });
 
-  it("asks nothing for a route every session has, or for anyone else's key", async () => {
+  it("asks nothing for a route every session has, for a key that says it is a person's thread, or for anyone else's key", async () => {
     const asked = door(() => Response.json(REFUSAL, { status: 403 }));
+    expect(await sessionKeyRefusal(ENV, { ...SESSION, sessionPerson: true }, "GET", "/api/billing/credits")).toBeNull();
     expect(await sessionKeyRefusal(ENV, SESSION, "POST", "/api/managed-agents/v1/mcp")).toBeNull();
     expect(await sessionKeyRefusal(ENV, SESSION, "GET", "/api/managed-agents/connections")).toBeNull();
     expect(await sessionKeyRefusal(ENV, PERSON, "GET", "/api/billing/credits")).toBeNull();

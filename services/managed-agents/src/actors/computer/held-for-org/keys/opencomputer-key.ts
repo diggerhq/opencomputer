@@ -24,16 +24,20 @@ export interface OpenComputerKey {
  * the asking runner: the edge stores it on the key, which makes the key that
  * session's agent (spec 34.3). Without one nothing is minted: a key with no
  * session would reach the whole organization.
+ *
+ * `person`: that session is a person's thread, by this gateway's own row. It is signed into the key, and the platform's
+ * door then asks Org nothing for it (edge/session-key-door.ts). Never what a host or a runner said.
  */
 export async function mintOpenComputerKey(
   env: ProvisionEnv,
   organizationId: string,
   sessionId: string | undefined,
+  person: boolean,
   fetcher: typeof fetch = fetch,
 ): Promise<OpenComputerKey> {
   if (!isSessionId(sessionId)) throw new Error("OpenComputer keys are minted for a session only");
   if (!env.OPENCOMPUTER_APP_URL || !env.OC_MANAGED_CRED_HMAC_SECRET) throw new Error("OpenComputer keys are not configured on this gateway");
-  const body = JSON.stringify({ org_id: organizationId, session_key: sessionId });
+  const body = JSON.stringify({ org_id: organizationId, session_key: sessionId, ...(person ? { person: true } : {}) });
   const timestamp = String(Math.floor(Date.now() / 1_000));
   const signature = await hmacSha256Hex(env.OC_MANAGED_CRED_HMAC_SECRET, `${timestamp}.${body}`);
   const response = await fetcher(new URL(COMPUTER_KEYS_PATH, env.OPENCOMPUTER_APP_URL), {

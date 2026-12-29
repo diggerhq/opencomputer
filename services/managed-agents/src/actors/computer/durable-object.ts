@@ -3888,7 +3888,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (subject.kind === "bot" && kind !== "github" && kind !== "opencomputer") throw new Error("A published bot has no access to this repository.");
     switch (kind) {
       case "opencomputer":
-        return mintOpenComputerKey(this.env, this.accountId(), sessionId);
+        return mintOpenComputerKey(this.env, this.accountId(), sessionId, subject.kind === "owner");
       case "automation-repo":
       case "memory-repo":
         return this.repositoryPushCredential(kind);
