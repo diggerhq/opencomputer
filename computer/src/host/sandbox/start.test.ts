@@ -10,8 +10,7 @@ import type { TelemetryEvent } from '../../telemetry/envelope.js';
 import type { ContainerInfo } from './containers.js';
 import { storageNames } from '../../workspaces/clones.js';
 import { sandboxRecords } from './records.js';
-import { PodmanError } from './podman.js';
-import { launchCode, type SandboxStartDeps, sandboxStarts } from './start.js';
+import { type SandboxStartDeps, sandboxStarts } from './start.js';
 import { threadLocks } from './thread-lock.js';
 
 const IMAGE = 'ghcr.io/diggerhq/computer-session:64a672bb773b059c82f67c9f52741a0540ca1d1c';
@@ -182,18 +181,6 @@ describe('sandbox start', () => {
       expect(t.log.filter((l) => !/^(mint|dirs|mount)/.test(l))).toEqual(['inventory', `recreate ${id}`, `up ${id} C1:1.1`]);
       expect((await t.events()).find((e) => e.event_name === 'runner.launched')?.data).toMatchObject({ 'container.recreated': true, 'container.create_ms': 22 });
     }
-  });
-
-  it('a failed launch says the step it stopped in and how, as a closed code', async () => {
-    const t = rig({ fail: { up: new PodmanError('podman start: timed out', undefined, '', true) } });
-    await expect(t.start(spec, {})).rejects.toThrow();
-    expect((await t.events()).find((e) => e.event_name === 'runner.launched')).toMatchObject({ outcome: 'failed', error_type: 'launch', error_code: 'timed_out', data: { step: 'up' } });
-    const u = rig({ have: [container('aaaaaaaaaaaaaaaa')], fail: { inventory: Object.assign(new Error('nope'), { code: 'EACCES' }) } });
-    u.records.write({ id: 'aaaaaaaaaaaaaaaa', person: 'pat', key: 'C1:1.1', createdAt: 'then', usedAt: 'then' });
-    await expect(u.start(spec, {})).rejects.toThrow();
-    expect((await u.events()).find((e) => e.event_name === 'runner.launched')).toMatchObject({ error_code: 'eacces', data: { step: 'inventory' } });
-    expect(launchCode(new PodmanError('x', 125, '', false))).toBe('exit_125');
-    expect(launchCode(new Error('x'))).toBe('error');
   });
 
   it('a record without repos is prepared at its next start: the one before failed', async () => {

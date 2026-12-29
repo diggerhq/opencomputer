@@ -44,12 +44,12 @@ NODE oc_turns
 SQL >
     %
     SELECT
-        t.first_visible_ms AS k2,
+        if(t.self_opened, NULL, t.first_visible_ms) AS k2,
         t.overhead_ms AS k3,
         JSONExtractUInt(p.data, 'host_protocol') = 4 AS v4
     FROM
         (
-            SELECT turn_id, first_visible_ms, overhead_ms
+            SELECT turn_id, first_visible_ms, overhead_ms, self_opened
             FROM turns
             WHERE
                 sent_at >= {{ DateTime(since, required=True) }}

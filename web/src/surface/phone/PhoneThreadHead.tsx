@@ -12,7 +12,7 @@ import { once } from '../ui/press'
 // in it, and what is done with the thread itself, which the wide layout has under the box. Stop is in
 // the box (Composer).
 
-export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone }: {
+export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone, fixed = false }: {
   thread: ThreadView
   working: boolean
   // Whether there is something in it to open.
@@ -20,6 +20,8 @@ export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone }:
   onSide: () => void
   menu: () => MenuItem[]
   onDone: () => void
+  // Neither done nor brought back here: another person's chat, or a bot closed for good.
+  fixed?: boolean
 }) {
   const surface = useSurface()
   const name = <h1 className="text-strong text-reading truncate font-medium">{thread.title}</h1>
@@ -39,7 +41,7 @@ export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone }:
         )}
       </div>
       <div role="group" aria-label="This thread" className="flex flex-none items-center" data-thread-line>
-        {thread.done ? (
+        {fixed ? null : thread.done ? (
           <Button variant="ghost" phone="act" onClick={() => once(() => surface.reopen(thread.id))}>
             {I.reopen}Bring back
           </Button>

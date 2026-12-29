@@ -9,9 +9,12 @@ import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
 import { publicOrigin, slackRedirectUri } from "../../actors/computer/config.js";
 import { randomToken, sha256Hex } from "../../crypto/seal.js";
 import type { Principal } from "../../auth/principal.js";
-import { slackOf, type ActorEnv } from "../../actors/addresses.js";
+import { type ManagedAgentAuthEnv, signedInMember } from "../../edge/auth.js";
+import { openAddress, openInstallLink } from "../../slack-api/bot-address.js";
+import { orgOf, slackOf, type ActorEnv } from "../../actors/addresses.js";
 import { besideHosts } from "../../deployment-region.js";
-import { type Delivery, slackDelivery, UNVERIFIED } from "./delivery.js";
+import { appRequest } from "./app-requests.js";
+import { APP_GONE, type Delivery, slackDelivery, TOO_MANY, TOO_MANY_WAITING, UNKNOWN_ADDRESS, UNSIGNED, UNVERIFIED } from "./delivery.js";
 import { coloTeamOrgs, TEAM_ORG_TTL_MS, TeamOrgCache } from "./team-orgs.js";
 import { decodeInstallState, encodeInstallState, parseInteraction, parseSlackEnvelope, slackAuthorizeUrl, slackTeamLinkName } from "../../slack-api/web-api.js";
 
@@ -54,12 +57,18 @@ function configured(env: SlackRouteEnv): boolean {
   return Boolean(env.SLACK_COMPUTER_CLIENT_ID && env.SLACK_COMPUTER_CLIENT_SECRET && env.SLACK_COMPUTER_SIGNING_SECRET && env.SLACK_COMPUTER_SCOPES);
 }
 
+/** The address a published bot's own app was made with (slack-api/bot-address.ts). */
+const BOT_APP_PATH = /^\/v1\/webhooks\/computer\/slack\/apps\/([\w.-]+)\/(events|interactivity)$/;
+
 /** Slack's webhooks and the OAuth callback (their own authentication); null when the path is not one of them. */
 export async function routeSlackPublic(request: Request, env: SlackRouteEnv, context: ExecutionContext): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname === "/v1/webhooks/computer/slack/events" && request.method === "POST") return events(request, env, context);
   if (url.pathname === "/v1/webhooks/computer/slack/interactivity" && request.method === "POST") return interactions(request, env, context);
+  const bots = BOT_APP_PATH.exec(url.pathname);
+  if (bots && request.method === "POST") return botAppDelivery(request, env, context, bots[1]!, bots[2] === "events" ? "events" : "interactions");
   if (url.pathname === "/v1/computer/slack/callback" && request.method === "GET") return callback(env, url);
+  if (url.pathname === "/v1/computer/slack/apps/callback" && request.method === "GET") return botAppCallback(request, env as SlackRouteEnv & ManagedAgentAuthEnv, url);
   return null;
 }
 
@@ -125,6 +134,7 @@ async function events(request: Request, env: SlackRouteEnv, context: ExecutionCo
   const eventId = typeof payload.event_id === "string" ? payload.event_id : undefined;
   delivery.set({
     kind: parsed.kind === "message" && parsed.job.mentioned ? "mention" : parsed.kind,
+    ...(parsed.kind === "message" && parsed.job.channelType === "im" ? { dm: true } : {}),
     ...(teamId ? { team: teamId } : {}),
     ...(eventId ? { eventId } : {}),
   });
@@ -229,6 +239,72 @@ function redirect(env: SlackRouteEnv, outcome: { ok: true } | { ok: false; reaso
     if (outcome.notified !== undefined) target.searchParams.set("notified", outcome.notified ? "1" : "0");
   }
   return new Response(null, { status: 302, headers: { location: target.toString(), "cache-control": "no-store" } });
+}
+
+/**
+ * What a published bot's own app hears (design 031, 6.2). The organization's Slack object verifies it, as it holds the
+ * app's signing secret, and Slack is answered after it: when that fails Slack sends it again.
+ */
+async function botAppDelivery(request: Request, env: SlackRouteEnv, context: ExecutionContext, token: string, route: "events" | "interactions"): Promise<Response> {
+  const delivery = slackDelivery(env, request, route, context);
+  const address = await openAddress(token, env.BLUE_CHANNEL_ENCRYPTION_KEY);
+  if (!address) {
+    delivery.end("rejected", { reason: UNKNOWN_ADDRESS });
+    return problem(404, "not_found", "No Slack app has this address");
+  }
+  // Not lost when it is Slack's: it sends again what is not answered with a 200.
+  if (!appRequest(address.attempt)) {
+    delivery.end("rejected", { reason: TOO_MANY, app: address.attempt });
+    return problem(429, "too_many_requests", "Try again in a minute");
+  }
+  const raw = await request.text();
+  const sent = { route, raw, signature: request.headers.get("x-slack-signature") ?? "", timestamp: request.headers.get("x-slack-request-timestamp") ?? "" };
+  let tries = 0;
+  try {
+    const { result, reason, challenge, team, kind } = await retried(() => slackOf(env, address.org).hearBotApp(address.attempt, sent), () => delivery.set({ tries: ++tries }));
+    const app = address.attempt;
+    if (result === "unverified") {
+      delivery.end("rejected", { reason: UNVERIFIED, app });
+      return problem(401, "invalid_signature", "Invalid Slack signature");
+    }
+    if (result === "challenge") {
+      delivery.end("ignored", reason === UNSIGNED ? { app, reason } : { org: address.org, app, kind: "challenge" });
+      return json({ challenge });
+    }
+    // An address we made, of an app that is gone here: Slack still says that it was uninstalled. Nothing is wrong, and it need not say it again.
+    if (result === "unknown") delivery.end("ignored", { app, reason: APP_GONE });
+    else delivery.end(result, { org: address.org, app, ...(team ? { team } : {}), ...(kind ? { kind } : {}), ...(reason ? { reason } : {}) });
+    // Not lost: Slack sends it again.
+    if (reason === TOO_MANY_WAITING) return problem(429, "too_many_requests", "Try again in a minute");
+    return route === "events" ? json({ ok: true }) : new Response(null, { status: 200 });
+  } catch (error) {
+    delivery.end("failed", { org: address.org, app: address.attempt }, error);
+    console.error(JSON.stringify({ level: "error", event: "slack.bot_delivery_failed", attempt: address.attempt, route, message: errorText(error) }));
+    return problem(503, "unavailable", "Try again");
+  }
+}
+
+/** A published bot's own app comes back from Slack's Allow page (design 031, 6.1): to that bot's page, which says how it went. */
+async function botAppCallback(request: Request, env: SlackRouteEnv & ManagedAgentAuthEnv, url: URL): Promise<Response> {
+  const link = await openInstallLink(url.searchParams.get("state") ?? "", env.BLUE_CHANNEL_ENCRYPTION_KEY);
+  const code = url.searchParams.get("code");
+  const error = url.searchParams.get("error");
+  if (!link || (!code && !error)) return redirect(env, { ok: false, reason: "invalid_state" });
+  // Taken in the dashboard session of the owner who was given the link, and in no other: sent to someone else, it does
+  // nothing, whatever they click. All of this is before Slack is asked or anything is written.
+  const visitor = await signedInMember(request, env, url);
+  if (visitor?.member !== link.by || visitor.org !== link.org) return redirect(env, { ok: false, reason: "other_person" });
+  const page = (outcome: { ok: boolean; reason?: string }) => {
+    const to = new URL(`${publicOrigin(env)}/computer/work/t/${encodeURIComponent(link.bot)}`);
+    to.searchParams.set("slack", outcome.ok ? "connected" : "error");
+    if (outcome.reason) to.searchParams.set("reason", outcome.reason);
+    return new Response(null, { status: 302, headers: { location: to.toString(), "cache-control": "no-store" } });
+  };
+  // `via: "slack"`: this session does not say whether they are an admin, and Org takes no other's word for it.
+  const owner: Principal = { ...installer(link.org, link.by), via: "slack" };
+  if (!(await orgOf(env, link.org).botForSlack(owner, link.bot, "add")).ok) return page({ ok: false });
+  const outcome = await slackOf(env, link.org).installBotApp(owner, link.attempt, link.returns, error ? { error } : { code: code! });
+  return page(outcome.ok ? { ok: true } : { ok: false, ...(outcome.spent ? { reason: "invalid_state" } : {}) });
 }
 
 /** The person who started the install, as a member of the organization. */

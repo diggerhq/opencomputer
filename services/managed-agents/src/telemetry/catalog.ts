@@ -58,7 +58,7 @@ export const CATALOG = {
   'links.resolved': gateway('count', 'timed_out', 'forwarded'),
   'dispatch.created': gateway('attempt'),
   // `wait_ms`: since the dispatch row was created (work 068); on the inbox path, since the entry was accepted.
-  // Inbox path (the Computer's drain): dispatch_id = the inbox entry's id, session_key = the runner's key.
+  // Inbox path (the Computer's drain): dispatch_id = the inbox entry's id. `surface`: the session's (`slack`: a Slack thread, by `isSlackThread`; host and runner rows still say the writer's own until design 029 W1).
   // `session_kind` (inbox path): where the session is rendered, thread (Slack) or api; `via`: where the message came from (slack, app, api, …).
   'dispatch.sent': gateway('attempt', 'wait_ms', 'method', 'session_kind', 'via'),
   'dispatch.parked': gateway('method'),
@@ -86,9 +86,9 @@ export const CATALOG = {
   // `woke`: the alarm woke the object, which reads from its stored cursor either way: not a count of lost calls.
   'thread.caught_up': gateway('events', 'woke'),
   // A Slack call the fold asked for under a generation that does not hold the thread: not sent. What the runner's
-  // own call is compared with (pipe `slack_shadow`), found by `session_key` and the turn (`public_turn_id`, absent
+  // own call is compared with (pipe `slack_shadow`), found by the turn (`public_turn_id`, absent
   // outside one). The text is named by where it lies, never carried.
-  'shadow.call': gateway('public_turn_id', 'method', 'requested_at', 'generation', 'text_chars', 'first_item', 'first_offset', 'last_item', 'last_offset'),
+  'shadow.call': gateway('public_turn_id', 'method', 'requested_at', 'generation', 'text_chars', 'offset_unit', 'first_item', 'first_offset', 'last_item', 'last_offset'),
   // A create with a stored send time was retried after two minutes without readable history. A possible duplicate.
   'thread.blind_resend': gateway('method'),
   // What Slack would not take, not told to its session for good: `reason` gone (the host has not had the session for ten minutes) | late
@@ -100,17 +100,30 @@ export const CATALOG = {
   'thread.writer_claimed': gateway('kept', 'wanted', 'city', 'same_city', 'made'),
   // A session's turn was announced to a writer that is not its own: `reason` retired (its session was deleted) | session | thread.
   'thread.open_refused': gateway('reason'),
+  'thread.card_refused': gateway('gateway_session_id', 'card_id', 'reason'),
   // A read of the session's log failed (design 029 S4, catch-up). The feed reads again, slower each time: a writer
   // that never reads its log is this event again and again, and no `thread.caught_up`.
   'thread.log_unread': gateway('epoch', 'seq'),
-  'host.connected': gateway('host_version'),
+  // `entry_city`: the Cloudflare city the host's socket entered at; `object_city`: where its Computer object runs
+  // (known only where the platform places objects beside hosts); `same_city` when both are known.
+  'host.connected': gateway('host_version', 'entry_city', 'object_city', 'same_city'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),
   // One per request Slack sent the edge (http/slack/delivery.ts): `route` events|interactions; `result` accepted|ignored|unlinked|
   // revoked|failed|rejected|unconfigured; `tries` actor calls (retryable errors again, up to 3; the stale-link retry). Unverified requests carry only `reason`
   // and `skipped` (how many this isolate did not send since its last). duration_ms: received → result. An actor call that
   // hangs until the isolate or its waitUntil ends leaves no row.
-  'slack.delivery': gateway('route', 'result', 'reason', 'kind', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),
+  // `app`: a published bot's own app, by its attempt; absent for the organization's. Its messages are `accepted` to be read
+  // back from Slack; what became of each is the log line `slack.bot_message` (actors/slack/bot-heard.ts).
+  // `dm`: a direct message to the app (Slack's channel_type im), so one that never became a turn can be told apart.
+  'slack.delivery': gateway('route', 'result', 'reason', 'app', 'kind', 'dm', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),
+  // One per Slack message the actor accepted, once it is settled (work 216; actors/slack/durable-object.ts): `result`
+  // turn (SessionLog took it: started or queued; with session_key) | command | ignored | refused | failed (the queue gave
+  // up). `reason`: ignored other_team|not_addressed|empty|duplicate; refused not_member|forbidden|inbox_full|
+  // use_conversation|bot_closed|bot_ended|bot_suspended|not_in_audience|not_found|idempotency_conflict|session_<code>; command the command; failed gave_up. Codes outside
+  // [a-z0-9_] are `other`. `addressed` dm|mention|thread (a reply in a thread the app runs)|none. `surface_event_id`
+  // joins it to `slack.delivery`. Never text, channel or person.
+  'message.handled': gateway('result', 'reason', 'addressed', 'surface_event_id'),
   // Queued in the organization's object (team lookup, RPC and object wake since `received_at`);
   // `ack`: the working status was started here. `queue.started` − this is the queue's delay (inline drain or alarm).
   'message.accepted': gateway('ack'),
@@ -348,7 +361,8 @@ export const CATALOG = {
   // One per blue /v1/computer API request (Q3 delivery, Q4): route (closed: sessions turns asks subagents control
   // events workspace secrets tickets work other), op (the API op), duration_ms = the request's time in blue; do_ms/log_ms:
   // awaiting the Computer DO / the SessionLog; events/empty: events.list's page;
-  // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness).
+  // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness); door_ms: before duration_ms
+  // begins, a session's key at the door (edge/session-key-door.ts), 0 when it says it is a person's.
   // The app's hot path, one per turn a page painted (design 022, 8.2; http/api/app-telemetry.ts; the keys are
   // telemetry/app-turn.ts's, and `dropped_keys` how many others the page sent); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
   'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS, 'dropped_keys'),
@@ -361,6 +375,7 @@ export const CATALOG = {
   'prepare.asked': gateway('result'),
   'httpapi.request': gateway(
     'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
+    'door_ms',
   ),
   // One per wire Worker request (Q5): kind upgrade|files|other, via key|ticket|both|none, result accepted|refused|
   // unavailable|failed|not_found, reason (closed), code (close code or HTTP status), kv/tunnel hops. duration_ms ends at
@@ -369,21 +384,29 @@ export const CATALOG = {
     'kind', 'via', 'result', 'reason', 'code', 'op', 'key_id', 'kv_gets', 'kv_ms', 'tunnel_ms', 'tunnel_status',
   ),
   // One per api-edge computer-API request (opencomputer cloudflare-workers/api-edge, Q4): route family as above,
+  // plus slack_callback|slack_events|slack_interactivity|connect|agent_connect for the Slack and connect mounts;
   // status, duration_ms = the edge's time to the response headers; upstream blue|wire|edge (answered here); blue_ms
   // from blue's Server-Timing; auth ok|missing|invalid|conflicting|project_key|not_member|origin|key_required|
-  // disabled|none; via key|dashboard|none; rate_limited: the per-key limit refused it; key_id: the API key row id.
-  'edge.request': edge('route', 'method', 'status', 'upstream', 'blue_ms', 'auth', 'via', 'rate_limited', 'key_id'),
+  // disabled|scope|none; via key|dashboard|none; rate_limited: the per-key limit refused it; key_id: the API key row
+  // id; door api (the computer API) | v1 (the generic /api/managed-agents/v1/computer mount) | slack (Slack's own
+  // calls) | connect (the connect pages). Refused or anonymous requests with no org are capped at one row per
+  // isolate every 10 s; skipped: how many were dropped before this one.
+  'edge.request': edge(
+    'route', 'method', 'status', 'upstream', 'blue_ms', 'auth', 'via', 'rate_limited', 'key_id', 'door', 'skipped',
+  ),
   // Billing funnel (work 086; opencomputer api-edge src/billing_events.ts), also sent to PostHog
   // under the same names. trial_started at org creation: plan_intent pro|max from the signup's `?plan=`, via
   // browser|cli. work_minutes_recorded per segment tracked to Autumn: minutes, surface computer|automation, plan
   // trial|pro|max. first_work_minute once per org. checkout_opened: plan, from paywall|warning|billing_page|signup.
   // From the Autumn webhook: plan_changed kind trial_converted|upgrade|downgrade|cancel|lapsed; payment_failed
-  // plan (top_up for a failed auto top-up, with reason); credits_purchased amount in credits, auto true|false.
+  // plan (top_up for a failed auto top-up, with reason: Autumn's failure mode from a closed list, else other);
+  // credits_purchased amount in credits, auto true|false. promo: the org's promo id; campaign: its signup campaign
+  // when it is a plain token (A-Z a-z 0-9 _ . -, at most 64), else other.
   'billing.trial_started': edge('plan_intent', 'via'),
   'billing.work_minutes_recorded': edge('minutes', 'surface', 'plan'),
   'billing.first_work_minute': edge('surface', 'minutes_since_signup'),
-  'billing.checkout_opened': edge('plan', 'from'),
-  'billing.plan_changed': edge('from', 'to', 'kind'),
+  'billing.checkout_opened': edge('plan', 'from', 'promo'),
+  'billing.plan_changed': edge('from', 'to', 'kind', 'campaign', 'promo'),
   'billing.payment_failed': edge('plan', 'reason'),
   'billing.payment_recovered': edge('plan'),
   'billing.credits_purchased': edge('amount', 'auto'),

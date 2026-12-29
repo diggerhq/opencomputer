@@ -19,7 +19,7 @@ const CLEAN = '1\tok\tclean\t0\tsp/C1-1-1\t/x\n2\tok\tclean\t0\tsp/C1-1-1\t/y\n'
 /** One person's stopped thread, last used `usedDaysAgo` days ago, with two worktrees. Everything done is in `log`, in order. */
 function rig(o: { usedDaysAgo?: number; state?: string | Error; running?: () => boolean; remove?: boolean; repos?: SandboxRecord['repos'] | null; during?: () => void;
   /** Called at each Podman call and at Remove. */
-  at?: (what: string) => unknown; rm?: Error; captured?: (r: SandboxRecord, since: number) => Promise<string | undefined> } = {}) {
+  at?: (what: string) => unknown; rm?: Error; /** What ws-forget.sh prints. */ forget?: string; captured?: (r: SandboxRecord, since: number) => Promise<string | undefined> } = {}) {
   const data = mkdtempSync(path.join(os.tmpdir(), 'sp-prune-'));
   const log: string[] = [];
   const helped: { person: string; binds?: Bind[]; args: string[] }[] = [];
@@ -43,6 +43,7 @@ function rig(o: { usedDaysAgo?: number; state?: string | Error; running?: () => 
     run: async (script, args) => {
       helped.push({ person, binds, args: [script, ...args] });
       log.push(script);
+      if (script === 'ws-forget.sh') return o.forget ?? args.slice(2).map((name) => `${name}\tok\n`).join('');
       if (script !== 'ws-inspect.sh') return '';
       o.during?.();
       if (o.state instanceof Error) throw o.state;

@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { personForBot } from "../src/host-protocol/person.js";
 import { verifySlackSignature } from "../src/channels/slack-events.js";
 import { type ComputerEdgeEnv, gatewayUrl, sizeFor } from "../src/actors/computer/config.js";
 import { FAILURE_CODES, failureMessage, failureNotice } from "../src/actors/computer/machine/failure.js";
 import { bytesToBase64Url, seal, unseal } from "../src/crypto/seal.js";
-import { DEFINITION_REPO_LIMIT, EAGER_REPO_COUNT, selectTokenTarget, workspaceDefinition } from "../src/actors/computer/held-for-org/github.js";
+import { DEFINITION_REPO_LIMIT, EAGER_REPO_COUNT, botWorkspaceRepos, repositoryFolder, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "../src/actors/computer/held-for-org/github.js";
 import { constantTimeEqual, hostAuthorized, hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { takeHarnessPrefix } from "../src/actors/computer/held-for-org/model-access/harnesses.js";
 import {
@@ -437,6 +438,80 @@ describe("GitHub for the computer", () => {
     expect(selectTokenTarget(["stranger/x"], installations, repositories)).toMatchObject({ ok: false, error: expect.stringMatching(/not in a GitHub account connected/) });
     expect(selectTokenTarget(undefined, installations, repositories)).toEqual({ ok: true, installationId: "gh_acme" });
     expect(selectTokenTarget(["a/b"], [], [])).toMatchObject({ ok: false, error: expect.stringMatching(/not connected/) });
+  });
+
+  it("gives a published bot those of its own repositories it asks for, by id, and never an installation", () => {
+    const listed = [
+      { id: 1, installationId: "gh_acme", fullName: "Acme/api", defaultBranch: "main", archived: false },
+      { id: 2, installationId: "gh_acme", fullName: "Acme/web", defaultBranch: "main", archived: false },
+      { id: 3, installationId: "gh_bob", fullName: "bob/web", defaultBranch: "main", archived: false },
+      // Another repository has since taken the name the bot's row 4 was seen by.
+      { id: 4, installationId: "gh_acme", fullName: "Acme/renamed", defaultBranch: "main", archived: false },
+      { id: 5, installationId: "gh_acme", fullName: "Acme/old-name", defaultBranch: "main", archived: false },
+      { id: 6, installationId: "gh_gone", fullName: "gone/x", defaultBranch: "main", archived: false },
+    ];
+    type Row = [number, string, "write"?];
+    const pick = (repos: string[] | undefined, ...rows: Row[]) => selectBotTokenTarget(repos, rows.map(([id, fullName, rights]) => ({ id, fullName, rights: rights ?? "read" as const })), installations, listed);
+    const [api, web, bobs, renamed, gone] = [[1, "Acme/api"], [2, "Acme/web"], [3, "bob/web"], [4, "Acme/old-name"], [6, "gone/x"]] as [Row, Row, Row, Row, Row];
+    const given = (...repositoryIds: number[]) => ({ ok: true, installationId: "gh_acme", repositoryIds, rights: "read" });
+    const refusedFor = (error: RegExp) => ({ ok: false, error: expect.stringMatching(error) });
+
+    expect(pick(["acme/api"], api, web)).toEqual(given(1));
+    expect(pick(["acme/api", "Acme/web.git"], api)).toEqual(given(1));
+    expect(pick(["Acme/web"], api)).toEqual(refusedFor(/not given acme\/web/));
+    for (const none of [undefined, [], [" "]]) {
+      expect(pick(none, api, web)).toEqual(given(1, 2));
+      expect(pick(none)).toEqual(refusedFor(/no repository/));
+    }
+    expect(pick(["old-name"], renamed)).toEqual(given(4));
+    expect(pick(["acme/old-name"], renamed, api)).toEqual(given(4));
+    expect(pick(["web"], web, bobs)).toEqual(refusedFor(/ambiguous/));
+    expect(pick(["acme/api", "bob/web"], api, bobs)).toEqual(refusedFor(/different GitHub accounts/));
+    expect(pick(undefined, bobs, api)).toEqual(given(1));
+    expect(pick(undefined, gone)).toEqual(refusedFor(/no repository/));
+
+    // One token has the same rights to all it covers.
+    const writes: Row = [1, "Acme/api", "write"];
+    expect(pick(["acme/api"], writes, web)).toEqual({ ...given(1), rights: "write" });
+    expect(pick(["acme/api", "acme/web"], writes, web)).toEqual(given(1, 2));
+    expect(pick(["acme/web"], writes, web)).toEqual(given(2));
+    expect(pick(undefined, web, bobs, writes)).toEqual({ ...given(1), rights: "write" });
+  });
+
+  // The host removes a clone whose name or remote changes, and what only it had is lost.
+  it("lists a bot's repositories by the folder each was given and the name its id has now, and none that is not listed", () => {
+    const listed = (...of: [number, string][]) => of.map(([id, fullName]) => ({ id, fullName, installationId: "gh", defaultBranch: "main", archived: false }));
+    const rows = [{ id: 1, fullName: "Acme/api", folder: "api", rights: "read" as const }];
+    const at = (fullName: string) => [{ name: "api", remote: `https://github.com/${fullName}`, branch: "main" }];
+
+    expect(botWorkspaceRepos(rows, listed([1, "Acme/api"]))).toEqual(at("Acme/api"));
+    // Renamed, and its old name another repository's or nobody's.
+    expect(botWorkspaceRepos(rows, listed([1, "Acme/core"]))).toEqual(at("Acme/core"));
+    expect(botWorkspaceRepos(rows, listed([2, "Acme/api"], [1, "Acme/core"]))).toEqual(at("Acme/core"));
+    // Not listed: never by its name, which may be another's.
+    expect(botWorkspaceRepos(rows, listed([2, "Acme/api"]))).toEqual([]);
+    expect(botWorkspaceRepos(rows, [])).toEqual([]);
+
+    // The host refuses a session with more. Which are listed is by the rows alone, so one that comes back moves no other.
+    const many = Array.from({ length: 502 }, (_, n) => ({ id: n + 1, fullName: `Acme/r${n + 1}`, folder: `r${n + 1}`, rights: "read" as const }));
+    const all = listed(...many.map(({ id, fullName }) => [id, fullName] as [number, string]));
+    expect(botWorkspaceRepos(many, all).map(({ name }) => name)).toEqual(many.slice(0, 500).map(({ folder }) => folder));
+    expect(botWorkspaceRepos(many, all.slice(1))).toHaveLength(499);
+  });
+
+  it("names a bot's folder as the host takes it, and as no other of the bot's is named", () => {
+    const folder = (fullName: string, ...taken: string[]) => repositoryFolder({ id: 7, fullName }, new Set(taken));
+    expect([folder("Acme/web"), folder("Acme/.github"), folder("Acme/a.b_c-d")]).toEqual(["web", "github", "a.b_c-d"]);
+    for (const none of ["_", "-", "__", "."]) expect(folder(`Acme/${none}`)).toBe(`Acme-${none}`);
+    expect(folder("_/_")).toBe("repository-7");
+    expect(folder("Acme/WEB", "web")).toBe("Acme-WEB");
+    expect(folder("Acme/web", "web", "acme-web")).toBe("repository-7");
+    expect(folder("Acme/web", "web", "acme-web", "repository-7", "repository-7-2")).toBe("repository-7-3");
+  });
+
+  it("signs a published bot's commits by its own name, as far as git would take it", () => {
+    const names = (["Triage", "Ann's <bot>\n", " .: ", "", null] as const).map((name) => personForBot("cs_1", name).gitName);
+    expect(names).toEqual(["Triage", "Ann's  bot", "Computer", "Computer", "Computer"]);
   });
 
   it("builds the welcome definition in Calvin's shape", () => {

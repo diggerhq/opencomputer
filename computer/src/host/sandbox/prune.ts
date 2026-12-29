@@ -150,8 +150,18 @@ export function sandboxPrune(d: PruneDeps) {
     // One branch per thread, normally; a branch the session did not get from the host (`sp/…`) is not the host's to delete.
     const byBranch = new Map<string, string[]>();
     for (const [name, repo] of Object.entries(repos ?? {})) if (repo.branch.startsWith('sp/')) byBranch.set(repo.branch, [...(byBranch.get(repo.branch) ?? []), name]);
-    for (const [branch, names] of byBranch)
-      await d.helper(r.person).run('ws-forget.sh', [CLONES, branch, ...names], { timeoutMs: FORGET_TIMEOUT_MS }).catch((e) => log.warn(`workspaces: branch ${branch} of ${r.key} not forgotten: ${msg(e)}`));
+    for (const [branch, names] of byBranch) {
+      const warn = (e: unknown) => log.warn(`workspaces: branch ${branch} of ${r.key} not forgotten: ${msg(e)}`);
+      const out = await d.helper(r.person).run('ws-forget.sh', [CLONES, branch, ...names], { timeoutMs: FORGET_TIMEOUT_MS }).catch(warn);
+      if (out === undefined) continue;
+      for (const name of names) {
+        try {
+          row(out, name);
+        } catch (e) {
+          warn(new Error(`${name}: ${msg(e)}`));
+        }
+      }
+    }
     await d.deleteRun(r.id);
     d.records.delete(r.id);
     log.info(`workspaces: pruned thread ${r.key} (${r.person}), sandbox ${r.id}`);

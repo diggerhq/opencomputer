@@ -12,8 +12,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { atOnce } from '../phone/nav'
 import { PHONE } from '../phone/use-phone'
+import { isUnfinished, publishedAs } from '../store/bot-calls'
 import { nameOf, pinsOf, scheduledView, threadsOf, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
@@ -24,7 +24,7 @@ import { Mk, TitleMk } from './Mark'
 import { keepItem, markDone, mayPin } from './thread-acts'
 import { useConfirm } from './use-confirm'
 import { MenuItems, type MenuItem } from './MenuButton'
-import { startThread } from './start-thread'
+import { NewBot } from './NewBot'
 
 // S1, design 026 4.1: the list. Bots, then Threads (things and loose threads together, a
 // thing's mark a square), then the Earlier and Done folds, each in `position` order, drawn as one virtual list so a long Earlier
@@ -239,7 +239,7 @@ function RowDone({ t, right }: { t: ThreadView; right: number }) {
     </>
   )
 }
-const canDone = (t: ThreadView) => !t.done && !t.bot
+const canDone = (t: ThreadView) => !t.done && !t.bot && !t.shared
 
 // What a row offers under the pointer, other than its link, placed from the right by its own room.
 const ACT =
@@ -333,8 +333,12 @@ function RowMenu() {
 
 // A top-level thread: its mark, its name, and one line of where it is. A thing
 // with threads under it has a chevron that shows them.
+// One bot, two names: the one it was published from says which it is.
+const useRowName = (t: ThreadView): string => useS((s) => (!t.bot ? t.title : isUnfinished(s.bots[t.id]) ? `${t.title} · not finished` : publishedAs(s.bots, t.id) ? `${t.title} · private` : t.title))
+
 function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: boolean; dim?: boolean }) {
   const surface = useSurface()
+  const name = useRowName(t)
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
   const drag = useDrag(t.id)
@@ -380,7 +384,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           )}
           onPointerEnter={whole}
         >
-          {t.title}
+          {name}
         </span>
         {line && (
           <span className="text-muted-foreground block truncate text-xs leading-[1.0625rem]">
@@ -420,6 +424,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
 // A thread under a thing, one line, indented by how deep it is.
 function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
   const surface = useSurface()
+  const name = useRowName(t)
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
   const drag = useDrag(t.id)
@@ -445,7 +450,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
         style={over((surface.canLink ? LINK : 0) + (canDone(t) ? DONE : 0))}
         onPointerEnter={whole}
       >
-        {t.title}
+        {name}
       </span>
       {canDone(t) && <RowDone t={t} right={surface.canLink ? 32 : 10} />}
       <RowLink id={t.id} />
@@ -457,6 +462,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
 // stands on the column of the fold's label, its mark in the column before it.
 function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: number; guides?: number; on?: number }) {
   const surface = useSurface()
+  const name = useRowName(t)
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
   const finished = t.mark === 'finished'
@@ -477,7 +483,7 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
       <Mk mark={finished ? 'finished' : null} className={cn(DOT_CLASS, !finished && QUIET)} />
       {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
       <span className="min-w-0 flex-1 truncate" title={outcome} onPointerEnter={outcome ? undefined : whole}>
-        {t.title}
+        {name}
       </span>
       {/* The link takes the date's place under the pointer. */}
       <span className={cn(WH, surface.canLink && 'transition-opacity duration-100 group-hover/row:opacity-0')}>
@@ -488,11 +494,11 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
   )
 }
 
-// Its bots' label, with the way to one more. There with no bots too, as that is where a person finds out that
-// there can be one: it then says what a bot is, and its "+" shows without the pointer.
+// Its bots' label, with the way to one more: its "+" opens New bot, which says what a bot is for and offers kinds to
+// start from. There with no bots too, as that is where a person finds out that there can be one: it then says what a
+// bot is, and its "+" shows without the pointer.
 function BotsLabel({ none }: { none: boolean }) {
-  const surface = useSurface()
-  const phone = useIsPhone()
+  const [making, setMaking] = useState(false)
   const label = (
     <div className={cn(SEC, 'group/sec relative')}>
       Bots
@@ -506,11 +512,12 @@ function BotsLabel({ none }: { none: boolean }) {
             !none && 'opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 phone:opacity-100 [@media(hover:none)]:opacity-100',
           )}
           aria-label="New bot"
-          onClick={() => startThread(surface, phone ? atOnce : undefined, true)}
+          onClick={() => setMaking(true)}
         >
           {I.plus}
         </Button>
       </Hint>
+      {making && <NewBot close={() => setMaking(false)} />}
     </div>
   )
   if (!none) return label

@@ -14,13 +14,15 @@ import { openNeeds, readNeed, settle, type NeedAnswer } from "../needs.js";
 import { arrangementOf, madeOnPage } from "../page.js";
 import { parse } from "../parse-json.js";
 import { isConversation, readSession } from "../records.js";
+import { heldAudience } from "../conversations.js";
 import { isOwnSession, writesSession } from "../who-may.js";
 import { byFor, isSid, isStr } from "./args.js";
+import { answerAsk, NO } from "../asks.js";
 import { Changes } from "./changes.js";
 import { applied, refuse, type MutationFn } from "./outcome.js";
 import { repliesProblem, summaryProblem } from "./summary-text.js";
 import { PAGE_ITEMS_MAX, type MutationName, type PageItem } from "./table.js";
-import { isRefusal, ownAgent, ownerOnly, threadOf } from "./thread.js";
+import { isRefusal, holderOnly, ownAgent, threadOf } from "./thread.js";
 
 /** `summary`, `replies`. No op: it is the agent's own words about its thread, and it writes them often. */
 const say: MutationFn = (tx, p, args) => {
@@ -86,10 +88,10 @@ const arrange: MutationFn = (tx, p: Principal, args) => {
   for (const i of change) {
     const id = `${sid}:${i.id}`;
     // The default as a row, so that the op has a before to go back to.
-    if (!have.has(i.id)) tx.sql.exec("INSERT INTO arrangement (id, session_id, thing, visible, set_by, version, audience) VALUES (?, ?, ?, 1, NULL, ?, ?)", id, sid, i.id, tx.version(), s.audience);
+    if (!have.has(i.id)) tx.sql.exec("INSERT INTO arrangement (id, session_id, thing, visible, set_by, version, audience) VALUES (?, ?, ?, 1, NULL, ?, ?)", id, sid, i.id, tx.version(), heldAudience(s));
     ch.set("arrangement", id, { visible: i.visible ? 1 : 0, set_by: by });
   }
-  return applied({ op: ch.op({ name: "page.set", args: { sid, items: change }, sessionId: sid, audience: s.audience }) });
+  return applied({ op: ch.op({ name: "page.set", args: { sid, items: change }, sessionId: sid, audience: heldAudience(s) }) });
 };
 
 /** `page.set { sid, summary?, replies?, items? }`. A refusal of either part undoes the other (run.ts). */
@@ -109,13 +111,15 @@ const pageDismiss: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   const { s } = t;
-  if (!ownerOnly(p, s)) return refuse("not_found");
+  if (!holderOnly(tx, p, s)) return refuse("not_found");
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   if (needId !== undefined) {
     const need = readNeed(tx.sql, needId);
     if (need?.session_id !== s.id) return refuse("not_found", "needId");
     if (need.state !== "open") return refuse("refused", "not_open", { state: need.state });
+    // Those who asked wait for an answer: putting the ask away is a no.
+    if (need.proposal !== null) return answerAsk(tx, p, need, s, NO, null);
     ch.set("need", need.id, { state: "void", answer: JSON.stringify({ via: "dismiss" } satisfies NeedAnswer), answered_by: by, answered_at: tx.now });
     settle(tx, s.id);
   }
@@ -126,7 +130,7 @@ const pageDismiss: MutationFn = (tx, p, args) => {
   }
   // What is still to decide stays, with the summary that explains it.
   if (openNeeds(tx.sql, s.id).length === 0 && offers.every((id) => id === proposalId)) ch.set("session", s.id, { page_hidden_at: tx.now, page_replies: null });
-  return applied({ op: ch.op({ name: "page.dismiss", args: { sid: s.id, ...(needId ? { needId } : {}), ...(proposalId ? { proposalId } : {}) }, sessionId: s.id, audience: s.audience }) });
+  return applied({ op: ch.op({ name: "page.dismiss", args: { sid: s.id, ...(needId ? { needId } : {}), ...(proposalId ? { proposalId } : {}) }, sessionId: s.id, audience: heldAudience(s) }) });
 };
 
 export const PAGE_MUTATIONS = { "page.set": pageSet, "page.dismiss": pageDismiss } satisfies Partial<Record<MutationName, MutationFn>>;

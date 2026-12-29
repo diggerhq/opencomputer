@@ -37,6 +37,8 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   leaveRoutes(tx, s.id);
   forgetLinks(tx, s.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM op WHERE session_id = ?", s.id)) tx.remove("op", r.id);
+  // What it asked a bot's owner for stays asked: the row says whose connection a yes gives (asks.ts `toGive`).
+  tx.sql.exec("DELETE FROM bot_ask WHERE need_id IN (SELECT id FROM need WHERE session_id = ?)", s.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ?", s.id)) tx.remove("need", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM note WHERE session_id = ?", s.id)) tx.remove("note", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM arrangement WHERE session_id = ?", s.id)) tx.remove("arrangement", r.id);
@@ -48,7 +50,10 @@ export function removeSession(tx: Tx, s: SessionRec): void {
     tx.remove("doc", s.id);
   }
   // Its part of a bot's feed, and a bot's whole feed with the bot (design 028 3.2). The numbers are not given again.
+  // Of a published bot, whose readers' cursors name events, the places stay (bot-feed.ts `placeOf`).
+  if (s.subject !== null) tx.sql.exec("INSERT OR REPLACE INTO bot_event_gone (key, bot, n) SELECT key, bot, n FROM bot_event WHERE session_id = ?", s.id);
   tx.sql.exec("DELETE FROM bot_event WHERE session_id = ? OR bot = ?", s.id, s.id);
+  tx.sql.exec("DELETE FROM bot_use WHERE bot = ?", s.id);
   tx.remove("session", s.id);
   tx.sql.exec("DELETE FROM surface WHERE session_id = ?", s.id);
   owed.drop(tx.sql, { key: `surfaces:host:${s.id}` });

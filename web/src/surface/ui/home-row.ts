@@ -1,5 +1,6 @@
 import { ixOf, nameOf } from '../store/views'
 import { derive } from '@opencomputer/sdk/computer'
+import { editLabel } from '../store/doc-change'
 import { useS } from '../hooks'
 import { ago } from './day-label'
 
@@ -12,9 +13,11 @@ export const ASK =
 export const LIST = 'divide-border/50 divide-y'
 
 // Where a row came from: its thing, then the thread in it when that is another. What a bot asks in a conversation
-// is under the bot's name alone (design 028 8.1).
+// is under the bot's name alone (design 028 8.1). Of another's published bot the person has the question and no row of
+// the thread (design 031 2): nothing is said rather than a name it does not have.
 export function usePath(threadId: string, topId: string): string {
   return useS((s) => {
+    if (!s.rows.session.has(threadId)) return ''
     const title = (id: string) => nameOf(s.rows.session.get(id))
     return threadId === topId || derive.isConversation(ixOf(s.rows), threadId) ? title(topId) : `${title(topId)} › ${title(threadId)}`
   })
@@ -28,12 +31,15 @@ export const since = (at: string | number | null | undefined) => {
 
 export const meta = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ')
 
-const ACCEPT: Record<string, string> = { done: 'Mark done', wrap: 'Wrap up', move: 'Move', edit: 'Apply' }
+const ACCEPT: Record<string, string> = { done: 'Mark done', wrap: 'Wrap up', move: 'Move' }
 const SAYS: Record<string, string> = {
   done: 'This looks finished',
   wrap: 'Ready to wrap up',
   move: 'Move this',
-  edit: 'A change to this',
 }
-export const suggests = (p: derive.SuggestedRow['proposal']) => p.what || SAYS[p.type] || 'A suggestion'
+/** What is suggested. A change to a Doc goes by our name for it: its author's may not be what it does. */
+export const useSuggests = (p: derive.SuggestedRow['proposal']) =>
+  useS((s) => (p.type === 'edit' ? editLabel(!!s.rows.session.get(p.target)?.bot) : p.what || SAYS[p.type] || 'A suggestion'))
+/** A change to a Doc is read before it is accepted: Home opens the thread that shows it. */
+export const readFirst = (p: derive.SuggestedRow['proposal']) => p.type === 'edit'
 export const accepts = (p: derive.SuggestedRow['proposal']) => ACCEPT[p.type] ?? 'Accept'

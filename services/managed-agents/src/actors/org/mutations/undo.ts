@@ -7,12 +7,13 @@
 
 import { actorOwner, correction, nameOf } from "../actor.js";
 import { isPerson } from "../audience.js";
+import { endedForGood, privateRows } from "../bot-state.js";
 import { conversationFree, follow, isSelf, personKey } from "../conversations.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { isConversation, readSession } from "../records.js";
 import type { Tx } from "../tx.js";
-import { isMember } from "../who-may.js";
+import { holdsSession, isMember } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
 import { readSchedule } from "../schedule-rows.js";
 import { byFor } from "./args.js";
@@ -33,11 +34,10 @@ function planOf(op: OpRec): Plan {
   return { fields: { rows: { [rk]: { title: fields.title ?? null, title_by: fields.title_by ?? null } } }, inverse: { rows: { [rk]: { title: inverse.title ?? null, title_by: inverse.titleBy ?? null } } } };
 }
 
-/** The member the op's row belongs to. */
-function ownerOf(tx: Tx, op: OpRec): string | null {
+/** Whether what was done is `p`'s to take back: they hold the thread it was done to, as they had to for doing it. */
+function theirsToUndo(tx: Tx, p: Principal, op: OpRec): boolean {
   const s = op.session_id ? readSession(tx.sql, op.session_id) : null;
-  if (s) return s.owner;
-  return op.audience.startsWith("member:") ? op.audience.slice(7) : null;
+  return s ? holdsSession(tx.sql, p, s) : isMember(p) && op.audience === `member:${p.subject}`;
 }
 
 const split = (rk: string): [Table, string] => {
@@ -91,13 +91,15 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   if (resolution !== undefined && resolution !== null && resolution !== "force" && resolution !== "rest") return refuse("invalid_request", "resolution");
   const op = tx.sql.exec<OpRec>("SELECT * FROM op WHERE id = ?", opId)[0];
   if (!op) return refuse("not_found");
-  if (p.kind !== "platform" && !(isMember(p) && ownerOf(tx, op) === p.subject)) return refuse("not_found");
+  if (p.kind !== "platform" && !theirsToUndo(tx, p, op)) return refuse("not_found");
   if (op.undone_by !== null) return refuse("refused", "undone");
   // A merge is undone on GitHub, by `result.revert`.
   if (op.name === "result.merge" || op.name === "result.revert") return refuse("refused", "on_github");
 
   // A run cannot be taken back.
   if (op.name === "schedule.fire") return refuse("refused", "no_inverse");
+  // Bots made private when they got a state (bot-state.ts `privateBots`): a bot is not shared again.
+  if (op.name === "thread.writers" && op.inverse === null) return refuse("refused", "no_inverse");
   // Where a message went is corrected by `route.correct`: what was delivered has no inverse over the rows.
   if (op.name === "route") return refuse("refused", "no_inverse");
 
@@ -139,6 +141,12 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   if (changed.length > 0 && resolution !== "force" && !(resolution === "rest" && inverse.length > 0)) return refuse("refused", "changed", { would: changed });
   if (taken.length > 0 && inverse.length === 0) return refuse("refused", "changed", { would: changed });
 
+  // A published bot that was ended is not opened again, nor anything beneath it (design 031 1).
+  for (const [rk, values] of inverse) {
+    const s = split(rk)[0] === "session" && values.done_at === null ? readSession(tx.sql, split(rk)[1]) : null;
+    if (s && s.done_at !== null && endedForGood(tx.sql, s)) return refuse("refused", "bot_ended");
+  }
+
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   // Every thread that goes back under another leaves its place first: two that had changed places would else be under each other on the way.
@@ -153,9 +161,11 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     // Nor does an agent set again whether a thread is a bot where a person took that back.
     if (table === "session" && back.bot !== undefined && isPerson(by)) back.bot_by = by;
     if (table === "session" && typeof back.parent_session === "string") {
-      // Where it was may be gone, or under it by now, or it was made a bot since: then it goes to the top level.
+      // Where it was may be gone, or under it by now, or it was made a bot since, or its id is another thread's that
+      // does not act as this one does: then it goes to the top level, which beneath a published bot is the bot (design 031 2).
+      const top = readSession(tx.sql, key)?.subject?.slice("bot:".length) ?? null;
       const no = placeRefusal(tx.sql, key, back.parent_session);
-      if (!readSession(tx.sql, back.parent_session) || no === "cycle" || no === "not_top" || no === "is_conversation") back.parent_session = null;
+      if (!readSession(tx.sql, back.parent_session) || (no !== null && no !== "too_deep")) back.parent_session = top;
     }
     // It was put under another since: that comes back first.
     if (table === "session" && back.bot === 1 && (readSession(tx.sql, key)?.parent_session ?? null) !== null) return refuse("refused", "not_top");
@@ -181,7 +191,12 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     if (s && isSelf(s)) bots.add(s.id);
     else if (s && isConversation(tx.sql, s)) bots.add(s.parent_session!);
   }
-  for (const id of bots) follow(tx, readSession(tx.sql, id)!);
+  for (const id of bots) {
+    // An op from when it was a thread that could be shared does not share the bot it now is (bot-state.ts).
+    const alone = privateRows(readSession(tx.sql, id)!);
+    if (alone) ch.set("session", id, alone);
+    follow(tx, readSession(tx.sql, id)!);
+  }
 
   tx.sql.exec("UPDATE op SET undone_by = ? WHERE id = ?", by, op.id);
   tx.stamp("op", op.id);

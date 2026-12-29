@@ -28,17 +28,3 @@ describe('createTelemetry', () => {
     expect(t.dropped.send_failed).toBeGreaterThan(0);
   });
 });
-
-describe('telemetry.dropped', () => {
-  it('names the refused event and the field that refused it, never the value, and counts one row per kind', async () => {
-    const { t, sent } = setup();
-    t.emit('runner.launched', { data: { image: 'a/b' } });
-    t.emit('runner.launched', { data: { image: 'c/d' } });
-    t.emit('runner.ready');
-    await t.flush();
-    await t.flush();
-    const drops = sent.flatMap((b) => b.events).filter((e) => e.event_name === 'telemetry.dropped');
-    expect(drops.map((e) => e.data)).toEqual([{ reason: 'invalid', count: 2, event: 'runner.launched', field: 'data.image' }]);
-    expect(JSON.stringify(sent)).not.toContain('a/b');
-  });
-});

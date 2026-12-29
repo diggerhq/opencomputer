@@ -196,7 +196,7 @@ export class Session {
       if (!(written ? written.input : typed || linked) && !(await files).length) return;
     }
     const named = written ?? (mentioned === undefined ? { words: typed, input: modelText } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned, modelText)));
-    const start = this.hooks.start?.read(this.busy && !urgent);
+    const [start, tools] = [this.hooks.start?.read(this.busy && !urgent), this.busy ? undefined : this.refreshTools(this.run)];
     const [{ words, input: text }, atts] = await Promise.all([named, files]);
     const person = !senderOf(from?.actor);
     const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // what the model reads, read once `start` is; the log keeps the text as sent
@@ -207,6 +207,7 @@ export class Session {
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
     await (this.hooks.turns?.awaited(start) ?? start); // the same wait, reported (`start.read`)
     if (!stopping && this.busy) this.rotate();
+    if (tools) await tools;
     const h = this.ensureHarness();
     const body = this.notes.with(this.hooks.start?.before(input(), mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input());
     this.used = true;
@@ -272,14 +273,14 @@ export class Session {
    */
   prewarm(renew = false) {
     if (renew) this.shadow.cancel();
-    if (renew && this.run && !this.used) {
-      const run = this.run;
-      this.run = undefined;
-      close(run);
-      this.hooks.turns?.harnessEnded(); // the replacement reports its own start
-    }
+    if (renew && !this.used) this.drop();
     this.ensureHarness();
   }
+
+  /** `run` ends; the next harness resumes the conversation. */
+  private drop(run = this.run) { if (run && run === this.run) (this.run = undefined), close(run), this.hooks.turns?.harnessEnded(); }
+  /** Before a turn: a harness that cannot catch up with the connectors' tools as they are now is replaced (design 032, section 4). */
+  private refreshTools = (run?: Running) => run?.harness.refreshTools?.().then((kept) => void (kept || this.busy || this.drop(run)));
 
   /** The runner is quitting: the harness's scope closes now (its finalizers end its process), not at exit. Settles once what a turn withheld is posted, one that just ended too. */
   async end() {
@@ -307,7 +308,7 @@ export class Session {
   /** What a harness for this session starts with, now. */
   spec(): StartSpec {
     const { cwd, sdkSessionId, mode } = this.info;
-    return { cwd, resume: this.blank ? undefined : sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard, remind: this.remind } };
+    return { cwd, resume: this.blank ? undefined : sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, connectors: this.hooks.connectors, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard, remind: this.remind } };
   }
 
   /** What a turn about to end with `last` is asked first (page.ts). */
@@ -455,15 +456,14 @@ export class Session {
   private emit(t: string, end = false) {
     const first = this.block && !this.block.shown;
     t = this.block ? this.block.push(t, end) : unmarked(t);
-    if (t && first && this.seg?.endsWithText()) this.out.text('\n\n');
-    if (!t) {
-      if (end) this.trail.drop(); // a block that showed nothing (whitespace, SILENT, all filtered) leaves no stamp for the next
-      return;
+    if (t) {
+      if (first && this.seg?.endsWithText()) this.out.text('\n\n');
+      if (t.trim()) this.spoke = true;
+      this.timeline.closeRun();
+      this.maybeFold();
+      this.out.text(t, this.trail.release(t.length));
     }
-    if (t.trim()) this.spoke = true;
-    this.timeline.closeRun();
-    this.maybeFold();
-    this.out.text(t, this.trail.release());
+    if (end) this.trail.drop();
   }
 
   /** Subagent lifecycle → the agents panel. Arrives during and after turns. */

@@ -207,6 +207,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     host: () => (state.protocol === null ? undefined : {}),
     routeSession: options.routeSession,
     live: () => ({ publish: async () => ({ head: "" }) }) as never,
+    publishedBot: (bot) => ({ id: bot, revision: 1, repos: [] }),
     ...(options.secretsFor ? { secretsFor: options.secretsFor } : {}),
     send: (frame) => {
       if (state.protocol === null) return false;
@@ -290,6 +291,7 @@ async function created(f: ReturnType<typeof fixture>, id = SID, member = OWNER) 
     },
     settings,
     role: null,
+    bot: null,
   } as never);
 }
 
@@ -459,6 +461,7 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
         },
         settings,
         role: null,
+    bot: null,
       } as never);
     await start("cs_7f3a9k2m4q8r1t6a", OWNER, "1.1");
     await start("cs_7f3a9k2m4q8r1t6b", "slack:T1:U9", "1.2");
@@ -468,11 +471,10 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(owners[1]).toMatchObject({ slackUserId: "U9" }); // the Slack actor's person, as before
   });
 
-  it("a Slack thread that gains a member keeps the folder its workspace is in, and is theirs in all else (design 029 3.2)", async () => {
-    const f = fixture();
+  function startThread(f: ReturnType<typeof fixture>) {
     const at = new Date(f.now()).toISOString();
     const settings = { model: null, effort: null, mode: "auto", speed: null };
-    const start = (id: string, owner: string) =>
+    return (id: string, owner: string) =>
       f.api.start({
         session: {
           id, title: "A thread", status: "idle", archived: false,
@@ -482,14 +484,57 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
         },
         settings,
         role: null,
+    bot: null,
       } as never);
+  }
+
+  it("a Slack thread that gains a member keeps the folder its workspace is in, and is theirs in all else (design 029 3.2)", async () => {
+    const f = fixture();
+    const start = startThread(f);
     // Started before anyone knew whose it is, then adopted by a member's session.
     await start("cs_7f3a9k2m4q8r1t6a", "unknown");
+    // The first start is sent before the thread is adopted: its drain is dropped once the row names the second session.
+    await Promise.all(f.pending());
     await start("cs_7f3a9k2m4q8r1t6b", OWNER);
     await Promise.all(f.pending());
     const owners = f.frames("start").map((frame) => frame.session.owner);
     expect(owners.map((o) => o.dir)).toEqual(["slack-", "slack-"]);
     expect(owners[1]).toMatchObject({ userId: OWNER });
+  });
+
+  it.each(["inbox", "routing"])("drops a superseded Slack start held at %s without sending or retrying it", async (phase) => {
+    const first = "cs_7f3a9k2m4q8r1t6a";
+    const second = "cs_7f3a9k2m4q8r1t6b";
+    let reached!: () => void;
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { reached = resolve; });
+    const released = new Promise<void>((resolve) => { resume = resolve; });
+    const f = fixture({
+      routeSession: async (session) => {
+        if (phase === "routing" && session.sessionId === first) {
+          reached();
+          await released;
+        }
+        return { session };
+      },
+    });
+    if (phase === "inbox") {
+      const log = f.logOf(first);
+      const read = log.inbox.bind(log);
+      log.inbox = async () => {
+        reached();
+        await released;
+        return read();
+      };
+    }
+    const start = startThread(f);
+    await start(first, "unknown");
+    await held;
+    await start(second, OWNER);
+    resume();
+    await Promise.all(f.pending());
+    expect(f.frames("start").map((frame) => frame.session.sessionId)).toEqual([second]);
+    expect(f.api.owes()).toBe(false);
   });
 
   it("a host's error keeps its code, status and fields through the drain and the inbox", async () => {
@@ -626,6 +671,8 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     await created(f);
     f.answers.set("sessions.suspend", () => ({ result: {} }));
     f.answers.set("turns.cancel", () => ({ error: { code: "turn_not_cancellable", message: "no", status: 409, retryable: false } }));
+    // A Slack thread's row: its origin and the thread's address. Its runner key is not the session's id.
+    f.sql.exec("UPDATE sessions SET runner_key = 'T1:C1:1.1', origin_type = 'slack', channel_id = 'C1', thread_ts = '1.1' WHERE session_id = ?", SID);
     // The start's drain is still in flight (it read an empty inbox) when the host goes and this drain is owed:
     // its re-owe must not push this one out, so the entries are reported parked now, not at the next hello.
     f.state.protocol = null;
@@ -637,10 +684,11 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     const of = (name: string) => events.filter((e) => e.event_name === name);
     // The no-host rule's two sides, keyed by the inbox entry.
     expect(of("dispatch.parked").map((e) => e.dispatch_id)).toEqual(["ie_0000000000000001", "ie_0000000000000002"]);
-    expect(of("dispatch.parked")[0]).toMatchObject({ org_id: ORG, session_key: SID });
+    // Every one names the session by its id, and says it is a Slack thread's.
+    for (const e of events) expect(e).toMatchObject({ org_id: ORG, session_key: SID, surface: "slack", service_name: "gateway" });
     expect(of("dispatch.sent").map((e) => [e.dispatch_id, JSON.parse(e.data).method, JSON.parse(e.data).session_kind, JSON.parse(e.data).via])).toEqual([
-      ["ie_0000000000000001", "sessions.suspend", "api", "opc"],
-      ["ie_0000000000000002", "turns.cancel", "api", "opc"],
+      ["ie_0000000000000001", "sessions.suspend", "thread", "opc"],
+      ["ie_0000000000000002", "turns.cancel", "thread", "opc"],
     ]);
     expect(of("dispatch.replied").map((e) => [e.dispatch_id, e.outcome])).toEqual([
       ["ie_0000000000000001", "completed"],

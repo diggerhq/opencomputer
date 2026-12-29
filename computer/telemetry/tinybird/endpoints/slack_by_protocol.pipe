@@ -29,7 +29,8 @@ NODE sbp_turns
 SQL >
     %
     SELECT t.path AS path, if(p.protocol = '', 'v3', p.protocol) AS protocol, t.outcome AS outcome,
-        t.first_visible_ms AS first_visible_ms, t.overhead_ms AS overhead_ms, t.ttft_ms AS ttft_ms, t.max_silence_ms AS max_silence_ms
+        t.first_visible_ms AS first_visible_ms, t.overhead_ms AS overhead_ms, t.ttft_ms AS ttft_ms, t.max_silence_ms AS max_silence_ms,
+        t.self_opened AS self_opened
     FROM
         (
             SELECT *
@@ -113,9 +114,9 @@ SQL >
         protocol,
         path,
         count() AS turns,
-        countIf(outcome != 'silent' AND first_visible_ms IS NOT NULL) AS k2_n,
-        round(quantileIf(0.5)(first_visible_ms, outcome != 'silent')) AS k2_p50,
-        round(quantileIf(0.95)(first_visible_ms, outcome != 'silent')) AS k2_p95,
+        countIf(outcome != 'silent' AND NOT self_opened AND first_visible_ms IS NOT NULL) AS k2_n,
+        round(quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND NOT self_opened)) AS k2_p50,
+        round(quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND NOT self_opened)) AS k2_p95,
         round(quantileIf(0.5)(overhead_ms, outcome != 'silent')) AS k3_p50,
         round(quantileIf(0.95)(overhead_ms, outcome != 'silent')) AS k3_p95,
         round(quantile(0.95)(ttft_ms)) AS k4_p95,

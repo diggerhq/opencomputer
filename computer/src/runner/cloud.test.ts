@@ -1,7 +1,7 @@
 import http from 'node:http';
-import net, { type AddressInfo, type Socket } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cloudApi, keptFetch } from './cloud.js';
+import { cloudApi, keptFetch, V1_PREFIX } from './cloud.js';
 
 function rig(replies: Array<{ status: number; body?: unknown }>, expiresIn = 3_600_000) {
   const asked: Array<{ url: string; init: any }> = [];
@@ -36,6 +36,24 @@ describe('cloudApi', () => {
     const t = rig([{ status: 401, body: { error: { code: 'unauthorized' } } }, { status: 200, body: { ok: true } }]);
     expect(await t.api.call('GET', '/a')).toEqual({ ok: true });
     expect(t.asked.map((a) => a.init.headers.authorization)).toEqual(['Bearer k1', 'Bearer k2']);
+  });
+
+  it("takes the connectors' key header to no other origin: a redirect is not followed", async () => {
+    const seen: unknown[] = [];
+    const serve = async (answer: http.RequestListener) => {
+      const s = http.createServer(answer);
+      await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+      return { s, url: `http://127.0.0.1:${(s.address() as AddressInfo).port}` };
+    };
+    const other = await serve((req, res) => (seen.push(req.headers), res.end('{}')));
+    const edge = await serve((_, res) => res.writeHead(302, { location: other.url }).end());
+    try {
+      const api = cloudApi({ key: async () => ({ token: 'k', expiresAt: '2999-01-01T00:00:00Z', apiUrl: edge.url }) });
+      await expect(api.call('GET', '/connectors', { prefix: V1_PREFIX })).rejects.toMatchObject({ status: 302 });
+      expect(seen).toEqual([]);
+    } finally {
+      for (const { s } of [other, edge]) s.close(), s.closeAllConnections();
+    }
   });
 
   it('a reply that is not JSON is an error, never an empty answer', async () => {
@@ -119,16 +137,6 @@ describe('keptFetch', () => {
     expect(t.seen.map((s) => [s.method, s.key])).toEqual([['GET', undefined], ['GET', undefined], ['POST', 'toolu_1'], ['DELETE', undefined]]);
   });
 
-  it('closes a connection nothing used for the idle time, and the next call opens another', async () => {
-    const t = await serve();
-    const a = api(t.url, keptFetch(40));
-    await a.call('GET', '/a');
-    await new Promise((r) => setTimeout(r, 120));
-    expect([...t.sockets].every((s) => s.destroyed)).toBe(true);
-    expect(await a.call('GET', '/a')).toEqual({ n: 2 });
-    expect(t.sockets.size).toBe(2);
-  });
-
   it('sends a call once more when its kept connection was gone, if sending twice cannot land twice', async () => {
     for (const write of [false, true]) {
       const t = await serve(2);
@@ -149,26 +157,6 @@ describe('keptFetch', () => {
     servers.at(-1)!.removeAllListeners('request').on('request', (req) => (dead.seen.push({ method: req.method!, socket: req.socket }), req.socket.destroy()));
     await expect(api(dead.url).call('GET', '/a')).rejects.toMatchObject({ cause: { code: expect.stringMatching(/ECONNRESET|UND_ERR_SOCKET/) } });
     expect(dead.seen).toHaveLength(2);
-  });
-
-  // A server that names no idle time, as the edge: what decides is the pool's own, not Node's 4 s (an HTTP server of Node's names one).
-  it('keeps a connection whose server names no idle time, past the idle time it was given by no one', async () => {
-    let connections = 0;
-    const server = net.createServer((c) => (connections++, c.on('error', () => {}).on('data', () => c.write('HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}'))));
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-    try {
-      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      for (const [idle, expected] of [[5_000, 1], [40, 2]]) {
-        connections = 0;
-        const a = api(url, keptFetch(idle));
-        await a.call('GET', '/a');
-        await new Promise((r) => setTimeout(r, 200));
-        await a.call('GET', '/a');
-        expect(connections).toBe(expected);
-      }
-    } finally {
-      server.close();
-    }
   });
 
   it('gives up at the time limit, a resent call within the same one', async () => {

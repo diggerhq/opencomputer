@@ -4,6 +4,7 @@ import { tinykeys } from 'tinykeys'
 import { nextStep } from '../store/next-step'
 import { talkOf } from '../store/views'
 import type { Surface } from '../store/surface-store'
+import { forLife } from './thread-acts'
 
 // Spec section 12: one key per frequent action. Actions that change something
 // take ⌘ (Ctrl off Mac), so a stray letter typed outside the box does nothing;
@@ -101,6 +102,12 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     if (r) surface.openResult(r)
   }
   const read = () => conversation(root, surface)?.focus({ preventScroll: true })
+  // To the box: the open thread's, or the start box on Home.
+  const reply = () => {
+    const s = surface.get()
+    const key = s.loc.thread ? `t:${talkOf(s)}` : 'new'
+    root.querySelector<HTMLElement>(`[data-draft="${key}"]`)?.focus()
+  }
   return tinykeys(
     window,
     {
@@ -138,15 +145,14 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         e.preventDefault()
         surface.openFind()
       },
-      '$mod+r': mod(() => {
-        const s = surface.get()
-        const key = s.loc.thread ? `t:${talkOf(s)}` : 'new'
-        root.querySelector<HTMLElement>(`[data-draft="${key}"]`)?.focus()
-      }),
+      '$mod+r': mod(reply),
+      '/': plain(reply),
       '$mod+e': mod(() => {
         const s = surface.get()
         const t = openThread()
-        if (!t || t.done) return
+        if (!t || t.done || t.shared) return
+        // Asked first, by its page.
+        if (forLife(t)) return document.querySelector<HTMLElement>('[data-thread-line] [data-done]')?.click()
         const p = t.proposals.find((x) => x.type === 'done')
         const opt = s.loc.result ? { stay: true } : undefined
         if (p) surface.accept(p.id, opt)

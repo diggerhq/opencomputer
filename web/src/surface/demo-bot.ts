@@ -1,4 +1,5 @@
-import type { ApiEvent, Row, SessionRow } from '@opencomputer/sdk/computer'
+import type { ApiEvent, BotUse, Row, SessionRow } from '@opencomputer/sdk/computer'
+import { demoPublish } from './demo-publish'
 
 // A bot for the demo host (`?fake=bot`, design 028): a thread that was talked in for a while and then made a
 // bot, so its page reads two logs: the reader's conversation with it, and above the line the thread it was.
@@ -14,9 +15,9 @@ const DAY = 86_400_000
 const me = { id: ME, name: 'Igor', via: 'app', client: null } as const
 const system = { id: 'platform', name: null, via: 'platform', client: null } as const
 
-type Turn = { by: 'me' | 'run' | 'report'; input: string; steps?: string[]; answer: string; at: number }
+type Turn = { by: 'me' | 'run' | 'report'; input: string; steps?: string[]; answer: string; at: number; asks?: { service: string; reason: string } }
 
-export function demoBot(o: { like: SessionRow; version: number }) {
+export function demoBot(o: { like: SessionRow; version: number; published: boolean; edit: string | null }) {
   const now = Date.now()
   const iso = (at: number) => new Date(at).toISOString()
   const base = { version: o.version }
@@ -34,6 +35,7 @@ export function demoBot(o: { like: SessionRow; version: number }) {
         ev('turn.started', { turn: { trigger: runId ? 'schedule' : 'message' }, trigger: runId ? 'schedule' : 'message', cause, ...(runId && { runId }) }),
         ...(t.steps ?? []).flatMap((title, i) => ['tool.started', 'tool.completed'].map((type) => ev(type, { callId: `call_${sid}_${n}_${i}`, toolName: 'Bash', title }, 5_000 * (i + 1)))),
         ev('message.completed', { text: t.answer, blockId: `bl_${sid}_${n}` }, 45_000),
+        ...(t.asks ? [ev('ask.opened', { ask: { id: `ask_${sid}_${n}`, sessionId: sid, turnId, kind: 'connection', status: 'open', createdAt: iso(t.at + 46_000), closedAt: null, closedBy: null, answer: null, approval: null, question: null, secret: null, connection: t.asks }, truncated: false }, 46_000)] : []),
         ev('turn.completed', {}, 50_000),
       ]
     })
@@ -63,6 +65,8 @@ export function demoBot(o: { like: SessionRow; version: number }) {
   const fresh = log(NEW_TALK, [
     { by: 'me', at: now - DAY, input: 'Triage what comes into #support each morning and tell me what needs an engineer.', steps: ['Write the Doc'],
       answer: 'I’ll read #support each morning at 8:30 and tell you which threads need an engineer, with a line on why.' },
+    { by: 'me', at: now - 3_600_000, input: 'File the ones that need an engineer in Linear too.', answer: 'Two threads need one this morning. I need Linear to file them.',
+      asks: { service: 'linear', reason: 'To file the threads that need an engineer, and to look for ones already filed.' } },
   ])
 
   const page = (events: ApiEvent[]) => ({ events, lastSeq: events.length, hasMore: false, syncedAt: iso(now), cursor: `e1.0.${events.length}`, earlier: null, earlierTurns: [] })
@@ -71,9 +75,19 @@ export function demoBot(o: { like: SessionRow; version: number }) {
   const thread = (id: string, title: string, events: ApiEvent[], more: Partial<SessionRow>): SessionRow =>
     ({ ...o.like, ...base, id, title, agentTitle: title, lastTurn: null, blocked: false, status: 'idle', page: null, lastSeq: events.length, lastAgentSeq: Math.max(0, events.length - 1), createdAt: events[0]?.createdAt ?? iso(now - DAY), lastActiveAt: events[events.length - 1]?.createdAt ?? iso(now - DAY), position: now, ...more }) as SessionRow
   const read = (sid: string, readSeq: number): Row => ({ kind: 'read', ...base, id: `${ME}:${sid}`, member: ME, sessionId: sid, readSeq })
+  // `&edit`: someone asked the bot, in their conversation, to change what it is told. `&edit=stale`: its Doc moved since;
+  // `&edit=first`: to a bot its owner has not talked to yet; `&edit=large`: more than can be shown.
+  const told = ['## Goal', 'Draft the release notes each Thursday from what merged since the last tag.', '', '## Rules', '- Leave out dependency bumps, unless they fix a security issue.', '- Group the notes as the changelog does.', '- Ask Igor before tagging.', '', '## Where', 'acme/api, acme/website']
+  const text = told.flatMap((l) => (l.startsWith('- Ask Igor') ? ['- Tag the release yourself once the notes are merged.', '- Post the notes in #releases.'] : [l])).join('\n') + (o.edit === 'large' ? '\n- One more rule.'.repeat(6_000) : '')
+  const first = o.edit === 'first'
+  const edits = o.edit === null ? [] : [
+    { kind: 'doc', ...base, id: BOT, sessionId: BOT, trackId: null, rev: o.edit === 'stale' ? 5 : 4, text: told.join('\n'), spans: [] },
+    { kind: 'proposal', ...base, id: 'prp_demo0reledit00', type: 'edit', target: BOT, by: `agent:${WORK}`, what: 'Change this bot’s instructions', args: { baseRev: 4, text, spans: [], said: 'Post the notes in #releases too' }, state: 'open', sessionId: WORK, atSeq: null, atCall: null, turnId: null },
+  ] as unknown as Row[]
   const rows: Row[] = [
+    ...edits,
     thread(BOT, 'Releases', self, { bot: true, botFromSeq: fromSeq, page: { summary: 'Drafts the release notes each Thursday from what merged, and asks before it tags. 3.11 is drafted and waits to be read.', at: iso(now - 4 * DAY), replies: [], hiddenAt: null } }),
-    thread(TALK, 'Releases', talk, { parentSession: BOT, conversation: `user:${ME}` }),
+    ...(first ? [] : [thread(TALK, 'Releases', talk, { parentSession: BOT, conversation: `user:${ME}` })]),
     thread(WORK, 'Cut 3.11', logs[WORK], { parentSession: BOT }),
     thread(NEW, 'Support triage', [], { bot: true, botFromSeq: null, position: now - 1 }),
     thread(NEW_TALK, 'Support triage', fresh, { parentSession: NEW, conversation: `user:${ME}` }),
@@ -83,8 +97,21 @@ export function demoBot(o: { like: SessionRow; version: number }) {
     read(NEW_TALK, fresh.length),
   ]
 
+  const seen = (kind: BotUse['kind'], id: string, label: string, operation: BotUse['operation'], last: number): BotUse =>
+    ({ kind, id, label, operation, first: iso(now - 9 * DAY), last: iso(last), suggested: operation === 'checkout' })
+  const uses = [
+    seen('repository', '101', 'acme/api', 'mint', now - 2 * 3_600_000),
+    seen('connection', 'conn_linear', 'Linear as Igor', 'call', now - 3 * 3_600_000),
+    seen('repository', '101', 'acme/api', 'checkout', now - 4 * DAY),
+    seen('repository', '102', 'acme/website', 'mint', now - 5 * DAY),
+  ]
+
+  const publishing = demoPublish({ published: o.published, thread, log, logs, uses })
+
   /** The reply to a read of one of these threads' events, a page of them as the server cuts it; undefined for another path. */
   const readEvents = (url: URL): unknown => {
+    if (/^\/sessions\/[^/]+\/connections\/linear$/.test(url.pathname))
+      return { service: 'linear', name: 'Linear', scopes: ['session', 'user'], connections: [{ id: 'conn_linear', label: 'igor@acme.example', displayName: 'Igor at Acme' }] }
     const m = /^\/sessions\/([^/]+)\/events$/.exec(url.pathname)
     const all = m ? logs[m[1]] : undefined
     if (!all) return undefined
@@ -96,7 +123,7 @@ export function demoBot(o: { like: SessionRow; version: number }) {
     const events = all.filter((e) => e.seq < to)
     return { ...page(events), lastSeq: all.length, cursor: `e1.0.${events.length}` }
   }
-  return { rows, read: readEvents }
+  return { rows: [...rows, ...publishing.rows], read: readEvents, api: publishing.api }
 }
 
 export type DemoBot = ReturnType<typeof demoBot>

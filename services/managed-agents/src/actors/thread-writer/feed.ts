@@ -32,6 +32,7 @@
 import { read, reader, type Reader, type Reported } from "../../../../../computer/contracts/slack/journal-records.js";
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
 import { NOT_SENT } from "../../../../../computer/contracts/slack/message-writer.js";
+import { held, show, unmarked, type Held } from "../../../../../computer/contracts/slack/silent.js";
 import { seen, words, type Call } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Outcome } from "../../durable/dispatch.js";
 import { Show, type Saved } from "./show.js";
@@ -95,6 +96,7 @@ export interface FeedOptions {
    * `at`, and what it makes must not be what the fold before it made: its keys say so (the fold's `from`).
    */
   fresh(at: At): Saved;
+  refused?: (id: string, reason: "no_renderer" | "render_failed") => void;
   /** A card's spec as Slack shows it. */
   card?: (spec: unknown) => { text: string; blocks: Block[] };
   /**
@@ -226,8 +228,55 @@ export class Feed {
     void this.catchUp();
   }
 
-  /** Where the live text given to the fold ends: the block, and the characters of it so far. For what a call's text covers. */
-  at: { item: string; offset: number } | undefined;
+  /**
+   * Where the text the fold has shown ends: the block, and how many of its characters were shown so far. For what a
+   * call's text covers. Shown, not heard: the unit of the runner's own stamp (text-source.ts), so the two can pair.
+   */
+  private at: { item: string; offset: number } | undefined;
+  private first: { item: string; offset: number } | undefined;
+  /** The open blocks' text as the fold filters it (silent.ts): what it holds back is not shown yet. */
+  private texts: Record<string, { held: Held; shown: number }> = {};
+
+  private mark(item: string, from: number, to: number) {
+    this.first ??= this.at ?? { item, offset: from };
+    this.at = { item, offset: to };
+  }
+
+  /** The next piece of a block the fold streams, before the reader has it. Nothing shown names nothing. */
+  private count(id: string, text: string, end = false) {
+    let b = this.texts[id];
+    if (!b) {
+      b = this.texts[id] = { held: held(), shown: 0 };
+      // An object that woke inside the block: the reader kept what was said of it.
+      if (this.r.text === id) b.shown = show(b.held, this.r.said).length;
+    }
+    const kept = show(b.held, text, end).length;
+    if (kept) this.mark(id, b.shown, (b.shown += kept));
+  }
+
+  /** A block's end, as `read` and the fold will take it: its tail, the block whole where every delta was lost, or text that never streamed. */
+  private whole(id: string, whole: string) {
+    const r = this.r;
+    if (r.text) this.count(r.text, whole.startsWith(r.said) && whole.length > r.said.length ? whole.slice(r.said.length) : "", true);
+    else if (r.streams && whole) this.count(id, whole, true);
+    else if (!this.show.saved().fold.turn.streamed) {
+      const shown = unmarked(whole).length;
+      if (shown) this.mark(id, 0, shown);
+    }
+    delete this.texts[r.text ?? id];
+    delete this.texts[id];
+  }
+
+  /** The next call can carry the tail of one block and the start of another. */
+  textSpan(chars: number) {
+    const last = this.at;
+    let first = this.first ?? last;
+    this.first = undefined;
+    // The boundary adds two line breaks outside both offsets. If the entire
+    // write fits in the new block, no part of that boundary was carried here.
+    if (last && first?.item !== last.item && chars <= last.offset) first = { item: last.item, offset: 0 };
+    return { first, last };
+  }
 
 
   /** The epoch and seq the stored state stands at. */
@@ -364,19 +413,31 @@ export class Feed {
   private fold(e: FedEvent): void {
     this.applied = e.seq;
     const d = e.data as { blockId?: string } | null;
+    if (e.type === "message.received" && e.turnId !== this.turn) this.first = this.at = undefined;
     if ((e.type === "message.completed" || e.type === "reasoning.completed") && d?.blockId) {
       // Its event has the block whole: text a lost delta left out is shown from it, so live text ends at its end.
       const whole = (d as { text?: unknown }).text;
-      if (this.blocks[d.blockId] !== undefined && typeof whole === "string") this.at = { item: d.blockId, offset: whole.length };
+      if (e.type === "message.completed" && typeof whole === "string") this.whole(d.blockId, whole);
       delete this.blocks[d.blockId];
       this.ended.add(d.blockId);
     }
     if (e.type === "turn.completed" || e.type === "turn.failed" || e.type === "turn.cancelled") {
+      // A turn that ends inside a block: the fold shows what it held back.
+      if (this.r.text) this.count(this.r.text, "", true);
+      this.texts = {};
       this.ended.clear();
       this.blocks = {};
       this.floor = e.seq;
     }
-    for (const input of read(this.r, e, this.o.card ? { card: this.o.card } : {})) this.show.give(this.back && input.type === "record" ? { ...input, old: true } : input);
+    let inputs: ReturnType<typeof read> = [];
+    try {
+      inputs = read(this.r, e, this.o.card ? { card: this.o.card } : {});
+    } catch (error) {
+      if (e.type !== "card.posted" || !this.o.refused) throw error;
+      const id = (e.data as { card?: { id?: unknown } } | null)?.card?.id;
+      this.o.refused(typeof id === "string" ? id : "unknown", this.o.card ? "render_failed" : "no_renderer");
+    }
+    for (const input of inputs) this.show.give(this.back && input.type === "record" ? { ...input, old: true } : input);
     this.drain();
   }
 
@@ -407,7 +468,7 @@ export class Feed {
       const rest = data.text.slice(have - d.offset);
       if (!rest) return;
       this.blocks[id] = have + rest.length;
-      this.at = { item: id, offset: have + rest.length };
+      if (d.type === "message.delta") this.count(id, rest);
       d = { ...d, data: { ...data, text: rest } };
     }
     for (const input of read(this.r, d, {})) this.show.give(input);

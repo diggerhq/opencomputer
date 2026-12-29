@@ -196,6 +196,12 @@ describe("computer API forwarding", () => {
 });
 
 describe("computer API proxy to blue", () => {
+  it("passes back where a published bot is, right under the caller's own address", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ id: "cs_new" }, { status: 201, headers: { location: "../cs_new" } })));
+    const request = api("/bots/cs_old/publish", { method: "POST", headers: { cookie: await sessionCookie(), origin: ORIGIN }, body: "{}" });
+    const res = await worker.fetch(request, testEnv(new FakeDB()), testCtx().ctx);
+    expect(new URL(res.headers.get("location")!, request.url).href).toBe(api("/bots/cs_new", {}).url);
+  });
 
   it("refuses a cookie's unsafe call from another origin", async () => {
     const fetchMock = vi.fn();

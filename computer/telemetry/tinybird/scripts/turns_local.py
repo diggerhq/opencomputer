@@ -32,7 +32,9 @@ def nodes(path: pathlib.Path):
         yield name, "\n".join(line[4:] if line.startswith("    ") else line for line in sql.splitlines()).strip()
 
 
-def load(events: str, legacy: str | None = None) -> session.Session:
+def load(events: str, legacy: str | None = None, params: dict | None = None) -> session.Session:
+    """The datasources over `events`, and every pipe as a view; template nodes are rendered with `params` (none: as a
+    read with no parameters, the way every reader but `trace` reads `turns`)."""
     s = session.Session()
     s.query("CREATE DATABASE IF NOT EXISTS tb_local ENGINE = Atomic")
     s.query("USE tb_local")
@@ -45,16 +47,16 @@ def load(events: str, legacy: str | None = None) -> session.Session:
     # for the rest, and what still fails when none got further is the error.
     waiting = sorted((ROOT / "pipes").glob("*.pipe"))
     while waiting:
-        failed = [(pipe, e) for pipe in waiting if (e := views(s, pipe))]
+        failed = [(pipe, e) for pipe in waiting if (e := views(s, pipe, params or {}))]
         if len(failed) == len(waiting):
             sys.exit(failed[0][1])
         waiting = [pipe for pipe, _ in failed]
     return s
 
 
-def views(s: session.Session, pipe: pathlib.Path) -> str | None:
-    """Keep node names local to the pipe. turns and turns_from_copies use the same names."""
-    *prior, (_, sql) = nodes(pipe)
+def views(s: session.Session, pipe: pathlib.Path, params: dict) -> str | None:
+    """Keep node names local to the pipe. turns and turns_from_events use the same names."""
+    *prior, (_, sql) = [(node, render(body, params)) for node, body in nodes(pipe)]
     if prior:
         sql = "WITH " + ", ".join(f"{node} AS (\n{body}\n)" for node, body in prior) + "\n" + sql
     try:
@@ -73,7 +75,7 @@ def render(sql: str, params: dict) -> str:
         return sql
     from tornado import template
 
-    body = sql[1:]
+    body = sql[1:].lstrip("\n")
     names = set(re.findall(r"defined\((\w+)\)", body)) | set(re.findall(r"\b(?:DateTime|String|Int32|Float64|column)\((\w+)", body))
 
     def quote(v, default=None, required=False, **_):

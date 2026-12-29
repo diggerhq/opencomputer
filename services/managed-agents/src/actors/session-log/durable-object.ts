@@ -27,7 +27,7 @@ import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js"
 import { DurableObject } from "cloudflare:workers";
 
 import { alarms } from "../../durable/alarms.js";
-import { apiVia, byOf, byOfActor, isPerson, knows, mayRead, mayWrite, type Access, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, byOfActor, isPerson, knows, mayRead, mayWrite, type Access, type Closed, type Principal } from "../../auth/principal.js";
 import { computerOf, liveOf, orgOf, slackOf, type ActorEnv } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { cursor } from "../../durable/cursor.js";
@@ -36,7 +36,7 @@ import { withoutNames } from "../../slack-api/turn-input.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
-import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type MessageProgress, type Summary } from "./contract.js";
+import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, isMessage, putsToWork, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type MessageProgress, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
@@ -52,6 +52,8 @@ import { foldEvents, MemoryFoldStore } from "./memory-fold.js";
 import { summarize } from "./summary.js";
 import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
+import { guarded, Reloc, RELOC_PURPOSE, type Reservation } from "../relocate.js";
+import { movePort } from "../relocate-transport.js";
 import { bool, obj } from "./event-data.js";
 import { progressOf } from "./message-progress.js";
 import { causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
@@ -411,8 +413,66 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.db = sqlOf(ctx.storage);
-    void ctx.blockConcurrencyWhile(async () => this.open());
+    void ctx.blockConcurrencyWhile(async () => {
+      this.open();
+      this.reloc = this.makeReloc();
+    });
   }
+
+  // ---- the move of this log to another object (relocate.ts, design 029) -------------------------
+  reloc: Reloc | undefined;
+  private makeReloc(): Reloc {
+    return new Reloc(this.ctx, this.sql, this.db, {
+      identity: () => {
+        const name = this.sessionId();
+        return name ? { kind: "log", name, org: this.meta.organizationId } : null;
+      },
+      source: (id) => movePort(this.env.SESSION_LOG, id),
+      reopen: () => {
+        this.open();
+        // A purpose that was firing when the source last ran has no time of its own: the alarm is set for it too.
+        const firing = this.db.exec<{ n: number }>("SELECT COUNT(*) AS n FROM _alarm WHERE firing IS NOT NULL")[0]?.n ?? 0;
+        this.db.arm(firing ? Date.now() + 50 : (this.db.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM _alarm")[0]?.at ?? null));
+        this.kick();
+      },
+      // Idle, read from the log's own rows: no turn open, no entry waiting to be delivered, no subagent running.
+      busy: () => {
+        const n = (q: string) => this.sql.exec<{ n: number }>(q).one().n;
+        if (n("SELECT COUNT(*) AS n FROM turns WHERE status IN ('running', 'queued')")) return "turn";
+        if (n("SELECT COUNT(*) AS n FROM inbox WHERE state = 'waiting'")) return "inbox";
+        if (n("SELECT COUNT(*) AS n FROM subagents WHERE status = 'running'")) return "subagent";
+        return null;
+      },
+    });
+  }
+  async relocStatus() {
+    return { ...this.reloc!.status(), events: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM events").one().n };
+  }
+  async relocReserve(want: { attempt: string; target: string; city: string | null }) {
+    return this.reloc!.reserve(want);
+  }
+  async relocBatch(attempt: string, cursor: { t: number; after: number } | null) {
+    return this.reloc!.batch(attempt, cursor);
+  }
+  async relocCommit(attempt: string, copiedRev: number, shape: string, key: string) {
+    return this.reloc!.commit(attempt, copiedRev, shape, key);
+  }
+  async relocCancel(attempt: string, why: string, target?: string) {
+    return this.reloc!.cancel(attempt, why, target);
+  }
+  async relocDecision(attempt: string, retire?: string) {
+    return this.reloc!.decision(attempt, retire);
+  }
+  async relocPrepare(from: Reservation) {
+    return this.reloc!.prepare(from);
+  }
+  async relocRewrite(to: string, generation: number) {
+    return this.reloc!.rewrite(to, generation);
+  }
+  async relocPull() {
+    return this.reloc!.pull();
+  }
+
 
   private open() {
     this.sql.exec(SCHEMA);
@@ -424,10 +484,15 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   // ---- the one alarm, and the calls owed after a transaction (spec 36.7) ------------------------
 
   override async alarm(): Promise<void> {
-    await alarms.run(this.db, Date.now(), {
+    // Read without a wait: the object's own purposes are claimed in the alarm's first step (as #1912 has it for the Computer).
+    if (!this.reloc!.own) return void (await this.reloc!.alarm());
+    const run = alarms.run(this.db, Date.now(), {
       [OWED_PURPOSE]: () => owed.run(this.db, this.send, Date.now(), this.emit),
       [SWEEP_PURPOSE]: () => this.sweep(),
+      [RELOC_PURPOSE]: () => this.reloc!.due(),
     });
+    this.reloc!.track(run);
+    await run;
   }
 
   /** Send what is owed and due at `now`; resolves when the pass is over. Never throws. Tests await it. */
@@ -437,7 +502,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
 
   /** After a transaction that added an owed call: send it at once, without making the caller wait. */
   private kick() {
-    this.ctx.waitUntil(this.flush());
+    // Counted like the alarm's run: a send in flight is not at rest, so no move commits under it.
+    const run = this.flush();
+    this.reloc?.track(run);
+    this.ctx.waitUntil(run);
   }
 
   private readonly send = async (call: string, _body: unknown): Promise<void> => {
@@ -506,7 +574,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (this.access?.agents && (reread ? access.revision < this.access.revision : access.revision <= this.access.revision)) return;
     const agents = access.agents ?? [];
     this.sql.exec(
-      "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents, bot) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents, bot, closed, published) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       access.owner,
       access.audience,
       JSON.stringify(access.writers),
@@ -515,13 +583,15 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       access.revision,
       JSON.stringify(agents),
       access.bot === true ? 1 : 0,
+      access.closed ?? null,
+      access.published === true ? 1 : 0,
     );
-    this.access = { owner: access.owner, audience: access.audience, writers: access.writers, agents, readers: access.readers, machine: access.machine, revision: access.revision, ...(access.bot === true ? { bot: true } : {}) };
+    this.access = { owner: access.owner, audience: access.audience, writers: access.writers, agents, readers: access.readers, machine: access.machine, revision: access.revision, ...(access.bot === true ? { bot: true } : {}), ...(access.closed ? { closed: access.closed } : {}), ...(access.published === true ? { published: true } : {}) };
   }
 
   private loadAccess(): Access | null {
     const row = this.sql
-      .exec<{ owner: string; audience: string; writers: string; readers: string; machine: string; revision: number; agents: string | null; bot: number | null }>("SELECT * FROM access WHERE k = 1")
+      .exec<{ owner: string; audience: string; writers: string; readers: string; machine: string; revision: number; agents: string | null; bot: number | null; closed: Closed | null; published: number | null }>("SELECT * FROM access WHERE k = 1")
       .toArray()[0];
     if (!row) return null;
     return {
@@ -534,12 +604,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       machine: row.machine,
       revision: row.revision,
       ...(row.bot === 1 ? { bot: true } : {}),
+      ...(row.closed ? { closed: row.closed } : {}),
+      ...(row.published === 1 ? { published: true } : {}),
     };
   }
 
   /** The session this log is: the object's name, or what its writer said. */
   private sessionId(): string | null {
-    return this.ctx.id.name ?? this.meta.sessionId;
+    return this.ctx.id.name ?? this.reloc?.binding?.name ?? this.meta.sessionId;
   }
 
   /**
@@ -605,10 +677,15 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       const sessionId = this.sessionId();
       if (this.blobs && organizationId && sessionId) await this.blobs.removeAll(blobPrefix(organizationId, sessionId));
       await this.ctx.storage.deleteAlarm();
-      await this.ctx.storage.deleteAll();
+      // A moved log keeps who it is: its earlier ids forward here for good, and a call through one must find an empty log, not an object nobody bound.
+      const kept = this.reloc!.destroyed();
+      const gone = this.ctx.storage.deleteAll();
       this.progressById.clear();
       this.push = null;
       this.open();
+      this.reloc = this.makeReloc();
+      this.reloc.restore(kept);
+      await gone;
     });
   }
 
@@ -622,11 +699,19 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
    * only for a turn, on a log that holds nothing else.
    */
   async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts: { wait?: boolean; starts?: boolean } = {}): Promise<AcceptResult> {
-    const access = await this.accessFor(p);
+    let access = await this.accessFor(p);
+    // Closed as last told: Org says whether it still is, since what opened it again may not have reached here yet.
+    if (access?.closed && (putsToWork(entry.kind) || isPerson(p))) {
+      const now = await this.peers.org(p.org).access(this.sessionId()!);
+      if (now) this.putAccess(now, true);
+      access = now;
+    }
     if (!access) return { ok: false, code: "not_found" };
     const sessionId = this.sessionId()!;
     const starts = opts.starts === true && entry.kind === "turn" && this.holdsOnly(entry.id);
-    if (!starts && !mayWrite(p, entry.kind, access, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
+    // Whether they are among those who write; that it is closed to them has its own reason, which a message is told below.
+    const writes = (a: Access) => mayWrite(p, entry.kind, isMessage(entry.kind) ? { ...a, closed: undefined } : a, sessionId);
+    if (!starts && !writes(access)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
     const body = entry.body ?? null;
     const hash = await hashOf({ kind: entry.kind, body: p.via === "slack" ? withoutNames(body) : body });
     const now = Date.now();
@@ -653,8 +738,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       // By the access held now, not the one read before the awaits above: Org may have said since that this is a bot, or
       // that this person no longer writes here, and once the log holds that, nothing is taken against it.
       const held = this.access ?? access;
-      if (!starts && held !== access && !mayWrite(p, entry.kind, held, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, held, sessionId) ? "not_found" : "forbidden" };
+      if (!starts && held !== access && !writes(held)) return { ok: false, code: isPerson(p) && !knows(p, held, sessionId) ? "not_found" : "forbidden" };
       if (held.bot === true && entry.kind === "turn" && isPerson(p)) return { ok: false, code: "refused", reason: "use_conversation" };
+      // The one place a published bot that is closed, suspended or Done takes no message (design 031 1), for any of its threads.
+      if (held.closed && putsToWork(entry.kind)) return { ok: false, code: "refused", reason: held.closed };
       const insert = (state: "waiting" | "delivered") =>
         this.sql.exec(
           `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at, cause, surface_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -715,7 +802,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   private async drained(ms: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
-    await Promise.race([owed.run(this.db, this.send, Date.now(), this.emit, "drain").catch(() => undefined), late]);
+    const run = owed.run(this.db, this.send, Date.now(), this.emit, "drain").catch(() => undefined);
+    // Counted to its own end, not the caller's: a drain still out after the wait is work in flight, and no move commits under it.
+    this.reloc?.track(run);
+    await Promise.race([run, late]);
     clearTimeout(timer);
   }
 
@@ -1154,6 +1244,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }),
     );
     const reported = run.then(() => this.spillFact(fact));
+    this.reloc?.track(run);
     this.spilling = Promise.all([this.spilling, reported]);
   }
 
@@ -1735,3 +1826,6 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     );
   }
 }
+
+// Every method passes the move's door and is counted while it runs: a log that has moved refuses, and one at work is not moved.
+guarded("log", SessionLogDurableObject.prototype, (self) => self.reloc, (name) => name.startsWith("reloc") || name === "alarm" || name === "makeReloc" || name === "sessionId");

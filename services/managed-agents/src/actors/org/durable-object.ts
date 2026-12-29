@@ -12,15 +12,23 @@ import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
 import { errorText, owed, type Dead } from "../../durable/outbox.js";
 import { platformPrincipal, type Access, type Principal } from "../../auth/principal.js";
+import type { Subject } from "../../auth/subject.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
-import { type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
-import { type Reply } from "../../durable/rpc-reply.js";
+import { type GrantsAfter, type StartSpec } from "../computer/contract.js";
+import type { BotAudience } from "../../api-objects/bot.js";
+import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type GrantWrite, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
+import { type Refusal, type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
+import { askStart, gave, GIVE_CALL, toGive, type AskKind } from "./asks.js";
+import { audienceOfBot, closedTo, subjectOf } from "./bot-state.js";
+import { recordUses, type UsedEntry } from "./bot-uses.js";
+import * as grants from "./bot-grants.js";
 import * as bots from "./bots.js";
+import type { MembersEnv } from "./members.js";
+import * as publishing from "./publish.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
 import { orgOut, type OrgOut } from "./out.js";
@@ -39,6 +47,7 @@ import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { checkIn } from "./check-in.js";
+import { PRIVATE_DUE, privateBots } from "./bot-state.js";
 import { convertBots } from "./conversations.js";
 import { runMutation } from "./mutations/run.js";
 import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, dismissOf, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
@@ -53,7 +62,7 @@ import * as work from "./work.js";
 
 export type { OrgOut } from "./out.js";
 
-export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
+export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & MembersEnv & {
   SERVERLESS_AGENTS_DB?: D1Database;
   /** The edge's AccountDurableObject, addressed by the organization's id: GitHub tokens. */
   ACCOUNTS?: DurableObjectNamespace;
@@ -61,9 +70,8 @@ export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
   WORK_INDEX?: DurableObjectNamespace;
 };
 
-/** `access.people` with WorkOS user ids (the dashboard's) as member ids; Org checks the rest. */
-async function memberIds(access: unknown): Promise<CreateSession["access"]> {
-  const a = access as CreateSession["access"];
+/** `access`, or a bot's audience, with the WorkOS user ids (the dashboard's) in its `people` as member ids; Org checks the rest. */
+async function memberIds<A extends CreateSession["access"] | BotAudience>(a: A): Promise<A> {
   if (!a || typeof a !== "object" || !Array.isArray(a.people)) return a;
   return { ...a, people: await Promise.all(a.people.map((e) => (typeof e === "string" && /^user_[0-9A-Za-z]{1,64}$/.test(e) ? memberId(e) : e))) };
 }
@@ -77,6 +85,8 @@ const exported = (name: string) => name === "_migrations" || !(name.startsWith("
 
 export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   private store: Sql | null = null;
+  /** That who is a member cannot be asked here was logged. */
+  private membersUnchecked = false;
   private readonly emit = emitter("org", () => ({ org: this.ctx.id.name }), { env: () => this.env, waitUntil: (promise) => this.ctx.waitUntil(promise) });
 
   /** The organization's id: the object's name, else what the first principal said. */
@@ -125,12 +135,14 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (!s) return;
         const session = sessions.apiSession(sql, s);
         const scheduledBy = scheduledThread(sql, s.run_of);
+        const bot = s.subject?.slice("bot:".length);
         const spec: StartSpec = {
           session,
           settings: session.settings,
           // The only role left (design 026) is a person's actor's, whose runner gives it its own tools (org/actor.ts).
           role: s.role === "actor" ? { name: "actor" } : null,
           ...(scheduledBy ? { scheduledBy } : {}),
+          bot: bot ? { id: bot, name: readSession(sql, bot)?.title ?? null } : null,
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
           ...(body.idle === true ? { idle: true as const } : {}),
@@ -178,6 +190,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         return this.out.log(sessionId).destroy();
       case "Slack.sessionGone":
         return this.out.slack().sessionGone(sessionId);
+      case "Slack.dropBotApp": {
+        const gone = await this.out.slack().dropBotApp(platformPrincipal(this.org), sessionId);
+        // Slack did not take it out just now, or is still making it. That one ends: an attempt is `creating` for two
+        // minutes at the most (bot-apps.ts, rowOf), then `unknown`, which is forgotten here at the next try.
+        if (!gone.ok) throw new Error(gone.code);
+        return;
+      }
       case "Slack.announce": {
         // A bot is not a thread in Slack (design 028 4.5).
         if (!sessions.announced(sql, sessionId)) return;
@@ -236,6 +255,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       // The attachments' objects (work 126): a deleted row's, or every one of a removed session.
       case "Attachments.delete":
         return this.out.attachments()?.delete(attachmentKey(this.org, sessionId, body.id as string));
+      // What a published bot's owner said yes to (asks.ts). A throw is tried again; `false` is that it can no longer be given.
+      case GIVE_CALL:
+        return this.giveAsked(body.needId as string);
       case "Attachments.removeAll":
         return this.out.attachments()?.removeAll(attachmentPrefix(this.org, sessionId));
       default:
@@ -283,6 +305,35 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     await this.handUp(bot, false).catch(() => undefined);
   }
 
+  /** An entry a bot asked for, which its owner said yes to (asks.ts). */
+  private async giveAsked(needId: string): Promise<void> {
+    const asked = toGive(this.sql, needId);
+    if (!asked) return;
+    return this.inTurn(asked.bot.id, async () => {
+      const give = toGive(this.sql, needId);
+      if (!give) return;
+      const { bot, entry, not } = give;
+      if (not) return this.settle((tx) => gave(tx, needId, not));
+      const out = await this.out.computer(bot.machine!).putBotGrant({ bot: bot.id, owner: bot.owner, kind: entry.kind, id: entry.id, asked: true, ...(entry.tools ? { tools: entry.tools } : {}), ...(entry.rights === "write" ? { rights: entry.rights } : {}) });
+      this.settle((tx) => {
+        if (!("refused" in out)) grants.changed(tx, readSession(tx.sql, bot.id)!, out.changes);
+        gave(tx, needId, !("refused" in out) ? null : out.refused === "tool_not_approved" || out.refused === "no_approved_tools" ? "tools" : "gone");
+      });
+    });
+  }
+
+  private readonly turns = new Map<string, Promise<unknown>>();
+
+  /** One change at a time of what a bot can use and of whom it answers (bot-grants.ts): each asks the Computer in between. */
+  private inTurn<T>(bot: string, change: () => Promise<T>): Promise<T> {
+    const mine = (this.turns.get(bot) ?? Promise.resolve()).then(change);
+    const over = mine.catch(() => undefined).then(() => {
+      if (this.turns.get(bot) === over) this.turns.delete(bot);
+    });
+    this.turns.set(bot, over);
+    return mine;
+  }
+
   /** Send what is owed. Awaited by tests; a method leaves it to `waitUntil`. */
   drain(): Promise<void> {
     return owed.run(this.sql, (call, body) => this.send(call, body), Date.now(), this.emit);
@@ -299,6 +350,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     this.ctx.waitUntil(this.drain().catch(() => undefined));
   }
 
+  /** Each purpose that is due. One that throws runs again in a second, and says so each time. */
   override async alarm(): Promise<void> {
     const sql = this.sql;
     await alarms.run(sql, Date.now(), {
@@ -350,6 +402,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       },
       // Armed once by a migration step: the threads the removed limit on unattended turns held go on (unattended.ts).
       [HELD_DUE]: () => this.settle(releaseHeld),
+      // Armed once by a migration step: bots that were shared before a bot was private or published (bot-state.ts).
+      [PRIVATE_DUE]: () => this.settle(privateBots),
       age: () => {
         work.age(sql, Date.now());
         // One an Undo of its Done brought back as held is let go here.
@@ -366,7 +420,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         attachments.sweep(sql, Date.now());
         this.flush();
       },
-    });
+    }, (purpose, error) => this.emit("org.alarm_failed", { purpose, error: errorText(error) }, "error"));
   }
 
   /** Who called, recorded (sessions.ts `seen`) before what they asked. */
@@ -538,6 +592,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return work.result(this.sql, p, id);
   }
 
+  async askStart(p: Principal, sessionId: string, kind: AskKind): Promise<Reply<AskStart>> {
+    this.seen(p);
+    return askStart(this.sql, p, sessionId, kind);
+  }
+
   async mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>> {
     this.seen(p);
     const replay = m.idem === undefined ? null : feeds.replayOf(this.sql, p, m.idem, await hashOf({ name: m.name, args: m.args }));
@@ -668,23 +727,158 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return bots.getDoc(this.sql, p, bot);
   }
 
-  async writeBot(p: Principal, w: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+  async botUses(p: Principal, bot: string, q: Parameters<OrgRpc["botUses"]>[2]): ReturnType<OrgRpc["botUses"]> {
+    this.seen(p);
+    return bots.listUses(this.sql, p, bot, q);
+  }
+
+  async botForSlack(p: Principal, bot: string, act: Parameters<OrgRpc["botForSlack"]>[2]): ReturnType<OrgRpc["botForSlack"]> {
+    this.seen(p);
+    return bots.forSlack(this.sql, p, bot, act);
+  }
+
+  async botGrants(p: Principal, id: string): ReturnType<OrgRpc["botGrants"]> {
+    this.seen(p);
+    // Its `rev` is of before the list is read: a change made in between makes a write from this list late, never early.
+    const bot = bots.grantable(this.sql, p, id, false);
+    return "ok" in bot ? bot : { ok: true, ...grants.grantsView(bot, await this.out.computer(bot.machine!).botGrants(bot.id)) };
+  }
+
+  async writeGrant(p: Principal, w: GrantWrite, edge: Parameters<OrgRpc["writeGrant"]>[2]): ReturnType<OrgRpc["writeGrant"]> {
     this.seen(p);
     const hash = await hashOf(w);
-    if (w.op === "create" && w.body.access !== undefined) w = { ...w, body: { ...w.body, access: await memberIds(w.body.access) } };
-    if (w.op === "update" && w.patch.access !== undefined) w = { ...w, patch: { ...w.patch, access: await memberIds(w.patch.access) } };
-    const access = w.op === "update" ? w.patch.access : undefined;
-    const beforeWriters = w.op === "update" && access ? readSession(this.sql, w.bot)?.writers : undefined;
+    return this.inTurn(w.bot, async () => {
+      const bot = bots.grantable(this.sql, p, w.bot, w.op === "put");
+      if ("ok" in bot) return bot;
+      const before = grants.beforeWrite(this.sql, p, bot, w, edge.idem, hash);
+      if (before) return before;
+      const computer = this.out.computer(bot.machine!);
+      const entry = { bot: bot.id, kind: w.kind, id: w.id };
+      const out = w.op === "put" ? await computer.putBotGrant({ ...entry, owner: bot.owner, ...(w.tools ? { tools: w.tools } : {}), ...(w.rights ? { rights: w.rights } : {}) }) : await computer.removeBotGrant(entry);
+      return this.settle((tx) => grants.afterWrite(tx, p, w, out, edge.idem, hash));
+    });
+  }
+
+  async botCard(p: Principal, id: string): ReturnType<OrgRpc["botCard"]> {
+    this.seen(p);
+    const bot = bots.carded(this.sql, p, id);
+    return "ok" in bot ? bot : { ok: true, card: bots.cardView(this.sql, bot, await this.out.computer(bot.machine!).botGrants(bot.id)) };
+  }
+
+  async writeBot(p: Principal, asked: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+    this.seen(p);
+    if (asked.op === "publish") return this.publishBot(p, { ...asked, audience: await memberIds(asked.audience) }, edge, asked.audience);
+    if (asked.op === "delete") return this.deleteBot(p, asked, edge);
+    if (asked.op !== "update" || asked.patch.audience === undefined) return this.wroteBot(p, asked, edge);
+    const w = { ...asked, patch: { ...asked.patch, audience: await memberIds(asked.patch.audience) } };
+    return this.inTurn(w.bot, async () => {
+      const bot = bots.grantable(this.sql, p, w.bot, true);
+      // Whoever may not change it is told so by the write.
+      if ("ok" in bot) return this.wroteBot(p, w, edge);
+      const stranger = await this.stranger(grants.letIn(w.patch.audience, bot.owner, audienceOfBot(bot)), asked.patch.audience);
+      if (stranger) return stranger;
+      const list = w.patch.audience === "org" ? await this.out.computer(bot.machine!).botGrants(bot.id) : [];
+      return this.wroteBot(p, w, edge, list.some((g) => g.kind === "connection"));
+    });
+  }
+
+  /** Why these people, of the audience `sent`, cannot be let in, when one is no member; null when all may be. */
+  private async stranger(people: string[], sent: unknown): Promise<Refusal | null> {
+    if (people.length === 0) return null;
+    try {
+      const members = await this.out.members(people);
+      if (!members && !this.membersUnchecked) {
+        this.membersUnchecked = true;
+        this.emit("org.members_unchecked", {}, "warn");
+      }
+      const none = members && people.find((m) => !members.includes(m));
+      if (!none) return null;
+      // Named as it was sent, which may be by the dashboard's id for them.
+      const { people: as } = sent as { people: string[] };
+      return grants.noMember(as[(await memberIds({ people: as })).people.indexOf(none)] ?? none);
+    } catch (error) {
+      this.emit("org.members_unread", { error: errorText(error) }, "warn");
+      return { ok: false, code: "unavailable", status: 503, message: "Who is a member could not be checked. Try again.", retryAfterMs: 5_000 };
+    }
+  }
+
+  private async deleteBot(p: Principal, w: Extract<bots.OneWrite, { op: "delete" }>, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+    const from = bots.unopened(this.sql, p, w.bot)?.published_from;
+    if (!from) return this.wroteBot(p, w, edge);
+    // After the publish that may be making it: as that takes its turns, the bot it is of first.
+    return this.inTurn(from, () => this.inTurn(w.bot, async () => {
+      const before = bots.answered(this.sql, p, w, edge.idem, await hashOf(w));
+      if (before) return before;
+      if (bots.unopened(this.sql, p, w.bot)) await this.takeAll(w.bot);
+      return this.wroteBot(p, w, edge);
+    }));
+  }
+
+  /** All that a bot which is to go was given, out of its stores. */
+  private async takeAll(bot: string): Promise<void> {
+    const computer = this.out.computer(this.org);
+    for (const { kind, id } of await computer.botGrants(bot)) await computer.removeBotGrant({ bot, kind, id });
+  }
+
+  /** What is asked for is checked; then the published bot is made closed, given its entries one by one, and opened (publish.ts). */
+  private async publishBot(p: Principal, w: publishing.Publish, edge: Parameters<OrgRpc["writeBot"]>[2], sent: unknown): ReturnType<OrgRpc["writeBot"]> {
+    const [hash, content] = [await hashOf(w), await hashOf(publishing.contentOf(w))];
+    return this.inTurn(w.bot, async () => {
+      const before = () => publishing.beforePublish(this.sql, p, w, edge.idem, hash, content);
+      const asked = before();
+      if ("ok" in asked) return asked;
+      const computer = this.out.computer(this.org);
+      const refusedEntry = w.grants.length === 0 ? null : await computer.givableToBot({ owner: asked.source.owner, grants: w.grants });
+      const wrong = refusedEntry ? publishing.notGiven(refusedEntry) : await this.stranger(grants.letIn(asked.audience, asked.source.owner, null), sent);
+      // `bot`: the one an earlier try left, which is still there to finish or to delete.
+      if (wrong) return { ...wrong, ...(asked.closed ? { bot: asked.closed.id } : {}) };
+      // Again, for what changed while the others were asked.
+      const going = before();
+      if ("ok" in going) return going;
+      const id = going.closed?.id ?? mintId("cs");
+      const rows = going.closed ? [] : await surfaces.newSurfaces(id, p, undefined);
+      return this.inTurn(id, async () => {
+        const refused = this.settle((tx) => tx.attempt(() => publishing.makeClosed(tx, p, w, going, { id, machine: this.org, surfaces: rows, ...(edge.person ? { person: edge.person } : {}) }) ?? { ok: true as const }));
+        if (!refused.ok) return refused;
+        if (!going.closed) this.reportSessionCreated(p, id, edge.analyticsUserId, false);
+
+        // A refusal from here on leaves the bot closed, and says which it is; or takes it away, when nobody could finish it.
+        const left = async (r: Refusal): Promise<Refusal> => {
+          const gone = publishing.sourceGone(this.sql, w);
+          if (!gone) return { ...r, bot: id };
+          await this.takeAll(id);
+          this.settle((tx) => bots.removeUnopened(tx, readSession(tx.sql, id)!));
+          return gone;
+        };
+        const changed = (out: GrantsAfter) => {
+          this.settle((tx) => grants.changed(tx, readSession(tx.sql, id)!, out.changes));
+          return out.grants;
+        };
+        let list = going.closed ? await computer.botGrants(id) : [];
+        for (const { kind, id: entry } of publishing.leftOver(list, w.grants)) list = changed(await computer.removeBotGrant({ bot: id, kind, id: entry }));
+        for (const g of w.grants) {
+          const out = await computer.putBotGrant({ bot: id, owner: going.source.owner, ...g });
+          if ("refused" in out) return left(publishing.notGiven({ ...g, refused: out.refused }));
+          list = changed(out);
+        }
+        const opened = publishing.notAll(list, w.grants) ?? this.settle((tx) => publishing.openPublished(tx, p, w, id, edge.idem, hash));
+        return opened.ok ? opened : left(opened);
+      });
+    });
+  }
+
+  private async wroteBot(p: Principal, w: bots.OneWrite, edge: Parameters<OrgRpc["writeBot"]>[2], connected = false): ReturnType<OrgRpc["writeBot"]> {
+    const hash = await hashOf(w);
     const id = mintId("cs");
     const out = bots.write(this.sql, Date.now(), p, w, edge.idem, hash, {
       id,
       machine: this.org,
+      connected,
       surfaces: w.op === "create" ? await surfaces.newSurfaces(id, p, undefined) : [],
       ...(edge.person ? { person: edge.person } : {}),
       ...(edge.trace ? { trace: edge.trace } : {}),
     });
     if (out.ok && !out.replayed && w.op === "create") this.reportSessionCreated(p, id, edge.analyticsUserId, false);
-    if (out.ok && w.op === "update" && access && readSession(this.sql, w.bot)?.writers !== beforeWriters) this.reportShare(p, w.bot, access.mode, access.mode === "people" ? (access.people?.length ?? 0) : 0);
     this.flush();
     return out;
   }
@@ -723,6 +917,14 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return sessions.access(this.sql, sessionId);
   }
 
+  async closedTo(bot: string, member: string | null): ReturnType<OrgRpc["closedTo"]> {
+    return closedTo(this.sql, bot, member);
+  }
+
+  async subjectOf(sessionId: string): Promise<Subject> {
+    return subjectOf(this.sql, sessionId);
+  }
+
   async dead(): Promise<Dead[]> {
     return owed.dead(this.sql);
   }
@@ -734,6 +936,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async addSurface(sessionId: string, surface: SurfaceSpec): Promise<void> {
     sessions.addSurface(this.sql, Date.now(), sessionId, surface);
     this.flush();
+  }
+
+  async recordUses(sessionId: string, uses: UsedEntry[]): Promise<void> {
+    recordUses(this.sql, Date.now(), sessionId, uses);
   }
 
   async isAdmin(member: string): Promise<boolean> {

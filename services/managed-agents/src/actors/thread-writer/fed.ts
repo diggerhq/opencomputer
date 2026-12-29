@@ -10,7 +10,6 @@ import type { Block } from "../../../../../computer/contracts/slack/message-writ
 import { seen, type Call as FoldCall, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Call, Dispatch, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
-import { sessionKey } from "../../host-protocol/session-key.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
 import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, REREAD_SLOWEST_MS, type ThreadFed, type ThreadHolder, type ThreadState } from "./contract.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
@@ -50,8 +49,6 @@ function turnOf(call: FoldCall): string | undefined {
 
 export class Fed {
   private now: { session: string; generation: number; holder: ThreadHolder; feed: Feed } | undefined;
-  /** Where the text of the last shadow call that carried some ended. */
-  private covered: { item: string; offset: number } | undefined;
   private made = 0;
   /** Set by `leave`: until the closes it asked for are answered. No feed is given out after it. */
   private leaving: Promise<void> | undefined;
@@ -124,7 +121,6 @@ export class Fed {
   end(): void {
     this.now?.feed.end();
     this.now = undefined;
-    this.covered = undefined;
   }
 
   /**
@@ -202,7 +198,6 @@ export class Fed {
     if (mine && this.now!.generation === row.generation && this.now!.holder === row.holder) return this.now!.feed;
     // The thread shows another session by now, or another holder writes it: the one before sends nothing more.
     this.now?.feed.end();
-    this.covered = undefined;
     const kept = (mine ? null : (row.fold as Kept | null)) ?? begun(this.fresh(), { epoch: row.epoch, seq: row.cursor });
     // The thread in Slack, when the platform holds it as this Feed is made; shadow otherwise.
     const place = row.holder === "platform" ? this.o.place(row) : undefined;
@@ -228,6 +223,7 @@ export class Fed {
         if (level && place && holds(this.o.sql, row.generation)) place.dispatch.level();
       },
       fresh: (at) => this.fresh(at),
+      refused: (card_id, reason) => this.o.emit("thread.card_refused", { gateway_session_id: session, card_id, reason }, "warn"),
       ...(this.o.card ? { card: this.o.card } : {}),
       woke: woke && !mine,
       restarted: (why, shortened) => this.restarted(why, shortened),
@@ -299,25 +295,20 @@ export class Fed {
 
   /** A dispatch that sends nothing and says what it was asked for. Ids are its own: nothing of Slack's is named by them. */
   private shadow(state: ThreadState, feed: () => Feed | undefined): Sends {
-    // What the runner's own call is found by (pipe `slack_shadow`): the thread as the runner keys it, and the turn.
-    const session_key = sessionKey(state.thread.team, state.thread.channel, state.thread.ts);
     const say = (call: Call): void => {
       const n = chars(call);
-      const last = n > 0 ? feed()?.at : undefined;
+      const { first, last } = (n > 0 ? feed()?.textSpan(n) : undefined) ?? {};
       // The call's own turn: a stop of one turn's message made after the next began counts against the first.
       const turn = this.calling ?? feed()?.turn;
-      // As the runner marks its own calls (`text-source.ts`): from where the text heard before this call ended to
-      // where it ends now. Positions heard, an upper bound of what the call shows, not a count of its characters.
-      const first = last ? (this.covered && this.covered.item === last.item && this.covered.offset <= last.offset ? this.covered : { item: last.item, offset: 0 }) : undefined;
-      if (last) this.covered = last;
       this.o.emit("shadow.call", {
-        session_key,
+        session_key: state.session,
+        gateway_session_id: state.session,
         ...(turn ? { public_turn_id: turn } : {}),
         method: call.method,
         requested_at: (this.o.now ?? Date.now)(),
         generation: state.generation,
         ...(n > 0 ? { text_chars: n } : {}),
-        ...(first && last ? { first_item: first.item, first_offset: first.offset, last_item: last.item, last_offset: last.offset } : {}),
+        ...(first && last ? { offset_unit: "shown", first_item: first.item, first_offset: first.offset, last_item: last.item, last_offset: last.offset } : {}),
       });
     };
     const done = (call: Call, id?: string): Promise<Outcome> => {

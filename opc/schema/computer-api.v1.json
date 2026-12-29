@@ -393,9 +393,63 @@
       "scope": "sessions:write"
     },
     {
+      "name": "bots.uses.list",
+      "method": "GET",
+      "path": "/bots/{bot}/uses",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.card",
+      "method": "GET",
+      "path": "/bots/{bot}/card",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.grants.list",
+      "method": "GET",
+      "path": "/bots/{bot}/grants",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.grants.put",
+      "method": "PUT",
+      "path": "/bots/{bot}/grants/{kind}/{id}",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.grants.delete",
+      "method": "DELETE",
+      "path": "/bots/{bot}/grants/{kind}/{id}",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.publish",
+      "method": "POST",
+      "path": "/bots/{bot}/publish",
+      "scope": "sessions:write"
+    },
+    {
       "name": "bots.tell",
       "method": "POST",
       "path": "/bots/{bot}/tell",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.slack.get",
+      "method": "GET",
+      "path": "/bots/{bot}/slack",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.slack.add",
+      "method": "POST",
+      "path": "/bots/{bot}/slack",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.slack.remove",
+      "method": "DELETE",
+      "path": "/bots/{bot}/slack",
       "scope": "sessions:write"
     },
     {
@@ -645,6 +699,12 @@
       "scope": "sessions:read"
     },
     {
+      "name": "attachments.slack",
+      "method": "POST",
+      "path": "/sessions/{sessionId}/slack-file",
+      "scope": "sessions:read"
+    },
+    {
       "name": "connections.session.get",
       "method": "GET",
       "path": "/sessions/{sessionId}/connections/{service}",
@@ -879,6 +939,12 @@
       "scope": "work:write"
     },
     {
+      "name": "grant.ask",
+      "method": "POST",
+      "path": "/work/threads/{sid}/asks",
+      "scope": "work:write"
+    },
+    {
       "name": "highlight.set",
       "method": "PUT",
       "path": "/work/highlights/{highlightId}",
@@ -997,6 +1063,7 @@
     "bots.needs.answer": "POST /bots/{bot}/needs/{need}/answer",
     "bots.doc.get": "GET /bots/{bot}/doc",
     "bots.doc.put": "PUT /bots/{bot}/doc",
+    "bots.uses.list": "GET /bots/{bot}/uses",
     "bots.tell": "POST /bots/{bot}/tell",
     "schedules.listAll": "GET /schedules",
     "sessions.get": "GET /sessions/{sessionId}",
@@ -1055,6 +1122,7 @@
     "undo": "POST /work/ops/{opId}/undo",
     "need.answer": "POST /work/needs/{needId}/answer",
     "need.withdraw": "POST /work/needs/{needId}/withdraw",
+    "grant.ask": "POST /work/threads/{sid}/asks",
     "highlight.set": "PUT /work/highlights/{highlightId}",
     "page.set": "PUT /work/threads/{sid}/page",
     "page.dismiss": "POST /work/threads/{sid}/page/dismiss",
@@ -1123,6 +1191,9 @@
         "BotDoc": {
           "$ref": "#/$defs/BotDoc"
         },
+        "BotUse": {
+          "$ref": "#/$defs/BotUse"
+        },
         "Result": {
           "$ref": "#/$defs/Result"
         },
@@ -1154,6 +1225,7 @@
         "BotNeed",
         "BotEvent",
         "BotDoc",
+        "BotUse",
         "Result",
         "Error",
         "Event",
@@ -3425,6 +3497,68 @@
               },
               "required": [
                 "rev"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.uses.list": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "cursor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bot"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "uses": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/BotUse"
+                  }
+                },
+                "nextCursor": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "observedSince": {
+                  "type": "string",
+                  "description": "ISO 8601, UTC, milliseconds",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "uses",
+                "nextCursor",
+                "observedSince"
               ],
               "additionalProperties": true
             }
@@ -6134,6 +6268,94 @@
             "result"
           ]
         },
+        "grant.ask": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "sid": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "connection",
+                    "repository",
+                    "secret"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "rights": {
+                  "type": "string",
+                  "enum": [
+                    "read",
+                    "write"
+                  ]
+                }
+              },
+              "required": [
+                "sid",
+                "kind",
+                "id",
+                "reason"
+              ],
+              "description": "Ask a published bot's owner to let the bot use something, for a session beneath it, by that session's own agent. `id`: a connection's service (`linear`), a repository's `owner/name`, or a secret's name. Refused `not_published` for every other thread, which asks its person instead, and `no_secrets` for a secret, which a published bot cannot be given yet."
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "owner": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "owner"
+                  ],
+                  "description": "`owner`: the name of the person who was asked."
+                },
+                "protocol": {
+                  "type": "number",
+                  "const": 1
+                },
+                "version": {
+                  "type": "number"
+                },
+                "opId": {
+                  "type": "string"
+                },
+                "replayed": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "protocol",
+                "version"
+              ],
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ]
+        },
         "say": {
           "type": "object",
           "properties": {
@@ -6808,6 +7030,7 @@
         "bots.needs.answer",
         "bots.doc.get",
         "bots.doc.put",
+        "bots.uses.list",
         "bots.tell",
         "schedules.runs.get",
         "work.threads",
@@ -6864,6 +7087,7 @@
         "page.set",
         "page.dismiss",
         "need.withdraw",
+        "grant.ask",
         "say",
         "route.answer",
         "route.confirm",
@@ -9520,6 +9744,55 @@
         "rev",
         "by",
         "at"
+      ],
+      "additionalProperties": true
+    },
+    "BotUse": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "connection",
+            "repository"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "call",
+            "checkout",
+            "mint"
+          ]
+        },
+        "first": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "last": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "suggested": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "label",
+        "operation",
+        "first",
+        "last",
+        "suggested"
       ],
       "additionalProperties": true
     },

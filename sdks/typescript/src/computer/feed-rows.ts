@@ -1,5 +1,6 @@
 // The feed's rows (spec section 35.1: `{ kind, id, version, …fields in camelCase }`).
 
+import type { BotProposal } from "./bot-objects.js";
 import type { MutationName, NeedOption } from "./mutation-table.js";
 import type { RunOf, Schedule, Session, TurnCause } from "./session-objects.js";
 
@@ -53,6 +54,8 @@ export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   keep?: boolean;
   /** A bot (design 028): a top-level thread that does not end. Absent on a row from a server without bots. */
   bot?: boolean;
+  /** A published bot, a suspended or ended one too: it is one for life. False on its conversations and on any other thread. Absent on a row from a server without published bots. */
+  published?: boolean;
   /** The key a conversation is addressed by beneath its bot (design 028 3.3); null for any other thread. Absent on a row from a server without conversations. */
   conversation?: string | null;
   /** On a bot: the end of its own log when it became one, so what came before can be told from what it did as a bot; null for a bot from its start and for any other thread. Absent on a row from a server without it. */
@@ -113,6 +116,10 @@ export interface NeedRow extends RowBase<"need">, Anchor {
   recommend: number | null;
   /** What does not proceed until it is answered. */
   holds: string | null;
+  /** The one member it asks; null when it is for whoever has the thread. Absent from an older server. */
+  asks?: string | null;
+  /** Of a published bot that asks its owner for something it cannot reach: what a yes gives. Absent from an older server. */
+  proposal?: BotProposal | null;
   state: NeedState;
   answer: NeedAnswer | null;
   answeredBy: By | null;
@@ -239,7 +246,9 @@ export interface ProposalRow extends RowBase<"proposal"> {
   /** A session id or a track id. */
   target: string;
   by: By;
+  /** Of an `edit`, OpenComputer's words for what a yes changes; its author's own are `args.said`, one plain line. */
   what: string | null;
+  /** Of an `edit`: `{ baseRev, text, said? }`, `text` being the whole Doc a yes writes. */
   args: Record<string, unknown> | null;
   state: "open" | "accepted" | "dismissed" | "void";
   /** The call that raised it, once the runner sends anchors; before that, the thread's last sequence number. */

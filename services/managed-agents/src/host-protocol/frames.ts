@@ -25,7 +25,7 @@ import type { CalvinPerson } from "./person.js";
 import type { CalvinPreviewConfig, CalvinPreviewRequest, CalvinPreviewResult } from "./previews.js";
 import type { SecretRequest, SessionSecret } from "./secrets.js";
 import type { CalvinApiSessionStatus, CalvinHarness, CalvinRoleSpec, CalvinSessionAccess, CalvinSessionReport, CalvinSessionSpec } from "./session.js";
-import type { WorkspaceDefinition } from "./workspace.js";
+import type { PublishedBot, WorkspaceDefinition } from "./workspace.js";
 
 /**
  * The newest protocol this gateway takes, which is ahead of the hosts' while a new one is on its way: it ships here
@@ -133,6 +133,8 @@ export type CalvinHostToGateway =
       t: "token";
       id: string;
       sessionKey?: string;
+      /** The published bot whose folder the token is for, where no one session asks. */
+      bot?: string;
       repos?: string[];
       history?: string;
       kind?: "github" | "opencomputer" | "automation-repo" | "memory-repo" | "thread-mirror" | "thread-history";
@@ -193,6 +195,8 @@ export type CalvinGatewayToHostV4 =
       t: "start";
       id: string;
       session: CalvinSessionSpec;
+      /** Set for every session beneath a published bot, whose spec's owner is the bot. Only to a host that names `published-bots`. */
+      bot?: PublishedBot;
       role?: CalvinRoleSpec | null;
       epoch: number;
       lastSeq: number;
@@ -214,6 +218,8 @@ export type CalvinGatewayToHostV4 =
       idempotencyKey?: string;
       requestId?: string;
       session?: CalvinSessionSpec;
+      /** With `session`, as in `start`. */
+      bot?: PublishedBot;
       epoch?: number;
       lastSeq?: number;
       credentials?: CalvinHostCredentials;
@@ -223,6 +229,8 @@ export type CalvinGatewayToHostV4 =
       surfaceId?: string;
       /** Design 022 3.1: the session's surfaces, as Org last gave them. */
       surfaces?: CalvinApiSurface[];
+      /** Passes to a Slack message's files, by file id (slack-api/file-pass.ts): the bridge's, which puts them in `input`. No host reads this. */
+      filePasses?: Record<string, string>;
     }
   /** Protocol 6: someone watches the session until `until` (ms): its deltas come up as `delta` frames until then. */
   | { t: "watch"; sessionId: string; until: number }
@@ -243,6 +251,8 @@ export type CalvinGatewayToHostV4 =
 export type CalvinHostToGatewayV4 =
   | { t: "started"; id: string; sessionId: string; status: CalvinApiSessionStatus; error?: CalvinApiError }
   | { t: "api-result"; id: string; result?: unknown; error?: CalvinApiError }
+  /** A session checked repositories out: `owner/name` of each that is at GitHub. Answered by nothing. */
+  | { t: "checked-out"; sessionId: string; repos: string[] }
   /** The mirror: the next events of `sessionId` under `epoch`, in seq order, at least once. */
   | { t: "journal"; sessionId: string; epoch: number; events: CalvinJournalEvent[] }
   /**

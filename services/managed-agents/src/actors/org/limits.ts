@@ -71,3 +71,6 @@ export const ATTACHMENT_UPLOADING_TTL_MS = DAY_MS;
 export const ATTACHMENT_ORPHAN_TTL_MS = DAY_MS;
 /** A `deleted` row is kept this long so a late reference answers `410`, not `404`. */
 export const ATTACHMENT_DELETED_KEEP_MS = RETAIN_MS;
+
+/** How far behind the last time of a bot's use may be (bot-uses.ts). */
+export const USE_FRESH_MS = 5 * 60_000;

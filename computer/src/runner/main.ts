@@ -36,7 +36,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { WebClient } from '@slack/web-api';
 import { Session, type SessionHooks } from './session.js';
-import { attachmentsDir, fetchAttachments, interruptDownloads, restoreAttachments } from './attachments.js';
+import { attachmentsDir, fetchAttachments, fetched, interruptDownloads, restoreAttachments } from './attachments.js';
 import { PersonInput, type SaidInput } from './person-input.js';
 import type { SentFrom } from './api/tap.js';
 import { SessionSecrets, redactingClient, sessionVars } from './session-secrets.js';
@@ -61,10 +61,11 @@ import type {
   PreviewToolResult,
 } from '../protocol.js';
 import { log } from '../log.js';
-import { askKey, cloudApi } from './cloud.js';
+import { askKey, cloudApi, heldKey } from './cloud.js';
+import { serveConnectors } from './connectors.js';
 import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
-import { copyPersonFiles as copySlackFiles } from './slack-files.js';
+import { byPass, copyPersonFiles as copySlackFiles } from './slack-files.js';
 import { StartBlock } from './start-block.js';
 import { SlackTraces } from './slack-trace.js';
 import { renderTarget, sessionInfo, specView } from './spec-view.js';
@@ -225,6 +226,7 @@ const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): 
   ...(ss!.harness === 'codex' && { harness: 'codex' as const }), // absent for Claude: its report is unchanged
   ...(tasks.size > 0 && { subagents: tasks.size }), // absent: none (work 084)
   ...(uploads > 0 && { uploads }),
+  ...(s!.run?.harness.background && { background: true as const }), // absent: none; the host keeps such a runner under memory pressure (work 216)
   delivery: { mode: ss!.delivery.mode, generation: ss!.delivery.generation, surfaceId: ss!.delivery.surfaceId },
   features: [...FEATURES],
 });
@@ -238,8 +240,11 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
 });
 // The public API as this session's agent (section 41): the key is the token socket's, bound to the session. What a
 // tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
+const sessionKey = heldKey((refused) => askKey(env.SP_TOKEN_SOCKET!, refused));
+// The one MCP server either harness is given besides Calvin's own (design 032): up before the first starts.
+const connectors = await serveConnectors({ key: (refused) => (ss ? sessionKey(refused) : undefined), peerCheck: env.SP_CODEX_PEER_CHECK !== 'off' });
 const work: Work = {
-  api: anchoredApi(cloudApi({ key: (refused) => askKey(env.SP_TOKEN_SOCKET!, refused) }), () => api?.api.tap.anchors),
+  api: anchoredApi(cloudApi({ key: sessionKey }), () => api?.api.tap.anchors),
   role: () => ss?.role,
   session: () => workSession(ss),
 };
@@ -257,7 +262,7 @@ const hooks: SessionHooks = {
     out({ t: 'report', report: report(), writes });
     if (exiting && !working() && !s?.isBusy) setImmediate(quit);
   },
-  work, start, page: start.page, previews,
+  work, start, page: start.page, previews, connectors: connectors.link,
   ...(workspacesEnabled() && { checkout: (repos: string[]) => checkouts.ask(repos) }),
   ...(depsAvailable() && { depsAdd: (p: string[]) => deps.add(p) }),
   restart: () => {
@@ -349,7 +354,7 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   if (!a?.token || !s || api) return;
   // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
   // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
-  api = await attachApi(a, s, { owner: b.owner, ownerSlackId: renderTarget(b)?.ownerSlackId, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), said, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  api = await attachApi(a, s, { owner: b.owner, ownerSlackId: renderTarget(b)?.ownerSlackId, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), said, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
   writes = a.sessionId;
   // Files shared before a stop whose store upload did not finish (design 022 5.1), off the turn.
   void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d), (l) => s?.notes.add(l)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
@@ -361,6 +366,7 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
 const parked = ss
   ? undefined
   : claudeSpare({
+      connectors: connectors.link,
       gate: (name, input, ask) => s!.gate(name, input, ask),
       tools: { cwd: () => ss!.forkPath, hooks, sendFile: (...a) => s!.sendFile(...a), postCard: (...a) => s!.postCard(...a), remind: (last) => s!.remind(last) },
     });
@@ -418,7 +424,8 @@ const people = new PersonInput({
     return s;
   },
   refusal: () => sub.refusal(),
-  fetch: (files) => turns.timed('attachments', fetchAttachments(files, { slack: botToken }, attachmentsOf(ss!), lateNotes), { count: files.length }),
+  fetch: (files) => turns.timed('attachments', fetchAttachments(files, { slack: byPass(work.api, ss!.sessionId) }, attachmentsOf(ss!), lateNotes), (got) => fetched(files.length, got)),
+  stage: (files) => void turns.timed('held', fetchAttachments(files, { slack: byPass(work.api, ss!.sessionId) }, attachmentsOf(ss!)), (got) => fetched(files.length, got)).catch((e) => log.warn('slack files: held ones not downloaded:', e?.message ?? e)),
 });
 
 // A Slack message is a `turns.send` with the gateway's `input` (work 118, section 40.11;
@@ -438,7 +445,7 @@ const lateNotes = { late: (note: string) => s?.notes.add(note) };
 function apiAttachments(atts: ApiAttachment[]) {
   if (!ss) return Promise.reject(new Error('this session has no id on the API yet'));
   const wanted = atts.map((a) => ({ ...a, source: 'api' as const, sessionId: ss!.sessionId }));
-  return turns.timed('attachments', fetchAttachments(wanted, { api: work.api }, attachmentsOf(ss), lateNotes), { count: atts.length });
+  return turns.timed('attachments', fetchAttachments(wanted, { api: work.api }, attachmentsOf(ss), lateNotes), (got) => fetched(atts.length, got));
 }
 
 const toHost = (m: RunnerToHost) => !!host && (out(m), true);
@@ -533,6 +540,7 @@ function quit() {
   const said = s?.end().catch(() => {}); // what its turn withheld from Slack
   void api?.close();
   spare?.close();
+  connectors.close();
   server.close();
   files?.close();
   rmSync(spec.socket, { force: true });

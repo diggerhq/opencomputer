@@ -6,12 +6,18 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { useSurface } from '../hooks'
 import { ACTS } from './pane-classes'
 
-// A connection the agent asked for (work 080), answered as Slack's Grant
-// button is: pick one of your own connections and grant it to this thread or
-// to all your threads; the agent is then told to continue. With none to
-// grant, connect one in a new tab and come back.
+// A service the agent asked to use (work 080): the person lets it use an
+// account of theirs, in this thread only or in all their threads, and the
+// agent is told to continue. With no account yet, they connect one in a new
+// tab and come back. A connector (design 032) is the thread's owner's alone to
+// give: anyone else is told so.
 
 type Scope = 'session' | 'user'
+
+const CHOICES = [
+  { scope: 'session', text: 'Only here', variant: 'secondary' },
+  { scope: 'user', text: 'In all my threads', variant: 'outline' },
+] as const
 
 export function ConnectionForm({ ask }: { ask: Ask }) {
   const surface = useSurface()
@@ -28,30 +34,30 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
   const name = options.data?.name ?? service ?? 'a service'
   const connections = options.data?.connections ?? []
   const scopes = options.data?.scopes ?? ['session']
+  const connector = !!service?.startsWith('cn_')
+  const ownersOnly = options.isSuccess && scopes.length === 0
   const [picked, setPicked] = useState<string | null>(null)
-  const [wanted, setScope] = useState<Scope>('session')
-  // All my threads only while it is offered.
-  const scope: Scope = scopes.includes(wanted) ? wanted : 'session'
-  // The first connection is picked until the person picks another.
+  // The first account is picked until the person picks another.
   const chosen = connections.some((c) => c.id === picked)
     ? picked
     : (connections[0]?.id ?? null)
   const grant = useMutation({
-    mutationFn: () =>
+    mutationFn: (scope: Scope) =>
       surface.grantConnection(
         ask.sessionId,
         { id: service!, name },
         { connectionId: chosen!, scope },
       ),
   })
-  const label = <>This needs a {name} connection.</>
+  const account = connections.find((c) => c.id === chosen)
+  const label = <div className="font-medium">Use {name} here?</div>
   if (!open || !service || grant.isSuccess)
     return (
       <>
-        <div>{label}</div>
+        {label}
         {open &&
           (grant.isSuccess ? (
-            <div className="text-muted-foreground text-meta mt-2">Granted</div>
+            <div className="text-muted-foreground text-meta mt-2">Allowed</div>
           ) : (
             <div className={ACTS}>
               <Dismiss ask={ask} />
@@ -59,24 +65,22 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
           ))}
       </>
     )
-  const connect = surface.host.platform === 'web' && (
-    <a
-      href="/managed-agents/connections"
-      target="_blank"
-      rel="noreferrer"
-      className="text-sm underline underline-offset-2"
+  // In a new tab: what it adds is picked up on return.
+  const connect = surface.host.platform === 'web' && !ownersOnly && (
+    <Button
+      asChild
+      size="sm"
+      phone="act"
+      variant={account ? 'ghost' : 'default'}
     >
-      {connections.length ? 'Connect another account' : `Connect ${name}`}
-    </a>
+      <a href="/managed-agents/connections" target="_blank" rel="noreferrer">
+        {account ? 'Connect another account' : `Connect ${name}`}
+      </a>
+    </Button>
   )
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (chosen && !grant.isPending) grant.mutate()
-      }}
-    >
-      <div>{label}</div>
+    <>
+      {label}
       {reason && (
         <p className="text-muted-foreground text-meta mt-1">{reason}</p>
       )}
@@ -84,64 +88,72 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
         <p className="text-muted-foreground text-meta mt-2">Loading…</p>
       ) : options.isError ? (
         <p role="alert" className="text-destructive text-meta mt-2">
-          Could not load your connections.
+          Your accounts can’t be read right now.
         </p>
-      ) : connections.length === 0 ? (
+      ) : ownersOnly ? (
         <p className="text-muted-foreground text-meta mt-2">
-          You have no {name} connection yet. Connect one, then come back here.
+          Only this thread’s owner can let it use {name}.
+        </p>
+      ) : !account ? (
+        <p className="text-muted-foreground text-meta mt-2">
+          {connector
+            ? `You have no connection to ${name} with an approved tool. Set one up, then come back here.`
+            : `You haven’t connected ${name} yet. Connect it, then come back here.`}
+        </p>
+      ) : connections.length === 1 ? (
+        <p className="text-muted-foreground text-meta mt-1 [overflow-wrap:anywhere]">
+          It would act as {account.displayName ?? account.label}.
         </p>
       ) : (
-        <RadioGroup
-          aria-label="Connection"
-          className="mt-2 gap-1"
-          value={chosen ?? ''}
-          onValueChange={setPicked}
-          disabled={grant.isPending}
-        >
-          {connections.map((c) => (
-            <label key={c.id} className="flex items-center gap-2 text-sm">
-              <RadioGroupItem value={c.id} />
-              {c.displayName ?? c.label}
-            </label>
-          ))}
-        </RadioGroup>
-      )}
-      {connections.length > 0 && scopes.includes('user') && (
-        <RadioGroup
-          aria-label="Grant to"
-          className="mt-2 flex flex-wrap gap-x-4 gap-y-1"
-          value={scope}
-          onValueChange={(value) => setScope(value as typeof scope)}
-          disabled={grant.isPending}
-        >
-          {(
-            [
-              ['session', 'This thread'],
-              ['user', 'All my threads'],
-            ] as const
-          ).map(([value, text]) => (
-            <label key={value} className="flex items-center gap-2 text-sm">
-              <RadioGroupItem value={value} />
-              {text}
-            </label>
-          ))}
-        </RadioGroup>
+        <>
+          <p className="text-muted-foreground text-meta mt-2">
+            It would act as
+          </p>
+          <RadioGroup
+            aria-label="Account"
+            className="phone:gap-0 mt-1 gap-1"
+            value={chosen ?? ''}
+            onValueChange={setPicked}
+            disabled={grant.isPending}
+          >
+            {connections.map((c) => (
+              <label
+                key={c.id}
+                className="phone:min-h-11 flex items-center gap-2 text-sm [overflow-wrap:anywhere]"
+              >
+                <RadioGroupItem value={c.id} />
+                {c.displayName ?? c.label}
+              </label>
+            ))}
+          </RadioGroup>
+        </>
       )}
       {grant.isError && (
-        <p role="alert" className="text-destructive text-meta mt-1">
-          Could not grant the connection. Please retry.
+        <p role="alert" className="text-destructive text-meta mt-2">
+          That didn’t work. Try again.
         </p>
       )}
       <div className={ACTS}>
-        {connections.length > 0 && (
-          <Button type="submit" size="sm" disabled={!chosen || grant.isPending}>
-            {grant.isPending ? 'Granting…' : 'Grant and continue'}
-          </Button>
-        )}
-        {connect}
+        {account
+          ? CHOICES.filter(({ scope }) => scopes.includes(scope)).map(
+              ({ scope, text, variant }) => (
+                <Button
+                  key={scope}
+                  size="sm"
+                  phone="act"
+                  variant={variant}
+                  disabled={grant.isPending}
+                  onClick={() => grant.mutate(scope)}
+                >
+                  {text}
+                </Button>
+              ),
+            )
+          : null}
         <Dismiss ask={ask} />
+        {options.isSuccess && connect}
       </div>
-    </form>
+    </>
   )
 }
 
@@ -151,10 +163,11 @@ function Dismiss({ ask }: { ask: Ask }) {
     <Button
       type="button"
       size="sm"
-      variant="outline"
+      phone="act"
+      variant="ghost"
       onClick={() => surface.dismissAsk(ask.sessionId, ask.id)}
     >
-      Dismiss
+      No
     </Button>
   )
 }

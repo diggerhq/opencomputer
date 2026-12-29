@@ -81,6 +81,10 @@ describe("session objects beside the hosts (design 029, S4)", () => {
     for (const file of binders.filter((file) => file !== "wrangler.jsonc")) expect([file, region(file)]).toEqual([file, platform]);
   });
 
+  const TRANSPORT = "src/actors/relocate-transport.ts";
+  const LOG = "src/actors/session-log/durable-object.ts";
+  const DOOR = "(namespace.getByName(name) as Record<string, (...args: unknown[]) => unknown>)[method]!(...args)";
+
   it("makes no stub of a Computer or a Live except through besideHosts, nor of a thread writer except through besideHostsById", () => {
     // A stub made by a bare `getByName` places a new object wherever its first caller is, for good.
     const bare: string[] = [];
@@ -88,14 +92,39 @@ describe("session objects beside the hosts (design 029, S4)", () => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);
         if (entry.isDirectory()) walk(path);
-        else if (entry.name.endsWith(".ts") && !path.endsWith("src/deployment-region.ts")) {
-          readFileSync(path, "utf8").split("\n").forEach((line, index) => {
+        else if (entry.name.endsWith(".ts") && !path.endsWith("src/deployment-region.ts") && !path.endsWith("src/object-moved.ts")) {
+          const file = path.slice(service.length).replace(/^\//, "");
+          readFileSync(path, "utf8").split("\n").forEach((whole, index) => {
+            // The move's door is the one bare named read: this one expression, in the transport, and no other line of it.
+            const line = file === TRANSPORT ? whole.replace(DOOR, "") : whole;
             // A call, not the declaration of a binding's shape (`getByName(name: string)`).
             if (/\bgetByName\((?!\w+: )/.test(line) && /COMPUTERS|LIVE\b|THREAD_WRITERS|computers|namespace\.getByName/.test(line) && !/timedStub\(/.test(line)) bare.push(`${path.slice(service.length)}:${index + 1}`);
             // The binding under another name (`const objects = env.COMPUTERS;`) would hide such a call from the line above:
             // a binding is read only to hand it to besideHosts, or to ask whether the deployment has it.
             const read = line.replace(/besideHostsById\(env\.THREAD_WRITERS\b|env\.THREAD_WRITERS\.newUniqueId\(\)/g, "").replace(/besideHosts\((this\.)?env\.(COMPUTERS|LIVE)\b/g, "").replace(/!env\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/g, "").replace(/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)(?=\s*(\?[^.]|&&|\)|$))/g, "");
             if (/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/.test(read)) bare.push(`${path.slice(service.length)}:${index + 1} (the binding, read)`);
+          });
+        }
+      }
+    };
+    walk(join(service, "src"));
+    expect(bare).toEqual([]);
+  });
+
+  it("reaches no SessionLog except through a stub that follows a move", () => {
+    // A bare `SESSION_LOG.getByName` would keep calling an object that gave its rows away (object-moved.ts).
+    const bare: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (entry.name.endsWith(".ts")) {
+          const file = path.slice(service.length).replace(/^\//, "");
+          // The log hands its own binding to the mover's transport, for a copy to ask its source by id, and nothing else does (move-transport.test.ts).
+          const mover = file === LOG ? /\bmovePort\(this\.env\.SESSION_LOG\b/g : null;
+          readFileSync(path, "utf8").split("\n").forEach((whole, index) => {
+            const line = mover ? whole.replace(mover, "") : whole;
+            if (/\benv\.SESSION_LOG\b/.test(line.replace(/followingIn\("log", (this\.)?env\.SESSION_LOG\b/g, ""))) bare.push(`${path.slice(service.length)}:${index + 1}`);
           });
         }
       }

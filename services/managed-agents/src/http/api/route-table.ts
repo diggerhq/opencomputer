@@ -115,7 +115,16 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "POST", path: "/bots/{bot}/needs/{need}/answer", op: "bots.needs.answer", scope: W, actors: true },
   { method: "GET", path: "/bots/{bot}/doc", op: "bots.doc.get", scope: R, actors: true },
   { method: "PUT", path: "/bots/{bot}/doc", op: "bots.doc.put", scope: W, actors: true },
+  { method: "GET", path: "/bots/{bot}/uses", op: "bots.uses.list", scope: R, actors: true },
+  { method: "GET", path: "/bots/{bot}/card", op: "bots.card", scope: R, actors: true },
+  { method: "GET", path: "/bots/{bot}/grants", op: "bots.grants.list", scope: R, actors: true },
+  { method: "PUT", path: "/bots/{bot}/grants/{kind}/{id}", op: "bots.grants.put", scope: W, actors: true },
+  { method: "DELETE", path: "/bots/{bot}/grants/{kind}/{id}", op: "bots.grants.delete", scope: W, actors: true },
+  { method: "POST", path: "/bots/{bot}/publish", op: "bots.publish", scope: W, actors: true },
   { method: "POST", path: "/bots/{bot}/tell", op: "bots.tell", scope: W, actors: true },
+  { method: "GET", path: "/bots/{bot}/slack", op: "bots.slack.get", scope: R, actors: true },
+  { method: "POST", path: "/bots/{bot}/slack", op: "bots.slack.add", scope: W, actors: true },
+  { method: "DELETE", path: "/bots/{bot}/slack", op: "bots.slack.remove", scope: W, actors: true },
   { method: "GET", path: "/schedules", op: "schedules.listAll", scope: R, actors: true },
   { method: "GET", path: "/sessions", op: "list", scope: R, actors: true },
   { method: "POST", path: "/sessions", op: "create", scope: W, actors: true },
@@ -161,6 +170,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "POST", path: "/sessions/{sessionId}/attachments/{attachmentId}/complete", op: "attachments.complete", scope: W, actors: true },
   { method: "POST", path: "/sessions/{sessionId}/attachments/{attachmentId}/fail", op: "attachments.fail", scope: W, actors: true },
   { method: "GET", path: "/sessions/{sessionId}/attachments/{attachmentId}/url", op: "attachments.url", scope: R, actors: true },
+  // A file sent in Slack, to the session's own machine by the pass its delivery carried (slack-file.ts); not in the public docs.
+  { method: "POST", path: "/sessions/{sessionId}/slack-file", op: "attachments.slack", scope: R },
   // A connection ask in the app (work 080): the caller's connections for a service, and a grant of one.
   { method: "GET", path: "/sessions/{sessionId}/connections/{service}", op: "connections.session.get", scope: R },
   { method: "POST", path: "/sessions/{sessionId}/connections/{service}", op: "connections.session.grant", scope: W },
@@ -174,12 +185,12 @@ export const API_ROUTES: readonly ApiRoute[] = [
 ];
 
 /** The ops a mutation's route answers with (`matchApiRoute`), and their scope: every one writes work. */
-const MUTATION_OPS = ["mutate", "work.merge", "work.revert"] as const;
+const MUTATION_OPS = ["mutate", "work.merge", "work.revert", "work.ask"] as const;
 
 const SPLIT = API_ROUTES.map((route) => ({ route, parts: route.path.split("/").filter(Boolean) }));
 
 /** The path's parameters a handler reads by name, from `args`. */
-export const ARGS: ReadonlySet<string> = new Set(["sid", "rev", "scheduleId", "runId", "bot", "key", "need"]);
+export const ARGS: ReadonlySet<string> = new Set(["sid", "rev", "scheduleId", "runId", "bot", "key", "need", "kind", "id"]);
 
 /** A path id's shape, by its argument's name: a malformed one is `not_found`. */
 export const PATH_ID: Record<string, (value: string) => boolean> = {
@@ -236,8 +247,8 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
   if (segments[0]!.raw === "work" && segments.every((s) => s.plain)) {
     const found = matchMutation(method, suffix);
     const mutation = found && { ...found, args: decodedOf(found.args) };
-    // GitHub's first, then Org's: a route of its own (result-merge.ts), `work.merge` or `work.revert`.
-    if (mutation && EDGE_MUTATIONS.has(mutation.name)) return { op: `work.${mutation.name.split(".")[1]!}`, sub: mutation.args.resultId! };
+    // Another service first, then Org's: a route of its own, `work.merge` or `work.revert` (result-merge.ts), or `work.ask` (bot-ask.ts).
+    if (mutation && EDGE_MUTATIONS.has(mutation.name)) return { op: `work.${mutation.name.split(".")[1]!}`, sub: (mutation.args.resultId ?? mutation.args.sid)! };
     if (mutation) return { op: "mutate", ...mutation };
   }
   for (const { route, parts } of SPLIT) {

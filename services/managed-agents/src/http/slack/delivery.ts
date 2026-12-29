@@ -4,7 +4,7 @@
 // whose actor call hangs until the isolate or its `waitUntil` ends leaves no event.
 //
 // Invariants: the event is sent from `waitUntil`, never in the way of Slack's answer, and nothing
-// here throws. A request that failed verification (or arrived with no signing secret set) is
+// here throws. A request that failed verification (or could not be verified: no secret to do it with) is
 // untrusted: only the reason is kept, nothing from its body or headers, and at most one such
 // event per isolate every REJECTED_EVERY_MS, carrying how many were not sent in between.
 
@@ -31,8 +31,12 @@ export interface DeliveryFields {
   org?: string;
   /** Slack's team id, once the body is verified. */
   team?: string;
+  /** A published bot's own app, by its attempt (`bsa_…`); absent for the organization's app. Sealed in the address, so known before the body is verified. */
+  app?: string;
   /** What was delivered: the parsed event's kind, or the interaction's type. */
   kind?: string;
+  /** A direct message to the app. */
+  dm?: boolean;
   /** Slack's event id (events route). */
   eventId?: string;
   /** Why the result: a short code, never content. */
@@ -51,6 +55,17 @@ export interface Delivery {
 export const REJECTED_EVERY_MS = 10_000;
 /** The reason of a request whose signature did not verify: untrusted, so rate-limited and stripped. */
 export const UNVERIFIED = "invalid_signature";
+/** One sent to an address of a bot's own app that we did not make: as untrusted. */
+export const UNKNOWN_ADDRESS = "unknown_address";
+/** One of ours, whose app is gone here or has no secret that opens: nothing is left to verify it with. */
+export const APP_GONE = "app_gone";
+/** Slack's check of a bot's address while its app is being made, before we have the secret. */
+export const UNSIGNED = "unsigned";
+/** More than a bot's app may be sent in a minute (app-requests.ts): refused before anyone verified it. */
+export const TOO_MANY = "too_many_requests";
+/** Verified, and one more than may wait for a bot's app: Slack is to send it again. */
+export const TOO_MANY_WAITING = "too_many_waiting";
+const UNTRUSTED = new Set<string | undefined>([UNVERIFIED, UNKNOWN_ADDRESS, APP_GONE, UNSIGNED, TOO_MANY]);
 const ERROR_CHARS = 200;
 
 /** Untrusted results this isolate did not send since the last one it sent. */
@@ -87,7 +102,7 @@ export function slackDelivery(
       try {
         Object.assign(known, fields);
         const at = now();
-        const before = result === "unconfigured" || known.reason === UNVERIFIED;
+        const before = result === "unconfigured" || UNTRUSTED.has(known.reason);
         let skipped = 0;
         if (before) {
           if (at - untrusted.sentAt < REJECTED_EVERY_MS) return void untrusted.skipped++;
@@ -108,10 +123,12 @@ export function slackDelivery(
             route,
             result,
             ...(known.reason ? { reason: known.reason } : {}),
+            ...(known.app ? { app: known.app } : {}),
             ...(before
               ? skipped ? { skipped } : {}
               : {
                   ...(known.kind ? { kind: known.kind } : {}),
+                  ...(known.dm ? { dm: true } : {}),
                   ...(known.eventId ? { surface_event_id: known.eventId } : {}),
                   ...(known.tries ? { tries: known.tries } : {}),
                   ...(retries > 0 ? { redelivery: retries, redelivery_reason: request.headers.get("x-slack-retry-reason") || "unknown" } : {}),

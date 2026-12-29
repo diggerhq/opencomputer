@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: a published bot can write to a repository.
+  `BotGrant.rights` and `BotGrantEntry.rights` can be `write`, and so can
+  what `client.bots.grants` puts; `grant.ask` takes `rights`.
+- `@opencomputer/sdk/computer`: a refused `client.bots.publish` makes
+  nothing, unless its error names a `bot`. `client.bots.delete` removes a bot
+  that is still `publishing`. An audience of people takes members of the
+  organization only (`unknown_member`).
+- `@opencomputer/sdk/computer`: `client.bots.publish` makes a published bot
+  from a private one, with the Doc's text, who can talk to it and what it can
+  use (`PublishBotBody`, `BotGrantEntry`). The private bot's feed has a new
+  event, `bot.published`. `BotState` has `publishing`: a bot whose publish
+  has not finished, which takes no messages yet.
+- `@opencomputer/sdk/computer`: a proposed change to a Doc is on the thread
+  whose Doc it is, and `ProposalRow.what` says that it changes the Doc or the
+  bot's instructions. Its author's own words are `args.said`, as plain text.
+- `@opencomputer/sdk/computer`: what a published bot can use.
+  `client.bots.grants` lists, gives and takes away connections and
+  repositories (`BotGrant`, `BotGrants`); `client.bots.card` is the bot as
+  those it talks to see it (`BotCard`); `update` takes `audience`. The feed
+  has a new event, `bot.grants.changed`. `grant.ask` takes `repository`.
+  `SessionRow.published` says that a bot is a published one.
+- `@opencomputer/sdk/computer`: a published bot asks its owner for what it
+  cannot reach. The need says what a yes gives (`BotNeed.proposal`,
+  `NeedRow.proposal`: `BotProposal`), and is answered by a choice, never in
+  words. The mutation `grant.ask` (`POST /work/threads/{sid}/asks`) raises it.
+  A connector's names every tool a yes gives (`tools`); approved ones too many
+  to show are not given, and counted in `toolsLeftOut`.
+- `@opencomputer/sdk/computer`: `derive.homeOf` lists a question whose session
+  row the person is not sent, as in a conversation with another member's bot:
+  one that names them (`NeedRow.asks`), and no other.
+- Breaking, `@opencomputer/sdk/computer`: a bot has no `access`, and
+  `BotSettings.access` is gone: a bot is its owner's alone. `Bot` says its
+  `state`, `audience`, `maker`, `publishedFrom` and `publishedAs`.
 - `@opencomputer/sdk/computer`: `client.bots`, the bots API (`/bots`): make
   one, open a conversation with it by a key of yours or `me`, send messages,
   read its feed from a cursor, answer what it asks and read or write its Doc.

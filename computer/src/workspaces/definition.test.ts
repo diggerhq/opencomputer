@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // HOST_DATA is read when protocol.ts loads, so SP_DATA must be set first.
 const data = mkdtempSync(path.join(os.tmpdir(), 'sp-def-'));
 process.env.SP_DATA = data;
-const { loadDefinition, saveGatewayDefinition, validateDefinition } = await import(
+const { isOnGitHub, loadDefinition, repoSlug, saveGatewayDefinition, validateDefinition } = await import(
   './definition.js'
 );
 
@@ -62,4 +62,47 @@ describe('gateway definition', () => {
     expect(loadDefinition().repos.map((r) => r.name)).toEqual(['web']);
     expect(readdirSync(data).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
+});
+
+describe("a repository on GitHub", () => {
+  const on = (remote: string) => isOnGitHub({ name: 'r', remote });
+
+  it.each([
+    ['https://github.com/acme/secret', 'acme/secret'],
+    ['https://github.com/acme/secret.git', 'acme/secret'],
+    ['https://GitHub.com/Acme_co/my.site-2', 'Acme_co/my.site-2'],
+    ['https://github.com/acme/.github', 'acme/.github'],
+  ])('%s is one', (remote, slug) => {
+    expect(on(remote)).toBe(true);
+    expect(repoSlug(remote)).toBe(slug);
+  });
+
+  // `repoSlug` says acme/secret of nearly all of these: none may stand for that repository.
+  it.each([
+    'https://github.com/x/y/acme/secret',
+    'https://github.com/acme/site?x=/acme/secret',
+    'https://github.com/acme/site#/acme/secret',
+    'https://github.com/x/../acme/secret',
+    'https://github.com/acme/site/../../acme/secret',
+    'https://github.com//acme/secret',
+    'https://github.com/acme/secret/',
+    'https://github.com/acme/secret.git/',
+    'https://github.com/acme/%73ecret',
+    'https://github.com/acme/secret\n',
+    'https://github.com/acme/..',
+    'https://github.com/acme/.git',
+    'https://github.com/acme',
+    'https://github.com.evil.example/acme/secret',
+    'https://github.community/acme/secret',
+    'https://githubXcom/acme/secret',
+    'https://evil.example/github.com/acme/secret',
+    'https://evil.example/?https://github.com/acme/secret',
+    'https://github.com@evil.example/acme/secret',
+    'https://github.com:8443/acme/secret',
+    'https://token@github.com/acme/secret',
+    'http://github.com/acme/secret',
+    'ssh://git@github.com/acme/secret',
+    'git@github.com:acme/secret.git',
+    'file:///github.com/acme/secret',
+  ])('%s is not', (remote) => expect(on(remote)).toBe(false));
 });

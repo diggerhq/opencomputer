@@ -46,7 +46,7 @@ This repository holds no deploy workflow and no deploy secret.
 | `selfhost/` | Computer | One-VM self-hosting: the gateway under Miniflare (`gateway/`), host install, and `CONTRACT.md` between them |
 | `cli/` | Computer | The `opencomputer` CLI (`@opencomputer/cli`): sign-in, billing, connections, Computer memory and model access |
 | `sdks/typescript/` | Computer | `@opencomputer/sdk`: `/computer` (Computer client) |
-| `docs/` | both | The public docs site (Mintlify, `docs.json` is the nav): `slack/`, `self-hosting/`, `api/` |
+| `docs/` | both | The public docs site (Fumadocs, static export; `docs.json` is the nav; see `docs/README.md`): `slack/`, `self-hosting/`, `api/` |
 | `sdks/python/` | none | Deprecated client of the deleted sandbox platform; no further releases |
 | `.agents/` | | Older in-repo design and work notes; new ones go to the knowledge repository |
 

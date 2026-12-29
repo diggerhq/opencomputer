@@ -19,6 +19,7 @@ on:
       - sdks/typescript/src/computer/derive.ts
       - sdks/typescript/schema/review.v1.json
       - computer/contracts/**
+      - computer/package-lock.json
       - computer/schema/**
       - computer/src/api/list-cursor.ts
       - computer/src/runner/replay/fixtures/**
@@ -40,6 +41,7 @@ on:
       - sdks/typescript/src/computer/derive.ts
       - sdks/typescript/schema/review.v1.json
       - computer/contracts/**
+      - computer/package-lock.json
       - computer/schema/**
       - computer/src/api/list-cursor.ts
       - computer/src/runner/replay/fixtures/**
@@ -98,7 +100,7 @@ jobs:
           echo "skip=false" >> "$GITHUB_OUTPUT"
           fingerprint=$(
           {
-            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/contracts computer/schema computer/src/api/list-cursor.ts computer/src/runner/replay/fixtures computer/src/protocol.ts computer/src/codex-home.ts computer/src/host/delta-link.ts computer/src/workspaces/clones.ts computer/offload/ci-runner computer/telemetry/tinybird/endpoints/hot_path.pipe web/src/lib/page-load.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
+            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/contracts computer/package-lock.json computer/schema computer/src/api/list-cursor.ts computer/src/runner/replay/fixtures computer/src/protocol.ts computer/src/codex-home.ts computer/src/host/delta-link.ts computer/src/workspaces/clones.ts computer/offload/ci-runner computer/telemetry/tinybird/endpoints/hot_path.pipe web/src/lib/page-load.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
               printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path" 2>/dev/null || echo missing)"
             done
           } | sha256sum | cut -d' ' -f1
@@ -176,11 +178,15 @@ jobs:
               --project computer
               --project computer-pool
               --project platform-admission
+          - name: Computer model keys
+            projects: --project computer-org-model-key
           - name: Computer API
             projects: >-
               --project session-log
               --project wire
               --project computer-api
+          - name: Connectors
+            projects: --project connectors --project selfhost
           # Its own process: it shares fakeComputerOutbound's recorded Tinybird
           # posts with the computer project, whose routes test expects none.
           - name: Computer telemetry
@@ -293,7 +299,7 @@ jobs:
           set -euo pipefail
           fingerprint=$(
           {
-            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/contracts computer/schema computer/src/api/list-cursor.ts computer/src/runner/replay/fixtures computer/src/protocol.ts computer/src/codex-home.ts computer/src/host/delta-link.ts computer/src/workspaces/clones.ts computer/offload/ci-runner computer/telemetry/tinybird/endpoints/hot_path.pipe web/src/lib/page-load.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
+            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/contracts computer/package-lock.json computer/schema computer/src/api/list-cursor.ts computer/src/runner/replay/fixtures computer/src/protocol.ts computer/src/codex-home.ts computer/src/host/delta-link.ts computer/src/workspaces/clones.ts computer/offload/ci-runner computer/telemetry/tinybird/endpoints/hot_path.pipe web/src/lib/page-load.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
               printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path" 2>/dev/null || echo missing)"
             done
           } | sha256sum | cut -d' ' -f1

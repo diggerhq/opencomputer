@@ -1,6 +1,9 @@
 // Computer's contract (spec 36.3): the RPC methods the other actors call on a machine's Computer, and
 // their values. Implemented in durable-object.ts. Types only; nothing here runs.
 
+import type { BotConnection, ConnectorToAsk, GiveConnection, GiveRefusal, NotGivable } from "../../edge/bot-grants.js";
+import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
+import type { GrantableConnection } from "./held-for-org/connections.js";
 import type { SessionSettings, SessionSurface } from "../../api-objects/objects.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { RoleSpec, SessionRow } from "../org/contract.js";
@@ -19,6 +22,8 @@ export type StartSpec = {
   role: RoleSpec | null;
   /** For a scheduled run's thread: the thread its schedule is on, whose connections and secrets it also gets (design 027 5.6). */
   scheduledBy?: string;
+  /** The published bot the session runs as, itself or a thread beneath it, by the name it has now; null: a person's. Never left out: a start that does not say is refused. */
+  bot: { id: string; name: string | null } | null;
   harness?: string;
   trace?: string;
   /** Write its row and start nothing: its runner comes up with the first entry that arrives (design 028 3.4, a bot's conversation). */
@@ -39,6 +44,64 @@ export interface AccessCarry {
   apiAccessDefault: "owner" | "org" | null;
 }
 
+/** A repository a published bot may read, or also write to (design 031 3.2), by GitHub's id; `fullName` as last seen. */
+export interface BotRepository {
+  id: number;
+  fullName: string;
+}
+
+/** What a published bot may do with a repository. `write` is also to read. */
+export type RepositoryRights = "read" | "write";
+
+/** One thing a published bot can use (design 031 3.1), as the store that holds it says it. */
+export interface BotGrant {
+  kind: "connection" | "repository";
+  /** The connection's id, or the repository's id at GitHub. */
+  id: string;
+  /** "Linear", "acme/api": all that whoever talks to the bot is told of it. */
+  name: string;
+  /** "Linear as Dana", "acme/api", for its owner. */
+  label: string;
+  rights: "use" | RepositoryRights;
+  /** A connector's: the tools the bot may call, each as it was approved. */
+  tools?: { name: string; digest: string }[];
+  /** False while the connection is disconnected, or the repository is not one the organization's GitHub App reaches. */
+  available: boolean;
+  addedAt: string;
+}
+export interface PutBotGrant {
+  bot: string;
+  /** The member whose bot it is: a connection is given only from their own. */
+  owner: string;
+  kind: BotGrant["kind"];
+  id: string;
+  tools?: { name: string; digest: string }[];
+  /** A repository's; absent: `read`. */
+  rights?: RepositoryRights;
+  /** The bot asked for it: it is added to what the bot has, and lowers nothing. */
+  asked?: true;
+}
+/** An entry that would not be given, and why. */
+export type EntryRefused = Pick<BotGrant, "kind" | "id"> & Pick<NotGivable, "refused">;
+export type BotGrantChange = { change: "added" | "removed" | "changed" } & Pick<BotGrant, "kind" | "id" | "label">;
+/** A bot's list after a write, and what the write did to it: nothing, for one that was made before. */
+export interface GrantsAfter extends TokenOut {
+  grants: BotGrant[];
+  changes: BotGrantChange[];
+}
+/** Set when a GitHub token the write took from the bot may still work, until its hour is over: GitHub did not say it ended. */
+export interface TokenOut {
+  tokenOut?: true;
+}
+
+/**
+ * What a published bot's agent named, for it to ask its owner for: the service's or the connector's name, and one of the
+ * owner's own connections to it. `given`: the bot can use one already. `no_service`: nothing is called that.
+ */
+export type ConnectionToAsk = { name: string; connector: boolean; found: AskableConnection | "given" | "none" } | "no_service";
+/** `tools`: a connector's, all that its owner has approved. */
+export type AskableConnection = { id: string; label: string; displayName?: string; tools?: { name: string; digest: string }[] };
+
 /** Every RPC method of Computer, grouped by its caller. */
 export interface ComputerRpc {
   // ---------------------------------------------------------------- Org
@@ -53,6 +116,26 @@ export interface ComputerRpc {
   /** Org: the knowledge repository; Slack: people or credentials. */
   changed(source: "org" | "slack"): Promise<void>;
 
+  // ---------------------------------------------------------------- a published bot's repositories
+  // Who may call is the caller's to decide; these only keep the rows, which the bot's next token is held to.
+  botRepositories(bot: string): Promise<BotRepository[]>;
+  /**
+   * Given with these rights (absent: to read), also when the bot has it with others. Null, and nothing kept, for a
+   * repository the organization's installations do not grant; one it has is lowered to read whether they do or not.
+   */
+  putBotRepository(bot: string, id: number, rights?: RepositoryRights): Promise<(BotRepository & TokenOut) | null>;
+  /** Taken back, with the tokens for it; without `id`, all the bot has. */
+  removeBotRepository(bot: string, id?: number): Promise<TokenOut>;
+
+  // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
+  // The Org decides who may call, and sends one change to a bot at a time.
+  botGrants(bot: string): Promise<BotGrant[]>;
+  /** Whether a bot of `owner`'s could be given all of `grants`: the first that it could not. Writes nothing. */
+  givableToBot(q: { owner: string; grants: Pick<PutBotGrant, "kind" | "id" | "tools">[] }): Promise<EntryRefused | null>;
+  putBotGrant(put: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }>;
+  /** Removing what is not there is the same. */
+  removeBotGrant(q: Pick<PutBotGrant, "bot" | "kind" | "id">): Promise<GrantsAfter>;
+
   // ---------------------------------------------------------------- SessionLog
   /** Its owed `drain` only: the session's drain is owed here; resolves once delivered, or waiting for the host. */
   drain(sessionId: string): Promise<void>;
@@ -60,6 +143,12 @@ export interface ComputerRpc {
   // ---------------------------------------------------------------- the API's `/work/results/{id}/file`
   /** One file of the session's workspace read as `member` (workspace-file.ts); 503 while the computer is not reachable. */
   workspaceFile(q: { member: string; sessionId: string; path: string; ifNoneMatch?: string | null }): Promise<Response>;
+
+  // ---------------------------------------------------------------- the API's `/work/threads/{sid}/asks`
+  /** The connection to `service` that the published bot of `member` would ask them for (app-connections.ts). */
+  connectionToAsk(q: { member: string; service: string; bot: string; used: string[] }): Promise<ConnectionToAsk>;
+  /** The repository of this name that a published bot would ask its owner to read. */
+  repositoryToAsk(bot: string, fullName: string, rights: RepositoryRights): Promise<{ id: string; label: string } | "given" | "none">;
 
   // ---------------------------------------------------------------- Live
   watch(sessionId: string, until: number): Promise<void>;
@@ -107,6 +196,10 @@ export interface ComputerRpc {
    * A name of no session here is only itself.
    */
   grantSubjects(subject: string): Promise<string[]>;
+  /** The names a person's own grants of a built-in service may be stored under, the one a new one is stored under first. */
+  grantorNames(accountId: string, userId: string): Promise<string[]>;
+  /** Told who a person of the session API is, before what they ask for: their sessions name them by the member id alone. */
+  notePerson(accountId: string, userId: string): Promise<void>;
 
   // ---------------------------------------------------------------- the CI queue (work 168)
   /**
@@ -199,3 +292,33 @@ export interface ApiReply {
 
 /** What the dashboard shows of a machine's state; Org's `MachineState`. */
 export type PublicComputerState = "provisioning" | "ready" | "parked" | "waking" | "failed" | "deleting";
+
+/** What the edge's AccountDurableObject offers the computer. The self-hosted gateway's stand-in (selfhost/account.ts) implements it. */
+export interface AccountStub {
+  listGitHubInstallations(): Promise<GitHubInstallation[]>;
+  mintGitHubInstallationToken(input: {
+    installationId: string;
+    permissions?: Record<string, "read" | "write">;
+    permissionsUpTo?: Record<string, "read" | "write">;
+    repositories?: string[];
+    repositoryIds?: number[];
+  }): Promise<GitHubTokenMint>;
+  resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
+  connectorName(id: string): Promise<string | null>;
+  grantableComputerConnections(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
+  grantOwnComputerServiceConnection(input: {
+    connectionId: string;
+    ownerUserId: string;
+    scope: "session" | "user";
+    subject: string;
+    grantedBy: string;
+  }): Promise<void>;
+  ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
+  revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
+  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
+  botConnections(bot: string): Promise<BotConnection[]>;
+  connectorToAsk(q: { wanted: string; owners: string[]; bot: string }): Promise<ConnectorToAsk | null>;
+  giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
+  givableToBot(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): Promise<NotGivable | null>;
+  takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
+}

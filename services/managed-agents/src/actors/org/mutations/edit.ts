@@ -10,6 +10,7 @@
 import { byOf } from "../../../auth/principal.js";
 import { crockfordId } from "../../../ids/crockford.js";
 import { actorOwner, arranged, changesReaders, nameOf, readRoute, targetOf, unplaced, type RouteEdit } from "../actor.js";
+import { endedForGood } from "../bot-state.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { descendantsOf, readSession, type SessionRec } from "../records.js";
@@ -105,6 +106,7 @@ function setEarlier(ch: Changes, s: SessionRec, earlier: boolean): Outcome {
 function setDone(ch: Changes, s: SessionRec, done: boolean): Outcome {
   if (done === (s.done_at !== null)) return no("already");
   if (done) return offer(ch.tx, ch.by, s, "done", "Mark this done", {});
+  if (endedForGood(ch.tx.sql, s)) return no("bot_ended");
   reopenChain(ch, s);
   return ok;
 }
@@ -130,7 +132,7 @@ const workEdit: MutationFn = (tx, p, args) => {
       todo = todo.filter(([n, item]) => {
         // Read anew each time: a change before this one may have moved it.
         const s = targetOf(tx.sql, owner, item.thread);
-        const out = !s ? no("not_found") : !asked && change !== "under" ? no("not_asked") : run(s, item);
+        const out = !s ? no("not_found") : s.subject !== null ? no("bot_boundary") : !asked && change !== "under" ? no("not_asked") : run(s, item);
         told.set(`${n} ${change}`, { thread: item.thread, change, ...out, name: s ? nameOf(s) : item.thread, item });
         if (out.result === "applied") moved = true;
         return out.result === "refused" && (out.reason === "cycle" || out.reason === "too_deep");
@@ -174,6 +176,7 @@ const LEFT: Record<string, string> = {
   is_conversation: "a bot's conversation stays where it is, with nothing under it",
   conversation_taken: "another thread has the id its owner's conversation with it would have",
   is_bot: "a bot stays in the list",
+  bot_boundary: "a published bot is changed on its own page, and nothing moves in or out of it",
   under_done: "that thread is done",
   not_found: "it is not one of your threads",
   under_not_found: "there is no such thread to put it under",

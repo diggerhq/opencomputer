@@ -16,6 +16,7 @@
 //   `tx.interrupt`, or `tx.owe` for another one. Org's Durable Object knows how to send each `call`.
 
 
+import type { BotAudience } from "../../api-objects/bot.js";
 import type { Origin } from "../../api-objects/objects.js";
 import { answersOne, type AttachmentMeta, type Row } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
@@ -124,6 +125,8 @@ export interface NewSession {
   bot?: boolean;
   /** The key it is addressed by beneath its bot (design 028 3.2): a conversation. */
   conversationKey?: string | null;
+  /** A published bot, with who may talk to it and the bot it is of (design 031 1). It takes no message until it is opened. */
+  published?: { audience: BotAudience; from: string | null };
 }
 
 /** The body of the owed `Live.publish`: the range of feed versions. */
@@ -290,6 +293,11 @@ export class Tx {
       n.bot ? n.createdBy : null,
       n.conversationKey ?? null,
     );
+    // Whom it acts as is fixed here, and never written again (bot-state.ts).
+    // The only place a subject is given. A key says "person" from the Computer's copy of it, taken at start, and is
+    // believed (edge/session-key-door.ts), so a session that exists never gets one later (test/opencomputer-key.test.ts).
+    const subject = n.published ? `bot:${n.id}` : n.parentSession ? (readSession(this.sql, n.parentSession)?.subject ?? null) : null;
+    if (subject !== null) this.sql.exec("UPDATE session SET subject = ?, bot_audience = ?, published_from = ? WHERE id = ?", subject, n.published ? JSON.stringify(n.published.audience) : null, n.published?.from ?? null, n.id);
     if (n.parentSession) this.thing(n.parentSession);
     return readSession(this.sql, n.id)!;
   }
@@ -321,7 +329,7 @@ export class Tx {
     if (!s) return false;
     const summary = summaryOf(s);
     const needs = this.sql.exec("SELECT 1 FROM need WHERE session_id = ? AND state = 'open' LIMIT 1", sessionId).length > 0;
-    const blocked = needs || summary.asks.some((a) => a.status === "open") || summary.lastTurn?.status === "failed" || refusedNewest(summary) ? 1 : 0;
+    const blocked = needs || waitsBesideNeeds(summary) ? 1 : 0;
     if (blocked === s.blocked) return false;
     this.sql.exec("UPDATE session SET blocked = ?, version = ? WHERE id = ?", blocked, this.version(), sessionId);
     return true;
@@ -435,6 +443,9 @@ export class Tx {
 }
 
 const ROLLBACK = Symbol("rollback");
+
+/** What a thread waits on a person for beside its needs: an open ask, a failed last turn, or a refused newest input. */
+export const waitsBesideNeeds = (summary: Summary): boolean => summary.asks.some((a) => a.status === "open") || summary.lastTurn?.status === "failed" || refusedNewest(summary);
 
 /** Whether the newest turn entry of the inbox that counts was refused: `refusedInput` of org/derive.ts, over a summary. */
 function refusedNewest(summary: Summary): boolean {

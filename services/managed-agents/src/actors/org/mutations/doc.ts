@@ -9,6 +9,7 @@ import { isId } from "../../../ids/session-ids.js";
 import type { Principal } from "../../../auth/principal.js";
 import { crockfordId } from "../../../ids/crockford.js";
 import { isPerson } from "../audience.js";
+import { isPublished } from "../bot-state.js";
 import { parse } from "../parse-json.js";
 import { readSession, topOf, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
@@ -122,6 +123,17 @@ export function authored(oldText: string, oldSpans: Span[], text: string, by: st
   return out.length > SPANS_MAX ? null : out;
 }
 
+/**
+ * The spans a Doc has once `text`, which `by` offered, is accepted over it. Worked out here, never taken from the offer:
+ * the owner is not shown them, and a line named as a person's that they did not write would be kept from every agent as
+ * theirs. A person's lines the offer left stay theirs; the others are `by`'s, which marks none when that is an agent.
+ */
+export function spansOnAccept(sql: Tx["sql"], of: SessionRec, text: string, by: string): Span[] {
+  const doc = docOf(sql, topOf(sql, of));
+  const was = parse<Span[]>(doc.spans, []);
+  return authored(doc.text, was, text, by)?.filter((s) => isPerson(s.by)) ?? relocate(doc.text, was, text).spans;
+}
+
 /** An open proposal of a kind on a target, voiding older open ones of that kind (spec 39, `proposal.create`). */
 export function openProposal(tx: Tx, o: { id: string; kind: string; target: string; by: string; what: string; args: unknown }): void {
   const anchor = anchorOf(tx, o.target)!;
@@ -150,6 +162,14 @@ export function openProposal(tx: Tx, o: { id: string; kind: string; target: stri
 
 // ------------------------------------------------------------------ doc.save
 
+type OfferRec = { id: string; kind: string; target: string; by: string; args: string | null };
+
+/** Whether an `edit` proposal is of this text, on this revision. */
+const offers = (r: OfferRec, baseRev: number, text: string): boolean => {
+  const a = parse<{ baseRev?: unknown; text?: unknown }>(r.args ?? "", {});
+  return a.baseRev === baseRev && a.text === text;
+};
+
 type DocRec = { track_id: string; session_id: string; rev: number; text: string; spans: string };
 
 /** The Doc of a top-level thread: its row, or what it is before its first save. `key` is what its revisions are stored under. */
@@ -162,7 +182,8 @@ export function docOf(sql: Tx["sql"], top: Pick<SessionRec, "id">): { key: strin
  * `doc.save { sid | tid, baseRev, text, spans }` (design 026 6.3): the Doc belongs to the top-level
  * thread above `sid`, and is made by its first save. An older client's `tid` names the thread that
  * track became. The owner, or an agent of a thread in it, may save; of a bot's
- * Doc, no agent but the bot's own.
+ * Doc, no agent but the bot's own. Of a published bot's, no agent at all: its own offers each change to
+ * the owner, as an `edit` proposal, since what anyone tells the bot would else reach everyone it answers (design 031, guarantee 8).
  */
 const docSave: MutationFn = (tx, p, args) => {
   const { baseRev, text } = args;
@@ -182,10 +203,18 @@ const docSave: MutationFn = (tx, p, args) => {
   let spans: Span[];
   if (p.kind === "agent") {
     const moved = relocate(doc.text, parse<Span[]>(doc.spans, []), text);
-    if (!moved.kept) {
-      const proposalId = isId("prp", args.proposalId) ? args.proposalId : crockfordId("prp");
+    const published = isPublished(top);
+    if (!moved.kept || published) {
+      const same = (r: OfferRec) => r.kind === "edit" && r.target === top.id && r.by === by && offers(r, doc.rev, text);
+      const asked = isId("prp", args.proposalId) ? args.proposalId : undefined;
+      const known = asked && tx.sql.exec<OfferRec>("SELECT id, kind, target, by, args FROM proposal WHERE id = ?", asked)[0];
+      if (known && !same(known)) return refuse("taken");
+      // This request again, or this change offered already and waiting: the answer it had, and nothing new for the owner.
+      const offered = known || tx.sql.exec<OfferRec>("SELECT id, kind, target, by, args FROM proposal WHERE target = ? AND kind = 'edit' AND state = 'open'", top.id).find(same);
+      if (offered) return refuse("refused", "proposed", { proposalId: offered.id });
+      const proposalId = asked ?? crockfordId("prp");
       return refuseKeeping("refused", "proposed", { proposalId }, (k) =>
-        openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
+        openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: published ? "Change this bot's instructions" : top.bot === 1 ? "Change lines you wrote in this bot's instructions" : "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text } }),
       );
     }
     spans = moved.spans;

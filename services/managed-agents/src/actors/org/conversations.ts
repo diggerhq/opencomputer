@@ -5,7 +5,10 @@
 // - a conversation's id follows from its bot and its key, so two callers at once make one row, and a link to it holds
 //   whoever made it;
 // - it is made with its bot's owner, audience, writers and settings, and those of the bot are applied to each from then
-//   on (sessions.ts, mutations/changes.ts): a person reaches a conversation exactly as they reach its bot;
+//   on (sessions.ts, mutations/changes.ts): a private bot is its owner's alone (bot-state.ts), and so is each of them;
+// - but one of a published bot has a person (design 031 2, guarantee 8): it is read by them and the bot's owner and
+//   written by them alone, the owner included, which is set when it is made and never again. Its key names them
+//   (`personOf`), so that a key a client chose is one member's; one whose key names nobody is written by nobody;
 // - making one starts no process: its computer holds its row, and its runner comes up with the first message;
 // - a thread with a key never leaves the thread it is beneath (placement.ts), and nothing is put under it. Beneath a
 //   thread that is no bot it is an ordinary thread otherwise (records.ts `isConversation`); made a bot again, the
@@ -20,9 +23,10 @@ import type { Origin } from "../../api-objects/objects.js";
 import { crockfordNow } from "../../ids/slack-ids.js";
 import { firstTurnId } from "../../ids/session-ids.js";
 import type { Sql } from "../../durable/sql.js";
+import { privateRows } from "./bot-state.js";
 import { parse } from "./parse-json.js";
 import { descendantsOf, readSession, type SessionRec } from "./records.js";
-import { shareAs } from "./sessions.js";
+import { setRows, shareAs } from "./sessions.js";
 import { startThread } from "./start-thread.js";
 import { emptySummary, summaryOf, working } from "./summary.js";
 import type { StartInput, Tx } from "./tx.js";
@@ -38,6 +42,32 @@ export const isClientKey = (v: unknown): v is string => typeof v === "string" &&
 
 /** Not keys: `me` is the caller's own conversation, which the edge resolves, and the other two are path segments. */
 const RESERVED_KEYS = new Set(["me", ".", ".."]);
+
+/** A conversation of a published bot, which has a person of its own. Neither column changes once it is made. */
+export const ofSpeaker = (s: Pick<SessionRec, "subject" | "conversation_key">): boolean => s.subject !== null && s.conversation_key !== null;
+
+/** The member whose conversation a published bot's key is, `user:<member>` or `user:<member>:<their client's key>`; null when it names none. */
+export const personOf = (key: string): string | null => /^user:(usr_[0-9a-z]+)(?::.+)?$/.exec(key)?.[1] ?? null;
+
+/**
+ * Whose a thread is to look after (design 031 2, guarantee 8): its owner's, but a published bot's conversation is its
+ * person's. What it asks, they are asked; what is changed of it, they change and undo.
+ */
+export const holderOf = (s: Pick<SessionRec, "subject" | "conversation_key" | "owner">): string => (ofSpeaker(s) && personOf(s.conversation_key!)) || s.owner;
+
+/** The audience of what a thread asks, and of what its holder did to it: the thread's own, but in a published bot's conversation its person alone. */
+export const heldAudience = (s: Pick<SessionRec, "subject" | "conversation_key" | "owner" | "audience">): string =>
+  ofSpeaker(s) ? `member:${holderOf(s)}` : s.audience;
+
+/** The key a conversation is kept by for the member who names it `key`: beneath a published bot a client's key is theirs, so two members' same key is two conversations. */
+export const storedKey = (bot: Pick<SessionRec, "subject">, member: string, key: string): string =>
+  bot.subject !== null && isClientKey(key) ? `${personKey(member)}:${key}` : key;
+
+/** `storedKey` the other way: the key as its own member's client named it, and as it is kept for anyone else. */
+export const keyFor = (member: string, key: string): string => {
+  const own = `${personKey(member)}:`;
+  return key.startsWith(own) ? key.slice(own.length) : key;
+};
 
 /**
  * A bot's own thread that has conversations: it takes no person's turn, raises no need, and what is addressed to it
@@ -90,6 +120,7 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
   if (found && !isThe(found, bot, key)) throw new ConversationIdTaken(id);
   if (!found) {
     const from = parse<Origin>(bot.origin, { type: "api", client: null, slack: null });
+    const person = personOf(key);
     const s = startThread(
       tx,
       {
@@ -101,7 +132,7 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
         machine: bot.machine,
         createdBy: "platform",
         placedBy: null,
-        writers: parse<"members" | string[]>(bot.writers, "members"),
+        writers: bot.subject === null ? parse<"members" | string[]>(bot.writers, "members") : person === null ? [] : [personKey(person)],
         summary: emptySummary(summaryOf(bot).settings ?? {}, null),
         audience: bot.audience,
         parentSession: bot.id,
@@ -122,7 +153,8 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
 }
 
 /**
- * What a bot is, its conversations are (3.4, 5.1): shared as it is, with its settings, and ended or open as it is.
+ * What a bot is, its conversations are (3.4, 5.1): shared as it is (a published bot's are not), with its settings, and
+ * ended or open as it is.
  * Run when a thread becomes a bot again, for the conversations that stayed beneath it as keyed threads meanwhile and
  * may have been shared, set or ended by themselves. While it is a bot, each change to it reaches them where it is
  * made: access and settings in sessions.ts, Done and open again in mutations/changes.ts.
@@ -130,7 +162,7 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
 export function follow(tx: Tx, bot: SessionRec): void {
   const settings = summaryOf(bot).settings ?? {};
   for (const c of conversationsOf(tx.sql, bot)) {
-    if (c.audience !== bot.audience || c.writers !== bot.writers) shareAs(tx, c, bot);
+    if (!ofSpeaker(c) && (c.audience !== bot.audience || c.writers !== bot.writers)) shareAs(tx, c, bot);
     if ((c.done_at === null) !== (bot.done_at === null)) {
       const ended = bot.done_at === null ? { done_at: null, outcome: null, done_by: null, earlier_at: null } : { done_at: bot.done_at, outcome: bot.outcome, done_by: bot.done_by, earlier_at: bot.done_at };
       const columns = Object.entries(ended);
@@ -159,8 +191,11 @@ export function becomeBot(tx: Tx, s: SessionRec): void {
   }
   const self = readSession(tx.sql, s.id)!;
   if (!isSelf(self)) return;
-  follow(tx, self);
-  const { made } = conversationOf(tx, self, personKey(self.owner));
+  const alone = privateRows(self);
+  if (alone) setRows(tx, self, alone);
+  const bot = readSession(tx.sql, self.id)!;
+  follow(tx, bot);
+  const { made } = conversationOf(tx, bot, personKey(self.owner));
   // Where its own log stood: what is above is the talk it had as a thread, which its page shows above the chat (8.3).
   const end = summaryOf(self).lastSeq;
   if (made && end > 0 && self.bot_from_seq === null) {

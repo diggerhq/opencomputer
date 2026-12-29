@@ -13,9 +13,11 @@
 import { UNCHANGED_TO_GATEWAY, UNCHANGED_TO_HOST, type GatewayToHost9, type HostToGateway9, type ModelRoute9, type ModelRoutes9 } from "../../../../../computer/contracts/host/frames.js";
 import { requestHash } from "../../../../../computer/contracts/host/request.js";
 import type { ApiInput9 } from "../../../../../computer/contracts/host/input.js";
+import { subjectRefusal } from "../../../../../computer/contracts/host/subject.js";
 import type { Home9, HostCredentials9, SessionReport9, SessionSpec9 } from "../../../../../computer/contracts/host/shapes.js";
 import type { CalvinGatewayToHost, CalvinHostToGateway, CalvinApiSurface } from "../../host-protocol/frames.js";
 import type { ModelRoute } from "../../host-protocol/model.js";
+import type { PublishedBot } from "../../host-protocol/workspace.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
 import type { CalvinHarness, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
 import { parseSessionKey } from "../../host-protocol/session-key.js";
@@ -84,14 +86,31 @@ function start(frame: ToHost<"start">, rows: BridgeRows): Encoded {
   return { frame: { ...rest, session: spec, ...(model ? { model: route(model) } : {}) } };
 }
 
+/**
+ * Why a frame's session cannot go to a host with these features (none below 9): it runs as a published bot, and an older
+ * host would ignore that and run it as a person. Undefined: it can. Asked of every frame, whichever protocol it goes in.
+ */
+export function botRefusal(frame: CalvinGatewayToHost, hostFeatures: readonly string[]): string | undefined {
+  if (frame.t !== "start" && frame.t !== "api") return undefined;
+  const { session, bot } = frame;
+  if (!session) return bot && "a bot named without its session";
+  return subjectBlocked(session, bot, hostFeatures);
+}
+
+/** The same, asked by the drain before it makes a frame: refused there, the message waits and no machine is woken for it. */
+export function subjectBlocked({ owner }: Pick<CalvinSessionSpec, "owner">, bot: PublishedBot | undefined, hostFeatures: readonly string[]): string | undefined {
+  return subjectRefusal({ id: owner.userId, dir: owner.dir }, bot) ?? (bot && !hostFeatures.includes("published-bots") ? "this host runs no published bot" : undefined);
+}
+
 /** A frame for a host below 9: a Slack message or press without what its runner does not know, and would refuse the message for. */
 export function asSlackHasIt(frame: CalvinGatewayToHost): CalvinGatewayToHost {
   if (frame.t !== "api" || !isObject(frame.params)) return frame;
-  return { ...frame, params: withoutNames(frame.params) };
+  const { filePasses: _, ...rest } = frame;
+  return { ...rest, params: withoutNames(frame.params) };
 }
 
 function api(frame: ToHost<"api">, rows: BridgeRows, hostFeatures: readonly string[]): Encoded {
-  const { session, credentials: _, surfaces: _set, model, params, ...rest } = frame;
+  const { session, credentials: _, surfaces: _set, model, params, filePasses, ...rest } = frame;
   const row = rows.byId(frame.sessionId);
   if (!row) return { refused: "no session has this id" };
   if (isObject(params) && params.sessionId !== undefined && params.sessionId !== frame.sessionId) return { refused: "the params name another session" };
@@ -100,7 +119,7 @@ function api(frame: ToHost<"api">, rows: BridgeRows, hostFeatures: readonly stri
   if (spec && spec.sessionId !== frame.sessionId) return { refused: "the spec names another session" };
   // `slack` in params is what any caller could have written: it goes, and what the gateway vouches for of it is `input`.
   const { slack, ...plain } = isObject(params) ? params : { slack: undefined };
-  const input = frame.actor.via === "slack" && spec?.delivery.mode === "slack" ? slackInput(slack, plain, frame.actor.id, row, hostFeatures) : undefined;
+  const input = frame.actor.via === "slack" && spec?.delivery.mode === "slack" ? slackInput(slack, plain, frame.actor.id, row, hostFeatures, filePasses) : undefined;
   return {
     frame: { ...rest, params: isObject(params) ? plain : params, ...(input ? { input } : {}), ...(spec ? { session: spec } : {}), ...(model ? { model: route(model) } : {}) },
   };
@@ -110,7 +129,7 @@ function api(frame: ToHost<"api">, rows: BridgeRows, hostFeatures: readonly stri
  * The Slack message or press of an input, with whether its sender has the owner's rights. It goes typed to a runner that
  * takes it so: the one there is by its own report, and one still to start by its host's.
  */
-function slackInput(slack: unknown, params: Record<string, unknown>, actorId: string, row: BridgeRow, hostFeatures: readonly string[]): ApiInput9 | undefined {
+function slackInput(slack: unknown, params: Record<string, unknown>, actorId: string, row: BridgeRow, hostFeatures: readonly string[], passes?: Record<string, string>): ApiInput9 | undefined {
   if (!isObject(slack) || typeof slack.userId !== "string" || !slack.userId) return undefined;
   const authority = slack.userId === row.ownerId || (row.ownerUserId && actorId === row.ownerUserId) ? "owner" : "driver";
   const typed = (row.runnerFeatures === null ? hostFeatures : (JSON.parse(row.runnerFeatures) as string[])).includes("typed-input");
@@ -122,7 +141,7 @@ function slackInput(slack: unknown, params: Record<string, unknown>, actorId: st
   const turn = slackTurnOf({ slack });
   if (!turn) return undefined;
   const input = typed && typeof params.input === "string" ? typedForm(params.input, turn) : undefined;
-  return input ? { authority, as: "typed", input, requestHash: requestHash("turns.send", params, slackForm(turn)) } : { authority, as: "slack-turn", turn: slackForm(turn) };
+  return input ? { authority, as: "typed", input, requestHash: requestHash("turns.send", params, slackForm(turn)) } : { authority, as: "slack-turn", turn: slackForm(turn), ...(passes ? { passes } : {}) };
 }
 
 /** Why a session cannot be delivered to a host at 9, before anything is sent. Undefined: it can. */
@@ -263,6 +282,8 @@ export function decode(raw: { t: string }, rows: BridgeRows): Decoded {
       const row = rows.byId(sessionId);
       return row ? { frame: { ...rest, sessionKey: row.key } } : { refused: UNKNOWN_SESSION, answer: { t: "token", id: frame.id, error: UNKNOWN_SESSION } };
     }
+    case "checked-out":
+      return rows.byId(frame.sessionId) ? { frame } : { refused: UNKNOWN_SESSION };
     case "preview":
     case "unpreview":
     case "secret-request":

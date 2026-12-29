@@ -8,6 +8,7 @@ import type { MutateReply, SummaryOccurrence, SummaryPub } from "../src/actors/o
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { conversationId, personKey } from "../src/actors/org/conversations.js";
+import { readSession } from "../src/actors/org/records.js";
 import { platformNeed } from "../src/actors/org/needs.js";
 import { acceptSummary, mutate } from "../src/actors/org/feed.js";
 import { FEED_TYPES_MAX, feedCursor, feedEnd, feedOf, type BotEvent, type FeedPage, type Sees } from "../src/actors/org/bot-feed.js";
@@ -133,7 +134,7 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
     const w = new World(org, sql);
     const nothing = async () => undefined as never;
     const out: OrgOut = {
-      computer: () => ({ start: nothing, stop: nothing, setAccess: nothing, setSurfaces: nothing, changed: nothing, accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }) }),
+      computer: () => ({ start: nothing, stop: nothing, setAccess: nothing, setSurfaces: nothing, changed: nothing, accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }), botGrants: async () => [], givableToBot: async () => null, putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }) }),
       log: (id) => ({
         setAccess: nothing,
         destroy: nothing,
@@ -170,13 +171,14 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
           return { ok: true, id: entry.id, duplicate, outcome } as never;
         },
       }),
-      slack: () => ({ announce: async () => ({ threadKey: "T1:C1:1.2" }), notify: nothing, sessionGone: nothing }),
+      slack: () => ({ announce: async () => ({ threadKey: "T1:C1:1.2" }), notify: nothing, sessionGone: nothing, dropBotApp: async () => ({ ok: true }) }),
       live: () => ({ publish: async () => ({ head: "" }) }),
       created: nothing,
       installationIndexed: nothing,
       boardRepository: async () => null,
       account: () => null,
       attachments: () => null,
+      members: async (people) => people,
       fetch: (url, init) => fetch(url, init),
     };
     org.out = out;
@@ -395,7 +397,7 @@ describe("feedOf: whose rows", () => {
       send(w.sql, agent(WORK), "thread.attention", { sid: WORK, what: "Under the conversation" });
       // The self asks nobody by itself; one the platform raises on it is no conversation's.
       expect(send(w.sql, agent(BOT), "thread.attention", { sid: BOT, what: "The self's own" })).toMatchObject({ error: { reason: "bot_no_need" } });
-      transact(w.sql, Date.now(), (tx) => platformNeed(tx, { id: "nd_platform0002", session: { id: BOT, audience: "members" as never }, what: "The platform's", options: null }));
+      transact(w.sql, Date.now(), (tx) => platformNeed(tx, { id: "nd_platform0002", session: readSession(w.sql, BOT)!, what: "The platform's", options: null }));
       const needs = page(feedAll(w.sql, BOT, { types: ["need.opened"] })).events.map((e) => [e.sessionId, e.conversation, (e.data.need as { conversation: string | null }).conversation]);
       // The event's `conversation` is where it happened; the need's is whose work it is.
       expect(needs).toEqual([
@@ -412,7 +414,7 @@ describe("feedOf: whose rows", () => {
 
   it("keeps one opening of a platform need said again while it is open", async () => {
     await world((w) => {
-      const need = { id: "nd_platform0001", session: { id: TALK, audience: "members" as never }, what: "Connect the repository", options: null };
+      const need = { id: "nd_platform0001", session: readSession(w.sql, TALK)!, what: "Connect the repository", options: null };
       transact(w.sql, 1_000, (tx) => platformNeed(tx, need));
       transact(w.sql, 2_000, (tx) => platformNeed(tx, { ...need, what: "Connect the repository (still)" }));
       expect(w.sql.exec("SELECT created_at, what FROM need WHERE id = ?", need.id)).toEqual([{ created_at: 1_000, what: "Connect the repository (still)" }]);
