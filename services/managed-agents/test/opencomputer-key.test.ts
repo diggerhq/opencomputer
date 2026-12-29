@@ -51,6 +51,8 @@ describe("mintOpenComputerKey", () => {
  *
  * If this fails because you write `subject` somewhere else: before that write lands, the session's Computer must
  * forget its key and start again, and the doors must stop believing a key minted before it.
+ *
+ * It reads the source as text, so it does not see SQL joined from separate strings, or a write by hand in production.
  */
 it("is believed because a session is given its subject in one place, where the session is made", () => {
   // All of the source, as any of it can run in Org. A name may be quoted.
