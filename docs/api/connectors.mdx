@@ -33,6 +33,7 @@ curl -X PUT $API/connections/con_.../grants/user/me -H "x-api-key: $KEY"
 | Route | What it does |
 | --- | --- |
 | `POST /connectors` | Adds a server: `name`, `url`, and `auth` where needed. `201`, or `200` with the one already at that address |
+| `GET /connectors/catalogue` | Lists the ready-made services: `services`, each with its `id`, `name` and `connector`, the organization's connector for it or `null` |
 | `GET /connectors` | Lists them |
 | `GET /connectors/{connector}` | Reads one |
 | `PATCH /connectors/{connector}` | Changes its `name` |
@@ -55,6 +56,17 @@ Adding a server asks it how people connect:
 | `header` | It takes a key in a request header |
 
 If a server that signs people in also takes a key, add it with `"auth": "header"` to use the key instead.
+
+### Ready-made services
+
+The catalogue is a fixed list of services, such as Notion, Asana or HubSpot, that OpenComputer serves itself. Add one with only `catalogue`, an `id` from `GET /connectors/catalogue`:
+
+```bash
+curl $API/connectors -H "x-api-key: $KEY" -d '{"catalogue": "notion"}'
+# 201 {"id": "cn_...", "name": "Notion", "auth": "catalogue", "catalogue": "notion", ...}
+```
+
+It has `"auth": "catalogue"` and an address of OpenComputer's own, which is not worth showing. Adding it again returns the one there is. Each person who connects signs in at the service with their own account, and their connection reaches only that account. Services OpenComputer already connects to, such as Gmail and Linear, are not in it: see [Built-in services](#built-in-services). Where the catalogue is not offered, the list is empty and adding answers `503 catalogue_unavailable`.
 
 ## Connections
 
@@ -176,4 +188,4 @@ People and their API keys use these routes. An API key acts as the person who cr
 | `422 server_not_supported` | The address does not answer as an MCP server, or its sign-in cannot be used: it must support PKCE. The message says which |
 | `502 server_unreachable` | The server did not answer. Try again |
 
-{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,connect-page,header-form,sign-in,oauth,known-names,probe,network,mcp-route,service-grants}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}
+{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,catalogue,connect-page,header-form,sign-in,oauth,known-names,probe,network,mcp-route,service-grants}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}
