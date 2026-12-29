@@ -3,6 +3,7 @@
 
 import type { Bot, BotAudience, BotCard, BotDoc, BotEvent, BotGrants, BotNeed, BotProposal, BotUse, Conversation, GrantKind, NeedState } from "../../api-objects/bot.js";
 import type { UsedEntry } from "./bot-uses.js";
+import type { SpokenAt } from "./conversations.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
@@ -18,7 +19,7 @@ export type { Attachment, AttachmentExternal, AttachmentFailure, AttachmentMeta,
 export { AGENT_FIELDS, completeRefused, notCreator, urlRefused } from "./attachments.js";
 // The object store the API handler signs URLs of (work 126, section 5): Org's, so the route reaches it here.
 export { ATTACHMENT_BYTES_MAX } from "./limits.js";
-export { USE_FRESH_MS } from "./limits.js";
+export { MESSAGE_TEXT_MAX, USE_FRESH_MS } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 
 /** Who a caller is and the keys conversations go by, which the bots routes check before they ask Org. */
@@ -53,6 +54,8 @@ export interface SessionRow extends Session {
   published: boolean;
   /** The key a conversation is addressed by beneath its bot (design 028 7.5); null for any other thread. */
   conversation: string | null;
+  /** The member it is to look after (conversations.ts `holderOf`): its owner, but of a published bot's conversation its person; null for one of several. */
+  holder: string | null;
   /** On a bot: the end of its own log when it became one; null for a bot from its start, and for any other thread. */
   botFromSeq: number | null;
   /** When a bot is next checked in on, if nothing else wakes it (check-in.ts); null for any other thread, and one that is Done. */
@@ -450,6 +453,14 @@ export interface OrgExportTooLarge {
 
 export type BotSlackAct = "read" | "add" | "remove";
 
+/** A message someone wrote to a published bot in Slack. `id`: its turn's, which follows from the message, so that Slack's second delivery is the same turn. */
+export interface SlackMessage extends SpokenAt {
+  bot: string;
+  text: string;
+  id: string;
+  trace?: string;
+}
+
 export interface OrgRpc {
   /**
    * The store as it stands, for rehearsing the things migration on a copy (work 174). Operator only
@@ -526,6 +537,11 @@ export interface OrgRpc {
    * `adds`: whether the caller may add it, now.
    */
   botForSlack(p: Principal, bot: string, act: BotSlackAct): Promise<Reply<{ name: string; adds: boolean }>>;
+  /**
+   * Takes a message from Slack into the conversation it is in, made if there is none (design 031 6.2). `p`: the member who wrote it.
+   * Refused for each message whose writer may not talk to the bot (`not_in_audience`), or when the bot takes none.
+   */
+  takeFromSlack(p: Principal, m: SlackMessage): Promise<Reply<{ sessionId: string; made: boolean }>>;
   /** The Slack actor only: why the bot takes no message of this member's now, null where it does; `member` null for a Slack user linked to none. */
   closedTo(bot: string, member: string | null): Promise<Closed | null>;
   /** Every write of the bots API, under one `Idempotency-Key` rule. */

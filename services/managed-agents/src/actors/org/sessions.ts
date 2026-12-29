@@ -20,7 +20,7 @@ import { accessRows, audienceOf } from "./audience.js";
 import { closedOf, memberMoved } from "./bot-state.js";
 import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
-import { agentsOf, conversationsOf, isSelf, ofSpeaker, selfOf } from "./conversations.js";
+import { agentsOf, conversationsOf, isSelf, ofSeveral, ofSpeaker, selfOf } from "./conversations.js";
 import { parse } from "./parse-json.js";
 import { startRefusal } from "./placement.js";
 import { isConversation, readSession, threadOfTrack, type SessionRec } from "./records.js";
@@ -365,7 +365,8 @@ function refusalFrom(out: MutationOutcome): Refusal | null {
   return refusal(code, STATUS_OF[code] ?? 409, reason === undefined ? undefined : WORDS[reason], { ...more, reason });
 }
 
-const speakerOnly = (): Refusal => refusal("forbidden", 403, "Only the person whose conversation it is changes it, while they may talk to the bot.", { reason: "speaker_only" });
+const speakerOnly = (s: SessionRec): Refusal =>
+  refusal("forbidden", 403, ofSeveral(s) ? "This conversation is a thread in Slack that several people write in. Nobody changes it here." : "Only the person whose conversation it is changes it, while they may talk to the bot.", { reason: "speaker_only" });
 
 /** A bot's agent ends a thread with an outcome, which `archived` has no room for: said of the field that was sent. */
 const ended = (refused: Refusal | null): Refusal | null =>
@@ -380,7 +381,7 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     const fields = patch.title !== undefined || patch.archived !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
     // Of a published bot's conversation they are its person's, and not the bot's owner's (design 031 2).
     if (fields && isMember(p) && !holdsSession(sql, p, s))
-      return ofSpeaker(s) ? speakerOnly() : ownerOnly("Only the session's owner can rename, archive or change its settings.");
+      return ofSpeaker(s) ? speakerOnly(s) : ownerOnly("Only the session's owner can rename, archive or change its settings.");
     // An agent changes only what it acts on, and its parent, as `reach` has it; one that merely reads a thread changes nothing of it.
     if (fields && p.kind === "agent" && !["act", "tell"].includes(reach(sql, p, s) ?? "")) return notFound();
     const done = s.done_at;
@@ -425,7 +426,7 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
         }
       }
       if (!refused && patch.aside !== undefined) {
-        if (!holdsSession(sql, p, s)) refused = ofSpeaker(s) ? speakerOnly() : refusal("forbidden", 403, "Only the session's owner sets it aside.", { reason: "aside_owner_only" });
+        if (!holdsSession(sql, p, s)) refused = ofSpeaker(s) ? speakerOnly(s) : refusal("forbidden", 403, "Only the session's owner sets it aside.", { reason: "aside_owner_only" });
         else if (patch.aside !== null && !/^[\x21-\x7e]{1,255}$/.test(patch.aside)) refused = refusal("invalid_request", 400, "ref is 1 to 255 printable characters.", { field: "ref" });
         else {
           sql.exec("UPDATE session SET aside = ? WHERE id = ?", patch.aside, id);
