@@ -1266,6 +1266,8 @@ describe("what a published bot's session is handed", () => {
     // A helper's ask, in the name of the folder's last session, and one that names a session never here: not the host's own.
     expect(await token(BOTS, { bot: "bot_a", repos: ["acme/api"] })).toMatch(/has ended/);
     for (const more of [{}, { bot: "bot_a" }]) expect(await token("cs_keys00000000n0ne", { repos: ["acme/api"], ...more })).toMatch(/does not know that session/);
+    // The frame's reader refuses that one first; a session with no row is nobody's, not the owner's, here too.
+    for (const kind of ["github", "opencomputer"]) await inside(stub, (instance) => expect(instance.tokenFor({ t: "token", id: "t", sessionKey: "api:gone", kind, repos: ["acme/api"] }, false)).rejects.toThrow("has ended"));
     answer = () => { throw new Error("Org is away"); };
     expect(await token(BOTS)).toMatch(/Org is away/);
     expect(mints).toEqual([]);

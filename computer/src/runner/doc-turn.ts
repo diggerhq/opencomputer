@@ -9,7 +9,9 @@
 //   the whole session;
 // - it writes once: the first save ends it, and TRIES refused ones do too;
 // - what is over the size, or drops a person's lines, is refused here, in
-//   words. Org would make the latter a proposal to someone who is not there.
+//   words. Org would make the latter a proposal to someone who is not there;
+// - a published bot's write is always a proposal to its owner: the first ends it,
+//   not saved, so the session is compacted and what the Doc lacks is not lost.
 
 import { DOC_EDIT, DOC_READ, type Doc, edited, fetchDoc, saveDoc } from './doc-tools.js';
 import { CloudError } from './cloud.js';
@@ -95,7 +97,7 @@ export class DocTurn {
         this.saved = true;
         return 'Saved. End now, with no reply.';
       } catch (e) {
-        this.refused++;
+        this.refused = e instanceof CloudError && e.reason === 'proposed' ? TRIES : this.refused + 1;
         if (!(e instanceof CloudError && e.code === 'conflict')) throw e;
         this.doc = await fetchDoc(this.work);
         throw new Error(`the Doc was changed meanwhile. Take the change in and write it again. The Doc now:\n---\n${this.doc.text}\n---`);

@@ -171,7 +171,7 @@ The Doc:
 | Tool | Parameters | What it does |
 | --- | --- | --- |
 | `doc_read` | none | Reads the Doc and which lines a person wrote. |
-| `doc_edit` | `old`, `new` | Replaces `old`, which must occur once in the Doc as last read, with `new`. A change to a person's lines is proposed to them instead. Refused under a bot, whose Doc only the bot and people write. |
+| `doc_edit` | `old`, `new` | Replaces `old`, which must occur once in the Doc as last read, with `new`. A change to a person's lines is proposed to them instead. Refused under a bot, whose Doc only the bot and people write; a published bot's own change is always proposed to its owner. |
 
 `thread` is a session id (`cs_…`) or a link to it.
 

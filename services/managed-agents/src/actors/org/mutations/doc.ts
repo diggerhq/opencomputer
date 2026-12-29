@@ -9,6 +9,7 @@ import { isId } from "../../../ids/session-ids.js";
 import type { Principal } from "../../../auth/principal.js";
 import { crockfordId } from "../../../ids/crockford.js";
 import { isPerson } from "../audience.js";
+import { isPublished } from "../bot-state.js";
 import { parse } from "../parse-json.js";
 import { readSession, topOf, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
@@ -162,7 +163,8 @@ export function docOf(sql: Tx["sql"], top: Pick<SessionRec, "id">): { key: strin
  * `doc.save { sid | tid, baseRev, text, spans }` (design 026 6.3): the Doc belongs to the top-level
  * thread above `sid`, and is made by its first save. An older client's `tid` names the thread that
  * track became. The owner, or an agent of a thread in it, may save; of a bot's
- * Doc, no agent but the bot's own.
+ * Doc, no agent but the bot's own. Of a published bot's, no agent at all: its own offers each change to
+ * the owner, as an `edit` proposal, since what anyone tells the bot would else reach everyone it answers (design 031, guarantee 8).
  */
 const docSave: MutationFn = (tx, p, args) => {
   const { baseRev, text } = args;
@@ -182,10 +184,11 @@ const docSave: MutationFn = (tx, p, args) => {
   let spans: Span[];
   if (p.kind === "agent") {
     const moved = relocate(doc.text, parse<Span[]>(doc.spans, []), text);
-    if (!moved.kept) {
+    const published = isPublished(top);
+    if (!moved.kept || published) {
       const proposalId = isId("prp", args.proposalId) ? args.proposalId : crockfordId("prp");
       return refuseKeeping("refused", "proposed", { proposalId }, (k) =>
-        openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
+        openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: published ? "A change to the Doc" : "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
       );
     }
     spans = moved.spans;

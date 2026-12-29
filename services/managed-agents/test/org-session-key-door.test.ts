@@ -1,7 +1,6 @@
-import { env, SELF } from "cloudflare:test";
-import { SignJWT } from "jose";
+import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { publishedMayCall } from "../src/auth/published-routes.js";
+import { PUBLISHED_ROUTES, publishedMayCall } from "../src/auth/published-routes.js";
 import type { Principal } from "../src/auth/principal.js";
 import { admissionChanged } from "../src/actors/org/bot-state.js";
 import { becomeBot } from "../src/actors/org/conversations.js";
@@ -16,6 +15,7 @@ import { API_ROUTES } from "../src/http/api/route-table.js";
 import { seedPull } from "../src/http/api/result-merge.js";
 import type { Sql } from "../src/durable/sql.js";
 import { member, withActor } from "./org.test.js";
+import { keyed, signed } from "./session-key.js";
 
 /**
  * What a session's key opens (design 031 3.2), through the whole gateway. Permissions: a route let through here is one
@@ -56,16 +56,6 @@ const SESSION_API = [...new Set([...API_ROUTES.map(({ method, path }) => [method
 const filled = (route: string) => route.replaceAll("{}", "x1");
 /** One more a published bot has: the files sent to it in Slack. */
 const slackFile = (id: string) => `POST /computer/sessions/${id}/slack-file`;
-
-const signed = (claims: Record<string, unknown>) =>
-  new SignJWT(claims)
-    .setProtectedHeader({ alg: "HS256" }).setIssuer("opencomputer-edge").setAudience("managedagents").setExpirationTime("1h")
-    .sign(new TextEncoder().encode((env as unknown as { OC_MANAGED_AGENTS_SECRET: string }).OC_MANAGED_AGENTS_SECRET));
-/** `other`: the session `session_key` names, when not the principal's. */
-const keyed = (org: string, session: string | null, other = session) => {
-  const oc_principal = { org, subject: session, kind: "agent", via: "agent", session, scopes: ["sessions:read", "sessions:write"], audiences: [], admin: false, credential: { id: `sk:${org}:${session}:9999999999`, expiresAt: 9999999999 } };
-  return signed({ org_id: org, user_id: "computer", principal: "computer", ...(session ? { session_key: other, oc_principal } : {}) });
-};
 
 /** The refusal's reason and status, or null when the door let the request through (whatever the route then said). */
 async function refused(org: string, session: string | null, route: string, api = false, other = session): Promise<string | null> {
@@ -205,6 +195,13 @@ describe("a session's key at the platform's door", () => {
       for (const id of [BOT, WORK]) expect(await asOwner(id)).toEqual([403, 403, 403]);
       expect(await asOwner(THREAD)).toEqual([null, null, null]);
     });
+  });
+
+  it("lists these routes and no more: one added to the source is added here too, or fails", () => {
+    const granted = ["POST /mcp", "GET /connections", "POST /connections/[a-z0-9_-]+/fetch"];
+    const rows = [...granted, ...RUNNER, slackFile("cs_[0-9a-z]+")].map((r) => r.replace(" ", " /v1").replaceAll("{}", "[a-z0-9_]+"));
+    expect(PUBLISHED_ROUTES.map(([method, path]) => `${method} ${path.source.slice(1, -1).replaceAll("\\/", "/")}`).sort()).toEqual(rows.sort());
+    expect(PUBLISHED_ROUTES.every(([, { source, flags }]) => source.startsWith("^") && source.endsWith("$") && flags === "")).toBe(true);
   });
 
   it("matches a listed route whole, by its method and path", () => {

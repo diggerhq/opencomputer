@@ -61,7 +61,9 @@ const RUNNER: readonly Route[] = [
 
 const on = (routes: readonly Route[]) => (method: string, path: string): boolean => routes.some(([m, p]) => m === method && p.test(path));
 
+export const PUBLISHED_ROUTES: readonly Route[] = [...GRANTED, ...RUNNER];
+
 /** `path` as the platform has it, with its `/v1`. */
-export const publishedMayCall = on([...GRANTED, ...RUNNER]);
+export const publishedMayCall = on(PUBLISHED_ROUTES);
 /** Of those, the routes answered from the session's grants. */
 export const readsGrants = on(GRANTED);
