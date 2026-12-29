@@ -294,6 +294,8 @@ export class Tx {
       n.conversationKey ?? null,
     );
     // Whom it acts as is fixed here, and never written again (bot-state.ts).
+    // The only place a subject is given. A key says "person" from the Computer's copy of it, taken at start, and is
+    // believed (edge/session-key-door.ts), so a session that exists never gets one later (test/opencomputer-key.test.ts).
     const subject = n.published ? `bot:${n.id}` : n.parentSession ? (readSession(this.sql, n.parentSession)?.subject ?? null) : null;
     if (subject !== null) this.sql.exec("UPDATE session SET subject = ?, bot_audience = ?, published_from = ? WHERE id = ?", subject, n.published ? JSON.stringify(n.published.audience) : null, n.published?.from ?? null, n.id);
     if (n.parentSession) this.thing(n.parentSession);
