@@ -123,11 +123,13 @@ describe('apiHost', () => {
     t.a.onGateway({ t: 'start', id: 's2', session: its, epoch: 1, lastSeq: 0 }); // its folder, and not said
     t.a.onGateway({ t: 'start', id: 's3', session: spec, bot, epoch: 1, lastSeq: 0 }); // a person's folder
     t.a.onGateway(api('a1', 'turns.send', { session: its }));
+    t.a.onGateway(api('a2', 'turns.send', { session: its, bot }));
     await tick(5);
     expect(t.started).toEqual([]);
     expect(t.sent.flatMap((m) => (m.t === 'started' ? [m.error?.message] : []))).toEqual([
       'this release runs no published bot', "a published bot's folder, and no bot named", "a published bot, and another's folder"]);
-    expect(results(t.sent)[0]?.error?.message).toMatch(/no bot named/);
+    const said = Object.fromEntries(results(t.sent).map((m) => [m.id, m.error?.message]));
+    expect(said).toEqual({ a1: expect.stringMatching(/no bot named/), a2: expect.stringMatching(/this release runs no published bot/) });
   });
 
   it('serves a session with no runner from the host writer, hands it off to a runner it mints for, then serves from the runner', async () => {

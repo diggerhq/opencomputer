@@ -13,7 +13,7 @@
 // /proc/<codex>/environ. What another session cannot fake is where it runs:
 // each runner is a systemd unit, a cgroup of its own. So a connection is
 // forwarded only when the kernel says a process in this runner's cgroup
-// holds its other end (peer.ts). Processes inside the cgroup (Codex and the
+// holds its other end (../../peer.ts). Processes inside the cgroup (Codex and the
 // commands it runs for this session) may use it, as Claude's Bash may use
 // the proxy as this runner today. Without systemd units (a laptop, tests)
 // there is no such boundary, and the check is off only when the runner's
@@ -32,62 +32,20 @@
 //   next caller tries again.
 
 import net from 'node:net';
-import { performance } from 'node:perf_hooks';
 import { log } from '../../../log.js';
-import { type Refusal, type Roots, attest, ROOTS } from './peer.js';
+import { admits, type PeerCheckOptions } from '../../peer.js';
 
 export interface Loopback {
   port: number;
   close(): void;
 }
 
-export interface LoopbackOptions {
-  /** Attest each peer's cgroup (peer.ts); false only where runners have no cgroup of their own. */
-  peerCheck: boolean;
-  /** A peer was refused, or attesting one took over `SLOW_CHECK_MS` (telemetry; not every check: Codex connects per request). */
-  checked?(c: PeerCheck): void;
-  /** Where /proc and the cgroup tree are (tests). */
-  roots?: Roots;
-}
-
-export interface PeerCheck {
-  ok: boolean;
-  code?: Refusal | 'not_loopback';
-  ms: number;
-  pids?: number;
-  fds?: number;
-}
-
-/** An accepted check this slow is reported; a refusal always is. */
-export const SLOW_CHECK_MS = 5;
-
-/** A peer on this machine's loopback (IPv4, or IPv4 mapped into IPv6). */
-export function isLoopbackPeer(address: string | undefined) {
-  return address === '127.0.0.1' || address === '::ffff:127.0.0.1';
-}
-
 /** A forwarder from 127.0.0.1:<port> to the unix socket `socket`, for peers in this runner's cgroup. */
-export function listen(socket: string, o: LoopbackOptions): Promise<Loopback> {
+export function listen(socket: string, o: PeerCheckOptions): Promise<Loopback> {
   const conns = new Set<net.Socket>();
   let port = 0;
   const server = net.createServer({ pauseOnConnect: true }, (inbound) => {
-    if (!isLoopbackPeer(inbound.remoteAddress)) {
-      log.warn(`codex loopback: refused a peer at ${inbound.remoteAddress}`);
-      o.checked?.({ ok: false, code: 'not_loopback', ms: 0 });
-      return void inbound.destroy();
-    }
-    if (o.peerCheck) {
-      const t0 = performance.now();
-      const a = attest(inbound.remotePort ?? 0, port, o.roots ?? ROOTS, codexPids);
-      const ms = performance.now() - t0;
-      const took = ms.toFixed(2);
-      if (!a.ok || ms > SLOW_CHECK_MS) o.checked?.({ ok: a.ok, ...(a.ok ? {} : { code: a.code }), ms, pids: a.pids, fds: a.fds });
-      if (!a.ok) {
-        log.warn(`codex loopback: refused a connection from port ${inbound.remotePort}: ${a.why} (${took} ms, ${a.pids ?? 0} pids, ${a.fds ?? 0} fds)`);
-        return void inbound.destroy();
-      }
-      log.info(`codex loopback: pid ${a.pid} attested in ${took} ms (${a.pids} pids, ${a.fds} fds)`);
-    }
+    if (!admits(inbound, port, { ...o, name: 'codex loopback', likely: codexPids })) return void inbound.destroy();
     forward(inbound);
   });
   const forward = (inbound: net.Socket) => {
@@ -127,13 +85,13 @@ export function listen(socket: string, o: LoopbackOptions): Promise<Loopback> {
   });
 }
 
-/** This runner's live Codex app-servers: the peer check reads their fd tables first (peer.ts). */
+/** This runner's live Codex app-servers: the peer check reads their fd tables first (../../peer.ts). */
 export const codexPids = new Set<number>();
 
 let shared: Promise<Loopback> | undefined;
 
 /** This runner's one forwarder to `socket`, made on first use; closed when the process exits. */
-export function loopback(socket: string, o: LoopbackOptions): Promise<Loopback> {
+export function loopback(socket: string, o: PeerCheckOptions): Promise<Loopback> {
   if (!shared) {
     shared = listen(socket, o);
     shared.then(

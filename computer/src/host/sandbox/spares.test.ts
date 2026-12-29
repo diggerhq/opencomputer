@@ -53,6 +53,7 @@ function rig(o: { settleMs?: number; deferMs?: number; fail?: Partial<Record<'cr
         return step(`up ${id}`, { pid: 5, startMs: 33, tokens: { close: () => void log.push('tokens closed') } });
       },
       pid: (id) => step(`pid ${id}`, 7),
+      rewriteDefinition: (id) => void log.push(`definition ${id} of ${records.get(id)?.person}`),
       remove: (id) => step(`remove ${id}`, !o.stays),
       stop: (id, seconds) => step(`stop ${id} ${seconds}`, undefined),
       diagnose: async () => 'boom',
@@ -85,6 +86,7 @@ describe('a spare container', () => {
     t.log.length = 0;
     const b = await t.bind(id, spec, {});
     expect(t.log).toEqual([
+      `definition ${id} of pat`, // the folder's own: a spare had none
       'dirs C1:1.1 hello',
       `mint ${id} RUN/${id} sdk=-`, // a new thread: no transcript
       `pid ${id}`,
