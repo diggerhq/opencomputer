@@ -145,6 +145,7 @@ export function ask(tx: Tx, p: Principal, args: { sid: unknown; kind: unknown; r
   const proposal: BotProposal = { kind, id, name, label, rights, ...(tools ? shown(tools) : {}), ...(file ? { file } : {}), audience: JSON.parse(audience), asked: { sessionId: s.id, reason: args.reason, at: new Date(tx.now).toISOString() } };
   const needId = addNeed(tx, { sessionId: bot.id, ...question(bot, proposal), recommend: null, holds: null, proposal });
   asked(tx, needId, s.id);
+  tx.owe({ group: `ask-slack:${needId}`, call: "Slack.askOwner", body: { sessionId: bot.id, needId } });
   tx.occurFor("thread.attention", bot, byOf(p));
   return reply;
 }

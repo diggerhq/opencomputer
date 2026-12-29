@@ -59,6 +59,10 @@ export interface Notice {
   to?: { user: string; why: "not_linked" | "not_in_audience" };
   /** What everyone there is told, of a message the bot took (bot-lines.ts). */
   text?: string;
+  /** `text` is Slack's own markup, set small, as what is said about the conversation and not in it. */
+  small?: true;
+  /** A page to open, as a button under it. What it leads to is decided there: nothing pressed in Slack is heard (6.5). */
+  open?: { label: string; url: string };
   /** What tells it from another, and what `bot_notices` remembers one with `to` by. */
   place: string;
   channel: string;
@@ -70,6 +74,8 @@ export interface Notice {
 
 /** How long a notice Slack does not take, for its rate limit, is tried. Then it is dropped, which is no error. */
 export const NOTICE_MS = 10 * 60_000;
+/** One that is as true later, and that nothing else says in Slack, is tried this long. */
+export const KEPT_MS = 24 * 60 * 60_000;
 /** A thread is told once, and one that is still used after this once more. */
 export const TOLD_MS = 30 * 24 * 60 * 60_000;
 /** A message is asked of Slack, and taken, until it is this old: after that an answer is none. Longer than Slack repeats an event. */
@@ -208,6 +214,7 @@ export interface InSlack {
   token: string;
   /** When it was installed, the last time (ms). */
   since: number;
+  attempt: string;
 }
 
 /** Null when it is not in Slack, or its token does not open. */
@@ -220,7 +227,7 @@ async function opened(at: BotAppsAt, by: "attempt" | "bot", id: string): Promise
   const row = at.sql.exec<{ bot: string; attempt: string; team_id: string; bot_user: string; bot_token: string; since: number }>(`SELECT bot, attempt, team_id, bot_user, bot_token, since FROM bot_apps WHERE ${by} = ? AND bot_token IS NOT NULL`, id)[0];
   if (!row) return null;
   try {
-    return { bot: row.bot, team: row.team_id, user: row.bot_user, sealed: row.bot_token, since: row.since, token: await unseal(row.bot_token, at.sealKey, "bot-slack-app", secretContext(at.org, row.bot, row.attempt)) };
+    return { bot: row.bot, attempt: row.attempt, team: row.team_id, user: row.bot_user, sealed: row.bot_token, since: row.since, token: await unseal(row.bot_token, at.sealKey, "bot-slack-app", secretContext(at.org, row.bot, row.attempt)) };
   } catch {
     unreadable(row.bot, row.attempt);
     if (by === "bot") throw new Error("bot app unavailable"); // A writer retries a failed lookup. Only absence means detached.
@@ -238,16 +245,24 @@ function unreadable(bot: string, attempt: string): void {
 }
 
 /** Owes a line, in the caller's transaction. Those of a `group` go one after another. One for everyone there is never a channel's own: where its thread is not known, nothing is said. */
-export const oweNotice = (tx: Sql, group: string, notice: Omit<Notice, "until">): void => {
+export const oweNotice = (tx: Sql, group: string, notice: Omit<Notice, "until">, { at = Date.now(), lasts = NOTICE_MS } = {}): void => {
   if (notice.text && !notice.thread && !notice.channel.startsWith("D")) return;
-  owed.add(tx, { group: `bot:${notice.attempt}:${group}`, call: "botNotice", body: { ...notice, until: Date.now() + NOTICE_MS } satisfies Notice, schedule: { first: POST_SCHEDULE, every: NOTICE_MS } });
+  owed.add(tx, { group: `bot:${notice.attempt}:${group}`, call: "botNotice", body: { ...notice, until: at + lasts } satisfies Notice, at, schedule: { first: POST_SCHEDULE, every: NOTICE_MS } });
+};
+
+/** The blocks of a line that is more than its text. */
+const drawn = ({ text, small, open }: Notice): { blocks?: object[] } => {
+  if (!text || !(small || open)) return {};
+  const words = { type: "mrkdwn", text };
+  return { blocks: [small ? { type: "context", elements: [words] } : { type: "section", text: words }, ...(open ? [{ type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: open.label }, url: open.url }] }] : [])] };
 };
 
 /**
  * Owed: the bot's app says a line, as to one person why it does not answer them (6.3). `byWriter`: has the writer of that place
  * post it, in its order (6.4), and says whether it took it; it does not where there is none.
  */
-export async function tellNotice(at: BotAppsAt, { attempt, place, channel, thread, to, text: open, until }: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key?: string }) => Promise<boolean>): Promise<void> {
+export async function tellNotice(at: BotAppsAt, notice: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key?: string }) => Promise<boolean>): Promise<void> {
+  const { attempt, place, channel, thread, to, text: open, until } = notice;
   /** Not said, so the place is not one that was told. */
   const unsaid = () => at.sql.exec("DELETE FROM bot_notices WHERE attempt = ? AND place = ?", attempt, place);
   const app = await tokenOf(at, attempt);
@@ -262,12 +277,14 @@ export async function tellNotice(at: BotAppsAt, { attempt, place, channel, threa
     (to!.why === "not_linked"
       ? `I can't answer you yet. I answer people whose Slack is linked to OpenComputer, and yours isn't. Link it here: ${at.origin}/managed-agents/connections`
       : "I can't answer you. My owner chose whom I answer, and you are not on that list.");
-  const args = { channel, ...(thread ? { thread_ts: thread } : {}), ...(alone ? { user: to.user } : {}), text, unfurl_links: false };
+  const args = { channel, ...(thread ? { thread_ts: thread } : {}), ...(alone ? { user: to.user } : {}), text, ...drawn(notice), unfurl_links: false };
   // With a key the writer looks for what it posted, and posts it again when it is not there. What one person alone sees never is.
   const key = alone ? {} : { key: `notice:${place}:${until}` };
   if ((thread || direct) && (await byWriter({ bot: app.bot, team: app.team, channel, thread: direct ? null : thread! }, { method, args, ...key }))) return;
   const answer = await slackApi(app.token, method, args);
-  if (slackRateLimited(answer) && Date.now() < until) throw new RetryAfter(`${method}: ${answer.error}`, answer.retryAfterMs ?? 0);
+  // A line that is to be read is better said twice than not at all.
+  const again = notice.small || notice.open ? slackUnanswered(answer) : slackRateLimited(answer);
+  if (again && Date.now() < until) throw new RetryAfter(`${method}: ${answer.error}`, answer.retryAfterMs ?? 0);
   if (answer.ok) return;
   unsaid();
   if (slackTokenDead(answer)) return gone(at, attempt, app);
