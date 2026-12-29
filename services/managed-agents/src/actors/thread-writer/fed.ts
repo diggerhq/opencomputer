@@ -8,6 +8,7 @@
 
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
 import { seen, type Call as FoldCall, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { alarms } from "../../durable/alarms.js";
 import type { Call, Dispatch, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
@@ -21,8 +22,9 @@ import { about, advance, holds, mark, marked, read, retired } from "./store.js";
 
 /** How long a call waits for the `open` of its turn, which may arrive after the turn's first events. */
 export const PLACE_MS = 30_000;
-/** Turns remembered as waited for. */
-const UNTIL_MAX = 50;
+/** Per writer, across every missing root. No copy of an event is queued here. */
+const MAX_WAITING = 128;
+const MAX_BYTES = 256 * 1024;
 /** What a call fails with whose turn no `open` told the place of. It is not sent anywhere else. */
 export const NO_PLACE = "no_place";
 
@@ -59,9 +61,9 @@ export class Fed {
   /** The turn of the call that is being handed to the dispatch, when the call names one. */
   private calling: string | undefined;
   /** Calls of a bot's turn whose place no `open` has told yet, in order (`placed`). */
-  private unplaced: { whose: Whose; until: number; go(at: Where | undefined): void }[] = [];
-  /** The turns such calls wait for, and until when. A turn that was waited for in vain is not waited for again. */
-  private readonly until = new Map<string, number>();
+  private unplaced: { whose: Whose; until: number; bytes: number; go(at: Where | undefined): void }[] = [];
+  private eventsWaiting = 0;
+  private bytesWaiting = 0;
   private waiting: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly o: FedOptions) {}
@@ -134,41 +136,78 @@ export class Fed {
     this.now = undefined;
   }
 
-  /**
-   * An `open` told where turns are asked from: what waited for one of them goes, in the order it was made. `over`: none
-   * is waited for any more. Only a call made before its turn's `open` arrived ever waits, as the Computer's calls may
-   * overtake each other; a turn whose `open` came first asks its place and has it.
-   */
-  placed(over = false): void {
+  /** Record the deadline even across eviction. An answered turn needs no extra row. */
+  accepts(turn: string): boolean {
+    const row = this.o.sql.exec<{ since: number; ended: number | null }>("SELECT since, ended FROM missing WHERE turn = ?", turn)[0];
+    if (!row) return true;
+    if (row.ended !== null) return false;
+    if ((this.o.now ?? Date.now)() >= row.since + PLACE_MS) {
+      this.fail(turn);
+      return false;
+    }
+    this.o.sql.exec("DELETE FROM missing WHERE turn = ?", turn);
+    return true;
+  }
+
+  private fail(turn: string): void {
+    const now = (this.o.now ?? Date.now)();
+    const [row] = this.o.sql.exec<{ since: number }>("UPDATE missing SET ended = ? WHERE turn = ? AND ended IS NULL RETURNING since", now, turn);
+    if (row) this.o.emit("thread.no_place", { gateway_session_id: read(this.o.sql)?.session, public_turn_id: turn, waited_ms: now - row.since }, "warn");
+  }
+
+  /** A cold writer also ends the wait without traffic. */
+  expire(): void {
+    const now = (this.o.now ?? Date.now)();
+    for (const { turn } of this.o.sql.exec<{ turn: string }>("SELECT turn FROM missing WHERE ended IS NULL AND since <= ?", now - PLACE_MS)) this.fail(turn);
+    this.placed();
+    const next = this.o.sql.exec<{ since: number }>("SELECT since FROM missing WHERE ended IS NULL ORDER BY since LIMIT 1")[0];
+    if (next) alarms.set(this.o.sql, "place", next.since + PLACE_MS);
+  }
+
+  /** A fold keeps processing events while a call waits. Bound that work as well as the waiting calls. */
+  private account(event: FedEvent | FedDelta): void {
+    if (!this.unplaced.length) return;
+    this.bytesWaiting += new TextEncoder().encode(JSON.stringify(event)).length;
+    if (++this.eventsWaiting > MAX_WAITING || this.bytesWaiting > MAX_BYTES) this.placed(false, undefined, true);
+  }
+
+  /** The fold closes in order. When the next known turn starts, a missing predecessor cannot hold its close. */
+  placed(over = false, started?: string, full = false): void {
     const now = (this.o.now ?? Date.now)();
     const waiting = this.unplaced;
     if (!waiting.length) return;
     this.unplaced = [];
+    const row = read(this.o.sql);
     for (const one of waiting) {
-      const row = read(this.o.sql);
       const at = row ? placeOf(this.o.sql, row.thread, one.whose) : undefined;
-      if (at || over || !row || now >= one.until) one.go(at);
-      else this.unplaced.push(one);
+      if (at || over || !row) one.go(at);
+      else if (full || now >= one.until || (started !== undefined && started !== one.whose.turn)) {
+        this.fail(one.whose.turn!);
+        one.go(undefined);
+      } else this.unplaced.push(one);
     }
     clearTimeout(this.waiting);
     this.waiting = undefined;
     this.wait();
   }
 
-  /** The place of a call whose turn has none yet: once its `open` tells it, or undefined after `PLACE_MS`. */
-  private place(whose: Whose): Promise<Where | undefined> {
+  private place(whose: Whose, call?: FoldCall): Promise<Where | undefined> {
     const now = (this.o.now ?? Date.now)();
     const { turn } = whose;
     if (turn === undefined || this.leaving) return Promise.resolve(undefined);
-    const until = this.until.get(turn) ?? now + PLACE_MS;
-    if (!this.until.has(turn)) {
-      // Only so that a turn is not waited for twice, so the oldest may go.
-      if (this.until.size >= UNTIL_MAX) this.until.delete(this.until.keys().next().value!);
-      this.until.set(turn, until);
+    if (this.o.sql.exec("INSERT OR IGNORE INTO missing (turn, since) VALUES (?, ?) RETURNING turn", turn, now).length) alarms.set(this.o.sql, "place", now + PLACE_MS);
+    const [row] = this.o.sql.exec<{ since: number; ended: number | null }>("SELECT since, ended FROM missing WHERE turn = ?", turn);
+    if (!row || row.ended !== null) return Promise.resolve(undefined);
+    const until = row.since + PLACE_MS;
+    const bytes = new TextEncoder().encode(JSON.stringify({ whose, call })).length;
+    if (now >= until || this.unplaced.length >= MAX_WAITING || this.unplaced.reduce((n, w) => n + w.bytes, bytes) > MAX_BYTES) {
+      this.fail(turn);
+      this.placed(false, undefined, true);
+      return Promise.resolve(undefined);
     }
-    if (now >= until) return Promise.resolve(undefined);
     return new Promise((go) => {
-      this.unplaced.push({ whose, until, go });
+      if (!this.unplaced.length) this.eventsWaiting = this.bytesWaiting = 0;
+      this.unplaced.push({ whose, until, bytes, go });
       this.wait();
     });
   }
@@ -260,6 +299,7 @@ export class Fed {
     let made: Feed | undefined;
     const send = this.sender(row, place, () => made);
     made = new Feed(kept, {
+      ...(row.thread.bot !== undefined && row.thread.ts === null ? { account: (event: FedEvent | FedDelta) => this.account(event) } : {}),
       send,
       // A read that fails is tried again by the feed, slower each time; said each time, or a writer that can never read its log looks well.
       log: async (after) => {
@@ -346,13 +386,13 @@ export class Fed {
       if (!at && state.thread.bot !== undefined && call.to !== "log" && call.to !== "channel") {
         at = placeOf(this.o.sql, state.thread, whose);
         if (!at) {
-          return this.place(whose).then((place) => {
+          return this.place(whose, call).then((place) => {
             if (place) return sent(call, whose, place);
-            if (!this.leaving && !retired(this.o.sql)) this.o.emit("thread.no_place", { gateway_session_id: state.session, ...(whose.turn === undefined ? {} : { public_turn_id: whose.turn }), to: call.to }, "warn");
             return { type: "failed", code: NO_PLACE };
           });
         }
       }
+      if (at && call.to === "session" && call.status === "processing" && whose.turn && this.unplaced.length) this.placed(false, whose.turn);
       this.calling = turnOf(call);
       if (call.to === "message" && call.intent.op === "stop") this.stopped.add(call.intent.ts);
       try {

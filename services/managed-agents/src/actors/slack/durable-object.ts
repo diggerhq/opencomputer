@@ -873,7 +873,6 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       return orgOf(this.env, this.org()).linkPerson(from, to);
     }
     if (call === "eraseWriter") return threadWriterOf(this.env, (body as { id: string }).id).erase();
-    if (call === "detachWriters") return this.detachWriters((body as { bot: string }).bot);
     if (call === "changed") return computerOf(this.env, this.org()).changed("slack");
     if (call === "memberLeft") return computerOf(this.env, this.org()).memberLeft(body as string);
     if (call === "post") {
@@ -894,17 +893,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     console.warn(JSON.stringify({ level: "warn", event: "slack.owed_unknown", call }));
   }
 
-  /** Each of the bot's writers drops the token it has. Told again from the start when one does not answer. */
-  private async detachWriters(bot: string): Promise<void> {
-    for (let after = ""; ; ) {
-      const page = writers.ofBot(this.sql, bot, after, 50);
-      await Promise.all(page.map(({ id }) => threadWriterOf(this.env, id).detached()));
-      if (page.length < 50) return;
-      after = page.at(-1)!.session;
-    }
-  }
-
-  /** Whether the thread's writer answers for the post: it took it, or nobody may send it: its session is deleted, or the post is not for its place. */
+  /** Whether the thread's writer answers for the post: it took it, refused a different place, or its session is deleted. */
   private async byWriter({ method, body }: OwedPost, writer: NonNullable<OwedPost["writer"]>): Promise<boolean> {
     const { teamId, channelId, threadTs } = parseSessionKey(writer.thread)!;
     const answer = await threadWriterOf(this.env, writer.id).post({
@@ -1525,9 +1514,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   }
 
   async dropBotApp(p: Principal, bot: string): ReturnType<SlackRpc["dropBotApp"]> {
-    const dropped = await dropBotApp(await this.botAppsFor(p), bot);
-    this.ctx.waitUntil(this.sendOwedNow());
-    return dropped;
+    return dropBotApp(await this.botAppsFor(p), bot);
   }
 
   async installBotApp(p: Principal, attempt: string, returns: number, back: Parameters<SlackRpc["installBotApp"]>[3]): ReturnType<SlackRpc["installBotApp"]> {

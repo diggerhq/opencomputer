@@ -186,8 +186,6 @@ export interface ThreadWriterRpc {
   deltas(input: ThreadFed & { deltas: FedDelta[] }): Promise<void>;
   /** The log holds everything up to `seq`. Owed by the log, at least once. */
   committed(input: ThreadFed & { seq: number }): Promise<void>;
-  /** A bot's place only: its app was taken out of Slack here, so its token is not to be used again. Said again it changes nothing. */
-  detached(): Promise<void>;
   /** The row, or null for a thread nothing was opened on. */
   state(): Promise<ThreadState | null>;
   /** The city it runs in, or null when not known. Stores nothing. */

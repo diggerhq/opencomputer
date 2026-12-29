@@ -78,6 +78,8 @@ export interface Shortened {
 }
 
 export interface FeedOptions {
+  /** Count inputs while a bot DM is waiting for its root. */
+  account?(event: FedEvent | FedDelta): void;
   /** Send a call and say how it ended: to Slack under the generation that holds the thread, or to nobody (shadow). `whose`: a bot's (asked.ts). */
   send(call: Call, whose?: Whose): Promise<Outcome>;
   /**
@@ -352,6 +354,7 @@ export class Feed {
   deltas(epoch: number, deltas: FedDelta[]): void {
     if (epoch !== this.epoch) return;
     this.event(() => {
+      if (this.o.account) for (const delta of deltas) this.o.account(delta);
       this.waiting.push(...deltas);
       if (this.waiting.length > HELD_MAX) this.waiting.splice(0, this.waiting.length - HELD_MAX);
       this.drain();
@@ -412,6 +415,7 @@ export class Feed {
   }
 
   private fold(e: FedEvent): void {
+    this.o.account?.(e);
     this.applied = e.seq;
     const d = e.data as { blockId?: string } | null;
     if (e.type === "message.received" && e.turnId !== this.turn) this.first = this.at = undefined;

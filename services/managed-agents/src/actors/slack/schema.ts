@@ -73,9 +73,4 @@ export const STEPS: ((sql: Sql) => void)[] = [
     sql.exec("CREATE INDEX whom_ts ON whom (ts)");
     sql.exec("CREATE INDEX whom_missed ON whom (key, ts) WHERE missed = 1");
   },
-  // Whose app a writer writes with, null for the main one: the bot's writers are told when its app goes (writers.ts).
-  (sql) => {
-    sql.exec("ALTER TABLE writer ADD COLUMN bot TEXT");
-    sql.exec("CREATE INDEX writer_bot ON writer (bot, session_id) WHERE bot IS NOT NULL");
-  },
 ];

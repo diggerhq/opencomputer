@@ -34,6 +34,7 @@ export function misplaced(state: ThreadState | null, { org, thread, args }: Thre
   if (thread.bot === undefined && state?.thread.bot === undefined && state?.holder !== "platform") return undefined;
   const elsewhere = (named: unknown, own: string | null) => typeof named === "string" && named !== own;
   if (!state || state.org !== org || !samePlace(state.thread, thread) || elsewhere(args.channel, state.thread.channel)) return "wrong_place";
+  if (thread.bot !== undefined && thread.ts !== null && elsewhere(args.thread_ts, thread.ts)) return "wrong_place";
   return state.holder === "platform" ? undefined : "not_held";
 }
 

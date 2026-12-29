@@ -18,7 +18,12 @@ export const KEPT = 50;
 /** Turns the harness began by itself that are remembered after they ran. */
 const SELF_KEPT = 8;
 
-export const askedTable = (sql: Sql): void => void sql.exec("CREATE TABLE asked (turn TEXT PRIMARY KEY, dispatched INTEGER NOT NULL, root TEXT, person TEXT)");
+export function askedTable(sql: Sql): void {
+  sql.exec("CREATE TABLE asked (turn TEXT PRIMARY KEY, dispatched INTEGER NOT NULL, root TEXT, person TEXT)");
+  // Only missing opens. A failed turn keeps its id until session deletion so a replay cannot revive it.
+  sql.exec("CREATE TABLE missing (turn TEXT PRIMARY KEY, since INTEGER NOT NULL, ended INTEGER)");
+  sql.exec("CREATE INDEX waiting ON missing(since) WHERE ended IS NULL");
+}
 
 /** What a turn was asked with is what its first `open` said. In `open`'s transaction. */
 export function keepAsked(sql: Sql, turns: AskedTurn[]): void {

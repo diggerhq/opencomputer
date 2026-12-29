@@ -103,9 +103,18 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     let lost = false;
     const platform = this.sql.transaction(() => {
       const was = read(this.sql);
+      const bot = input.surface.thread.bot !== undefined;
       const refused = bind(this.sql, input);
       // A late one's turn may still be to answer. Before the feed, which may send for it at once.
-      if ((!refused || refused === "late") && input.asked) keepAsked(this.sql, input.asked);
+      if ((!refused || refused === "late") && bot && input.asked) {
+        const accepted = input.asked.filter(({ turn }) => {
+          if (this.fed.accepts(turn)) return true;
+          this.emit("thread.open_refused", { reason: "no_place", public_turn_id: turn }, "warn");
+          return false;
+        });
+        keepAsked(this.sql, accepted);
+        if (!accepted.length) return undefined;
+      }
       // A later turn's is here already, and armed what this one would: taken, so that it is owed no more.
       if (refused === "late") return undefined;
       // Not this writer's session, or a deleted one: nothing is folded, armed or read for it.
@@ -129,7 +138,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     // Calls of this turn that came before it.
     if (input.asked) this.fed.placed();
     // The token too is there before the first text needs it, and is the app's that is in Slack now. Beside the turn:
-    // neither this `open` nor a send waits for the answer.
+    // only a send without a current lease needs the answer.
     if (platform) this.ctx.waitUntil(platform.slack.refresh().catch(() => undefined));
     // Not waited for: the turn does not wait for what an earlier one could not show.
     if (lost) this.ctx.waitUntil(this.sendOwed());
@@ -226,6 +235,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     }
     await alarms.run(this.sql, Date.now(), {
       owed: () => this.sendOwed(),
+      place: async () => this.fed.expire(),
       [REREAD_PURPOSE]: async () => {
         // Deleted while the log was read: `erase` cleared every alarm, and none is set again.
         const wait = await this.fed.reread();
@@ -234,10 +244,6 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     });
     if (retired(this.sql)) return;
     reportLost(this.sql, this.emit);
-  }
-
-  async detached(): Promise<void> {
-    this.place?.slack.detached();
   }
 
   async state(): Promise<ThreadState | null> {
@@ -280,6 +286,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
         const { slack: connected } = await slackOf(this.env, org).forHost();
         return connected ? { token: connected.botToken, user: connected.botUserId } : null;
       },
+      background: (work) => this.ctx.waitUntil(work),
+      lookupFailed: () => this.emit("thread.bot_lookup_failed", {}, "warn"),
       taken: (ts) => dispatch.made(ts),
     });
     const dispatch: Dispatch = new Dispatch(this.sql, {
