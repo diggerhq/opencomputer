@@ -56,6 +56,7 @@ describe("a published bot's folder", () => {
     expect(JSON.parse(definitionText(BOT)!)).toEqual({ repos: [repo('alpha')] });
     expect(definitionOf({ dir: 'slack-U1' }).repos).toEqual([repo('secret')]);
     expect(definitionText('slack-U1')).toContain('secret');
+    expect(definitionText()).toBeUndefined(); // a spare: anyone's thread may take it
   });
 
   it('loses the clone, the registries and the record line of a repository that left the list; a person\'s stay', async () => {
