@@ -1,0 +1,140 @@
+// Entry point: reads the config, starts the network and live workers, and runs the window.
+namespace ocdesk
+
+const DEFAULT_EDGE: str = "https://app.opencomputer.dev"
+
+/// `OC_EDGE` (default prod), `OC_API_KEY` (skips browser sign-in), `OCDESK_STATE_DIR`
+/// (default `$XDG_CONFIG_HOME/ocdesk` or `~/.config/ocdesk`).
+fn read_config() -> Config needs { std.sys.Env } {
+    let edge = std.sys.Env.var("OC_EDGE") ?? DEFAULT_EDGE
+    while edge.ends_with("/") { edge = edge[0..edge.len() - 1].clone() }
+    let state_dir = std.sys.Env.var("OCDESK_STATE_DIR") ?? ""
+    if state_dir.is_empty() {
+        let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+        let home = std.sys.Env.var("HOME") ?? ""
+        state_dir = if !xdg.is_empty() { "$xdg/ocdesk" } else if !home.is_empty() { "$home/.config/ocdesk" } else { "" }
+    }
+    let insecure = edge.starts_with("http://")
+    Config { edge, api_key: std.sys.Env.var("OC_API_KEY") ?? "", state_dir, insecure }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let cfg = read_config()
+        if cfg.insecure {
+            std.sys.Stdio.eprintln("ocdesk: ${cfg.edge} is plain http; use this only with a local test edge")
+        }
+        let client = http.ClientReactorConfig { allow_http: cfg.insecure, allow_private_ips: cfg.insecure }
+        provide { std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(client), ui.WindowHost } {
+            let hub = std.sync.Shared.new_mutex<Hub>(Hub {})
+            let code = scope {
+                let net = fork { net_worker(hub.share(), cfg) }
+                let live = fork { live_worker(hub.share(), cfg) }
+                run_window(mut hub)
+                std.sync.Shared.with_mutex(hub, { mut h => h.quit = true })
+                let _ = net.join()
+                let _ = live.join()
+                0u8
+            }
+            std.sync.Shared.release_mutex(move hub)
+            code
+        }
+    }
+}
+
+fn run_window(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>) needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s = State {}
+    let f = Follow {}
+    while !r.should_exit() {
+        follow_end(mut r, s, mut f)
+        r.sh.clear()
+        r.sh.window(ui.app.MAIN, "OpenComputer", 1040.0, 700.0)
+        r.sh.every("drain", std.time.millis(100), .Tick)
+        r.reconcile_windows()
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { break }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        draw(s, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    step(mut s, move msg, mut hub)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => { pump = .Done }
+            }
+        }
+    }
+}
+
+/// Where the transcript's scroll stood when it was last moved to the end.
+struct Follow {
+    pin: u64 = 0,
+    grew: u64 = 0,
+    at: f32 = 0.0,
+    /// Passes left to keep pushing it to the end, so a layout that lands a frame late is caught.
+    left: u64 = 0,
+}
+
+/// Keeps the transcript at its newest message. `ui` has no call to set a scroll offset, so this
+/// sends the scene a long wheel scroll over the transcript, which stops at the end. It follows
+/// when a thread opens or a message is sent, and when new text arrives while it is already at
+/// the end; a reader who has scrolled up stays where they are.
+fn follow_end(mut r: ui.app.Runner<ui.app.Main, Msg>, s: State, mut f: Follow) needs { ui.WindowHost } {
+    let .Some(slot) = r.find_slot(ui.app.MAIN) else { return }
+    let leased = r.take_slot(slot)
+    if move leased is .Some(lw) {
+        defer r.restore_slot(slot, move lw)
+        let id = ui.Id.root().child("root").child("main").child("thread").child("lines")
+        let now = lw.session.scene.scroll_of(id)
+        if s.pin != f.pin {
+            f.left = 3u64
+        } else if s.grew != f.grew && now + 2.0 >= f.at {
+            f.left = 3u64
+        }
+        f.pin = s.pin
+        f.grew = s.grew
+        if f.left == 0u64 { return }
+        f.left -= 1u64
+        let vp = lw.session.scene.vp()
+        let wheel = ui.Input.Wheel { x: 280.0 + (vp.w - 280.0) / 2.0, y: vp.h / 2.0, dy: 10000000.0 }
+        let unit = ()
+        lw.session.scene.input_with(mut unit, wheel, { _, mut v => draw(s, mut v) }, { mut _, move _msg, move sink => sink })
+        f.at = lw.session.scene.scroll_of(id)
+    }
+    r.invalidate(ui.app.MAIN)
+}
+
+/// One window message: drain what the workers said, update, and pass requests on.
+fn step(mut s: State, move msg: Msg, mut hub: std.sync.Shared<std.sync.Mutex<Hub>>) {
+    if msg is .Tick {
+        let evs = std.sync.Shared.with_mutex(hub, { mut h => std.mem.take(mut h.evs) })
+        for ev in move evs { apply(mut s, move ev) }
+    }
+    on(mut s, move msg)
+    let out = std.mem.take(mut s.outbox)
+    if !out.is_empty() {
+        std.sync.Shared.with_mutex(hub, { mut h => for r in move out { h.reqs.push(move r) } })
+    }
+}
+

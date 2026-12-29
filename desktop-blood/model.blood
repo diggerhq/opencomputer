@@ -1,0 +1,221 @@
+// What the window shows and how it changes. Pure: workers hand it `Ev`s, the window hands it
+// `Msg`s, and what it asks of the network waits in `State.outbox` for the main loop to post.
+namespace ocdesk
+
+/// What the window sends.
+pub enum Msg {
+    Tick,
+    SignIn,
+    SignOut,
+    Select(str),
+    NewThread,
+    SetDraft(str),
+    Send,
+    ToggleArchived,
+}
+
+/// What the window asks of the network worker.
+pub enum Req {
+    SignIn,
+    SignOut,
+    ReloadFeed,
+    Open(str),
+    Send { session: str, text: str },
+    Create { text: str },
+}
+
+/// What the workers tell the window.
+pub enum Ev {
+    Note(str),
+    SignInStarted { url: str },
+    SignedIn,
+    SignedOut(str),
+    Feed { reset: bool, put: Vec<SessionRow>, gone: Vec<str> },
+    Lines { session: str, replace: bool, lines: Vec<Line> },
+    Delta { session: str, block: str, text: str, offset: u64, whole: bool },
+    Live(bool),
+    Created { session: str },
+    SendFailed { session: str, text: str, why: str },
+}
+
+@derive(Copy, Eq) pub enum Phase { SignedOut, SigningIn, Ready }
+
+/// The thread being composed before it exists.
+pub const NEW: str = "new"
+
+pub struct State {
+    phase: Phase = .SignedOut,
+    threads: Vec<SessionRow> = [],
+    show_archived: bool = false,
+    open: str = "",
+    lines: Vec<Line> = [],
+    last_seq: u64 = 0,
+    stream_block: str = "",
+    stream_text: str = "",
+    draft: str = "",
+    note: str = "",
+    sign_in_url: str = "",
+    live: bool = false,
+    /// Bumped when the transcript must jump to its end (a thread opened, a message sent).
+    pin: u64 = 0,
+    /// Bumped when the transcript grew; it follows only if already at its end.
+    grew: u64 = 0,
+    outbox: Vec<Req> = [],
+}
+
+pub fn on(mut s: State, move msg: Msg) {
+    match move msg {
+        .Tick => (),
+        .SignIn => {
+            s.phase = .SigningIn
+            s.note = "Opening your browser to sign in…"
+            s.outbox.push(.SignIn)
+        }
+        .SignOut => {
+            s.outbox.push(.SignOut)
+        }
+        .Select(id) => {
+            if id == s.open { return }
+            s.open = id.clone()
+            s.lines = []
+            s.last_seq = 0
+            s.stream_block = ""
+            s.stream_text = ""
+            s.pin += 1
+            s.outbox.push(.Open(move id))
+        }
+        .NewThread => {
+            s.open = NEW
+            s.lines = []
+            s.last_seq = 0
+            s.stream_block = ""
+            s.stream_text = ""
+        }
+        .SetDraft(t) => s.draft = move t,
+        .Send => {
+            let text = s.draft.trim()
+            if text.is_empty() || s.open.is_empty() { return }
+            if s.open == NEW {
+                s.outbox.push(.Create { text })
+                s.note = "Starting a thread…"
+            } else {
+                s.outbox.push(.Send { session: s.open.clone(), text })
+            }
+            s.draft = ""
+            s.pin += 1
+        }
+        .ToggleArchived => s.show_archived = !s.show_archived,
+    }
+}
+
+pub fn apply(mut s: State, move ev: Ev) {
+    match move ev {
+        .Note(n) => s.note = move n,
+        .SignInStarted { url } => {
+            s.phase = .SigningIn
+            s.sign_in_url = move url
+            s.note = "Finish signing in in your browser."
+        }
+        .SignedIn => {
+            s.phase = .Ready
+            s.note = ""
+            s.sign_in_url = ""
+        }
+        .SignedOut(why) => {
+            let keep = State { note: move why }
+            s = move keep
+        }
+        .Feed { reset, put, gone } => {
+            if reset { s.threads = [] }
+            for row in move put { upsert(mut s.threads, move row) }
+            for id in gone { remove(mut s.threads, id) }
+            sort_threads(mut s.threads)
+        }
+        .Lines { session, replace, lines } => {
+            if session != s.open { return }
+            if replace {
+                s.lines = []
+                s.last_seq = 0
+                s.pin += 1
+            }
+            s.grew += 1
+            for l in move lines {
+                if l.seq <= s.last_seq { continue }
+                s.last_seq = l.seq
+                // The agent's message is in: the text that streamed toward it goes.
+                if l.who == .Agent {
+                    s.stream_block = ""
+                    s.stream_text = ""
+                }
+                s.lines.push(move l)
+            }
+        }
+        .Delta { session, block, text, offset, whole } => {
+            if session != s.open { return }
+            s.grew += 1
+            if whole || block != s.stream_block {
+                if !whole && offset != 0 { return }
+                s.stream_block = move block
+                s.stream_text = move text
+            } else {
+                // `live.blood` passes on only deltas that continue what is held.
+                s.stream_text.push(text)
+            }
+        }
+        .Live(on) => s.live = on,
+        .Created { session } => {
+            s.note = ""
+            if s.open == NEW {
+                s.open = session.clone()
+                s.outbox.push(.Open(move session))
+            }
+        }
+        .SendFailed { session, text, why } => {
+            s.note = "Not sent: $why"
+            if session == s.open && s.draft.is_empty() { s.draft = move text }
+        }
+    }
+}
+
+/// Puts `row` in place of the row with its id, or adds it.
+pub fn upsert(mut rows: Vec<SessionRow>, move row: SessionRow) {
+    for i in 0..rows.len() {
+        if rows[i].id == row.id {
+            rows[i] = move row
+            return
+        }
+    }
+    rows.push(move row)
+}
+
+pub fn remove(mut rows: Vec<SessionRow>, id: str) {
+    let kept: Vec<SessionRow> = []
+    for r in move std.mem.take(mut rows) {
+        if r.id != id { kept.push(move r) }
+    }
+    rows = move kept
+}
+
+/// Most recently active first (ISO timestamps sort as text).
+pub fn sort_threads(mut rows: Vec<SessionRow>) {
+    rows.sort_by { (a: SessionRow, b: SessionRow) -> std.Ordering => b.last_active_at.cmp(a.last_active_at) }
+}
+
+/// The name a thread goes by in the list.
+pub fn thread_title(r: SessionRow) -> str {
+    if !r.title.is_empty() { return r.title.clone() }
+    if r.agent_title is .Some(t) && !t.is_empty() { return t.clone() }
+    if r.last_text is .Some(t) && !t.is_empty() { return clip(t, 60) }
+    "Untitled thread"
+}
+
+/// At most `n` bytes of `t`'s first line, cut on a character boundary.
+pub fn clip(t: str, n: u64) -> str {
+    let first = t.lines()
+    let line = if first.len() > 0 { first[0].clone() } else { "" }
+    if line.len() <= n { return line }
+    let end = line.floor_char_boundary(n)
+    let out = line[0..end].clone()
+    out.push("…")
+    out
+}
