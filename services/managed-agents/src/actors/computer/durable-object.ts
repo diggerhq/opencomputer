@@ -117,7 +117,7 @@ import { PublishedBots } from "./held-for-org/published-bots.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { CLAUDE_OAUTH_PROFILE, MANAGED_MODEL_PROVIDER, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, type ModelCredentials, BOT_FREE_PLAN_REFUSAL, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
-import { apiSubscriptionOwner, linkedSlackUser, routeApiSession, routeBotSession, type RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
+import { apiSubscriptionOwner, linkedSlackUser, memberSubscription, routeApiSession, routeBotSession, type RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
   ORG_KEY_PROVIDERS,
@@ -747,6 +747,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       closeHost: (code, reason) => this.socket()?.close(code, reason),
       wake: () => this.wakeForApi(),
       computerStatus: () => this.apiComputerStatus(),
+      subscriptionOf: async (member) => {
+        const user = this.userOf(member);
+        return user ? memberSubscription(this.access, user, async (provider) => (await this.orgModelKey(provider)) !== null) : null;
+      },
       admitted: (row) => this.admitSpend(row),
       wakeAhead: () => this.wakeAhead(),
       planRefusal: async (ofBot) => ((await this.needsSubscription()) ? (ofBot ? BOT_FREE_PLAN_REFUSAL : freePlanRefusal(publicOrigin(this.env))) : undefined),
@@ -1685,6 +1689,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   // ------------------------------------------------------------------ the person's agent (routes.ts, work 081)
+
+  async agentClaudePlans(accountId: string, userId: string, add: boolean, input: Record<string, unknown>): Promise<ConnectResult | CodexConnectResult> {
+    this.bind(accountId);
+    await this.noteDashboardUser(userId);
+    const { agents } = this.access;
+    if (!agents.addClaudePlan || !agents.editClaudePlan) {
+      return { ok: false, status: 404, code: "plans_unavailable", message: "Multiple Claude plans are unavailable." };
+    }
+    return add ? agents.addClaudePlan(userId, input.token, input.label, input.replaceId) : agents.editClaudePlan(userId, input);
+  }
 
   async agentConnect(accountId: string, userId: string, token: unknown): Promise<ConnectResult> {
     this.bind(accountId);
