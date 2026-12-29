@@ -637,6 +637,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       connectorName: (id) => this.account().connectorName(id),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
       owned: (ownerUserIds) => this.account().ownComputerConnections(ownerUserIds),
+      connectorToAsk: (q) => this.account().connectorToAsk(q),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       granted: (sessionKey, service) => this.send({ t: "connection-granted", sessionKey, service }),
     });

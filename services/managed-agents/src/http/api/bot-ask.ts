@@ -1,13 +1,12 @@
 // `POST /work/threads/{sid}/asks` (design 031 5): what a session beneath a published bot lacks, asked of the bot's owner.
 // A mutation by name and reply (`grant.ask`); the entry it asks for is looked up here first, among the owner's own, so
-// an agent names only a service, never an account, or a repository by its owner/name. Org judges the session before the
+// an agent names only a service or a connector, never an account, or a repository by its owner/name. Org judges the session before the
 // lookup and again when it records the need (actors/org/asks.ts). Whoever talks to the bot can have its session ask, so
 // the answer is the same whether or not there is such an entry to give, and never says which.
 
 import { computerOf, type ActorEnv } from "../../actors/addresses.js";
 import type { AskFacts, MutateRequest, OrgRpc } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
-import { serviceName } from "../../connections/service-name.js";
 import { refusalOf, type Reply } from "./reply.js";
 import { asObject, bodyOf } from "./request-body.js";
 import { PATH_ID } from "./route-table.js";
@@ -22,7 +21,7 @@ export async function botAsk(c: { request: Request; env: ActorEnv; p: Principal;
   if ("error" in parsed) return out.error(...parsed.error);
   const { kind, id, reason } = asObject(parsed.value) ?? {};
   if (kind !== "connection" && kind !== "repository" && kind !== "secret") return out.error(400, "invalid_request", "kind is connection, repository or secret.", { field: "kind" });
-  if (typeof id !== "string" || !id) return out.error(400, "invalid_request", "id is a service, a repository's owner/name, or a secret's name.", { field: "id" });
+  if (typeof id !== "string" || !id) return out.error(400, "invalid_request", "id is a service, a connector's name or id, a repository's owner/name, or a secret's name.", { field: "id" });
   if (kind === "repository" && !REPOSITORY.test(id)) return out.error(400, "invalid_request", "A repository's id is its owner/name.", { field: "id" });
 
   const start = await c.org().askStart(p, sid, kind);
@@ -36,9 +35,10 @@ export async function botAsk(c: { request: Request; env: ActorEnv; p: Principal;
     if (found === "given") return given(`read ${id}`);
     return raise({ kind, name: id, entry: found === "none" ? null : { ...found, rights: "read" } });
   }
-  const found = await computer.connectionToAsk({ member: start.owner, service: id, bot: start.bot, used: start.used });
-  if (found === "no_service") return out.error(400, "invalid_request", "A bot's owner can be asked for a built-in service only.", { field: "id", reason: "not_a_service" });
-  const name = serviceName(id);
+  const asked = await computer.connectionToAsk({ member: start.owner, service: id, bot: start.bot, used: start.used });
+  if (asked === "no_service") return out.error(400, "invalid_request", "No built-in service or connector is called that.", { field: "id", reason: "not_a_service" });
+  const { name, connector, found } = asked;
   if (found === "given") return given(`use ${name}`);
-  return raise({ kind: "connection", name, entry: found === "none" ? null : { id: found.id, label: `${name} as ${found.displayName ?? found.label}`, rights: "use" } });
+  const entry = found === "none" ? null : { id: found.id, label: `${name} as ${found.displayName ?? found.label}`, rights: "use", ...(found.tools ? { tools: found.tools } : {}) };
+  return raise({ kind: "connection", name, connector, entry });
 }

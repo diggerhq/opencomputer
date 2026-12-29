@@ -9,6 +9,7 @@
 
 import { RpcTarget } from "cloudflare:workers";
 
+import { plainName } from "../../../../../computer/contracts/plain-name.js";
 import type { ComputerGrantScope } from "../../protocol.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
 import type {
@@ -291,6 +292,14 @@ export class ConnectorStore extends RpcTarget {
 
   listConnectors(after: number, limit: number): Page<Connector> {
     return pageOf(this.#rows("SELECT rowid AS at, * FROM connectors WHERE rowid > ? ORDER BY rowid LIMIT ?", after, limit + 1), limit, connectorFromRow);
+  }
+
+  /** The one with that id, else every one of that name, as an agent is shown names (`plainName`). */
+  connectorsCalled(wanted: string): Connector[] {
+    const byId = this.connector(wanted);
+    if (byId) return [byId];
+    const called = (name: string) => plainName(name).toLowerCase();
+    return called(wanted) ? this.#rows("SELECT * FROM connectors ORDER BY rowid").map(connectorFromRow).filter((c) => called(c.name) === called(wanted)) : [];
   }
 
   renameConnector(id: string, name: string): Connector | null {

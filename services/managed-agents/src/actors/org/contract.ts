@@ -1,7 +1,7 @@
 // Org's contract (tracks and threads, spec 35 and 36.1): its RPC methods and the values they pass,
 // the session rows and feed rows the edge and other actors hold, and the limits both sides check.
 
-import type { Bot, BotAudience, BotCard, BotDoc, BotEvent, BotGrants, BotNeed, BotUse, Conversation, GrantKind, NeedState } from "../../api-objects/bot.js";
+import type { Bot, BotAudience, BotCard, BotDoc, BotEvent, BotGrants, BotNeed, BotProposal, BotUse, Conversation, GrantKind, NeedState } from "../../api-objects/bot.js";
 import type { UsedEntry } from "./bot-uses.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
@@ -298,9 +298,9 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "ask
 };
 /**
  * What a bot asks for (design 031 5): `name`, as its sessions may say it, and the entry of what it can use that a yes adds;
- * null where there is none to give.
+ * null where there is none to give. `connector`: the name is one a person of the organization chose.
  */
-export type AskFacts = { kind: GrantKind; name: string; entry: { id: string; label: string; rights: string } | null };
+export type AskFacts = { kind: GrantKind; name: string; connector?: boolean; entry: Pick<BotProposal, "id" | "label" | "rights" | "tools"> | null };
 /** What the edge looks that entry up with. `used`: the connections the bot it was made from has used, the latest first. */
 export type AskStart = { bot: string; machine: string; owner: string; used: string[] };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
