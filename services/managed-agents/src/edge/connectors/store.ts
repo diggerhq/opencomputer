@@ -389,6 +389,13 @@ export class ConnectorStore extends RpcTarget {
     return pageOf(rows, input.limit, (row) => this.view(String(row.connection_id))!);
   }
 
+  /** A person's connections at a connector that a session could use now: those with an approved tool. */
+  grantable(connectorId: string, ownerUserId: string): Array<{ id: string; label: string; displayName?: string }> {
+    return this.listConnections({ connectorId, ownerUserId, after: 0, limit: 100 }).items
+      .filter(({ connection, tools }) => connection.state === "connected" && tools.approved > 0)
+      .map(({ connection: { id, label, account } }) => ({ id, label, ...(account?.name ? { displayName: account.name } : {}) }));
+  }
+
   /** The connection, while it still waits for the credential its owner is to give in this way. */
   waiting(connectionId: string, auth: "header" | "oauth"): ConnectionView | null {
     const view = this.view(connectionId);

@@ -25,7 +25,7 @@ export async function botAsk(c: { request: Request; env: ActorEnv; p: Principal;
   const start = await c.org().askStart(p, sid, kind);
   if (!start.ok) return refusalOf(out, start);
   const found = await computerOf(c.env, start.machine).connectionToAsk({ member: start.owner, service: id, bot: start.bot, used: start.used });
-  if (found === "no_service") return out.error(400, "invalid_request", "No such service.", { field: "id" });
+  if (found === "no_service") return out.error(400, "invalid_request", "A bot's owner can be asked for a built-in service only.", { field: "id", reason: "not_a_service" });
   const name = serviceName(id);
   // Its own list says as much (`GET /connections`).
   if (found === "given") return out.error(409, "refused", `The bot can already use ${name}.`, { reason: "already_given" });

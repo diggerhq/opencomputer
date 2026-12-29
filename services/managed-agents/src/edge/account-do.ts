@@ -36,6 +36,7 @@ import {
 } from "./linear-service.js";
 import { linearConnectionPrincipal } from "./linear-contract.js";
 import { googleServiceForScopes } from "../connections/selection.js";
+import { isConnectorId } from "../connections/service-name.js";
 import { ConnectorStore, ensureConnectorSchema } from "./connectors/store.js";
 import {
   LinearConnections,
@@ -7186,8 +7187,14 @@ export class AccountDurableObject extends DurableObject<Env> {
     return attachment;
   }
 
-  /** The owner's connections that can be granted to the computer for a service (work 080, from Slack). */
+  /** A connector's name; null when the organization has no such connector. */
+  connectorName(id: string): string | null {
+    return this.connectorStore.connector(id)?.name ?? null;
+  }
+
+  /** The owner's connections that can be granted to the computer for a service or a connector (work 080, from a thread). */
   grantableComputerConnections(ownerUserId: string, service: string): Array<{ id: string; label: string; displayName?: string }> {
+    if (isConnectorId(service)) return this.connectorStore.grantable(service, ownerUserId);
     return this.listConnections(ownerUserId).flatMap((connection) => {
       try {
         if (this.attachableService(connection.id, "the computer").service !== service) return [];
@@ -7198,7 +7205,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     });
   }
 
-  /** A thread or personal grant made in Slack: only the connection's owner grants it. */
+  /** A thread or personal grant made in a thread: only the connection's owner grants it. */
   grantOwnComputerServiceConnection(input: {
     connectionId: string;
     ownerUserId: string;
@@ -7208,6 +7215,11 @@ export class AccountDurableObject extends DurableObject<Env> {
   }): void {
     if (input.scope !== "session" && input.scope !== "user") throw new Error("Grants for everyone are made on the dashboard");
     if (!this.getConnectionForUser(input.connectionId, input.ownerUserId)) throw new Error("Connection not found");
+    if (this.connectorStore.connection(input.connectionId)) {
+      const { connectionId, scope, subject, grantedBy } = input;
+      if ("refused" in this.connectorStore.grant({ connectionId, scope, subject, grantedBy })) throw new Error("That connection can no longer be granted.");
+      return;
+    }
     this.grantComputerServiceConnection({
       connectionId: input.connectionId,
       scope: input.scope,

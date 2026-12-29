@@ -147,6 +147,8 @@ The same routes grant an account at a built-in service, such as Gmail or Linear:
 
 `/mcp` is an MCP server over Streamable HTTP. With a session's key it lists and calls the tools granted to that session, under their aliases. A removed grant, a disconnected connection or a held tool takes effect on the next call.
 
+An agent that needs a connector its session does not have can ask for it by name, in the app or in Slack. The session's owner answers there with one of their own connections, for that session or all of theirs. The connection needs at least one approved tool. A published bot cannot ask for a connector.
+
 ## Requests
 
 Send an `Idempotency-Key` when you add a connector or connect. A repeat within a day returns the same connector or connection, with a new `next`. The same key with another body is `409 idempotency_conflict`.

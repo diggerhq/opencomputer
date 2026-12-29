@@ -68,6 +68,9 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
   async grantableComputerConnections(): Promise<[]> {
     return [];
   }
+  async connectorName(): Promise<null> {
+    return null;
+  }
   async getConnection(): Promise<null> {
     return null;
   }

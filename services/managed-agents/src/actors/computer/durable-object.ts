@@ -225,6 +225,7 @@ interface AccountStub {
     repositoryIds?: number[];
   }): Promise<GitHubTokenMint>;
   resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
+  connectorName(id: string): Promise<string | null>;
   grantableComputerConnections(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
   grantOwnComputerServiceConnection(input: {
     connectionId: string;
@@ -633,6 +634,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       instructs: (key, userId) => this.instructs(key, userId, true),
       publishedBot: (key) => this.publishedBot(key),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
+      connectorName: (id) => this.account().connectorName(id),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       wake: (session, userId, text, ts) => this.wakeSession(session, userId, text, ts),
@@ -652,6 +654,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       row: (sessionId) => this.api.row(sessionId),
       userOf: (member) => this.userOf(member),
       slackOf: (member) => linkedSlackUser(this.access, member, this.userOf),
+      connectorName: (id) => this.account().connectorName(id),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
       owned: (ownerUserIds) => this.account().ownComputerConnections(ownerUserIds),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),

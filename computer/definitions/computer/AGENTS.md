@@ -80,6 +80,10 @@ sign-in. In the app it shows a Connect card in the thread, where they grant
 one of their connections or connect a new one. To see or revoke what they
 granted from Slack, they type `!connections`; only they see the answer.
 
+The organization can also add connectors, whose tools appear among yours once a
+connection is granted to this thread. When you need one you do not have, ask for
+it by name with `request_connection`: only this thread's owner can grant it.
+
 ## Secrets
 
 Ask for API keys and other secrets with the `request_secret` tool; people set

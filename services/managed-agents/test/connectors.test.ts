@@ -114,6 +114,29 @@ describe("who reaches a tool", () => {
     ]);
   });
 
+  it("is given in a thread by its owner's own connection, once a tool of it is approved", async () => {
+    const { id, connectorId, inventory } = await connected({ approve: [] });
+    const give = (ownerUserId: string) =>
+      runInDurableObject(account(), (instance: AccountDurableObject) => {
+        try {
+          return instance.grantOwnComputerServiceConnection({ connectionId: id, ownerUserId, scope: "session", subject: "cs_1", grantedBy: ownerUserId }) ?? "given";
+        } catch (error) {
+          return (error as Error).message;
+        }
+      });
+    const offered = (user: string) => account().grantableComputerConnections(user, connectorId);
+    expect(await offered("alice")).toEqual([]);
+    await approve(id, inventory, ["echo"]);
+    expect(await offered("alice")).toEqual([{ id, label: "Test Tracker" }]);
+    expect(await offered("bob")).toEqual([]);
+    expect(await account().connectorName(connectorId)).toBe("Test Tracker");
+
+    expect(await give("bob")).toBe("Connection not found");
+    expect(await toolsOf(ALICE)).toEqual([]);
+    expect(await give("alice")).toBe("given");
+    expect(await toolsOf(ALICE)).toHaveLength(1);
+  });
+
   it("tells of a call the server answered well, and of no other", async () => {
     const { id } = await connected({ label: "Acme" });
     await grant(id, "user", "alice");

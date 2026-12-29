@@ -8,6 +8,7 @@
  * these tools, or adds only this key, is a convenience.
  */
 
+import { plainName as plain } from "../../connections/plain-name.js";
 import type { RequestIdentity } from "../auth.js";
 import type { ComputerGrantAudience } from "../computer-grants.js";
 import type { ConnectionCall } from "../connection-use.js";
@@ -29,7 +30,6 @@ const LIST_TTL_MS = 60_000;
 /** Longer than this and the machine leaves the text out. */
 const INSTRUCTIONS_MAX = 2_000;
 const INSTRUCTIONS_END = ". Search for a service's name to find its tools.";
-const SOURCE_MAX = 80;
 const SERVER_INFO = { name: "opencomputer-connectors", title: "OpenComputer connectors", version: "1.0.0" };
 const VERSIONS = [MODERN_VERSION, ...SESSION_VERSIONS];
 
@@ -159,14 +159,6 @@ function progressToken(params: Record<string, unknown>): string | number | undef
   const token = (params._meta as Record<string, unknown> | undefined)?.progressToken;
   return typeof token === "string" || typeof token === "number" ? token : undefined;
 }
-
-/** What closes a quote, looks as if it did, or keeps ours from closing. */
-const QUOTES = /["\\\u00ab\u00bb\u02ba\u02dd\u02ee\u05f4\u201c-\u201f\u2033\u2036\u275d\u275e\u3003\u301d-\u301f\uff02\uff3c\u{1f676}-\u{1f678}]/gu;
-
-/** A name on one line, short, and without the quotes it is put between; "" when nobody could see it. */
-const plain = (name: string): string =>
-  name.replace(/[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]+/gu, " ").replace(QUOTES, "'")
-    .trim().slice(0, SOURCE_MAX).replace(/\p{Cs}$/u, "").trim();
 
 /**
  * Whose a tool is, as the model reads it. The names are people's words among ours, so they stand in quotes they

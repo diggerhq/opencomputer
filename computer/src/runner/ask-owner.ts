@@ -5,6 +5,7 @@
 // have answered, that way is safe to take too: the gateway refuses it beneath a published bot.
 
 import { CloudError } from './cloud.js';
+import { CONNECTION_SERVICES } from './services.js';
 import type { MutationArgs } from './mutation-table.js';
 import type { ToolCall, ToolResult } from './tool.js';
 import { keyOf, mutate, refusal, said, type Work } from './work.js';
@@ -15,6 +16,7 @@ const REFUSED: Record<string, string> = {
   declined: `This bot's owner already said no to this. ${TELL}, and do not ask again.`,
   already_given: 'This bot can already use it. Try the call again; `opencomputer connection grants` shows what it has.',
   owner_cannot_give: `Only an organization admin can let a bot for everyone use a connection, and this bot's owner is not one. ${TELL}.`,
+  not_a_service: `A bot's owner can be asked here only for ${CONNECTION_SERVICES.join(', ')}; anything else its owner adds on the bot. ${TELL}.`,
   no_secrets: `A published bot cannot be given secrets. ${TELL}, and never ask for a secret in the chat.`,
 };
 
