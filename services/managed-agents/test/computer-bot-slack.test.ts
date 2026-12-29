@@ -425,15 +425,49 @@ it("says once in each conversation who else can read it, under its first answer,
   await w.say(4, "and then?", { thread: 1 });
   await w.say(5, "again", { channel: "D2", user: BEN });
   await w.shown(...answered, { by: ONE, channel: "C1", under: 1, text: "Re: and then?" }, { by: ONE, channel: "D2", text: "Re: again" });
-  expect(await w.inSlack((sql) => sql.exec("SELECT DISTINCT readers, answered FROM bot_place"))).toEqual([{ readers: "", answered: 1 }]);
+  // Owed under each answer until its writer says that it is there.
+  await vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT DISTINCT readers, answered FROM bot_place"))).toEqual([{ readers: "", answered: 1 }]), { timeout: 8_000, interval: 50 });
   expect(lines()).toEqual(said);
+}, 40_000);
+
+it("says who else can read it under the next answer when the writer lost the line, and then no more", async () => {
+  const post = ThreadWriterDurableObject.prototype.post;
+  const w = await world();
+  const lines = () => messages.filter(readable).length;
+  const owed = () => w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE grp LIKE '%:readers:%'").length);
+  const kept = () => w.inSlack((sql) => sql.exec<{ readers: string }>("SELECT readers FROM bot_place")[0]!.readers);
+  let lost = 0;
+  vi.spyOn(ThreadWriterDurableObject.prototype, "post").mockImplementation(async function (this: ThreadWriterDurableObject, input) {
+    if (!readable({ text: JSON.stringify(input.args) }) || lost > 0) return post.call(this, input);
+    lost++;
+    return "taken";
+  });
+  const answers: { by: Bot; channel: string; text: string }[] = [];
+  const answer = async (n: number) => {
+    await w.say(n, `message ${n}`, { channel: "D2", user: BEN });
+    answers.push({ by: ONE, channel: "D2", text: `Re: message ${n}` });
+    await w.shown(...answers);
+  };
+  await answer(1);
+  await vi.waitFor(async () => expect([lost, await owed()]).toEqual([1, 0]), { timeout: 8_000, interval: 50 });
+  expect([lines(), await kept()]).toEqual([0, expect.stringContaining("can read this chat")]);
+  await answer(2);
+  await vi.waitFor(() => expect(lines()).toBe(1), { timeout: 8_000, interval: 50 });
+  await answer(3);
+  await vi.waitFor(async () => expect(await kept()).toBe(""), { timeout: 8_000, interval: 50 });
+  expect(lines()).toBe(1);
 }, 40_000);
 
 it("says who can read it once it answers, not under a refusal", async () => {
   const w = await world();
   await w.say(1, "no credits now", { channel: "D2", user: BEN });
   await w.shown({ by: ONE, channel: "D2", text: "no OpenComputer credits left" });
-  expect(await w.inSlack((sql) => sql.exec("SELECT answered FROM bot_place"))).toEqual([{ answered: 0 }]);
+  const place = () => w.inSlack((sql) => sql.exec<{ session_id: string; answered: number }>("SELECT session_id, answered FROM bot_place")[0]!);
+  const { session_id: session, answered } = await place();
+  expect(answered).toBe(0);
+  // Nor under a turn that failed or was stopped.
+  await w.became(session, [{ is: "began", seq: 90, turnId: "tn_cut" }, { is: "ended", turnId: "tn_cut", cut: true }]);
+  expect((await place()).answered).toBe(0);
   await w.say(2, "hello", { channel: "D2", user: BEN });
   await vi.waitFor(() => expect(messages.map((m) => (readable(m) ? "readers" : m.text.includes("Re: hello") ? "answer" : "")).slice(1)).toEqual(["answer", "readers"]), { timeout: 8_000, interval: 50 });
 }, 40_000);
@@ -459,6 +493,14 @@ it("asks its owner in their direct message, once, with a link and nothing to pre
   await w.inSlack((sql) => sql.exec("UPDATE bot_apps SET bot_token = NULL WHERE attempt = ?", ONE.attempt));
   await w.asks("need_4");
   expect(await w.inSlack((sql) => sql.exec<{ place: string }>("SELECT place FROM bot_notices ORDER BY place").map((r) => r.place))).toEqual(["ask:need_1", "ask:need_2"]);
+}, 40_000);
+
+it("cuts an ask to what Slack takes in a block, at no half of an escape, and has Slack read no link or mention in it", async () => {
+  const w = await world();
+  await w.asks("need_long", "<".repeat(1_000));
+  await w.shown({ by: ONE, channel: "D1", text: "&lt;" });
+  const [{ text }] = JSON.parse(messages[0]!.text);
+  expect(text).toEqual({ type: "mrkdwn", text: `${"&lt;".repeat(749)}…`, verbatim: true });
 }, 40_000);
 
 it("says once that a turn was refused, however often it is told, and nothing where it does not know the thread", async () => {

@@ -3,7 +3,11 @@
 //
 // The line needs two things that come in either order: whose bot it is, from Org's answer to the message (`readers`),
 // and that the turn ran to its end, from the session's log (`answered`).
+//
+// It is what the person is told of who reads them, so `readers` is kept until the line is known to be in Slack: each
+// answer owes it again. The conversation's writer knows it by its key and posts it once.
 
+import { owed } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
 import { slackEscape } from "../../slack-api/web-api.js";
 import type { TakenFromSlack } from "../org/contract.js";
@@ -21,11 +25,11 @@ export function readers(tx: Sql, session: string, { bot, owner, name, member, ch
     : member === owner
       ? "" // Their own chat with it.
       : `${who} can read this chat. ${its} may use what you say with anyone it talks to.`;
-  tx.exec("UPDATE bot_place SET readers = ? WHERE session_id = ? AND readers IS NULL", line, session);
-  say(tx, session);
+  const first = tx.exec("UPDATE bot_place SET readers = ? WHERE session_id = ? AND readers IS NULL RETURNING session_id", line, session);
+  if (first.length) say(tx, session);
 }
 
-/** A turn there ran to its end. In the caller's transaction. */
+/** A turn there answered. In the caller's transaction. */
 export function answered(tx: Sql, session: string): void {
   tx.exec("UPDATE bot_place SET answered = 1 WHERE session_id = ?", session);
   say(tx, session);
@@ -34,8 +38,9 @@ export function answered(tx: Sql, session: string): void {
 function say(tx: Sql, session: string): void {
   const at = tx.exec<{ attempt: string; channel: string; under: string | null; readers: string }>("SELECT attempt, channel, under, readers FROM bot_place WHERE session_id = ? AND answered = 1 AND readers != ''", session)[0];
   if (!at) return;
-  tx.exec("UPDATE bot_place SET readers = '' WHERE session_id = ?", session);
   const { attempt, channel, under, readers: text } = at;
+  const group = `readers:${session}`;
+  if (owed.pending(tx, `bot:${attempt}:${group}`)) return;
   // In a group of its own: it waits, and no other line waits for it.
-  oweNotice(tx, `readers:${session}`, { attempt, channel, place: `readers:${session}`, ...(under ? { thread: under } : {}), text, small: true }, { at: Date.now() + AFTER_MS, lasts: KEPT_MS });
+  oweNotice(tx, group, { attempt, channel, place: group, readers: session, ...(under ? { thread: under } : {}), text, small: true }, { at: Date.now() + AFTER_MS, lasts: KEPT_MS });
 }

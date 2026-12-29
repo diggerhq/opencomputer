@@ -83,7 +83,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
     sql.exec("ALTER TABLE bot_place ADD COLUMN turn TEXT");
     sql.exec("CREATE INDEX bot_place_at ON bot_place (at)");
   },
-  // Who can read a published bot's conversation (bot-lines.ts): the line that says so, empty once it is owed or there is nobody to tell, and whether the bot answered there yet.
+  // Who can read a published bot's conversation (bot-lines.ts): the line that says so, empty once it is in Slack or there is nobody to tell, and whether the bot answered there yet.
   (sql) => {
     sql.exec("ALTER TABLE bot_place ADD COLUMN readers TEXT");
     sql.exec("ALTER TABLE bot_place ADD COLUMN answered INTEGER NOT NULL DEFAULT 0");

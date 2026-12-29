@@ -761,6 +761,22 @@ describe("a post handed to a writer", () => {
     expect(new Set(slack.calls.map((c) => c.token))).toEqual(new Set(["token-docs"]));
   });
 
+  it("tells its bot, asked again, that the post is in Slack; one that ended with no answer of Slack's is looked for and posted once", async () => {
+    const docs = await new Writer("cs_docs", channel("th_docs")).wake();
+    await docs.open("t1", [{ turn: "t1" }]);
+    const say = () => docs.post(channel("th_docs"), "k1", { args: { channel: "C1", thread_ts: ROOT, text: "k1" } });
+    const posted = () => slack.of("chat.postMessage").map((c) => c.args.text);
+    expect(await say()).toBe("taken");
+    await tick(1_000);
+    expect(await say()).toBe("said");
+    // As its tries leave it when the last answer is lost: sent, with no id, and owed no more.
+    docs.db.exec("UPDATE _created SET id = NULL WHERE key = 'post:k1'");
+    expect(await say()).toBe("taken");
+    await tick(1_000);
+    expect(await say()).toBe("said");
+    expect(posted()).toEqual(["k1"]);
+  });
+
   it("by the main app for a thread its runner writes is answered as before, and a bot's is not taken there", async () => {
     const main = await new Writer("cs_main", channel()).wake();
     await main.open("t1");

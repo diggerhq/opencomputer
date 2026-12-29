@@ -61,6 +61,8 @@ export interface Notice {
   text?: string;
   /** `text` is Slack's own markup, set small, as what is said about the conversation and not in it. */
   small?: true;
+  /** The conversation whose line of who reads it this is: known said, it is owed no more (bot-readers.ts). */
+  readers?: string;
   /** A page to open, as a button under it. What it leads to is decided there: nothing pressed in Slack is heard (6.5). */
   open?: { label: string; url: string };
   /** What tells it from another, and what `bot_notices` remembers one with `to` by. */
@@ -250,21 +252,28 @@ export const oweNotice = (tx: Sql, group: string, notice: Omit<Notice, "until">,
   owed.add(tx, { group: `bot:${notice.attempt}:${group}`, call: "botNotice", body: { ...notice, until: at + lasts } satisfies Notice, at, schedule: { first: POST_SCHEDULE, every: NOTICE_MS } });
 };
 
-/** The blocks of a line that is more than its text. */
+/** What Slack takes in one text of a block. It refuses the whole message for a longer one. */
+const BLOCK_TEXT_MAX = 3_000;
+
+/** Slack's markup cut to what a block takes, with no half of an escape, a link or a character at its end. */
+const fitting = (text: string): string => (text.length <= BLOCK_TEXT_MAX ? text : `${text.slice(0, BLOCK_TEXT_MAX - 1).replace(/[&<][^;>]*$|[\ud800-\udbff]$/, "")}…`);
+
+/** The blocks of a line that is more than its text. `verbatim`: names people chose are in it, and Slack makes no link or mention of them. */
 const drawn = ({ text, small, open }: Notice): { blocks?: object[] } => {
   if (!text || !(small || open)) return {};
-  const words = { type: "mrkdwn", text };
+  const words = { type: "mrkdwn", text: fitting(text), verbatim: true };
   return { blocks: [small ? { type: "context", elements: [words] } : { type: "section", text: words }, ...(open ? [{ type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: open.label }, url: open.url }] }] : [])] };
 };
 
 /**
  * Owed: the bot's app says a line, as to one person why it does not answer them (6.3). `byWriter`: has the writer of that place
- * post it, in its order (6.4), and says whether it took it; it does not where there is none.
+ * post it, in its order (6.4), and says whether it took it, or that it is in Slack; false where there is none.
  */
-export async function tellNotice(at: BotAppsAt, notice: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key?: string }) => Promise<boolean>): Promise<void> {
+export async function tellNotice(at: BotAppsAt, notice: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key?: string }) => Promise<"taken" | "said" | false>): Promise<void> {
   const { attempt, place, channel, thread, to, text: open, until } = notice;
   /** Not said, so the place is not one that was told. */
   const unsaid = () => at.sql.exec("DELETE FROM bot_notices WHERE attempt = ? AND place = ?", attempt, place);
+  const said = () => void (notice.readers && at.sql.exec("UPDATE bot_place SET readers = '' WHERE session_id = ?", notice.readers));
   const app = await tokenOf(at, attempt);
   // It went after the bot was spoken to; or this is the line that it cannot reply, which is not so any more; or it is no answer by now.
   if (!app || !(to || open) || Date.now() > until) return void unsaid();
@@ -279,13 +288,15 @@ export async function tellNotice(at: BotAppsAt, notice: Notice, byWriter: (at: {
       : "I can't answer you. My owner chose whom I answer, and you are not on that list.");
   const args = { channel, ...(thread ? { thread_ts: thread } : {}), ...(alone ? { user: to.user } : {}), text, ...drawn(notice), unfurl_links: false };
   // With a key the writer looks for what it posted, and posts it again when it is not there. What one person alone sees never is.
-  const key = alone ? {} : { key: `notice:${place}:${until}` };
-  if ((thread || direct) && (await byWriter({ bot: app.bot, team: app.team, channel, thread: direct ? null : thread! }, { method, args, ...key }))) return;
+  const key = alone ? {} : { key: notice.readers ? `notice:${place}` : `notice:${place}:${until}` }; // that line is one message, however often it is owed
+  const writer = (thread || direct) && (await byWriter({ bot: app.bot, team: app.team, channel, thread: direct ? null : thread! }, { method, args, ...key }));
+  if (writer === "said") said();
+  if (writer) return;
   const answer = await slackApi(app.token, method, args);
   // A line that is to be read is better said twice than not at all.
   const again = notice.small || notice.open ? slackUnanswered(answer) : slackRateLimited(answer);
   if (again && Date.now() < until) throw new RetryAfter(`${method}: ${answer.error}`, answer.retryAfterMs ?? 0);
-  if (answer.ok) return;
+  if (answer.ok) return said();
   unsaid();
   if (slackTokenDead(answer)) return gone(at, attempt, app);
   console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_notice_dropped", bot: app.bot, attempt, error: answer.error ?? "unknown_error" }));
