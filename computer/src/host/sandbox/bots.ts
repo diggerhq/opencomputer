@@ -6,7 +6,10 @@
 //   replaced. The names are written down first, and a pass that failed or was killed midway is finished by the next one,
 //   whatever its list says: a clone half removed is never used, also when its repository is listed again.
 // - No list older than one already seen is followed, also when that one failed midway: its start fails until a frame brings
-//   the newer again. One older than the list in place starts its session on the list in place. A revision is one list.
+//   the newer again. One older than the list in place starts its session on the list in place, once what was to be removed
+//   is. A revision is one list.
+// - A revision is the time its list was made, and one ahead of this host's clock is refused: a wrong one, which would keep
+//   out the lists after it, does so for AHEAD_MS at most. A list made after that is followed.
 // - With no list to go by (the first, or a damaged file) no clone found is trusted: what it is a clone of is not known.
 // - It works in a published bot's folder only, and asks that first: in a person's it would delete their clones.
 // - What is in the clones' directory under a name no repository can have (`.cache`) is no clone: never mounted, and left.
@@ -23,14 +26,17 @@ import path from 'node:path';
 import { log } from '../../log.js';
 import { isBotDir } from '../../../contracts/host/subject.js';
 import type { WorkspaceRepo } from '../../protocol.js';
-import { type BotList, botList, botRepos, saveBotList } from '../../workspaces/bot-definition.js';
+import { type BotList, botList, botRepos, saveBotList, saveSeenRevision, seenRevision } from '../../workspaces/bot-definition.js';
 import { fetchLane, forgetClone, serial } from '../../workspaces/clones.js';
-import { type Mounts, isRepoName } from './mounts.js';
+import { isRepoName } from '../../workspaces/definition.js';
+import type { Mounts } from './mounts.js';
 import type { AsRunner } from './podman.js';
 import { unshareRmArgs } from './podman-args.js';
 import type { Records } from './records.js';
 
 const REMOVE_TIMEOUT_MS = 5 * 60_000;
+/** How far the platform's clock may be ahead of this host's. */
+const AHEAD_MS = 60_000;
 /** ws-clone.sh's directory for a clone being made: no repository's name starts with a dot. */
 const cloningDir = (name: string) => `.${name}.cloning`;
 const CLONING = /^\.(.+)\.cloning$/;
@@ -81,29 +87,30 @@ export function sandboxBots(d: BotsDeps) {
   async function follow(dir: string, sent: { revision: unknown; repos: unknown }): Promise<void> {
     if (!isBotDir(dir)) throw new Error(`not a published bot's folder: ${dir}`);
     const { revision } = sent;
-    // The largest is refused too: no list could be newer.
-    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 || revision === Number.MAX_SAFE_INTEGER) throw new Error("a published bot's repositories without their revision");
-    const repos = botRepos(sent.repos);
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) throw new Error("a published bot's repositories without their revision");
+    if (revision > Date.now() + AHEAD_MS) throw new Error(`revision ${revision} of a published bot's repositories is ahead of this host's clock`);
+    const brought = { repos: botRepos(sent.repos), revision };
     await serial(`bot:${dir}`, async () => {
       const known = botList(dir);
       const before: BotList = known ?? { repos: [], revision: -1, removing: [] };
-      const newest = before.next ?? before;
-      if (revision < newest.revision) {
-        if (before.next) throw new Error("a newer list of the published bot's repositories is not in place yet");
-        return log.info(`workspaces: ${dir} stays on revision ${before.revision} of its list; a frame brought ${revision}`);
-      }
-      const same = (a: WorkspaceRepo[]) => JSON.stringify(a) === JSON.stringify(repos);
-      if (revision === newest.revision && !same(newest.repos)) throw new Error(`two lists of a published bot's repositories are both revision ${revision}`);
-      const remote = new Map(repos.map((r) => [r.name, r.remote]));
+      const newest = known ? (known.next ?? known).revision : seenRevision(dir);
+      const same = (a: WorkspaceRepo[], b: WorkspaceRepo[]) => JSON.stringify(a) === JSON.stringify(b);
+      const overtaken = revision < newest;
+      if (overtaken && (!known || known.next)) throw new Error("a newer list of the published bot's repositories is not in place yet");
+      if (overtaken) log.info(`workspaces: ${dir} stays on revision ${before.revision} of its list; a frame brought ${revision}`);
+      if (known && revision === newest && !same((known.next ?? known).repos, brought.repos)) throw new Error(`two lists of a published bot's repositories are both revision ${revision}`);
+      saveSeenRevision(dir, Math.max(newest, revision));
+      const to = overtaken ? { repos: before.repos, revision: before.revision } : brought;
+      const remote = new Map(to.repos.map((r) => [r.name, r.remote]));
       const moved = before.repos.filter((r) => remote.get(r.name) !== r.remote).map((r) => r.name);
       const found = present(dir).filter((name) => !known || !remote.has(name));
       const removing = [...new Set([...before.removing, ...moved, ...found])];
-      const newer = revision > before.revision;
-      if (removing.length) saveBotList(dir, { ...before, ...(newer && { next: { repos, revision } }), removing });
+      const newer = to.revision > before.revision;
+      if (removing.length) saveBotList(dir, { ...before, ...(newer && { next: to }), removing });
       const failed = (await Promise.allSettled(removing.map((name) => remove(dir, name)))).find((x) => x.status === 'rejected');
       if (failed) throw failed.reason;
-      if (removing.length || newer) saveBotList(dir, { repos, revision, removing: [] });
-      if (newer && (before.revision < 0 || removing.length || !same(before.repos))) d.definitionChanged(d.records.all().filter((r) => r.person === dir && d.running(r.id)).map((r) => r.id));
+      if (removing.length || newer) saveBotList(dir, { ...to, removing: [] });
+      if (removing.length || (newer && (before.revision < 0 || !same(before.repos, to.repos)))) d.definitionChanged(d.records.all().filter((r) => r.person === dir && d.running(r.id)).map((r) => r.id));
     });
   }
 

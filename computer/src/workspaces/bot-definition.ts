@@ -10,8 +10,10 @@
 // - Each is cloned when a session checks it out (`lazy`), never ahead. A checkout finds its repository in this list or fails.
 // - The file says which revision its list is and, while clones are still to be removed, their names (`removing`) and the
 //   newer list that waits for it (`next`). A name in `removing` is in nobody's definition: its clone may be half gone.
-// - The file is replaced whole, on the disk before anything acts on it. One that says no list all the same (damaged) is as
-//   none: the bot has no repository until a frame brings its list again.
+// - Both files are replaced whole, on the disk before anything acts on them. A list that says none all the same (damaged) is
+//   as none: the bot has no repository until a frame brings its list again.
+// - The newest revision a frame brought is also in a file of its own (`<folder>.seen`), written first: a damaged list does
+//   not let an older one in. With both unreadable nothing is known, and no list is followed until someone removes them.
 // - Replacing the list is host/sandbox/bots.ts's, which first takes away the clones that are no longer on it.
 
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -19,9 +21,10 @@ import path from 'node:path';
 import { isBotDir } from '../../contracts/host/subject.js';
 import { log } from '../log.js';
 import { HOST_DATA, type WorkspaceRepo } from '../protocol.js';
-import { type Definition, definitionFile, loadDefinition, resolveDefinition, validateDefinition } from './definition.js';
+import { type Definition, definitionFile, isRepoName, loadDefinition, resolveDefinition, validateDefinition } from './definition.js';
 
 const listFile = (dir: string) => path.join(HOST_DATA, 'state', 'bots', `${dir}.json`);
+const seenFile = (dir: string) => path.join(HOST_DATA, 'state', 'bots', `${dir}.seen`);
 
 /** As many as one GitHub token can name. */
 const MAX_REPOS = 500;
@@ -45,30 +48,50 @@ export interface BotList {
   removing: string[];
 }
 
-/** The list a bot's folder follows now; undefined before the first, and when the file is damaged. */
-export function botList(dir: string): BotList | undefined {
-  let text: string;
+/** A file's text; undefined when there is none. */
+function textOf(file: string): string | undefined {
   try {
-    text = readFileSync(listFile(dir), 'utf8');
+    return readFileSync(file, 'utf8');
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw e;
   }
+}
+
+/** The list a bot's folder follows now; undefined before the first, and when the file is damaged. */
+export function botList(dir: string): BotList | undefined {
+  const text = textOf(listFile(dir));
+  if (text === undefined) return;
   try {
-    const { repos, revision, next, removing } = JSON.parse(text);
-    if (![revision, next?.revision ?? 0].every(Number.isSafeInteger) || !Array.isArray(removing)) throw new Error('not a list');
+    const { repos, revision, next, removing = [] } = JSON.parse(text); // the release before wrote no `removing`
+    if (![revision, next?.revision ?? 0].every(Number.isSafeInteger) || !removing.every(isRepoName)) throw new Error('not a list');
     return { repos: botRepos(repos), revision, ...(next && { next: { repos: botRepos(next.repos), revision: next.revision } }), removing };
   } catch (e) {
     log.warn(`workspaces: the list of ${dir} is damaged, so it has no repository until a frame brings it again: ${String(e)}`);
   }
 }
 
-export function saveBotList(dir: string, list: BotList): void {
+/** The newest revision a frame brought, for when `botList` has no list to say it; -1 before the first. Throws when it is not known. */
+export function seenRevision(dir: string): number {
+  const text = textOf(seenFile(dir));
+  if (text === undefined && textOf(listFile(dir)) === undefined) return -1;
+  if (!/^\d+\n$/.test(text ?? '')) throw new Error(`which list of ${dir} is the newest is not known: remove ${listFile(dir)} and ${seenFile(dir)} to begin again`);
+  return Number(text);
+}
+
+export function saveSeenRevision(dir: string, revision: number): void {
+  const text = `${revision}\n`;
+  if (textOf(seenFile(dir)) !== text) replace(dir, seenFile(dir), text);
+}
+
+export const saveBotList = (dir: string, list: BotList): void => replace(dir, listFile(dir), `${JSON.stringify(list, null, 2)}\n`);
+
+/** `file`, one of the two of this folder, whole and on the disk. */
+function replace(dir: string, file: string, text: string): void {
   if (!isBotDir(dir)) throw new Error(`not a published bot's folder: ${dir}`);
-  const file = listFile(dir);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(list, null, 2)}\n`, { mode: 0o600, flush: true });
+  writeFileSync(tmp, text, { mode: 0o600, flush: true });
   renameSync(tmp, file);
   const parent = openSync(path.dirname(file), 'r'); // the rename itself
   try {

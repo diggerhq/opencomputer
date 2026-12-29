@@ -162,5 +162,19 @@ describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
     free();
     await busy;
     expect((await again).map((x) => [x.name, x.error]).sort()).toEqual([['alpha', undefined], ['beta', 'beta is no longer in this workspace']]);
+
+    // A removal that comes between that question and the mount waits until both are mounted.
+    saveBotList(BOT, { repos: [alpha, beta], revision: 5, removing: [] });
+    const order: string[] = [];
+    let taking: Promise<void> | undefined;
+    const as: AsRunner = {
+      settled: async () => {},
+      run: async () => ((taking = serial(m.clone(BOT, 'beta'), async () => void order.push('removed'))), await new Promise((r) => setImmediate(r)), ''),
+      podman: async () => (order.push('mounted'), ''),
+    };
+    const w = sandboxWorkspaces({ as, records: t.records, mounts: mounts({ as, root: '/opt/r1', dataDir: data }), pid: async () => 1, scripts: () => ({ clones: '/clones', workspace: () => '/workspace', run: async (_s, args, o) => (o.stdin ? '' : args.slice(4).map((a) => `${a}\tok\tb\tmain\tabc\t\n`).join('')) }) });
+    expect((await w.checkout(ID, ['alpha', 'beta'])).map((x) => x.error)).toEqual([undefined, undefined]);
+    await taking;
+    expect(order).toEqual(['mounted', 'removed']);
   });
 });
