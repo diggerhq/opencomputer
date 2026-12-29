@@ -747,6 +747,17 @@ describe("what a bot's own app hears", () => {
     };
     expect((await w.add()).body).toMatchObject({ state: "awaiting_consent" });
     expect(answered).toEqual({ challenge: "c-1" });
+    // Nor does it answer once Slack failed to say whether it made the app: no app of ours is being made there any more.
+    const lost = await world();
+    let address = "";
+    create = () => {
+      address = (JSON.parse(creations().at(-1)!.body.manifest!).settings.event_subscriptions.request_url as string).replace(/^.*\/api\/managed-agents/, "https://blue.test/v1/webhooks");
+      return Promise.reject(new Error("Network connection lost"));
+    };
+    expect((await lost.add()).body).toMatchObject({ state: "unknown" });
+    const late = await routeSlackPublic(new Request(address, { method: "POST", body: JSON.stringify({ type: "url_verification", challenge: "c-3" }) }), env as never, createExecutionContext());
+    expect(await late!.json()).toEqual({ ok: true });
+    create = () => Response.json(MADE);
     // From then on the app has a secret, and only that opens its address.
     const b = await installed();
     const check = { type: "url_verification", challenge: "c-2" };
