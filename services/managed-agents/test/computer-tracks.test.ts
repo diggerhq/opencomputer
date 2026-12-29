@@ -1231,6 +1231,18 @@ describe("what a published bot's session is handed", () => {
     return { stub, mints, revoked, token, ask, frames: h.frames };
   };
 
+  it("is found for the platform by the repository's name: one it was given, with those rights, by its id", async () => {
+    const { stub } = await joined("org_bot_reach");
+    await stub.putBotRepository("bot_a", 101);
+    await stub.putBotRepository("bot_b", 102, "write");
+    const at = (repositoryId: number) => ({ installationId: 1, repositoryId });
+    expect([await stub.repositoryForBot("bot_a", "Acme/API", "read"), await stub.repositoryForBot("bot_a", "acme/api", "write")]).toEqual([at(101), null]);
+    expect([await stub.repositoryForBot("bot_a", "acme/web", "read"), await stub.repositoryForBot("bot_a", "acme/none", "read")]).toEqual([null, null]);
+    expect([await stub.repositoryForBot("bot_b", "acme/web", "write"), await stub.repositoryForBot("bot_b", "acme/web", "read")]).toEqual([at(102), at(102)]);
+    await stub.removeBotRepository("bot_b", 102);
+    expect(await stub.repositoryForBot("bot_b", "acme/web", "read")).toBeNull();
+  });
+
   it("is a read token on the bot's own repositories, and nothing for one it was not given", async () => {
     const { stub, mints, token } = await joined("org_bot_token");
     expect(await token(BOTS)).toMatch(/no repository/);

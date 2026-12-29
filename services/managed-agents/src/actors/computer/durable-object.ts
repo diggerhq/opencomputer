@@ -4058,6 +4058,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.botRepos.of(bot).map(({ id, fullName }) => ({ id, fullName: now.get(id) ?? fullName })).sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
+  async repositoryForBot(bot: string, fullName: string, rights: RepositoryRights): ReturnType<ComputerRpc["repositoryForBot"]> {
+    const installations = await this.installations();
+    for (const list of [() => this.cachedRepositories(), () => this.relist("bot_relisted_at", BOT_RELIST_MS)]) {
+      const target = selectBotTokenTarget([fullName], this.botRepos.of(bot), installations, (await list()) ?? []);
+      if (target.ok) return rights === "write" && target.rights !== "write" ? null : { installationId: target.installationId, repositoryId: target.repositoryIds[0]! };
+    }
+    return null;
+  }
+
   async putBotRepository(bot: string, id: number, rights: RepositoryRights = "read"): ReturnType<ComputerRpc["putBotRepository"]> {
     const has = this.botRepos.of(bot).find((row) => row.id === id);
     // Nothing is added to what it may do, so nothing is asked of GitHub: a repository out of reach now may come back.

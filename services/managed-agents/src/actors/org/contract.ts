@@ -11,7 +11,7 @@ import type { Access, Closed, Principal } from "../../auth/principal.js";
 import type { Subject } from "../../auth/subject.js";
 import type { Dead } from "../../durable/outbox.js";
 import type { Reply } from "../../durable/rpc-reply.js";
-import type { PublicComputerState } from "../computer/contract.js";
+import type { GivenRepository, PublicComputerState, RepositoryRights } from "../computer/contract.js";
 import type { Summary } from "../session-log/contract.js";
 import type { Attachment, AttachmentFailure, AttachmentMeta, AttachmentSpec } from "./attachments.js";
 
@@ -558,6 +558,11 @@ export interface OrgRpc {
   access(sessionId: string): Promise<Access | null>;
   /** Whom a session acts as: asked at each use, by whatever decides what it may use (auth/subject.ts). */
   subjectOf(sessionId: string): Promise<Subject>;
+  /**
+   * With whose reach the platform acts on a repository a session names: the organization's (`org`) for a person's thread,
+   * and for a published bot's or one beneath it only what that bot was given, or null.
+   */
+  reachOf(sessionId: string, fullName: string, rights: RepositoryRights): Promise<"org" | GivenRepository | null>;
   /** Computer only. */
   forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
   /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */

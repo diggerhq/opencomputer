@@ -13,7 +13,7 @@ import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
 
 /** Every call Org makes out. A test replaces members of it. */
 export interface OrgOut {
-  computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "setSurfaces" | "changed" | "accessCarry" | "botGrants" | "givableToBot" | "putBotGrant" | "removeBotGrant" | "endBot">;
+  computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "setSurfaces" | "changed" | "accessCarry" | "botGrants" | "repositoryForBot" | "givableToBot" | "putBotGrant" | "removeBotGrant" | "endBot">;
   log(sessionId: string): Pick<SessionLogRpc, "setAccess" | "accept" | "destroy" | "events">;
   slack(): Pick<SlackRpc, "announce" | "notify" | "sessionGone" | "dropBotApp">;
   live(): Pick<LiveRpc, "publish">;
