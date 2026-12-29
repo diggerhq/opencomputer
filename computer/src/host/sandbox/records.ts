@@ -67,19 +67,25 @@ export interface Records {
 /** The session a record is of; undefined for one from before ids whose key is not one. */
 export const sessionOf = (r: SandboxRecord): string | undefined => r.sessionId ?? (isSessionId(r.key) ? r.key : undefined);
 
-/** A session of `person` to ask in the name of: one whose runner is connected (`running`), else the last used. */
-export function sessionIn(all: SandboxRecord[], person: string, running: (id: string) => boolean): string | undefined {
-  const own = all.filter((r) => r.person === person && sessionOf(r));
-  const last = [...own].sort((a, b) => Number(running(b.id)) - Number(running(a.id)) || Date.parse(b.usedAt) - Date.parse(a.usedAt))[0];
-  return last && sessionOf(last);
+/**
+ * A live session of `person` to ask in the name of: one whose runner is connected (`running`, by record), else one whose
+ * runner is starting (`starting`, by session), the last used of them. Undefined when none is: an ended session is no one to ask for.
+ */
+export function sessionIn(all: SandboxRecord[], person: string, running: (id: string) => boolean, starting: (sessionId: string) => boolean): string | undefined {
+  const own = all.filter((r) => r.person === person).sort((a, b) => Date.parse(b.usedAt) - Date.parse(a.usedAt));
+  const live = own.find((r) => sessionOf(r) && running(r.id)) ?? own.find((r) => sessionOf(r) && starting(sessionOf(r)!));
+  return live && sessionOf(live);
 }
 
 const ID = /^[0-9a-f]{16}$/;
 const valid = (r: Partial<SandboxRecord> | null, id: string): r is SandboxRecord =>
   !!r && r.id === id && typeof r.person === 'string' && typeof r.key === 'string' && typeof r.createdAt === 'string' && typeof r.usedAt === 'string';
 
-/** The records in `dir` (`$SP_DATA/state/sandboxes`), read now. A file that is not a record is logged, left alone and counted (`unread`). */
-export function sandboxRecords(dir: string): Records {
+/**
+ * The records in `dir` (`$SP_DATA/state/sandboxes`), read now. A file that is not a record is logged, left alone and counted (`unread`).
+ * `emptied`: the last record of a person's folder was deleted.
+ */
+export function sandboxRecords(dir: string, emptied: (person: string) => void = () => {}): Records {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const byId = new Map<string, SandboxRecord>();
   const unread = new Set<string>();
@@ -115,9 +121,11 @@ export function sandboxRecords(dir: string): Records {
       unread.delete(r.id);
     },
     delete(id) {
+      const person = byId.get(id)?.person;
       rmSync(file(id), { force: true });
       byId.delete(id);
       unread.delete(id);
+      if (person !== undefined && ![...byId.values()].some((r) => r.person === person)) emptied(person);
     },
     unread: () => [...unread],
   };

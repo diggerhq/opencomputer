@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, statSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HostToGateway } from '../../gateway-protocol.js';
 import { createTelemetry } from '../../telemetry/emitter.js';
 import { tokenRelay } from '../tokens.js';
@@ -68,11 +68,12 @@ describe("the helpers' run directories", () => {
     expect(mounts(t.argvs[1]!)).toEqual([`${path.dirname(pat!)}:${path.dirname(pat!)}`]);
     expect(statSync(path.dirname(bot!)).mode & 0o7777).toBe(0o2750);
 
-    expect(await ask(bot!, { repos: ['Acme/Site.git'] })).toMatchObject({ token: 't_cs_bot' });
+    // However it is spelled: asked for once, by the one name the platform knows it by.
+    for (const repo of ['Acme/Site.git', 'acme/site']) expect(await ask(bot!, { repos: [repo] })).toMatchObject({ token: 't_cs_bot' });
     for (const repos of [['acme/secret'], ['acme/site', 'acme/secret'], [], undefined]) expect(await ask(bot!, { repos })).toEqual({ error: 'not a repository of this workspace' });
     for (const kind of ['memory-repo', 'user-memory-repo', 'thread-mirror', 'thread-history', 'automation-repo', 'opencomputer'])
       expect(await ask(bot!, { kind, repos: ['acme/site'] })).toEqual({ error: "a published bot's helper gets GitHub tokens only" });
-    expect(t.asked).toEqual([expect.objectContaining({ sessionId: 'cs_bot', repos: ['Acme/Site.git'] })]);
+    expect(t.asked).toEqual([expect.objectContaining({ sessionId: 'cs_bot', repos: ['acme/site'] })]);
 
     expect(await ask(pat!, { repos: ['acme/secret'] })).toMatchObject({ token: 't_nobody' });
     expect(await ask(pat!, { kind: 'memory-repo' })).toMatchObject({ token: 't_nobody' });
@@ -103,6 +104,23 @@ describe("the helpers' run directories", () => {
     const t = setup();
     await t.scripts.filesPlace({ id: 'x', person: BOT, workspace: '/w', running: false }).spawn(['/bin/sh', '-c', 'true'], { write: false } as never);
     expect(socketOf(t.argvs[0]!)).toBe(path.join(t.run, 'helper-bots', BOT, 'token.sock'));
+    t.serving.close();
+  });
+
+  it("a bot's socket is closed when its folder is empty, and its next helper opens it again; no other's is touched", async () => {
+    const t = setup();
+    await Promise.all([clone(t, BOT), clone(t, 'bot-b2'), clone(t, 'pat')]);
+    const [one, two, pat] = [BOT, 'bot-b2', 'pat'].map((p) => socketOf(t.argvs.find((a) => socketOf(a).includes(p === 'pat' ? '/helper/' : `/${p}/`))!));
+    t.runs.forget(BOT);
+    t.runs.forget('pat');
+    await vi.waitFor(() => expect(existsSync(one!)).toBe(false));
+    await expect(ask(one!, { repos: ['acme/site'] })).rejects.toThrow();
+    expect(await ask(two!, { repos: ['acme/other'] })).toMatchObject({ token: 't_cs_bot' });
+    expect(await ask(pat!, { repos: ['acme/secret'] })).toMatchObject({ token: 't_nobody' });
+    await clone(t, BOT);
+    t.runs.forget(BOT);
+    await clone(t, BOT); // at once: the one closing does not take the new one's file with it
+    expect(await ask(one!, { repos: ['acme/site'] })).toMatchObject({ token: 't_cs_bot' });
     t.serving.close();
   });
 

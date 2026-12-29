@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, wri
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { attachmentsDir, fetchAttachments, restoreAttachments, userContent } from './attachments.js';
+import { attachmentsDir, fetchAttachments, fetched, restoreAttachments, userContent } from './attachments.js';
 
 /** A PNG's signature, then anything: what the magic-byte check wants to see behind `image/png`. */
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -17,7 +17,7 @@ const heldFetch = () => {
   return { fetch, send: (r: Response) => send(r) };
 };
 
-const SLACK = { slack: 'xoxb-test' };
+const SLACK = { slack: (f: { url_private?: string }) => () => fetch(f.url_private!) };
 /** The session's directory: what `attachmentsDir` names under a home, here a home of the test's own. */
 const HOME = mkdtempSync(path.join(os.tmpdir(), 'attachments-test-'));
 const DIR = attachmentsDir('T1:C1:1.5', HOME);
@@ -44,16 +44,6 @@ describe('fetchAttachments', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(notes).toHaveLength(1);
     expect(files('F12-')).toEqual(['F12-shared.bin']);
-  });
-
-  it('sends the bot token to Slack only', async () => {
-    const fetch = respond(new Uint8Array([1]), 'image/png');
-    vi.stubGlobal('fetch', fetch);
-    for (const url_private of ['https://evil.example/x', 'http://files.slack.com/x', 'https://files.slack.com.evil.example/x', 'not a url']) {
-      const [a] = await fetchAttachments([{ id: `F7${url_private.length}`, name: 'x.png', mimetype: 'image/png', size: 1, url_private }], SLACK, DIR);
-      expect(a.error).toBe('not a Slack file URL');
-    }
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('says whose a linked file is, and lets no name pass for a note', async () => {
@@ -179,4 +169,23 @@ describe('restoreAttachments', () => {
     expect(statSync(named.path).size).toBe(3);
     expect(files('at_', dir).sort()).toEqual([path.basename(kept.path), path.basename(named.path)].sort());
   });
+});
+
+it('reports of a fetch the files asked for and the bytes of those that came', () => {
+  expect(fetched(2, [{ name: 'a', path: '/a', mimetype: 'x', bytes: 5 }, { name: 'b', path: '', mimetype: 'x', error: 'gone' }])).toEqual({ count: 2, bytes: 5, failed: 1 });
+  // An empty file that came is not a failure; a fetch that itself failed lost every file.
+  expect(fetched(1, [{ name: 'a', path: '/a', mimetype: 'x', bytes: 0 }])).toEqual({ count: 1, bytes: 0, failed: 0 });
+  expect(fetched(3)).toEqual({ count: 3, bytes: 0, failed: 3 });
+});
+
+it('a fetch that fails still reports, with every file failed', async () => {
+  const { TurnEvents } = await import('./turn-events.js');
+  const sent: [string, { data?: unknown }][] = [];
+  const turns = new TurnEvents({ emit: (name: string, e: { data?: unknown }) => sent.push([name, e]) } as never, {} as never);
+  await expect(turns.timed('held', Promise.reject(new Error('no directory')), (got?: never[]) => fetched(2, got))).rejects.toThrow('no directory');
+  await turns.timed('attachments', Promise.resolve([{ name: 'a', path: '/a', mimetype: 'x', bytes: 7 }]), (got) => fetched(1, got));
+  expect(sent.map(([name, e]) => [name, e.data])).toEqual([
+    ['attachments.held', { count: 2, bytes: 0, failed: 2 }],
+    ['attachments.fetched', { count: 1, bytes: 7, failed: 0 }],
+  ]);
 });
