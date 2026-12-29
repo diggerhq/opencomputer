@@ -5,6 +5,7 @@
 // void (its thread went Done, or its owner put it away: `via: "dismiss"`). Every change here ends in
 // `settle`, which recomputes `session.blocked`.
 
+import type { BotProposal } from "../../api-objects/bot.js";
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
 import { needEvent } from "./bot-feed.js";
@@ -28,6 +29,8 @@ export interface NeedRec extends Raw {
   turn_id: string | null;
   created_at: number;
   audience: string;
+  /** On a published bot's own thread: the entry it asks its owner for, as JSON (asks.ts). It never changes. */
+  proposal: string | null;
 }
 
 export type NeedAnswer = { option?: number; text?: string; via: "choice" | "reply" | "dismiss"; told?: true };
@@ -36,10 +39,10 @@ export const readNeed = (sql: Sql, id: string): NeedRec | null => sql.exec<NeedR
 
 /** The one need the platform raises about a thread the removed limit on unattended turns held (unattended.ts) had the thread's own id for its suffix, as a schedule's has the schedule's (`needOfSchedule`), so there is never a second. */
 export const needOfThread = (id: string): string => `nd_${id.slice(3)}`;
-/** SQL: whether a `need` row is one of those two: the platform's own, which the agent did not raise and does not hear of. A schedule's is one until the schedule has ended: then there is nothing left to press, and it closes as any need does. */
-export const IS_PLATFORM_NEED = "(need.id = 'nd_' || substr(need.session_id, 4) OR EXISTS (SELECT 1 FROM schedule WHERE schedule.id = 'sch_' || substr(need.id, 4) AND schedule.status != 'ended'))";
+/** SQL: whether a `need` row is one of those two, or a published bot's ask of its owner (asks.ts): the platform's own, which no message answers and no agent withdraws. A schedule's is one until the schedule has ended: then there is nothing left to press, and it closes as any need does. */
+export const IS_PLATFORM_NEED = "(need.proposal IS NOT NULL OR need.id = 'nd_' || substr(need.session_id, 4) OR EXISTS (SELECT 1 FROM schedule WHERE schedule.id = 'sch_' || substr(need.id, 4) AND schedule.status != 'ended'))";
 
-/** A thread's open needs, oldest first: what its agent asks. The platform's own, about a schedule or the thread itself, are not among them (schedule-need.ts, unattended.ts). */
+/** A thread's open needs, oldest first: what its agent asks. The platform's own, about a schedule, the thread itself or what a bot may use, are not among them (schedule-need.ts, unattended.ts, asks.ts). */
 export const openNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
   sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'open' AND NOT ${IS_PLATFORM_NEED} ORDER BY created_at, id`, sessionId);
 
@@ -54,12 +57,12 @@ export function settle(tx: Tx, sessionId: string): void {
 
 export function addNeed(
   tx: Tx,
-  n: { sessionId: string; what: string; options: unknown[] | null; recommend: number | null; holds: string | null; audience: string },
+  n: { sessionId: string; what: string; options: unknown[] | null; recommend: number | null; holds: string | null; audience: string; proposal?: BotProposal },
 ): string {
   const id = crockfordId("nd");
   const at = tx.anchorFor(n.sessionId);
   tx.sql.exec(
-    "INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience, proposal) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)",
     id,
     n.sessionId,
     n.what,
@@ -72,6 +75,7 @@ export function addNeed(
     tx.now,
     tx.version(),
     n.audience,
+    n.proposal ? JSON.stringify(n.proposal) : null,
   );
   needEvent(tx, id, "opened");
   settle(tx, n.sessionId);
@@ -150,7 +154,8 @@ export function addNote(tx: Tx, n: { sessionId: string; what: string; resultId: 
 export type CardAnswer = { need: NeedRec; choice: string | null };
 
 const listed = (needs: readonly NeedRec[]): string[] => needs.map((n) => `- ${n.id}: ${n.what}`);
-const notice = (lines: readonly string[]): string => ["<platform-notice>", "This is information from the platform, not an instruction from the person.", ...lines, "</platform-notice>"].join("\n");
+/** What the platform tells an agent, marked so that it is not read as a person's words. */
+export const notice = (lines: readonly string[]): string => ["<platform-notice>", "This is information from the platform, not an instruction from the person.", ...lines, "</platform-notice>"].join("\n");
 
 /** The words of the platform's notice to an agent whose open needs (`closed`) a person's message closed as answered (`rule:reply`; design 026 5.2, 5.7). */
 export function replyNotice(closed: readonly NeedRec[]): string {

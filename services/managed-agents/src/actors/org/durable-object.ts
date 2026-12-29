@@ -16,11 +16,12 @@ import type { Subject } from "../../auth/subject.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
+import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
+import { askStart, gave, GIVE_CALL, toGive, type AskKind } from "./asks.js";
 import { subjectOf } from "./bot-state.js";
 import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as bots from "./bots.js";
@@ -240,6 +241,16 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       // The attachments' objects (work 126): a deleted row's, or every one of a removed session.
       case "Attachments.delete":
         return this.out.attachments()?.delete(attachmentKey(this.org, sessionId, body.id as string));
+      // What a published bot's owner said yes to (asks.ts). A throw is tried again; `false` is that it can no longer be given.
+      case GIVE_CALL: {
+        const needId = body.needId as string;
+        const give = toGive(sql, needId);
+        if (!give) return;
+        const account = this.out.account();
+        if (!account) throw new Error("the Account object is not bound");
+        const given = await account.giveConnectionToBot(give);
+        return this.settle((tx) => gave(tx, needId, given));
+      }
       case "Attachments.removeAll":
         return this.out.attachments()?.removeAll(attachmentPrefix(this.org, sessionId));
       default:
@@ -543,6 +554,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async result(p: Principal, id: string): Promise<ResultRow | null> {
     this.seen(p);
     return work.result(this.sql, p, id);
+  }
+
+  async askStart(p: Principal, sessionId: string, kind: AskKind): Promise<Reply<AskStart>> {
+    this.seen(p);
+    return askStart(this.sql, p, sessionId, kind);
   }
 
   async mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>> {

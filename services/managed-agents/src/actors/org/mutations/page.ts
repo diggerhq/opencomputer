@@ -16,6 +16,7 @@ import { parse } from "../parse-json.js";
 import { isConversation, readSession } from "../records.js";
 import { isOwnSession, writesSession } from "../who-may.js";
 import { byFor, isSid, isStr } from "./args.js";
+import { answerAsk, NO } from "../asks.js";
 import { Changes } from "./changes.js";
 import { applied, refuse, type MutationFn } from "./outcome.js";
 import { repliesProblem, summaryProblem } from "./summary-text.js";
@@ -116,6 +117,8 @@ const pageDismiss: MutationFn = (tx, p, args) => {
     const need = readNeed(tx.sql, needId);
     if (need?.session_id !== s.id) return refuse("not_found", "needId");
     if (need.state !== "open") return refuse("refused", "not_open", { state: need.state });
+    // Those who asked wait for an answer: putting the ask away is a no.
+    if (need.proposal !== null) return answerAsk(tx, p, need, s, NO, null);
     ch.set("need", need.id, { state: "void", answer: JSON.stringify({ via: "dismiss" } satisfies NeedAnswer), answered_by: by, answered_at: tx.now });
     settle(tx, s.id);
   }

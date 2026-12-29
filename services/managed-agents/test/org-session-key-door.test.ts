@@ -76,6 +76,8 @@ describe("a session's key at the platform's door", () => {
         expect(await each(OFF_LIST, (r) => refused("door-list", id, r))).toEqual(all(OFF_LIST, "403 published_bot"));
         expect(await each(SESSION_API, (r) => refused("door-list", id, r, true))).toEqual(all(SESSION_API, "403 published_bot"));
       }
+      expect(await refused("door-list", WORK, `POST /computer/work/threads/${WORK}/asks`, true)).toBeNull();
+      expect(await refused("door-list", WORK, `PUT /computer/work/threads/${WORK}/doc`, true)).toBe("403 published_bot");
       for (const id of [WORK, THREAD]) expect(await each(PERSON_ONLY, (r) => refused("door-list", id, r))).toEqual(all(PERSON_ONLY, "403 computer_key_forbidden"));
       expect(await refused("door-list", WORK, "GET /connections")).toBeNull();
       expect(await each([...OFF_LIST, "GET /connections"], (r) => refused("door-list", THREAD, r))).toEqual(all([...OFF_LIST, "GET /connections"], null));

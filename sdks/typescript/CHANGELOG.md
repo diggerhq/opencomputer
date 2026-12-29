@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: a published bot asks its owner for what it
+  cannot reach. The need says what a yes gives (`BotNeed.proposal`,
+  `NeedRow.proposal`: `BotProposal`), and is answered by a choice, never in
+  words. The mutation `grant.ask` (`POST /work/threads/{sid}/asks`) raises it.
 - Breaking, `@opencomputer/sdk/computer`: a bot has no `access`, and
   `BotSettings.access` is gone: a bot is its owner's alone. `Bot` says its
   `state`, `audience`, `maker`, `publishedFrom` and `publishedAs`.

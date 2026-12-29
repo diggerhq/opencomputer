@@ -37,6 +37,7 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   leaveRoutes(tx, s.id);
   forgetLinks(tx, s.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM op WHERE session_id = ?", s.id)) tx.remove("op", r.id);
+  tx.sql.exec("DELETE FROM bot_ask WHERE session_id = ? OR need_id IN (SELECT id FROM need WHERE session_id = ?)", s.id, s.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ?", s.id)) tx.remove("need", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM note WHERE session_id = ?", s.id)) tx.remove("note", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM arrangement WHERE session_id = ?", s.id)) tx.remove("arrangement", r.id);

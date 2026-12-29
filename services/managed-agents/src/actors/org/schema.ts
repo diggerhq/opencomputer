@@ -153,6 +153,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addBotUse,
   // Design 031 1: what a bot is to others, and whom a thread acts as.
   addBotState,
+  // Design 031 5: what a published bot asks its owner for, and which sessions asked.
+  addBotAsks,
 ];
 
 /**
@@ -266,6 +268,14 @@ export function addBotFromSeq(sql: Sql): void {
  * What each bot has been seen to do (design 031 3.4, bot-uses.ts), and `meta.uses_since`, when recording it began here.
  * Not in the feed of rows clients sync. Only when missing, so `completeFolded` may run it too.
  */
+/** `owner_user`: under which of the owner's identities the edge found the connection asked for; internal, so it is here and not in the need. */
+function addBotAsks(sql: Sql): void {
+  if (columnsOf(sql, "need").has("proposal")) return;
+  sql.exec("ALTER TABLE need ADD COLUMN proposal TEXT");
+  sql.exec("CREATE TABLE bot_ask (need_id TEXT NOT NULL, session_id TEXT NOT NULL, owner_user TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (need_id, session_id))");
+  sql.exec("CREATE INDEX bot_ask_session ON bot_ask (session_id)");
+}
+
 function addBotUse(sql: Sql): void {
   if (columnsOf(sql, "meta").has("uses_since")) return;
   sql.exec("ALTER TABLE meta ADD COLUMN uses_since INTEGER");
@@ -443,6 +453,7 @@ export function completeFolded(sql: Sql): void {
   addBotFromSeq(sql);
   addBotUse(sql);
   addBotState(sql);
+  addBotAsks(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
