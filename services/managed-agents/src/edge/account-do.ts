@@ -37,7 +37,7 @@ import {
 import { linearConnectionPrincipal } from "./linear-contract.js";
 import { googleServiceForScopes } from "../connections/selection.js";
 import { isConnectorId } from "../connections/service-name.js";
-import { BotConnections, type BotConnection, type GiveConnection, type GiveRefusal, type NotGivable } from "./bot-grants.js";
+import { BotConnections, type BotConnection, type ConnectorToAsk, type GiveConnection, type GiveRefusal, type NotGivable } from "./bot-grants.js";
 import { ConnectorStore, ensureConnectorSchema } from "./connectors/store.js";
 import {
   LinearConnections,
@@ -7246,6 +7246,10 @@ export class AccountDurableObject extends DurableObject<Env> {
 
   botConnections(bot: string): BotConnection[] {
     return this.botGrants.of(bot);
+  }
+
+  connectorToAsk(q: { wanted: string; owners: string[]; bot: string }): ConnectorToAsk | null {
+    return this.botGrants.connectorToAsk(q);
   }
 
   giveConnectionToBot(give: GiveConnection): GiveRefusal | null {

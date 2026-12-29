@@ -24,6 +24,8 @@
   cannot reach. The need says what a yes gives (`BotNeed.proposal`,
   `NeedRow.proposal`: `BotProposal`), and is answered by a choice, never in
   words. The mutation `grant.ask` (`POST /work/threads/{sid}/asks`) raises it.
+  A connector's names every tool a yes gives (`tools`); approved ones too many
+  to show are not given, and counted in `toolsLeftOut`.
 - `@opencomputer/sdk/computer`: `derive.homeOf` lists a question whose session
   row the person is not sent, as in a conversation with another member's bot:
   one that names them (`NeedRow.asks`), and no other.

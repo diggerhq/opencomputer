@@ -14,9 +14,9 @@ const TELL = 'Tell the person here in one line that you cannot reach it';
 
 const REFUSED: Record<string, string> = {
   declined: `This bot's owner already said no to this. ${TELL}, and do not ask again.`,
-  already_given: 'This bot can already use it. Try the call again; `opencomputer connection grants` shows its connections.',
+  already_given: 'This bot can already use it. Try the call again; a connector\'s tools are those of the connectors server, and `opencomputer connection grants` shows the other connections.',
   owner_cannot_give: `This bot cannot be given a connection, and its owner was not asked. ${TELL}, and do not ask again.`,
-  not_a_service: `A bot's owner can be asked here only for ${CONNECTION_SERVICES.join(', ')}, or for a GitHub repository. If you need a repository, call this again with service github and repository as owner/name. Anything else only its owner can add, on the bot: tell the person here so in one line.`,
+  not_a_service: `A bot's owner can be asked here for ${CONNECTION_SERVICES.join(', ')}, for a connector the organization added, by its exact name or id, or for a GitHub repository; nothing is called what you asked for. If you need a repository, call this again with service github and repository as owner/name. Anything else only its owner can add, on the bot: tell the person here so in one line.`,
   no_secrets: `A published bot cannot be given secrets. ${TELL}, and never ask for a secret in the chat.`,
 };
 

@@ -99,6 +99,9 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> impl
   async botConnections(): Promise<[]> {
     return [];
   }
+  async connectorToAsk(): Promise<null> {
+    return null;
+  }
   async giveConnectionToBot(): Promise<"not_found"> {
     return "not_found";
   }

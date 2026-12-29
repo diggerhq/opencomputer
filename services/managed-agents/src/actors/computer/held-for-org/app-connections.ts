@@ -15,10 +15,12 @@
  */
 
 import type { OwnComputerConnection } from "../../../protocol.js";
-import type { ApiReply, ApiRequest, ConnectionsApiOp, ConnectionToAsk } from "../contract.js";
+import type { ConnectorToAsk } from "../../../edge/bot-grants.js";
+import type { ApiReply, ApiRequest, AskableConnection, ConnectionsApiOp, ConnectionToAsk } from "../contract.js";
 
 export type { ConnectionsApiOp };
 import { CONNECTION_SERVICES, type GrantableConnection, type GrantScope, isService } from "./connections.js";
+import { serviceCalled } from "../../../../../../computer/contracts/service-called.js";
 import { plainName } from "../../../../../../computer/contracts/plain-name.js";
 import { isConnectorId, serviceName } from "../../../connections/service-name.js";
 import { slackOwner } from "./connection-links.js";
@@ -43,6 +45,8 @@ export interface AppConnectionDeps {
   grantable(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
   /** The owners' connections, each with where it is granted. */
   owned(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
+  /** The connector a published bot's agent named, and what of the owners' could be given for it; null when none is called that. */
+  connectorToAsk(q: { wanted: string; owners: string[]; bot: string }): Promise<ConnectorToAsk | null>;
   grant(input: { connectionId: string; ownerUserId: string; scope: GrantScope; subject: string; grantedBy: string }): Promise<void>;
   /** Tell the session's runner (if one runs) that `service`, or a connector's id, was granted. */
   granted(sessionKey: string, service: string): void;
@@ -112,17 +116,28 @@ export class AppConnections {
 
   /**
    * What a published bot would ask its owner for (design 031 5), of the owner's own connections: the one the bot it was
-   * made from used last (`used`, the latest first), else their first. An account is never the agent's to name.
+   * made from used last (`used`, the latest first), else their first. An account is never the agent's to name. A built-in
+   * service's name is never read as a connector's (`serviceCalled`).
    */
   async toAsk(q: { member: string; service: string; bot: string; used: string[] }): Promise<ConnectionToAsk> {
-    if (!isService(q.service)) return "no_service";
-    const own = await this.own(q.member, q.service);
-    if (!own.length) return "none";
+    const pick = <C extends { id: string }>(own: C[]) => q.used.map((id) => own.find((c) => c.id === id)).find((c) => c !== undefined) ?? own[0]!;
+    const service = serviceCalled(q.service);
+    if (!service) {
+      const connector = await this.deps.connectorToAsk({ wanted: q.service, owners: this.ownersOf(q.member), bot: q.bot });
+      if (!connector) return "no_service";
+      if (connector.given || !connector.own.length) return { name: connector.name, connector: true, found: connector.given ? "given" : "none" };
+      // Of several with one name, however each is written, what the owner reads is the one picked.
+      const { name, ...found } = pick(connector.own);
+      return { name, connector: true, found };
+    }
+    const answer = (found: AskableConnection | "given" | "none"): ConnectionToAsk => ({ name: serviceName(service), connector: false, found });
+    const own = await this.own(q.member, service);
+    if (!own.length) return answer("none");
     const granted = await this.deps.owned([...new Set(own.map((c) => c.ownerUserId))]);
     const given = new Set(granted.filter((c) => c.grants.some((g) => g.scope === "bot" && g.subject === q.bot)).map((c) => c.connectionId));
-    if (own.some((c) => given.has(c.id))) return "given";
-    const { ownerUserId: _, ...ask } = q.used.map((id) => own.find((c) => c.id === id)).find((c) => c !== undefined) ?? own[0]!;
-    return ask;
+    if (own.some((c) => given.has(c.id))) return answer("given");
+    const { ownerUserId: _, ...ask } = pick(own);
+    return answer(ask);
   }
 
   /** Every id `member` holds connections under: their dashboard user, and their linked Slack user, whose connections are not adopted yet. */
