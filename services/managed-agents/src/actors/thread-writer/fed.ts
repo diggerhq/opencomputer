@@ -8,15 +8,25 @@
 
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
 import { seen, type Call as FoldCall, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { alarms } from "../../durable/alarms.js";
 import type { Call, Dispatch, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
 import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, REREAD_SLOWEST_MS, type ThreadFed, type ThreadHolder, type ThreadState } from "./contract.js";
+import { KEPT, noTurns, placeOf, trimAsked, trimmable, turnOf, type Where, type Whose } from "./asked.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
 import { messageCall } from "../../../../../computer/contracts/slack/slack-call.js";
 import { fresh, sender, type Sends } from "./show.js";
 import type { SlackPlace } from "./slack-thread.js";
 import { about, advance, holds, mark, marked, read, retired } from "./store.js";
+
+/** How long a call waits for the `open` of its turn, which may arrive after the turn's first events. */
+export const PLACE_MS = 30_000;
+/** Per writer, across every missing root. No copy of an event is queued here. */
+const MAX_WAITING = 128;
+const MAX_BYTES = 256 * 1024;
+/** What a call fails with whose turn no `open` told the place of. It is not sent anywhere else. */
+export const NO_PLACE = "no_place";
 
 export interface FedOptions {
   sql: Sql;
@@ -41,12 +51,6 @@ function chars(call: Call): number {
   return typeof text === "string" ? text.length : 0;
 }
 
-/** The turn a call's message is named by (`messageName`: a reply's `<turn>.<nth>`); none for a card, a panel, an ask, and what is no message. */
-function turnOf(call: FoldCall): string | undefined {
-  if (call.to !== "message" || /^(card|agents|ask)\./.test(call.message)) return undefined;
-  return /^(.+)\.\d+$/.exec(call.message)?.[1];
-}
-
 export class Fed {
   private now: { session: string; generation: number; holder: ThreadHolder; feed: Feed } | undefined;
   private made = 0;
@@ -56,6 +60,11 @@ export class Fed {
   private readonly stopped = new Set<string>();
   /** The turn of the call that is being handed to the dispatch, when the call names one. */
   private calling: string | undefined;
+  /** Calls of a bot's turn whose place no `open` has told yet, in order (`placed`). */
+  private unplaced: { whose: Whose; until: number; bytes: number; go(at: Where | undefined): void }[] = [];
+  private eventsWaiting = 0;
+  private bytesWaiting = 0;
+  private waiting: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly o: FedOptions) {}
 
@@ -74,6 +83,8 @@ export class Fed {
     const known = this.known(row);
     // Nothing kept and no feed here: no message is open that a fold knows.
     const feed = this.now?.session === row.session || row.fold !== null ? this.feed(row.session, false) : undefined;
+    // Calls that wait for a place were never sent, and nobody opens a turn of a deleted session.
+    this.placed(true);
     this.leaving = (feed ? feed.retire() : Promise.resolve()).then(() => this.strays(row, known));
     return this.leaving;
   }
@@ -98,9 +109,10 @@ export class Fed {
    * a stream's start leaves on the event, before the log holds it, so the object before this one may have begun one
    * for a turn the log never came to hold. `making`: the names of the messages a fold is making now, whose answer
    * may not be in; they are accounted for too. `left`: called once, in the same pass and before any stop is
-   * answered, when there is a stray: the turn that began it also said a status, and no close takes a status back.
+   * answered, when there is a stray, with the threads the strays are in: the turn that began one also said a status
+   * there, and no close takes a status back.
    */
-  private async strays(row: ThreadState, known: Set<string>, making: string[] = [], left?: () => void): Promise<void> {
+  private async strays(row: ThreadState, known: Set<string>, making: string[] = [], left?: (threads: Set<string>) => void): Promise<void> {
     const now = read(this.o.sql);
     if (!now || now.holder !== "platform" || now.session !== row.session || now.generation !== row.generation) return;
     const { dispatch } = this.o.place(now);
@@ -108,7 +120,7 @@ export class Fed {
     const names = new Set(making.map((name) => `${now.session}/${name}`));
     const mine = (m: { key: string; id: string }) => known.has(m.id) || this.stopped.has(m.id) || names.has(m.key);
     const strays = made.filter((m) => m.call.method === "chat.startStream" && !mine(m));
-    if (strays.length) left?.();
+    if (strays.length) left?.(new Set(strays.flatMap((m) => (typeof m.call.args.thread_ts === "string" ? [m.call.args.thread_ts] : []))));
     await Promise.all(
       strays.map(async (m) => {
         const outcome = await dispatch.repeat(messageCall({ channel: now.thread.channel, recipientUserId: "" }, { op: "stop", ts: m.id, chunks: [] }), now.generation);
@@ -119,8 +131,99 @@ export class Fed {
 
   /** The session is deleted (the object's `erase`): the Feed sends and stores nothing more, and what it held goes. */
   end(): void {
+    this.placed(true);
     this.now?.feed.end();
     this.now = undefined;
+  }
+
+  /** Record the deadline even across eviction. An answered turn needs no extra row. */
+  accepts(turn: string, dispatched: number): boolean {
+    const row = this.o.sql.exec<{ since: number; ended: number | null }>("SELECT since, ended FROM missing WHERE turn = ?", turn)[0];
+    if (!row) {
+      // Even an RPC already in flight cannot restore an unknown root behind the last KEPT known dispatches.
+      // Do not forget a known root still referenced by a delayed file or ask.
+      return !this.o.sql.exec("SELECT 1 FROM asked WHERE dispatched > ? AND NOT EXISTS (SELECT 1 FROM asked WHERE turn = ?) LIMIT 1 OFFSET ?", dispatched, turn, KEPT - 1).length;
+    }
+    if (row.ended !== null) return false;
+    if ((this.o.now ?? Date.now)() >= row.since + PLACE_MS) {
+      this.fail(turn);
+      return false;
+    }
+    this.o.sql.exec("DELETE FROM missing WHERE turn = ?", turn);
+    return true;
+  }
+
+  private fail(turn: string): void {
+    const now = (this.o.now ?? Date.now)();
+    const [row] = this.o.sql.exec<{ since: number }>("UPDATE missing SET ended = ? WHERE turn = ? AND ended IS NULL RETURNING since", now, turn);
+    if (!row) return;
+    this.o.sql.exec("DELETE FROM missing WHERE rowid IN (SELECT rowid FROM missing WHERE ended IS NOT NULL ORDER BY ended DESC, rowid DESC LIMIT -1 OFFSET ?)", KEPT);
+    this.o.emit("thread.no_place", { gateway_session_id: read(this.o.sql)?.session, public_turn_id: turn, waited_ms: now - row.since }, "warn");
+  }
+
+  /** A cold writer also ends the wait without traffic. */
+  expire(): void {
+    const now = (this.o.now ?? Date.now)();
+    for (const { turn } of this.o.sql.exec<{ turn: string }>("SELECT turn FROM missing WHERE ended IS NULL AND since <= ?", now - PLACE_MS)) this.fail(turn);
+    this.placed();
+    const next = this.o.sql.exec<{ since: number }>("SELECT since FROM missing WHERE ended IS NULL ORDER BY since LIMIT 1")[0];
+    if (next) alarms.set(this.o.sql, "place", next.since + PLACE_MS);
+  }
+
+  /** A fold keeps processing events while a call waits. Bound that work as well as the waiting calls. */
+  private account(event: FedEvent | FedDelta): void {
+    if (!this.unplaced.length) return;
+    this.bytesWaiting += new TextEncoder().encode(JSON.stringify(event)).length;
+    if (++this.eventsWaiting > MAX_WAITING || this.bytesWaiting > MAX_BYTES) this.placed(false, undefined, true);
+  }
+
+  /** The fold closes in order. When the next known turn starts, a missing predecessor cannot hold its close. */
+  placed(over = false, started?: string, full = false): void {
+    const now = (this.o.now ?? Date.now)();
+    const waiting = this.unplaced;
+    if (!waiting.length) return;
+    this.unplaced = [];
+    const row = read(this.o.sql);
+    for (const one of waiting) {
+      const at = row ? placeOf(this.o.sql, row.thread, one.whose) : undefined;
+      if (at || over || !row) one.go(at);
+      else if (full || now >= one.until || (started !== undefined && started !== one.whose.turn)) {
+        this.fail(one.whose.turn!);
+        one.go(undefined);
+      } else this.unplaced.push(one);
+    }
+    clearTimeout(this.waiting);
+    this.waiting = undefined;
+    this.wait();
+  }
+
+  private place(whose: Whose, call?: FoldCall): Promise<Where | undefined> {
+    const now = (this.o.now ?? Date.now)();
+    const { turn } = whose;
+    if (turn === undefined || this.leaving) return Promise.resolve(undefined);
+    if (this.o.sql.exec("INSERT OR IGNORE INTO missing (turn, since) VALUES (?, ?) RETURNING turn", turn, now).length) alarms.set(this.o.sql, "place", now + PLACE_MS);
+    const [row] = this.o.sql.exec<{ since: number; ended: number | null }>("SELECT since, ended FROM missing WHERE turn = ?", turn);
+    if (!row || row.ended !== null) return Promise.resolve(undefined);
+    const until = row.since + PLACE_MS;
+    const bytes = new TextEncoder().encode(JSON.stringify({ whose, call })).length;
+    // The in-memory calls disappear on eviction, so bound the durable waits independently too.
+    const full = this.o.sql.exec("SELECT 1 FROM missing WHERE ended IS NULL LIMIT 1 OFFSET ?", MAX_WAITING).length;
+    if (full || now >= until || this.unplaced.length >= MAX_WAITING || this.unplaced.reduce((n, w) => n + w.bytes, bytes) > MAX_BYTES) {
+      this.fail(turn);
+      this.placed(false, undefined, true);
+      return Promise.resolve(undefined);
+    }
+    return new Promise((go) => {
+      if (!this.unplaced.length) this.eventsWaiting = this.bytesWaiting = 0;
+      this.unplaced.push({ whose, until, bytes, go });
+      this.wait();
+    });
+  }
+
+  private wait(): void {
+    if (this.waiting || !this.unplaced.length) return;
+    const first = Math.min(...this.unplaced.map((one) => one.until));
+    this.waiting = setTimeout(() => this.placed(), Math.max(0, first - (this.o.now ?? Date.now)()));
   }
 
   /**
@@ -204,6 +307,7 @@ export class Fed {
     let made: Feed | undefined;
     const send = this.sender(row, place, () => made);
     made = new Feed(kept, {
+      ...(row.thread.bot !== undefined && row.thread.ts === null ? { account: (event: FedEvent | FedDelta) => this.account(event) } : {}),
       send,
       // A read that fails is tried again by the feed, slower each time; said each time, or a writer that can never read its log looks well.
       log: async (after) => {
@@ -218,6 +322,7 @@ export class Fed {
         // After `erase` there is no row, so this would write nothing; neither is the dispatch asked anything.
         if (retired(this.o.sql)) return;
         advance(this.o.sql, row, { epoch: k.epoch, cursor: k.cursor }, k);
+        if (row.thread.bot !== undefined) trimAsked(this.o.sql, ...trimmable([k.saved, ...(k.owed ?? [])]));
         // The mark `open` left (the dispatch's `ahead`) goes with the turn's last store: an object that wakes after
         // it reads nothing from Slack before its first message.
         if (level && place && holds(this.o.sql, row.generation)) place.dispatch.level();
@@ -236,8 +341,9 @@ export class Fed {
       ...(place
         ? {
             reached: (known) =>
-              void this.strays(row, new Set(known.ts), known.keys, () => {
-                if (!known.busy) void send({ n: 0, to: "session", status: "active" });
+              void this.strays(row, new Set(known.ts), known.keys, (threads) => {
+                if (known.busy) return;
+                for (const threadTs of row.thread.bot === undefined ? [undefined] : threads) void send({ n: 0, to: "session", status: "active" }, undefined, threadTs === undefined ? undefined : { threadTs });
               }),
           }
         : {}),
@@ -250,7 +356,8 @@ export class Fed {
   private fresh(at?: At) {
     const a = about(this.o.sql);
     if (!a) throw new Error("the thread shows no session");
-    return fresh({ session: a.facts, ...(at ? { from: at } : {}) });
+    const saved = fresh({ session: a.facts, ...(at ? { from: at } : {}) });
+    return read(this.o.sql)?.thread.bot === undefined ? saved : { ...saved, turns: noTurns() };
   }
 
   private restarted(why: string, shortened: Shortened[]): void {
@@ -263,7 +370,7 @@ export class Fed {
    * Where a Feed's calls go: the thread's dispatch when the platform held the thread as the Feed was made, `shadow`
    * when it did not. A call made after the thread changed hands is not sent.
    */
-  private sender(state: ThreadState, place: ReturnType<FedOptions["place"]> | undefined, feed: () => Feed | undefined): (call: FoldCall) => Promise<Outcome> {
+  private sender(state: ThreadState, place: ReturnType<FedOptions["place"]> | undefined, feed: () => Feed | undefined): (call: FoldCall, whose?: Whose, at?: Where) => Promise<Outcome> {
     const held = place !== undefined;
     const send = sender({
       dispatch: place?.dispatch ?? this.shadow(state, feed),
@@ -279,18 +386,30 @@ export class Fed {
       // What shadow did not send did not fail: the log is told nothing.
       lost: (key, lost) => (held ? this.o.lost(state, key, lost) : Promise.resolve({ type: "done" })),
     });
-    return (call) => {
+    const sent = (call: FoldCall, whose: Whose = {}, told?: Where): Promise<Outcome> => {
       // A writer whose session is deleted has no row (store.ts `erase`): every call a Feed still makes ends here.
       const now = read(this.o.sql);
       if (!now || now.session !== state.session || now.generation !== state.generation || now.holder !== state.holder) return Promise.resolve({ type: "stale" });
+      let at = told;
+      if (!at && state.thread.bot !== undefined && call.to !== "log" && call.to !== "channel") {
+        at = placeOf(this.o.sql, state.thread, whose);
+        if (!at) {
+          return this.place(whose, call).then((place) => {
+            if (place) return sent(call, whose, place);
+            return { type: "failed", code: NO_PLACE };
+          });
+        }
+      }
+      if (at && call.to === "session" && call.status === "processing" && whose.turn && this.unplaced.length) this.placed(false, whose.turn);
       this.calling = turnOf(call);
       if (call.to === "message" && call.intent.op === "stop") this.stopped.add(call.intent.ts);
       try {
-        return send(call);
+        return send(call, at);
       } finally {
         this.calling = undefined;
       }
     };
+    return sent;
   }
 
   /** A dispatch that sends nothing and says what it was asked for. Ids are its own: nothing of Slack's is named by them. */

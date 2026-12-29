@@ -526,7 +526,7 @@ export default defineConfig({
             "test/computer-disk-growth.test.ts",
             "test/deployment-region.test.ts",
             "test/object-moved.test.ts",
-            "test/thread-writer.test.ts",
+            "test/thread-writer.test.ts", "test/thread-writer-bot.test.ts",
             "test/thread-writer-show.test.ts",
             "test/thread-writer-fed.test.ts",
             "test/thread-feed.test.ts",

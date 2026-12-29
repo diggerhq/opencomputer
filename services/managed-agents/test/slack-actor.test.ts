@@ -1,3 +1,4 @@
+import { conversationId } from "../src/actors/org/conversations.js";
 import { createExecutionContext, env, evictDurableObject, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1346,7 +1347,10 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
 describe("a session's thread writer (design 029, S6)", () => {
   const writers = bindings as unknown as ActorEnv;
   const writerOf = (id: string) => bindings.THREAD_WRITERS.get(bindings.THREAD_WRITERS.idFromString(id));
-  const claim = (org: string, key: string, session: string) => claimThreadWriter(writers, slackOf(org) as never, key, session, () => {});
+  const claim = (org: string, key: string, session: string) => {
+    const [team, channel, ts] = key.split(":") as [string, string, string];
+    return claimThreadWriter(writers, slackOf(org) as never, { team, channel, ts }, session, () => {});
+  };
   const [team, channel] = ["T1", "C1"];
   /** Thread `ts` of a linked organization, held by `session`. */
   const thread = async (org: string, ts: string, session: string) => {
@@ -1384,6 +1388,25 @@ describe("a session's thread writer (design 029, S6)", () => {
     await inSlack("org_twice", (exec) => exec("INSERT INTO thread (key, session_id) VALUES ('T1:C1:3.2', 'cs_b')"));
     await expect((async () => slackOf("org_twice").threadWriter("T1:C1:3.2", "cs_b", id))()).rejects.toThrow("another session's");
     expect(await claim("org_twice", "T1:C1:3.2", "cs_b")).not.toBe(id);
+  });
+
+  it("is a bot's own in a thread the main app has, and in one another bot has; a bot's direct message has one", async () => {
+    const org = "org_bot_claim";
+    const main = await claim(org, await thread(org, "6.1", "cs_main"), "cs_main");
+    const at = (bot: string, ts: string | null, session: string) => claimThreadWriter(writers, slackOf(org) as never, { team, channel, ts, bot }, session, () => {});
+    const holder = (bot: string, ts: string | null) => conversationId(bot, `slack:${team}:${channel}${ts ? `:${ts}` : ""}`);
+    const ids = [main];
+    for (const [bot, ts] of [["bot_a", "6.1"], ["bot_b", "6.1"], ["bot_a", null]] as const) {
+      const id = await at(bot, ts, holder(bot, ts));
+      expect(id).toMatch(/^[0-9a-f]{64}$/);
+      expect(await at(bot, ts, holder(bot, ts))).toBe(id);
+      ids.push(id);
+    }
+    expect(new Set(ids).size).toBe(4);
+    // Neither the thread's own session, nor another bot's conversation in it, is given a bot's writer.
+    expect(await at("bot_a", "6.1", "cs_main")).toBeNull();
+    expect(await at("bot_a", "6.1", holder("bot_b", "6.1"))).toBeNull();
+    expect(await claim(org, `${team}:${channel}:6.1`, holder("bot_a", "6.1"))).toBeNull();
   });
 
   it("stores nothing until it is opened", async () => {
@@ -1425,7 +1448,7 @@ describe("a session's thread writer (design 029, S6)", () => {
 
   const [slackSeam, writerSeam] = [
     <T>(org: string, fn: (o: { sendOwed(call: string, body: unknown): Promise<void>; origin(...a: unknown[]): unknown }) => T) => runInDurableObject(slackOf(org), (o) => fn(o as never)),
-    <T>(id: string, fn: (exec: Exec, o: { to(org: string, thread: object): { slack: { call: unknown } } }) => T | Promise<T>) =>
+    <T>(id: string, fn: (exec: Exec, o: { to(state: { org: string; thread: object }): { slack: { call: unknown } } }) => T | Promise<T>) =>
       runInDurableObject(writerOf(id), (o, state) => fn((q, ...p) => state.storage.sql.exec(q, ...(p as never[])).toArray() as Record<string, unknown>[], o as never)),
   ];
   const opened = (org: string, key: string, session: string) => {
@@ -1440,7 +1463,7 @@ describe("a session's thread writer (design 029, S6)", () => {
     await writerSeam(id, (exec, o) => {
       exec("UPDATE thread SET holder = 'platform', generation = 1");
       const [t, c, ts] = key.split(":");
-      o.to(org, { team: t, channel: c, ts }).slack.call = async (call: { method: string; args: { text?: string } }) => {
+      o.to({ org, thread: { team: t, channel: c, ts } }).slack.call = async (call: { method: string; args: { text?: string } }) => {
         if (call.method === "chat.postMessage") posts.push(call.args.text!);
         return reply(call.args.text ?? "");
       };
@@ -1553,6 +1576,20 @@ describe("a session's thread writer (design 029, S6)", () => {
     });
     expect(await left(id)).toEqual(erased);
     expect(posts).toHaveLength(1);
+  });
+
+  it("refuses a post for another place than its own, and Slack's own object does not send it instead", async () => {
+    const org = "org_misplaced";
+    const calls = await recordSlack(org);
+    const key = await thread(org, "9.5", "cs_a");
+    const { id, posts } = await holding(org, key, "cs_a");
+    const byWriter = (at: string) =>
+      slackSeam(org, (o) => (o as unknown as { byWriter(post: object, writer: object): Promise<boolean> }).byWriter({ method: "chat.postMessage", body: { channel, thread_ts: at.split(":")[2], text: at } }, { id, thread: at, key: at }));
+    expect(await byWriter(`${team}:${channel}:9.6`)).toBe(true);
+    expect(await byWriter(key)).toBe(true);
+    await until(async () => posts.length === 1);
+    expect(posts).toEqual([key]);
+    expect((await calls()).filter(([m]) => m === "chat.postMessage")).toEqual([]);
   });
 
   it("takes the platform's posts where it holds the thread; where the runner does, Slack's own object sends them", async () => {

@@ -61,6 +61,8 @@ export interface SlackRpc extends ThreadWriterBinder {
     people: CalvinPerson[];
     slack: { botToken: string; botUserId: string; teamId: string; teamName?: string; installer?: { slackUser: string; member: string | null } } | null;
   }>;
+  /** A thread's writer only: the token of the bot's own app and its user, or null while it is not in that workspace. */
+  botAppToken(bot: string, team: string): Promise<{ token: string; user: string } | null>;
   /** Computer only, owed: a billing notice, told once (billing-notices.ts). */
   billing(n: BillingNotice): Promise<BillingNoticeResult>;
   /** Computer only, owed once a session: its messages cannot be delivered. Told in its thread; nothing where it has none. */

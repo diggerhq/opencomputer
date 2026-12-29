@@ -282,7 +282,7 @@ export interface SessionsApiDeps {
   /** A Slack thread's writer, by id (actors/addresses.ts `threadWriterOf`). Absent: the `THREAD_WRITERS` binding. */
   threadWriter?: (id: string) => ThreadWriterRpc;
   /** The claim of the writer of a thread a session holds (design 029, S6): its id, the same for everyone who asks; null when the session does not hold the thread. Absent: no session is fed. */
-  threadWriterFor?: (key: string, sessionId: string, emit: Emitter) => Promise<string | null>;
+  threadWriterFor?: (place: SlackThread, sessionId: string, emit: Emitter) => Promise<string | null>;
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId" | "bot">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
@@ -347,7 +347,7 @@ export class ComputerSessionsApi {
       const at = addressOf(row);
       return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, writer: row.threadWriter ?? null };
     },
-    bound: (thread: SlackThread, sessionId) => this.deps.threadWriterFor?.(sessionKey(thread.team, thread.channel, thread.ts), sessionId, this.emit) ?? Promise.resolve(null),
+    bound: (thread, sessionId) => this.deps.threadWriterFor?.(thread, sessionId, this.emit) ?? Promise.resolve(null),
     // One durable counter per Computer. Rebuilding a session row must not let a clock step back
     // make the next turn look older than an open the writer has already accepted.
     dispatched: () => {

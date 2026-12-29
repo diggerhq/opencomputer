@@ -468,8 +468,13 @@ describe("the install of a bot's own Slack app", () => {
     await w.inSlack((sql) => sql.exec("INSERT INTO bot_notices (attempt, place, at) SELECT attempt, 'C1:1.1', ? FROM bot_apps", Date.now()));
     // Slack does not answer: it is no less gone here.
     answers["apps.uninstall"] = () => Promise.reject(new Error("Network connection lost."));
+    // A thread's writer has the token while the app is there, for that workspace and no other bot.
+    expect(await slack.botAppToken(w.bot, "T1")).toEqual({ token: "xoxb-the-bots-token", user: "UBOT" });
+    expect(await slack.botAppToken(w.bot, "T2")).toBeNull();
+    expect(await slack.botAppToken("cs_another", "T1")).toBeNull();
     await (moves ? link("T2") : slack.unlink(member));
     await vi.waitFor(() => expect(calls("apps.uninstall")).toEqual([expect.objectContaining({ auth: "Bearer xoxb-the-bots-token" })]));
+    for (const team of ["T1", "T2"]) expect(await slack.botAppToken(w.bot, team)).toBeNull();
     const { body } = await w.get();
     expect(body).toMatchObject({ state: "failed", failure: { code: "workspace_changed", message: expect.stringContaining(moves ? "Make a token in Elsewhere's Slack" : "Connect your organization's Slack first") } });
     expect(body).not.toHaveProperty("installUrl");
@@ -1058,6 +1063,14 @@ describe("what a bot's own app hears", () => {
     // Nothing could be verified: told as other untrusted requests are, seldom and of no organization.
     expect(deliveries()).toEqual([{ route: "events", result: "ignored", reason: "app_gone", app }]);
     expect(told.map((e) => e.org_id)).toEqual([undefined]);
+  });
+
+  it("distinguishes an unreadable token from a detached app for the writer", async () => {
+    const b = await installed();
+    await b.inSlack((sql) => sql.exec("UPDATE bot_apps SET bot_token = 'v1.not.sealed'"));
+    await runInDurableObject(bindings.SLACK.getByName(b.org), async (slack) => {
+      await expect(slack.botAppToken(b.bot, "T1")).rejects.toThrow("bot app unavailable");
+    });
   });
 
   it("takes in silence what it cannot verify, as its app's secrets do not open", async () => {

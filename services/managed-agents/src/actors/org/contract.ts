@@ -24,7 +24,7 @@ export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } f
 
 /** Who a caller is and the keys conversations go by, which the bots routes check before they ask Org. */
 export { areFeedTypes } from "./bot-feed.js";
-export { isClientKey, personKey } from "./conversations.js";
+export { conversationId, isClientKey, personKey, slackKey } from "./conversations.js";
 export { isMember } from "./who-may.js";
 
 /** The mutation table: the API's `/work` routes match it (org/mutations/table.ts, which the SDK copies). */

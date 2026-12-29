@@ -9,22 +9,26 @@
 import { cityHere, madeIn } from "../../deployment-region.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
 import { type ActorEnv, newThreadWriter } from "../addresses.js";
-import type { ThreadWriterBinder } from "./contract.js";
+import { sessionKey } from "../../host-protocol/session-key.js";
+import { slackKey } from "../org/contract.js";
+import type { SlackThread, ThreadWriterBinder } from "./contract.js";
 
 /**
- * The id of the writer of `session` in the thread named `key`. Safe to call again at any time, also while another claim
- * is out: every claim for the session that answers an id answers the same one.
+ * The id of the writer of `session` at `place`. Safe to call again at any time, also while another claim is out: every
+ * claim for the session that answers an id answers the same one.
  *
  * Null is for good: the session is deleted, or another took the thread first. Everything that may yet become an id
  * throws, and is asked again within the turn: none could be made, the Slack object did not answer, or it has not
  * recorded the thread yet. The last is a turn that came from elsewhere (the app) while a message was still starting the
  * session, as Org knows the thread first; a turn that came by Slack is accepted only after the thread is recorded.
  */
-export async function claimThreadWriter(env: ActorEnv, slack: ThreadWriterBinder, key: string, session: string, emit: Emitter): Promise<string | null> {
+export async function claimThreadWriter(env: ActorEnv, slack: ThreadWriterBinder, place: SlackThread, session: string, emit: Emitter): Promise<string | null> {
   const began = Date.now();
   const wanted = await cityHere(env);
   const { id, city, made } = await madeIn(wanted, () => newThreadWriter(env));
-  const kept = await slack.threadWriter(key, session, id);
+  const { team, channel, ts, bot } = place;
+  // The main app's place is always a thread.
+  const kept = bot === undefined ? await slack.threadWriter(sessionKey(team, channel, ts!), session, id) : await slack.threadWriter(slackKey({ team, channel, thread: ts }), session, id, bot);
   emit("thread.writer_claimed", {
     gateway_session_id: session,
     kept: kept === id ? "claimed" : kept ? "had_one" : "none",

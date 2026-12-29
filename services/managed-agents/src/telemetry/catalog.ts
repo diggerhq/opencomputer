@@ -98,9 +98,15 @@ export const CATALOG = {
   // A session's writer asked for at a dispatch (`kept` claimed | had_one | none: it holds no thread). `wanted`: the Computer's city;
   // `city`: where the one offered was made, of `made` tries. The share with `same_city` false is what a move of placement would show in.
   'thread.writer_claimed': gateway('kept', 'wanted', 'city', 'same_city', 'made'),
-  // A session's turn was announced to a writer that is not its own: `reason` retired (its session was deleted) | session | thread.
-  'thread.open_refused': gateway('reason'),
+  // A published bot's token lookup failed. The call will be retried.
+  'thread.bot_lookup_failed': gateway(),
+  // An open after its root wait ended (no_place), or a writer that refused the binding (retired, session, thread).
+  'thread.open_refused': gateway('reason', 'public_turn_id'),
+  // A post the writer would not send, for good: `code` Slack's, or wrong_place | not_held (it names a place that is not the writer's, or one it does not write).
+  'thread.post_refused': gateway('method', 'code'),
   'thread.card_refused': gateway('gateway_session_id', 'card_id', 'reason'),
+  // A call of a bot's turn that no `open` told the place of (`PLACE_MS`): not sent, and lost.
+  'thread.no_place': gateway('gateway_session_id', 'public_turn_id', 'waited_ms'),
   // A read of the session's log failed (design 029 S4, catch-up). The feed reads again, slower each time: a writer
   // that never reads its log is this event again and again, and no `thread.caught_up`.
   'thread.log_unread': gateway('epoch', 'seq'),

@@ -58,7 +58,7 @@ import {
   sessionGoneText,
 } from "./access.js";
 import { botApp, type BotAppsAt, dropBotApp, leaveWorkspace, startBotApp } from "./bot-apps.js";
-import { checkBotApp, hearBotApp, type Hint, type Notice, tellNotice } from "./bot-events.js";
+import { checkBotApp, hearBotApp, type Hint, type Notice, tellNotice, tokenOfBot } from "./bot-events.js";
 import { readHeard } from "./bot-heard.js";
 import { installBotApp } from "./bot-install.js";
 import { ACCESS_VIEW, ownerView, readOnlyView, submittedKey, submittedPeople } from "./access-view.js";
@@ -893,7 +893,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     console.warn(JSON.stringify({ level: "warn", event: "slack.owed_unknown", call }));
   }
 
-  /** Whether the thread's writer answers for the post: it took it, or its session is deleted and nobody sends it. */
+  /** Whether the thread's writer answers for the post: it took it, refused a different place, or its session is deleted. */
   private async byWriter({ method, body }: OwedPost, writer: NonNullable<OwedPost["writer"]>): Promise<boolean> {
     const { teamId, channelId, threadTs } = parseSessionKey(writer.thread)!;
     const answer = await threadWriterOf(this.env, writer.id).post({
@@ -1250,8 +1250,14 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   }
 
   /** Reads its own rows and nothing else: a claim is made beside a turn's start (thread-writer/claim.ts). */
-  async threadWriter(key: string, session: string, candidate: string): Promise<string | null> {
-    return this.sql.transaction(() => writers.claim(this.sql, key, session, candidate));
+  async threadWriter(key: string, session: string, candidate: string, bot?: string): Promise<string | null> {
+    return this.sql.transaction(() => writers.claim(this.sql, key, session, candidate, bot));
+  }
+
+  async botAppToken(bot: string, team: string): ReturnType<SlackRpc["botAppToken"]> {
+    await this.ready();
+    const app = await tokenOfBot(this.botApps(), bot);
+    return app?.team === team ? { token: app.token, user: app.user } : null;
   }
 
   async sessionGone(sessionId: string): Promise<void> {
