@@ -51,7 +51,7 @@ const open = async (sid: string) => {
     kind: 'session',
     id: 'cs_chat',
     version: 1,
-    title: 'Releases',
+    title: 'The export fix',
     owner: { id: 'usr_dana', name: 'Dana' },
     status: 'idle',
     inbox: [],
@@ -118,6 +118,7 @@ it('keeps the chat to read for one taken out, who is given no card', async () =>
   await open('cs_chat')
   expect(said()).toContain('the chat')
   expect(said()).toContain('You can read this chat but no longer write in it.')
+  expect(said()).toContain('Dana changed who can talk to it.')
   expect(box()).toBeNull()
 })
 

@@ -15,7 +15,7 @@ import { Foot } from '../../phone/kit'
 import { goBack } from '../../phone/nav'
 import { isNone, whyNot } from '../../store/bot-calls'
 import { nextStep } from '../../store/next-step'
-import { nameOf as titleOf, talkWithTheirs } from '../../store/views'
+import { talkWithTheirs } from '../../store/views'
 import { Composer } from '../Composer'
 import { Conversation } from '../Conversation'
 import { I } from '../icons'
@@ -41,7 +41,8 @@ const usesOf = (card: BotCard) =>
 /** What the reader's chat says of its bot, to one the bot's card is no longer given to: they keep the chat. */
 const cardFrom = (chat: SessionRow, bot: string): BotCard => ({
   id: bot,
-  name: titleOf(chat),
+  // The chat is called by what was said in it, not by its bot.
+  name: null,
   summary: null,
   state: 'published',
   maker: { id: chat.owner.id, name: chat.owner.name },
@@ -324,8 +325,8 @@ function Closed({ card, why }: { card: BotCard; why: string }) {
   if (why === 'not_in_audience')
     return (
       <NoBox title="You can read this chat but no longer write in it.">
-        {maker} changed who can talk to {name}. Ask {firstOf(maker)} if you need
-        it back.
+        {maker} changed who can talk to {card.name ?? 'it'}. Ask{' '}
+        {firstOf(maker)} if you need it back.
       </NoBox>
     )
   if (why === 'bot_ended')

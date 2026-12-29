@@ -167,6 +167,7 @@ export function demoPublish(o: {
       return method === 'DELETE' ? undefined : ok(bots.get(id))
     }
     if (part === 'card') {
+      if (id === DANAS && asked.get('access') === 'removed') return refuse(404, 'not_found', 'There is no such bot.')
       const maker = demoPeople.members.find((p) => p.id === bot.maker)!
       const canUse: BotCard['canUse'] = id === DANAS ? [{ kind: 'repository', label: 'acme/api', rights: 'read', available: true }, { kind: 'connection', label: 'Linear', rights: 'use', available: true }] : grants.map(({ kind, name: label, rights, available }) => ({ kind, label, rights, available }))
       const { name, summary, state, createdAt, endedAt } = bot

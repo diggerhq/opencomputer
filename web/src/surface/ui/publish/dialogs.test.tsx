@@ -13,7 +13,7 @@ import {
   type Row,
 } from '@opencomputer/sdk/computer'
 import { SurfaceContext } from '../../hooks'
-import { Draft, emptyRows, type Rows } from '../../store/rows'
+import { Draft, emptyRows } from '../../store/rows'
 import type { Surface } from '../../store/surface-store'
 import type { ThreadView } from '../../store/views'
 import { AudienceDialog } from './AudienceDialog'
