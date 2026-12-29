@@ -52,28 +52,33 @@ clean() (
 
 if [ "$only" = state ]; then : >"$ws_tmp/dirs"; else cat >"$ws_tmp/dirs"; fi
 
+# Both a worktree git cannot answer for, and the next one, within the helper's minute.
+ws_quick=20
 n=0
 for repo in "$@"; do
   n=$((n + 1))
   wt=$workspace/$repo
-  state=- unpushed=- branch=- common=-
+  state=- unpushed=- branch=- common=- rc=0
   ws_view "$wt" || : # git then finds no repository: dirty, nothing ignored
   if [ "$only" != ignored ]; then
     state=dirty
-    if clean "$wt"; then
+    branch=$(ws_branch "$wt") || rc=$?
+    # A branch git gives no answer for: neither would it for the rest.
+    if [ "$rc" != 124 ] && clean "$wt"; then
       state=clean
       unpushed=$(ws_q "$wt" git rev-list --count HEAD --not --remotes) || unpushed=-1
     fi
-    branch=$(ws_branch "$wt") || branch=
     common=$ws_common
   fi
   set -- "$state" "$unpushed" "$branch" "$common"
   line=0
-  while IFS=$ws_tab read -r of rel; do
+  [ "$rc" = 124 ] || while IFS=$ws_tab read -r of rel; do
     line=$((line + 1))
     [ "$of" = "$n" ] && [ -n "$rel" ] || continue
-    # check-ignore exits 0 only for an ignored path.
-    if ws_q "$wt" git check-ignore -q -- "$rel"; then set -- "$@" "$line"; fi
+    # check-ignore exits 0 only for an ignored path. One that hangs would for every other path too.
+    rc=0
+    ws_q "$wt" git check-ignore -q -- "$rel" || rc=$?
+    case $rc in 0) set -- "$@" "$line" ;; 124) break ;; esac
   done <"$ws_tmp/dirs"
   ws_ok "$n" "$@"
 done

@@ -65,9 +65,11 @@ import {
   handleManagedGitHubWebhook,
   handleManagedSlackCallback,
   handleManagedLinearCallback,
+  handleBotSlackCallback,
   handleComputerSlackCallback,
   handleComputerSlackConnect,
-  handleConnectorKeyForm,
+  connectorPage,
+  handleConnectorPage,
   handleComputerSlackWebhook,
   handleComputerAgentConnect,
   handleManagedAgentChannelConnection,
@@ -2549,6 +2551,12 @@ const edge = {
       return reportedEdgeCall(env, ctx, req, "/computer/slack/callback", "slack", (f) => handleComputerSlackCallback(req, env, f));
     }
     if (
+      path === "/api/managed-agents/computer/slack/apps/callback" &&
+      req.method === "GET"
+    ) {
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/apps/callback", "slack", async (f) => handleBotSlackCallback(req, env, await authDashboard(req, env), f));
+    }
+    if (
       path === "/api/managed-agents/computer/slack/events" &&
       req.method === "POST"
     ) {
@@ -2575,8 +2583,9 @@ const edge = {
     ) {
       return reportedEdgeCall(env, ctx, req, "/computer/connect", "connect", (f) => handleComputerSlackConnect(req, env, f));
     }
-    if (path === "/api/managed-agents/connect/header" && (req.method === "GET" || req.method === "POST")) {
-      return reportedEdgeCall(env, ctx, req, "/connect/header", "connect", (f) => handleConnectorKeyForm(req, env, f));
+    const connectPage = connectorPage(path);
+    if (connectPage && (req.method === "GET" || req.method === "POST")) {
+      return reportedEdgeCall(env, ctx, req, `/connect/${connectPage.split("/").pop()}`, "connect", async (f) => handleConnectorPage(req, env, connectPage, await authDashboard(req, env), f));
     }
     if (path === "/api/managed-agents/computer/agent/connect") {
       return reportedEdgeCall(env, ctx, req, "/computer/agent/connect", "connect", (f) => handleComputerAgentConnect(req, env, f));

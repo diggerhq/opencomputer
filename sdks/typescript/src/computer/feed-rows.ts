@@ -1,5 +1,6 @@
 // The feed's rows (spec section 35.1: `{ kind, id, version, …fields in camelCase }`).
 
+import type { BotProposal } from "./bot-objects.js";
 import type { MutationName, NeedOption } from "./mutation-table.js";
 import type { RunOf, Schedule, Session, TurnCause } from "./session-objects.js";
 
@@ -113,6 +114,8 @@ export interface NeedRow extends RowBase<"need">, Anchor {
   recommend: number | null;
   /** What does not proceed until it is answered. */
   holds: string | null;
+  /** Of a published bot that asks its owner for something it cannot reach: what a yes gives. Absent from an older server. */
+  proposal?: BotProposal | null;
   state: NeedState;
   answer: NeedAnswer | null;
   answeredBy: By | null;

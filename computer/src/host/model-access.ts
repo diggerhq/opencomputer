@@ -31,6 +31,10 @@
 //   known: when the proxy restarted with the host, its binding came back from
 //   disk without the variables, and only a bind restores them (else every
 //   model request of the session is held, then 503, until the runner exits).
+// - `models` is for people's sessions. A published bot's has the route sent for it or a refusal, never the computer's
+//   default (design 031, section 3.2). Its runner found after a host restart keeps the binding the proxy holds, which is
+//   its own route's, until that route arrives: a delivery or a call without one does not settle it. One the proxy holds
+//   nothing for is refused.
 // - A bind the proxy refuses is bound again as a refusal naming the code; a
 //   refusal is never retried, so this cannot loop. A bind with no answer in
 //   5 s drops the control connection, and the next hello re-sends every bind.
@@ -58,7 +62,7 @@ import { log } from '../log.js';
 import { spareKind } from '../model-key.js';
 import { type ModelProxy, modelProxy, type ProxyBind, type ProxyHello, type ProxyEvent, type ProxyOptions } from './model-proxy.js';
 import { isSessionId } from '../session-ids.js';
-import { type Receiver, sendCredentials } from './runner-credentials.js';
+import { actsAsBot, type Receiver, sendCredentials } from './runner-credentials.js';
 import { type SessionNames, sessionIndex } from './session-index.js';
 import { traceFields } from './trace.js';
 
@@ -124,11 +128,16 @@ export const slackOnly = ({ slack }: HostCredentials): HostCredentials => ({ sla
 
 /** What the host knows of a session's model. */
 interface ModelSession extends SessionNames {
-  /** Its own route; without one it runs on `models`. */
+  /** Its own route; without one it runs on `models`, a published bot's on nothing. */
   route?: ModelRoute;
+  /** It acts as a published bot. */
+  bot?: boolean;
   /** Its runner, found after a host restart, while its route has not arrived yet. */
   found?: string;
 }
+
+/** A session as its callers name it: a spec, or its runner. Either says whose it is. */
+type Named = SessionNames & Partial<Pick<Receiver, 'owner' | 'sandbox'>>;
 
 /** What the host has bound a caller to. */
 interface Held {
@@ -164,15 +173,16 @@ export function hostModelAccess(o: HostModelAccessDeps) {
 
   const callerOf = (id: string) => (o.single ? 'single' : id);
   /** The session's entry, made when it is new. */
-  function entry({ sessionId }: SessionNames): ModelSession {
-    const known = sessions.find({ sessionId });
-    if (known) return known;
-    const x: ModelSession = { sessionId };
-    sessions.add(x);
+  function entry(s: Named): ModelSession {
+    const x: ModelSession = sessions.find(s) ?? { sessionId: s.sessionId };
+    if (actsAsBot(s)) x.bot = true;
+    if (!sessions.has(x)) sessions.add(x);
     return x;
   }
+  /** The session's entry, if there is one; a published bot's always has one, so that nothing takes it for a person's. */
+  const known = (s: Named) => (s.sessionId && actsAsBot(s) ? entry(s) : sessions.find(s));
   /** `x` undefined: a spare, or a session the host has heard nothing of. */
-  const routeOf = (x: ModelSession | undefined, h: HarnessName) => x?.route ?? models?.[h];
+  const routeOf = (x: ModelSession | undefined, h: HarnessName) => x?.route ?? (x?.bot ? undefined : models?.[h]);
   const profileOf = (name: string): ModelProfile | undefined => proxy.hello?.profiles.find((p) => p.name === name);
   const harnessOf = (route: ModelRoute | undefined, h: HarnessName) => (route?.mode === 'profile' ? profileOf(route.profile)?.harness[h] : undefined);
 
@@ -280,11 +290,18 @@ export function hostModelAccess(o: HostModelAccessDeps) {
   function routed(x: ModelSession, sent: SentRoute | undefined) {
     const route = sent?.mode === 'default' ? undefined : sent;
     if (x.found !== undefined) {
+      if (x.bot && !sent && keeps(x)) return;
       x.found = undefined;
       if (sent) x.route = route;
       const r = o.runner(x);
       if (r) void hold({ id: r.id, session: x, harness: r.harness ?? 'claude', found: true });
     } else if (sent) update([x], () => (x.route = route));
+  }
+
+  /** The proxy holds a binding for `x`'s found runner, or has not said yet. */
+  function keeps(x: ModelSession) {
+    const r = o.runner(x);
+    return !proxy.up || proxy.hello!.bindings.some((b) => b.caller === (r && callerOf(r.id)) && b.sessionKey === x.sessionId);
   }
 
   /** The proxy's binding `b` is on `route`'s credential (a refusal is any refusal). */
@@ -308,10 +325,10 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     }
   }
 
-  function forRunner(s: SessionNames, c: HostCredentials | undefined, harness = o.runner(s)?.harness ?? 'claude'): HostCredentials | undefined {
+  function forRunner(s: Named, c: HostCredentials | undefined, harness = o.runner(s)?.harness ?? 'claude'): HostCredentials | undefined {
     if (!c) return undefined;
     const slack = slackOnly(c);
-    const x = sessions.find(s);
+    const x = known(s);
     if (x?.found !== undefined || !proxy.hello) return slack;
     const l = x && live(x);
     const refused = l?.h.harness === harness ? l.h.refused : undefined;
@@ -389,7 +406,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     /** For the gateway hello: the proxy's profiles this host can serve, while it is up. */
     profiles,
     /** Runner `id`, on `harness`, now serves session `s`: bind it, unless it was found after a restart (its route comes later). */
-    registered(s: SessionNames, id: string, harness: HarnessName = 'claude', found = false) {
+    registered(s: Named, id: string, harness: HarnessName = 'claude', found = false) {
       const x = entry(s);
       if (found) return void ((x.found = id), settleFound([x]));
       launched.add(id);
@@ -412,7 +429,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
       if (x) await answered(x);
     },
     /** The route a start carried for session `s` on `harness`: binds any change, resolves to the credentials its runner gets. */
-    async delivered(s: SessionNames, route: SentRoute | undefined, harness: HarnessName = 'claude') {
+    async delivered(s: Named, route: SentRoute | undefined, harness: HarnessName = 'claude') {
       const x = entry(s);
       routed(x, route);
       await answered(x);
@@ -428,8 +445,8 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     /** Credentials as the session's runner (on `harness`, else its live runner's; '' for a spare) gets them: Slack's, plus C4. */
     forRunner,
     /** The spare kind session `s` on `harness` may take (model-key.ts), if its route has one. */
-    kind: (s: SessionNames, harness: HarnessName) => {
-      const x = sessions.find(s);
+    kind: (s: Named, harness: HarnessName) => {
+      const x = known(s);
       const h = harnessOf(x?.found !== undefined ? undefined : routeOf(x, harness), harness);
       return h === undefined ? undefined : spareKind(harness, h);
     },
@@ -448,7 +465,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
      * Spare `id` becomes session `s`'s: release it, bind it to the session; rejects if it was not bound (start cold). One found after a
      * restart is a spare by its own word: it is released only from its spare name, so a session's runner that says it is a spare is refused.
      */
-    async claim(id: string, s: SessionNames, harness: HarnessName) {
+    async claim(id: string, s: Named, harness: HarnessName) {
       if (!(await hold({ id, session: entry(s), harness, ...(!launched.has(id) && { found: true }) }))) throw new Error(`spare ${id}: the model proxy did not bind it for ${s.sessionId}`);
     },
     /** Gateway frames: `model` and `model-request` are this module's (true); `welcome` and `credentials` are read for `models` and passed on. */

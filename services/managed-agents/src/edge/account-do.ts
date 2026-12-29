@@ -1321,6 +1321,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     storage: () => this.ctx.storage,
     encrypt: (value) => this.encryptSecret(value),
     decrypt: (ciphertext, iv) => this.decryptSecret(ciphertext, iv),
+    disconnect: (id) => void this.disconnectConnection(id),
   });
 
   /** The connector store, over RPC: `account.connectors().offered(…)` is one round trip. */
@@ -7213,6 +7214,25 @@ export class AccountDurableObject extends DurableObject<Env> {
       subject: input.subject,
       grantedBy: input.grantedBy,
     });
+  }
+
+  /**
+   * What a published bot's owner said yes to (design 031 5): the bot may use a connection of theirs. False when it is no
+   * longer theirs, or no longer one that can be given: asking again would not help.
+   */
+  giveConnectionToBot(input: { connectionId: string; ownerUserId: string; bot: string; grantedBy: string }): boolean {
+    if (!this.grantableTo(input.ownerUserId, input.connectionId)) return false;
+    this.grantComputerServiceConnection({ connectionId: input.connectionId, scope: "bot", subject: input.bot, grantedBy: input.grantedBy });
+    return true;
+  }
+
+  private grantableTo(ownerUserId: string, connectionId: string): boolean {
+    if (!this.getConnectionForUser(connectionId, ownerUserId)) return false;
+    try {
+      return Boolean(this.attachableService(connectionId, "the computer"));
+    } catch {
+      return false;
+    }
   }
 
   /** The owners' connections the computer can use, each with where it is granted (work 080, `!connections`). */

@@ -11,7 +11,10 @@
 // the host names the session it serves. The shared socket names none.
 // The helper containers' socket (work 103) serves no session either, and only
 // GitHub tokens for repositories of the workspace definition: a helper runs
-// git on clones a session can write.
+// git on clones a session can write. A published bot's helpers have a socket of
+// their own (sandbox/helper-runs.ts): GitHub tokens for that bot's repositories,
+// each asked for in the name of a live session of the bot. Asked in nobody's name,
+// the gateway would answer with a token of the organization's owner.
 //
 // Invariants: a request fails fast when the gateway is not connected and
 // times out after 15 s; a failed request is not cached. A cached OpenComputer key
@@ -55,6 +58,11 @@ export interface TokenRelay {
    * of the organization gets anyway; never a person's (`user-memory-repo`).
    */
   serveHelper(socket: string, allowed: () => string[], memory?: () => boolean): net.Server;
+  /**
+   * The token socket of one published bot's helper containers: GitHub tokens only, only for repositories among `allowed()`
+   * (the bot's list now), and only in the name of `session()`, a live session of that bot; refused while it has none.
+   */
+  serveBotHelper(socket: string, allowed: () => string[], session: () => string | undefined): net.Server;
 }
 
 /**
@@ -129,6 +137,15 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
     return p;
   }
 
+  const slug = (r: string) => r.replace(/\.git$/, '').toLowerCase();
+  /** The repositories a helper names. Throws when there is none, or one that is not among `allowed`. */
+  function granted(sent: unknown, allowed: string[]): string[] {
+    const may = new Set(allowed.map(slug));
+    const repos = Array.isArray(sent) ? sent.filter((r): r is string => typeof r === 'string') : [];
+    if (!repos.length || !repos.every((r) => may.has(slug(r)))) throw new Error('not a repository of this workspace');
+    return repos;
+  }
+
   const relay: TokenRelay = {
     request,
     answer: (m) => waiters.get(m.id)?.(m),
@@ -161,16 +178,21 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
         if (req.kind !== undefined && req.kind !== 'github' && req.kind !== 'thread-mirror') {
           throw new Error('this socket gives GitHub tokens, thread mirrors\' and the organization memory\'s credential only');
         }
-        const slug = (r: string) => r.replace(/\.git$/, '').toLowerCase();
-        const granted = new Set(allowed().map(slug));
-        const repos = Array.isArray(req.repos) ? req.repos.filter((r): r is string => typeof r === 'string') : [];
-        if (!repos.length || !repos.every((r) => granted.has(slug(r)))) throw new Error('not a repository of this workspace');
+        const repos = granted(req.repos, allowed());
         // Work 183: the private mirror of one repository, for ws-snapshot.sh. Only helpers get it: it holds every thread's unfinished work.
         if (req.kind === 'thread-mirror') {
           if (repos.length !== 1) throw new Error('a thread mirror is for one repository');
           return request(undefined, [slug(repos[0]!)], 'thread-mirror');
         }
         return request(undefined, repos, 'github');
+      }),
+    serveBotHelper: (socket, allowed, session) =>
+      listen(socket, async (req) => {
+        if (req.kind !== undefined && req.kind !== 'github') throw new Error("a published bot's helper gets GitHub tokens only");
+        const repos = granted(req.repos, allowed()).map(slug); // one spelling, so one answer in the cache
+        const own = session();
+        if (!own) throw new Error('this published bot has no session to ask a token for');
+        return request(own, repos);
       }),
   };
   /** One JSON line in, one out: `answer`'s token, or its error's message. */

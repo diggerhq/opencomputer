@@ -13,7 +13,8 @@
 // - Both files are replaced whole, on the disk before anything acts on them. A list that says none all the same (damaged) is
 //   as none: the bot has no repository until a frame brings its list again.
 // - The newest revision a frame brought is also in a file of its own (`<folder>.seen`), written first: a damaged list does
-//   not let an older one in. With both unreadable nothing is known, and no list is followed until someone removes them.
+//   not let an older one in. The newer of the two files counts. With no list and no telling which was the newest, none is
+//   followed until someone removes the file the error names.
 // - Replacing the list is host/sandbox/bots.ts's, which first takes away the clones that are no longer on it.
 
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -71,12 +72,23 @@ export function botList(dir: string): BotList | undefined {
   }
 }
 
-/** The newest revision a frame brought, for when `botList` has no list to say it; -1 before the first. Throws when it is not known. */
-export function seenRevision(dir: string): number {
-  const text = textOf(seenFile(dir));
-  if (text === undefined && textOf(listFile(dir)) === undefined) return -1;
-  if (!/^\d+\n$/.test(text ?? '')) throw new Error(`which list of ${dir} is the newest is not known: remove ${listFile(dir)} and ${seenFile(dir)} to begin again`);
-  return Number(text);
+/**
+ * The newest revision a frame brought; -1 before the first. `listed`: the newest in the list's own file, undefined when
+ * `botList` has none. Throws when it is not known.
+ */
+export function seenRevision(dir: string, listed?: number): number {
+  const file = seenFile(dir);
+  const text = textOf(file);
+  if (text === undefined) {
+    if (listed !== undefined) return listed; // the release before wrote no such file
+    if (textOf(listFile(dir)) === undefined) return -1;
+    throw new Error(`the list ${listFile(dir)} is damaged, and there is no ${file} to say which was the newest: remove the list to begin again`);
+  }
+  const seen = /^\d+\n$/.test(text) ? Number(text) : Number.NaN;
+  if (Number.isSafeInteger(seen)) return Math.max(seen, listed ?? -1);
+  if (listed === undefined) throw new Error(`${file} holds no revision, and there is no list to say which was the newest: remove it to begin again`);
+  log.warn(`workspaces: ${file} holds no revision; the list's own, ${listed}, is taken`);
+  return listed;
 }
 
 export function saveSeenRevision(dir: string, revision: number): void {

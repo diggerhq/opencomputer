@@ -24,7 +24,7 @@ const askCls = (open: boolean) =>
   cn(
     BLOCK,
     // On a phone in the frame of the box, where a question of the thread stands too.
-    open ? 'bg-status-pending-bg border-status-pending/25 phone:bg-card phone:border-border phone:rounded-2xl' : 'opacity-70',
+    open ? 'phone:rounded-2xl' : 'opacity-70',
   )
 
 type Question = {
@@ -53,7 +53,7 @@ function answered(ask: Ask): string {
     return ask.status === 'interrupted'
       ? 'Stopped before it was answered'
       : 'Dismissed'
-  if (ask.kind === 'connection') return 'Granted'
+  if (ask.kind === 'connection') return 'Allowed'
   const a = (ask.answer ?? {}) as {
     decision?: string
     answers?: { choices?: string[]; text?: string | null }[]

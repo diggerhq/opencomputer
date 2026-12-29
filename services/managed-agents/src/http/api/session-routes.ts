@@ -23,6 +23,8 @@ import { entryId, sendEntry } from "./session-entry.js";
 import { attachmentRoute, type AttachmentsEnv } from "./attachment-routes.js";
 import { checkAttachments, createInput, listQuery, writeParams } from "./session-input.js";
 import { patchSession } from "./session-patch.js";
+import { anchorOf } from "./anchor.js";
+import { botAsk } from "./bot-ask.js";
 import { botRoute } from "./bot-routes.js";
 import { scheduleRoute } from "./schedule-routes.js";
 import { orgRoute } from "./work-routes.js";
@@ -142,6 +144,8 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       return resultMerge({ request, env, p, person, resultId: route.sub!, idem, trace, org, out, waitUntil });
     case "work.revert":
       return resultRevert({ request, env, p, person, resultId: route.sub!, idem, trace, org, out, waitUntil });
+    case "work.ask":
+      return botAsk({ request, env, p, sid: route.sub!, from: { ...(idem ? { idem } : {}), ...(trace ? { trace } : {}), ...(anchorOf(request) ?? {}) }, org, out });
     case "work.file":
       return resultFile(request, env, p, route.sub!, org, out);
     case "slack.post":
