@@ -3,7 +3,7 @@
 // a clone that names one, and the program must not have run. Then what those scripts did with the clone's own
 // configuration and still do without it: real git, on the host, with local remotes.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -43,7 +43,7 @@ const run = (script: string, args: string[], stdin?: string) => hostScripts(clon
 const quickScripts = () => {
   const dir = path.join(root, 'bin');
   execFileSync('cp', ['-a', path.resolve('bin'), dir]);
-  for (const f of readdirSync(dir).filter((x) => /^ws-.*\.sh$/.test(x))) writeFileSync(path.join(dir, f), readFileSync(path.join(dir, f), 'utf8').replace(/\bws_quick=[1-9]\d*/g, 'ws_quick=3').replace(/\btimeout [12]0 (sed|head|cmp|find)\b/g, 'timeout 3 $1').replace('-le 20 ] || ws_max=20', '-le 3 ] || ws_max=3'));
+  for (const f of readdirSync(dir).filter((x) => /^ws-.*\.sh$/.test(x))) writeFileSync(path.join(dir, f), readFileSync(path.join(dir, f), 'utf8').replace(/\bws_quick=[1-9]\d*/g, 'ws_quick=3').replace(/\btimeout [12]0 (head|cmp|cp|find|git config)\b/g, 'timeout 3 $1').replace('-le 20 ] || ws_max=20', '-le 3 ] || ws_max=3'));
   return dir;
 };
 /** A script with those limits, where a program never answers when an argument matches, as at a pipe it reads; `git` in `at` only. */
@@ -394,9 +394,15 @@ describe("the scripts still do their work without the clone's configuration", ()
     const forward = ['--only=forward', clones, 'alpha', 'main', remote];
     expect(hanging('find', '*/objects', 'ws-sync.sh', forward)).toMatch(/^alpha\tfailed\tfatal: .* could not be looked through/);
     expect(hanging('cmp', '*/HEAD', 'ws-sync.sh', forward)).toMatch(/^alpha\tok\tkept\t[0-9a-f]+\tfast-forward: HEAD could not be read again\n$/);
-    for (const [program, arg] of [['sed', '*gitdir*'], ['head', '*/commondir']] as const)
-      expect(hanging(program, arg, 'ws-inspect.sh', ['--only=state', clones, root, 'wt']), program).toMatch(/^1\tok\tdirty\t/);
+    for (const arg of ['*/wt/.git', '*/commondir'])
+      expect(hanging('head', arg, 'ws-inspect.sh', ['--only=state', clones, root, 'wt']), arg).toMatch(/^1\tok\tdirty\t/);
   });
+
+  it("a clone whose configuration is not read in time is left alone", async () => {
+    const forward = ['--only=forward', clones, 'alpha', 'main', remote];
+    for (const arg of ['core.sparseCheckout', 'remote.origin.url', 'remote.origin.fetch', 'remote.origin.promisor'])
+      expect(hanging('git', arg, 'ws-sync.sh', forward, undefined, '*'), arg).toMatch(/^alpha\tfailed\tfatal: the configuration in .* could not be read/);
+  }, 60_000);
 
   it('ws-snapshot.sh waits for no git on the clone without a limit', async () => {
     rmSync(path.join(clone, 'a.txt')); // something deleted, so every step runs
@@ -404,6 +410,88 @@ describe("the scripts still do their work without the clone's configuration", ()
     for (const [arg, said] of Object.entries(why))
       expect(hanging('git', arg, 'ws-snapshot.sh', [clones, 'T1', 'alpha=https://github.com/acme/alpha'], undefined, '*'), arg).toBe(`1\tfailed\t${said}\n`);
   }, 60_000);
+
+  it('ws-snapshot.sh fails when it cannot tell what GitHub has, or prepare the repository it builds in', async () => {
+    commit(clone, 'mine.txt', 'mine\n'); // so there is a first commit to ask the parent of
+    const args = [clones, 'T1', 'alpha=https://github.com/acme/alpha'];
+    for (const arg of ['rev-list', '*^', 'init']) expect(hanging('git', arg, 'ws-snapshot.sh', args, undefined, '*'), arg).toMatch(/^1\tfailed\t(fatal: git gave no answer in 3 s|could not prepare the snapshot)\n$/);
+    writeFileSync(path.join(clone, '.git', 'info', 'exclude'), '/x\n');
+    execFileSync('cp', ['-a', clone, path.join(clones, 'beta')]);
+    // The second is still answered: the script goes on.
+    expect(hanging('cp', '*/alpha/.git/info/exclude', 'ws-snapshot.sh', [...args, 'beta=https://github.com/acme/beta'])).toMatch(/^1\tfailed\tcould not prepare the snapshot\n2\tfailed\tno thread mirror/);
+  }, 60_000);
+
+  it('a damaged branch is not a branch that is not there', async () => {
+    const heads = path.join(clone, '.git', 'refs', 'heads');
+    const none = '1\tok\tnone\t-\t-\t0\t-\n';
+    const snapshot = () => run('ws-snapshot.sh', [clones, 'T1', 'alpha=https://github.com/acme/alpha']);
+    for (const text of ['garbage\n', '', 'ref: refs/heads/gone\n']) {
+      writeFileSync(path.join(heads, 'sp', 'old'), text);
+      expect(await run('ws-forget.sh', [clones, 'sp/old', 'alpha']), text).toMatch(/^alpha\tfailed\t(fatal|error): /);
+      writeFileSync(path.join(heads, 'main'), text);
+      expect(await snapshot(), text).toMatch(/^1\tfailed\t(fatal|error): /);
+    }
+    // Neither the file nor an entry in packed-refs; and the empty directory a deleted `sp/old/x` leaves.
+    rmSync(path.join(heads, 'sp', 'old'));
+    expect(await run('ws-forget.sh', [clones, 'sp/old', 'alpha'])).toBe('alpha\tok\n');
+    mkdirSync(path.join(heads, 'sp', 'old'));
+    expect(await run('ws-forget.sh', [clones, 'sp/old', 'alpha'])).toBe('alpha\tok\n');
+    rmSync(path.join(heads, 'main'));
+    rmSync(path.join(clone, '.git', 'packed-refs'), { force: true });
+    expect(await snapshot()).toBe(none);
+  });
+
+  it('ws-syncall.sh does not call a checkout git cannot read detached or current', async () => {
+    const fetch = () => run('ws-syncall.sh', ['fetch', clones, '10'], `alpha\t${remote}\tmain\n`);
+    for (const file of ['HEAD', 'refs/heads/main']) {
+      const f = path.join(clone, '.git', file);
+      const was = readFileSync(f);
+      writeFileSync(f, 'garbage\n');
+      expect(await fetch(), file).toMatch(/^alpha\tok\tmain\t(fetched|failed)\t\d+\tkept\t\t(fetch: .*; )?fatal: [^;]*\n$/);
+      writeFileSync(f, was);
+    }
+    rmSync(path.join(clone, '.git', 'refs', 'heads', 'main'));
+    rmSync(path.join(clone, '.git', 'packed-refs'), { force: true });
+    expect(await fetch()).toMatch(/^alpha\tok\tmain\tfetched\t\d+\tkept\t[0-9a-f]+\tfatal: /);
+    git(clone, 'update-ref', '--no-deref', 'HEAD', 'origin/main');
+    expect(await fetch()).toMatch(/\tkept\t[0-9a-f]+\tcheckout is on a detached HEAD, not main; not fast-forwarded\n$/);
+  });
+
+  it('a commondir that is a link, or names no directory, is a failure and not a worktree without a git directory', async () => {
+    git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', path.join(root, 'wt'));
+    const f = path.join(clone, '.git', 'worktrees', 'wt', 'commondir');
+    const snapshot = () => run('ws-snapshot.sh', [root, 'T1', 'wt=https://github.com/acme/alpha']);
+    writeFileSync(path.join(root, 'junk'), 'junk\n');
+    writeFileSync(path.join(root, 'good'), `${clone}/.git\n`);
+    for (const to of ['junk', 'good', 'nothing']) {
+      rmSync(f);
+      symlinkSync(path.join(root, to), f);
+      expect(await snapshot(), to).toMatch(/^1\tfailed\tfatal: .*commondir could not be read/);
+    }
+    rmSync(f);
+    writeFileSync(f, 'junk\n');
+    expect(await snapshot()).toMatch(/^1\tfailed\tfatal: .*commondir could not be read/);
+  });
+
+  it('a file of one line is not read whole when a session made it large', async () => {
+    const wt = path.join(root, 'wt');
+    git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', wt);
+    const inspect = async () => (await run('ws-inspect.sh', ['--only=state', clones, root, 'wt'])).split('\t')[2];
+    expect(await inspect()).toBe('clean');
+    const own = path.join(clone, '.git', 'worktrees', 'wt');
+    for (const file of ['HEAD', 'gitdir', '../../config', '../../refs/heads/main']) {
+      const f = path.join(own, file);
+      const was = readFileSync(f);
+      truncateSync(f, 3 * 2 ** 20);
+      expect(await inspect(), file).toBe('dirty');
+      expect(await run('ws-snapshot.sh', [root, 'T1', 'wt=https://github.com/acme/alpha']), file).toMatch(/^1\tfailed\tfatal: .* is larger than 1 MB/);
+      writeFileSync(f, was);
+    }
+    // Read to its first 4096 bytes only: with 200 MB of address space, whatever its size.
+    truncateSync(path.join(wt, '.git'), 2 ** 31);
+    const out = execFileSync('sh', ['-c', 'ulimit -v 200000; exec sh "$@"', 'sh', path.resolve('bin/ws-inspect.sh'), '--only=state', clones, root, 'wt'], { env, encoding: 'utf8', timeout: 9_000 });
+    expect(out).toMatch(/^1\tok\tclean\t/);
+  });
 
   it("the question for a clone's base has its own limit, not a fetch's", async () => {
     git(clone, 'remote', 'set-head', 'origin', '--delete');
