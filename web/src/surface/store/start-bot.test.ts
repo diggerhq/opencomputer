@@ -69,6 +69,7 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => ({
       { id: `at_${++attached}` }
     ),
     removeAttachment: () => Promise.resolve(),
+    grantConnection: () => Promise.resolve(),
     events: () => ({ subscribe: () => () => {} }),
     held: () => Promise.resolve(null),
     prefetch: () => Promise.resolve(),
@@ -114,6 +115,16 @@ function open(at: string | null = null, more: { kept?: { v: string | null }; rel
   close = () => s.close()
   return { s }
 }
+
+describe('a connection allowed in a thread', () => {
+  it("names a connector to the agent in quotes: a member's words, not this person's", async () => {
+    const { s } = open()
+    const grant = { connectionId: 'con_1', scope: 'session' } as const
+    await s.grantConnection('cs_1', { id: `cn_${'a'.repeat(32)}`, name: 'Tracker' }, grant)
+    await s.grantConnection('cs_1', { id: 'gmail', name: 'Gmail' }, grant)
+    expect(sent).toEqual(['You can use "Tracker" here. Continue.', 'You can use Gmail here. Continue.'])
+  })
+})
 
 describe('what home starts', () => {
   it('is a thread again after a bot was started', async () => {

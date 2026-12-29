@@ -62,8 +62,11 @@ export function repoSlug(remote: string) {
   return m ? `${m[1]}/${m[2]}` : remote;
 }
 
-/** Whether a repository's remote is GitHub's: `repoSlug` says nothing of the host. */
-export const isOnGitHub = (r: RepoDef) => /^https:\/\/github\.com\//i.test(r.remote);
+/**
+ * Whether a repository's remote is `https://github.com/<owner>/<name>(.git)` and nothing more. `repoSlug` takes the last two
+ * parts of any URL, so with anything between, after or before them its answer names another repository than git would fetch.
+ */
+export const isOnGitHub = (r: RepoDef) => /^https:\/\/github\.com\/[\w-]+\/(?!\.{0,2}(\.git)?$)[\w.-]+$/i.test(r.remote);
 
 /** `owner/name` of each repository a checkout put in a fork whose remote is GitHub's, by the definition the fork follows. */
 export function checkedOutFromGitHub(results: CheckoutResult[], definition: () => Definition): string[] {

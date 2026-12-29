@@ -80,6 +80,9 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> impl
   async grantableComputerConnections(): Promise<[]> {
     return [];
   }
+  async connectorName(): Promise<null> {
+    return null;
+  }
   async ownComputerConnections(): Promise<[]> {
     return [];
   }

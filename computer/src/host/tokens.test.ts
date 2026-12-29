@@ -94,4 +94,24 @@ describe('token relay', () => {
       session.close();
     }
   });
+
+  // What a grant removed on GitHub can be outlived by: a token is good for its hour, and none is handed out twice past its 55th minute.
+  it('hands a token out again until 5 minutes before it expires, then asks for another', async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const relay = tokenRelay((m) => {
+        relay.answer({ id: m.id, result: { token: `t${++asked}`, expiresAt: new Date(Date.now() + 3600_000).toISOString() } });
+        return true;
+      }, createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} }));
+      const token = async () => (await relay.request('cs_bot', ['acme/site'])).token;
+      expect(await token()).toBe('t1');
+      await vi.advanceTimersByTimeAsync(55 * 60_000 - 1000);
+      expect(await token()).toBe('t1'); // being asked for does not lengthen it
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await token()).toBe('t2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
