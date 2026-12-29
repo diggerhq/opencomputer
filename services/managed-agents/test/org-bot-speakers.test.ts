@@ -309,4 +309,29 @@ describe("the keys of a published bot's sessions, among themselves", () => {
     expect((await turn(ben, cat)).status).toBe(404);
     expect((await byKey(ben, "POST", `/sessions/${cat}/interrupt`, {})).status).toBe(404);
   });
+
+  // The runner reads a page and the overview for its agent, whom anyone in the conversation can ask what they say.
+  it("shows a conversation's own key no other conversation's needs, on any page or in the overview, and the bot's key all; /bots/{bot} is neither's", async () => {
+    const { BOT, byKey, say, need } = await world();
+    const [ben, cat] = [(await say(BEN!)).body.sessionId, (await say(CAT!)).body.sessionId] as [string, string];
+    const [bens, cats, bots] = [await need(ben), await need(cat), await need(BOT)];
+    const ids = (needs: { id: string }[]) => new Set(needs.map((n) => n.id));
+    const onPage = async (as: string, of: string) => {
+      const { status, body } = await byKey(as, "GET", `/work/threads/${of}/page`);
+      return status === 200 ? ids(body.page.sections.find((s: any) => s.name === "needs").rows) : status;
+    };
+    const inOverview = async (as: string) => ids((await byKey(as, "GET", "/work/overview")).body.threads.flatMap((t: any) => t.needs));
+
+    expect(await onPage(ben, ben)).toEqual(new Set([bens]));
+    expect(await onPage(ben, BOT)).toEqual(new Set([bens, bots]));
+    expect(await onPage(ben, cat)).toBe(404);
+    expect(await inOverview(ben)).toEqual(new Set([bens, bots]));
+
+    expect(await onPage(BOT, BOT)).toEqual(new Set([bens, cats, bots]));
+    expect(await inOverview(BOT)).toEqual(new Set([bens, cats, bots]));
+
+    for (const as of [ben, BOT]) {
+      for (const read of ["needs", "events"]) expect(error(await byKey(as, "GET", `/bots/${BOT}/${read}`))).toEqual([403, "forbidden", "published_bot"]);
+    }
+  });
 });
