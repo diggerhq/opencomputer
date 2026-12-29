@@ -14,13 +14,14 @@ import { openNeeds, readNeed, settle, type NeedAnswer } from "../needs.js";
 import { arrangementOf, madeOnPage } from "../page.js";
 import { parse } from "../parse-json.js";
 import { isConversation, readSession } from "../records.js";
+import { heldAudience } from "../conversations.js";
 import { isOwnSession, writesSession } from "../who-may.js";
 import { byFor, isSid, isStr } from "./args.js";
 import { Changes } from "./changes.js";
 import { applied, refuse, type MutationFn } from "./outcome.js";
 import { repliesProblem, summaryProblem } from "./summary-text.js";
 import { PAGE_ITEMS_MAX, type MutationName, type PageItem } from "./table.js";
-import { isRefusal, ownAgent, ownerOnly, threadOf } from "./thread.js";
+import { isRefusal, holderOnly, ownAgent, threadOf } from "./thread.js";
 
 /** `summary`, `replies`. No op: it is the agent's own words about its thread, and it writes them often. */
 const say: MutationFn = (tx, p, args) => {
@@ -109,7 +110,7 @@ const pageDismiss: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   const { s } = t;
-  if (!ownerOnly(p, s)) return refuse("not_found");
+  if (!holderOnly(tx, p, s)) return refuse("not_found");
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   if (needId !== undefined) {
@@ -126,7 +127,7 @@ const pageDismiss: MutationFn = (tx, p, args) => {
   }
   // What is still to decide stays, with the summary that explains it.
   if (openNeeds(tx.sql, s.id).length === 0 && offers.every((id) => id === proposalId)) ch.set("session", s.id, { page_hidden_at: tx.now, page_replies: null });
-  return applied({ op: ch.op({ name: "page.dismiss", args: { sid: s.id, ...(needId ? { needId } : {}), ...(proposalId ? { proposalId } : {}) }, sessionId: s.id, audience: s.audience }) });
+  return applied({ op: ch.op({ name: "page.dismiss", args: { sid: s.id, ...(needId ? { needId } : {}), ...(proposalId ? { proposalId } : {}) }, sessionId: s.id, audience: heldAudience(s) }) });
 };
 
 export const PAGE_MUTATIONS = { "page.set": pageSet, "page.dismiss": pageDismiss } satisfies Partial<Record<MutationName, MutationFn>>;
