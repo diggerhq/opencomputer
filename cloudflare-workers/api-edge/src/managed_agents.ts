@@ -148,6 +148,10 @@ export async function mintManagedAgentsAssertion(
   return signJWT(secret, payload);
 }
 
+/** What MCP says in headers; `origin` so that the route can refuse a browser. */
+const MCP_REQUEST_HEADERS = ["mcp-protocol-version", "mcp-method", "mcp-name", "origin"];
+const MCP_RESPONSE_HEADERS = ["content-type", "cache-control", "allow", "www-authenticate", "retry-after"];
+
 function copyRequestHeaders(request: Request): Headers {
   const headers = new Headers();
   for (const name of [
@@ -2737,6 +2741,7 @@ export function isGrantRoute(method: string, suffix: string): boolean {
   return (
     /^\/projects\/[^/]+\/service-connections$/.test(suffix) ||
     suffix === "/computer/service-connections" ||
+    /^\/connectors(?:\/|$)/.test(suffix) ||
     /^\/(?:projects\/[^/]+\/)?model-access(?:\/|$)/.test(suffix) ||
     isLinearRouteSuffix(suffix) ||
     /^\/channels(?:\/|$)/.test(suffix) ||
@@ -2963,6 +2968,8 @@ function isAllowedManagedAgentsRoute(
     return true;
   }
   if (suffix.startsWith("/openrouter/")) return true;
+  // Connectors' tools for a session (design 032): MCP, whose own answer to a GET or DELETE is a 405.
+  if (suffix === "/mcp") return ["POST", "GET", "DELETE"].includes(method);
   if (method === "POST" && suffix === "/sessions") return true;
   if (method === "GET" && suffix === "/sessions") return true;
   if (method === "GET" && suffix === "/billing/sessions") return true;
@@ -4067,6 +4074,12 @@ export async function proxyManagedAgents(
       );
     }
   }
+  if (suffix === "/mcp") {
+    for (const name of MCP_REQUEST_HEADERS) {
+      const value = request.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+  }
   const memoryRoute = isMemoryRoute(method, suffix);
   if (memoryRoute) {
     for (const name of MEMORY_CONDITIONAL_REQUEST_HEADERS) {
@@ -4110,6 +4123,15 @@ export async function proxyManagedAgents(
   try {
     const upstream = await fetch(target, init);
     if (memoryRoute) return memoryResponse(upstream, method, suffix);
+    // Its errors are the protocol's, status and body both.
+    if (suffix === "/mcp") {
+      const answer = new Headers();
+      for (const name of MCP_RESPONSE_HEADERS) {
+        const value = upstream.headers.get(name);
+        if (value) answer.set(name, value);
+      }
+      return new Response(upstream.body, { status: upstream.status, headers: answer });
+    }
     if (
       method === "GET" &&
       /^\/sessions\/[^/]+\/workspace\/download$/.test(suffix) &&
