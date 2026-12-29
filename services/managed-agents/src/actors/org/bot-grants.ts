@@ -39,6 +39,7 @@ export const REFUSED: Record<EntryRefused["refused"], () => Refusal> = {
   tool_not_approved: () => refusal("refused", 409, "A tool has changed, or is not there any more. Read the connector's tools again and approve them as they are.", { reason: "tool_not_approved" }),
   no_tools: () => refusal("invalid_request", 400, "tools is for a connector: this connection is used as a whole.", { field: "tools" }),
   limit_reached: () => refusal("refused", 409, "The bot has as many secrets as a bot can have. Take one away first.", { reason: "limit_reached" }),
+  name_not_allowed: () => refusal("invalid_request", 400, "No secret of a bot can have this name.", { field: "id" }),
   same_account: () => refusal("refused", 409, "Another connection in grants is to the same account, and a bot has one of them. Leave one out.", { reason: "same_account" }),
 };
 

@@ -22,6 +22,7 @@
 // secret, flagged so the runner never redacts them. In one scope a name is
 // either a secret or a variable.
 
+import { IMAGE_ENV, RUNNER_ENV } from "../../../../../../../computer/contracts/host/session-env.js";
 import { base64UrlToBytes, bytesToBase64Url, seal, unseal } from "../../../../crypto/seal.js";
 import type { SecretRequest, SecretScope, SessionSecret } from "../../../../host-protocol/secrets.js";
 
@@ -62,16 +63,17 @@ export function secretNameProblem(name: string, opts: { variable?: boolean } = {
   return undefined;
 }
 
+/** What the host and the image set in every session, by name. */
+const SET_IN_SESSIONS = new Set([...RUNNER_ENV, ...IMAGE_ENV].map((name) => name.toUpperCase()));
 /**
- * What the platform sets in a published bot's session itself: `gh`'s token, which follows the bot's repositories, and
- * the variables of the model, Codex, Nix, the browser and the device tool. A person may cover these for their own sessions.
+ * What the platform sets in a published bot's session besides: `gh`'s token, which follows the bot's repositories, and
+ * the variables of the model, Codex, Nix and the device tool.
  */
-const SET_FOR_BOT =
-  /^(GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN|PLAYWRIGHT_BROWSERS_PATH|DISABLE_AUTOUPDATER|RUST_LOG|LC_ALL|OPENAI_API_KEY)$|^(GH_|CODEX_|NIX_|CALVIN_|LIM_|OPC_|OPENCOMPUTER_|__)/i;
+const SET_FOR_BOT = /^(GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN|RUST_LOG|LC_ALL|OPENAI_API_KEY)$|^(GH_|CODEX_|NIX_|CALVIN_|LIM_|OPC_|OPENCOMPUTER_|__)/i;
 
-/** `secretNameProblem`, for what a published bot is given or asks for. */
+/** `secretNameProblem`, for what a published bot is given or asks for. A person may cover what the platform sets, for their own sessions. */
 export const botSecretNameProblem = (name: string): string | undefined =>
-  secretNameProblem(name) ?? (SET_FOR_BOT.test(name) ? `\`${name}\` is set by the platform in the bot's sessions` : undefined);
+  secretNameProblem(name) ?? (SET_IN_SESSIONS.has(name.toUpperCase()) || SET_FOR_BOT.test(name) ? `\`${name}\` is set by the platform in the bot's sessions` : undefined);
 
 // ------------------------------------------------------------------ encryption
 

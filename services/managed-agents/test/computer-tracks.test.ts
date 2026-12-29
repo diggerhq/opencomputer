@@ -1480,6 +1480,20 @@ describe("what a published bot's session is handed", () => {
     expect(frames.filter((f) => f.t === "secrets").map((f) => f.secrets[0].value)).toEqual(["two"]);
   });
 
+  // A removed secret stays in a person's session too, when its runner is still on its way up and is told nothing.
+  it("a person's too: a secret set or taken off reaches their session while it starts, and not one whose start is long past", async () => {
+    const { stub, frames } = await joined("org_person_secret_start");
+    const pushed = (sentAt: number, value: string) => inside(stub, async (instance, state) => {
+      state.storage.sql.exec("UPDATE sessions SET owner_id = 'U0OWNER', status = 'stopped', start_sent_at = ? WHERE bot IS NULL", sentAt);
+      await instance.secrets.put("workspace", "*", "SHARED", value, false, { id: "U0OWNER", surface: "slack" });
+      await instance.pushSecrets({});
+    });
+    await pushed(Date.now() - 11 * 60_000, "one");
+    await pushed(Date.now(), "two");
+    await until(() => frames, (all) => all.some((f) => f.t === "secrets"), "the push");
+    expect(frames.filter((f) => f.t === "secrets").map((f) => [f.sessionId, f.secrets[0].value])).toEqual([[PERSONS, "two"]]);
+  });
+
   it("is nothing once the bot takes no messages, or when Org cannot say", async () => {
     let answer = (): unknown => ({ kind: "none" });
     const { stub, mints, token } = await joined("org_bot_none", () => answer());

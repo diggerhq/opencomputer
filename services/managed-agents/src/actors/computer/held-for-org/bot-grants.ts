@@ -75,6 +75,7 @@ export class BotGrants {
       if (!secret) return { refused: "not_found" };
       const done = await this.deps.secrets.putForBot(bot, { name: id, ...secret }, by(owner, via));
       if (done === "full") return { refused: "limit_reached" };
+      if (done === "name") return { refused: "name_not_allowed" };
       await this.deps.pushSecrets(bot);
       // Another value is a change, and the list does not show one.
       return this.after(bot, before, done === "replaced" ? id : undefined);

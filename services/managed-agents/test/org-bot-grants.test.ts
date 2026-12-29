@@ -743,11 +743,14 @@ describe("a published bot's secret", () => {
 
   it("takes a name that cannot turn the bot, and a value of a size that can be sent", async () => {
     const w = await secrets();
-    const platforms = ["GITHUB_TOKEN", "GH_TOKEN", "GH_HOST", "CODEX_HOME", "NIX_PATH", "CALVIN_HOME", "OPENCOMPUTER_API_KEY", "LIM_IOS_INSTANCE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY"];
+    const platforms = ["GITHUB_TOKEN", "GH_TOKEN", "GH_HOST", "CODEX_HOME", "NIX_PATH", "CALVIN_HOME", "OPENCOMPUTER_API_KEY", "LIM_IOS_INSTANCE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "MODEL", "fold_at", "PERMISSION_MODE", "WORKDIR"];
     for (const name of ["PATH", "LD_PRELOAD", "ANTHROPIC_BASE_URL", "HTTPS_PROXY", "1A", "a-b", ...platforms]) {
       expect(error(await w.put({}, name)), name).toEqual([400, "invalid_request", "id"]);
       expect(error(await w.ask(name)), name).toEqual([400, "invalid_request", "id"]);
     }
+    // Whoever asks the store, and not the two routes alone.
+    const past = { bot: w.BOT, owner: ANA, kind: "secret", id: "MODEL", secret: { value: "v", file: false } };
+    expect(await w.computer((computer: any) => computer.putBotGrant(past))).toEqual({ refused: "name_not_allowed" });
     expect(error(await w.put({ value: "" }))).toEqual([400, "invalid_request", "value"]);
     expect(error(await w.put({ value: "é".repeat(32 * 1024 + 1) }))).toEqual([413, "payload_too_large", "value"]);
     expect(error(await w.put({ tools: [] }))[0]).toBe(400);

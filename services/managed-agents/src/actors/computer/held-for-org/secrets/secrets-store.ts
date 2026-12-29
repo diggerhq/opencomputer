@@ -24,6 +24,7 @@ import {
   SESSION_TTL_MS,
   decodeButtonId,
   listText,
+  botSecretNameProblem,
   narrowest,
   openSecret,
   readSubmission,
@@ -314,8 +315,9 @@ export class SecretsStore {
     return [...this.deps.sql.exec<{ name: string; file: number; at: number }>("SELECT name, file, created_at AS at FROM secrets WHERE scope = 'bot' AND owner = ?", bot)].map((r) => ({ ...r, file: !!r.file }));
   }
 
-  /** Who may is Org's to say (actors/org/bot-grants.ts), and the edge has read the name and the size. `full`: it has as many as it may. */
-  async putForBot(bot: string, s: { name: string; value: string; file: boolean }, actor: SecretActor): Promise<"added" | "replaced" | "full"> {
+  /** Who may is Org's to say (actors/org/bot-grants.ts), and the edge has read the size. `full`: it has as many as it may; `name`: no bot's secret is called that. */
+  async putForBot(bot: string, s: { name: string; value: string; file: boolean }, actor: SecretActor): Promise<"added" | "replaced" | "full" | "name"> {
+    if (botSecretNameProblem(s.name)) return "name";
     if (!this.has("bot", bot, s.name) && this.botRows(bot).length >= MAX_ROWS.bot) return "full";
     return (await this.put("bot", bot, s.name, s.value, s.file, actor)) ? "replaced" : "added";
   }
