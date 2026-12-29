@@ -71,10 +71,11 @@ const MODES: SessionAccess["mode"][] = ["owner", "org", "people"];
 
 /**
  * Whether `p` may change a session's access (`canManageAccess`): its owner only, owner first (spec 36.1). Not a
- * person it is shared with, not an admin; never a Slack session's, nor a bot's or its conversation's (bot-state.ts).
+ * person it is shared with, not an admin; never a Slack session's, nor a bot's, its conversation's or a
+ * thread's beneath a published one (bot-state.ts).
  */
 export function managesAccess(sql: Sql, p: Principal, s: SessionRec): boolean {
-  if (isSelf(s) || isConversation(sql, s)) return false;
+  if (isSelf(s) || isConversation(sql, s) || s.subject !== null) return false;
   if (parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
   return ownsSession(p, s);
 }
