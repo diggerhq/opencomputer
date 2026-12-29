@@ -1011,7 +1011,10 @@ function ClaudeConnect({
   const [slow, setSlow] = useState(false)
   const sending = useRef('')
   const connect = useMutation({
-    mutationFn: () => connectClaudeSubscription(sending.current, backup),
+    mutationFn: () =>
+      backup
+        ? connectClaudeSubscription(sending.current, true)
+        : connectClaudeSubscription(sending.current),
     onSuccess: async (result) => {
       await setAgent(result.agent)
       if (!backup) trackAgentChosen('claude')
