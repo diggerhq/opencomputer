@@ -1,5 +1,6 @@
-// Who spoke to a published bot, and what they said (design 031, 6.5): read back from Slack with the bot's token. The
-// request that said so is a hint anyone with the app's secret can sign: the bot's owner can read it.
+// Who spoke to a published bot, and what they said (design 031, 6.5): read back from Slack with the bot's token, and
+// given to the bot's conversation as a turn, whose answer the thread's writer posts (6.4). The request that said so is
+// a hint anyone with the app's secret can sign: the bot's owner can read it.
 //
 // Invariants:
 // - nothing but the channel and the time comes from the request: the author, the text and the thread are Slack's, the
@@ -9,21 +10,27 @@
 //   linked, or in a channel that is not shared;
 // - a message is taken as it was first said: one edited before we were told of it is not, whatever the request says of that;
 // - without an answer the message waits, until it is too old to answer;
-// - each message is settled once for an app (`bot_heard`), in the transaction that owes what follows from it.
+// - each message is settled once for an app (`bot_heard`), in the transaction that owes what follows from it;
+// - a turn's id follows from its message, so one given to Org again, as when its answer was lost, is the same turn;
+// - 👀 is on a message from when we are told of it, or know that it is the bot's, until its turn begins (marks.ts). It
+//   comes off one that is not taken. No other step waits for it.
 
 import type { Closed } from "../../auth/principal.js";
 import { owed, RetryAfter } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
 import { sessionKey } from "../../host-protocol/session-key.js";
+import { turnIdFor } from "../../ids/slack-ids.js";
+import type { Linked } from "../../slack-api/threads.js";
 import { PERSON_SUBTYPES, slackApi, type SlackResult, slackTokenDead, slackUnanswered } from "../../slack-api/web-api.js";
+import { conversationId, type OrgRpc, type SlackMessage, slackKey } from "../org/contract.js";
 import type { BotAppsAt } from "./bot-apps.js";
-import { gone, HEARD_MS, type Hint, type InSlack, type Notice, NOTICE_MS, outOfTime, TOLD_MS, tokenOf } from "./bot-events.js";
+import { gone, HEARD_MS, type Hint, type InSlack, type Notice, NOTICE_MS, outOfTime, oweEyes, TOLD_MS, tokenOf } from "./bot-events.js";
+import { above, ABOVE_MAX, byAnApp, type Copy, isSaid, turnText } from "./bot-said.js";
+import { marks } from "./marks.js";
+import type { Names } from "./names.js";
 import { POST_SCHEDULE } from "./outbox.js";
 import { links } from "./tables.js";
 import { namedIn, said as tookOrNot, whom } from "./whom.js";
-
-/** A message as Slack has it. Every field is what Slack sent, whatever that is. */
-type Copy = Partial<Record<"type" | "subtype" | "ts" | "thread_ts" | "user" | "text" | "bot_id" | "app_id" | "bot_profile" | "team" | "user_team" | "source_team" | "edited", unknown>>;
 
 /** So soon after a message was written Slack may have told us of it and not find it yet: asked again, by the owed call's schedule. */
 const LAG_MS = 15_000;
@@ -31,6 +38,11 @@ const LAG_MS = 15_000;
 const AT_ONCE_MS = 10_000;
 /** How soon it is asked again whom a message is for, while that is not known: then by the owed call's schedule. */
 const WAITS_MS = 1_000;
+/** A thread is read this far for what the bot missed there: what is newer than that is said to be unread. */
+const PAGES = 5;
+const PAGE = 200;
+/** Where a conversation is, and how far it was read, is forgotten when nothing was taken there for so long. */
+const PLACE_MS = 30 * 24 * 60 * 60_000;
 
 /** What a person said to the bot, all of it Slack's. */
 interface Spoken {
@@ -39,13 +51,27 @@ interface Spoken {
   thread: string;
 }
 
-/** Owed: asks Slack for the message, and Org whether the bot takes one of its author's. `closedTo` is Org's. */
-export async function readHeard(at: BotAppsAt, hint: Hint, closedTo: (bot: string, member: string | null) => Promise<Closed | null>): Promise<void> {
+/** What it asks of others than Slack. */
+export interface Takes {
+  /** Org's: why the bot does not answer the member, or null. */
+  closedTo(bot: string, member: string | null): Promise<Closed | null>;
+  /** Org's, as the member who wrote it. */
+  take(by: { user: string; member: string }, message: SlackMessage): ReturnType<OrgRpc["takeFromSlack"]>;
+  /** What Slack calls people, asked as that app. */
+  names(app: InSlack): Pick<Names, "ask" | "of">;
+  /** What is owed so far is sent, beside this. */
+  send(): void;
+}
+
+/** Owed: asks Slack for the message, and gives it to the bot's conversation there if the bot answers its author. */
+export async function readHeard(at: BotAppsAt, hint: Hint, to: Takes): Promise<void> {
   const { attempt, channel, ts } = hint;
   const app = await tokenOf(at, attempt);
   // It is out of Slack since.
   if (!app) return;
-  const settle = (reason: string, then?: (sql: Sql) => void) => settled(at.sql, hint, app, reason, then);
+  /** The conversation it is in, once it was to be given to it. */
+  let session: string | null = null;
+  const settle = (reason: string, then?: (sql: Sql) => void) => settled(at.sql, hint, app, reason, session, then);
   // Asked again: it may have been installed anew while this waited.
   const not = outOfTime(ts, app.since);
   if (not) return settle(not);
@@ -82,24 +108,88 @@ export async function readHeard(at: BotAppsAt, hint: Hint, closedTo: (bot: strin
   if (!info.ok || !(direct ? isDirect(info.channel, channel, said.user) : isPublic(info.channel, channel))) return settle("not_its_channel");
 
   const member = links.memberOf(at.sql, said.user) ?? null;
-  const closed = await closedTo(app.bot, member);
+  let closed: string | null = await to.closedTo(app.bot, member);
+  const inThread = said.thread !== ts;
+  if (closed === null && member !== null) {
+    // A direct message is one conversation, whatever thread of it is written in: the turn says under which it is answered.
+    const place = { team: app.team, channel, thread: direct ? null : said.thread };
+    session = conversationId(app.bot, slackKey(place));
+    const since = offered(at.sql, session, hint);
+    to.send();
+    const linked = !direct && inThread ? await missed(ask, to, at.sql, { app, channel, thread: said.thread, ts, since, where: called(info.channel, channel) }) : [];
+    if (!linked) return;
+    const text = await turnText(copy!, app.user, direct ? "a DM" : called(info.channel, channel), linked, to.names(app));
+    if (text === null) return settle("nothing");
+    // Taken out of Slack since: a turn would run whose answer has nowhere to go.
+    if (!isAsRead(at.sql, attempt, app)) return;
+    const answer = await to.take({ user: said.user, member }, { ...place, bot: app.bot, text, id: await turnIdFor(session, ts), ...(direct && inThread ? { root: said.thread } : {}) });
+    // Its id is of this message alone: a conflict is the same one, taken before with a name or a reply told otherwise.
+    if (answer.ok || answer.code === "idempotency_conflict") return settle("taken");
+    if ((answer.status ?? 0) >= 500) throw new Error(`takeFromSlack: ${answer.code}`);
+    // Out of the audience since it was asked, it is told so like anyone.
+    closed = answer.reason ?? answer.code;
+  }
   // It answers nobody now, so it does not say how to be answered either.
   if (closed !== null && closed !== "not_in_audience") return settle(closed);
-
-  // Each direct message is a thread of its own to Slack, and one conversation to who writes them.
-  const place = direct ? channel : `${channel}:${said.thread}`;
-  if (closed === null) return settle("taken", (sql) => tell(sql, { attempt, place, channel, thread: said.thread }));
   const why = member === null ? "not_linked" : "not_in_audience";
-  // Shown where they wrote: in the thread, or beside a message that began none.
-  const thread = direct || said.thread !== ts ? { thread: said.thread } : {};
-  settle(why, (sql) => tell(sql, { attempt, place: `${place}:${said.user}`, channel, ...thread, to: { user: said.user, why } }));
+  // Shown where they wrote: in the thread, or beside a message that began none. A direct message is one place.
+  settle(why, (sql) => tell(sql, { attempt, place: `${direct ? channel : `${channel}:${said.thread}`}:${said.user}`, channel, ...(inThread ? { thread: said.thread } : {}), to: { user: said.user, why } }));
 }
+
+/** The message is about to be given to its conversation: 👀 is on it until its turn begins, once however often this is tried. Returns the last one taken there. */
+function offered(sql: Sql, session: string, { attempt, channel, ts, signed }: Hint): string | null {
+  const now = Date.now();
+  return sql.transaction(() => {
+    const was = sql.exec<{ offered: string; read_to: string | null }>("SELECT offered, read_to FROM bot_place WHERE session_id = ?", session)[0];
+    sql.exec("DELETE FROM bot_place WHERE at < ? AND session_id != ?", now - PLACE_MS, session);
+    sql.exec("INSERT INTO bot_place (session_id, attempt, channel, offered, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET attempt = excluded.attempt, offered = excluded.offered, at = excluded.at", session, attempt, channel, ts, now);
+    // Tried again, its turn may have begun since, and taken 👀 off.
+    if (was?.offered !== ts) {
+      marks.add(sql, session, ts);
+      marks.eyes(sql, session, ts);
+      if (!signed) oweEyes(sql, { attempt, channel, ts, on: true });
+    }
+    return was?.read_to ?? null;
+  });
+}
+
+/** Where in Slack a bot's conversation is, for 👀 on its messages; undefined for any other session. */
+export const placeOf = (sql: Sql, session: string): { attempt: string; channel: string } | undefined => sql.exec<{ attempt: string; channel: string }>("SELECT attempt, channel FROM bot_place WHERE session_id = ?", session)[0];
+
+/** What was said in the thread before the message and after the last one the bot took there, by others than the bot. Null: the app is gone. */
+async function missed(
+  ask: (method: string, body: Record<string, unknown>) => Promise<(SlackResult & { messages?: unknown; response_metadata?: { next_cursor?: unknown } }) | null>,
+  to: Takes,
+  sql: Sql,
+  { app, channel, thread, ts, since, where }: { app: InSlack; channel: string; thread: string; ts: string; since: string | null; where: string },
+): Promise<Linked[] | null> {
+  const all: Copy[] = [];
+  let cursor: unknown;
+  for (let page = 0; page < PAGES && (page === 0 || cursor); page++) {
+    const read = await ask("conversations.replies", { channel, ts: thread, latest: ts, ...(since ? { oldest: since } : {}), limit: PAGE, ...(cursor ? { cursor } : {}) });
+    if (!read) return null;
+    if (!read.ok || !Array.isArray(read.messages)) return [{ url: "", ok: false, here: true, reason: "Slack did not give them" }];
+    // Slack gives the first message whatever was asked, and both ends.
+    for (const m of read.messages as (Copy | null)[]) if (m && isSaid(m) && typeof m.ts === "string" && m.ts < ts && (!since || m.ts > since) && m.user !== app.user) all.push(m);
+    cursor = read.response_metadata?.next_cursor;
+  }
+  const people = [...new Set([...all.slice(0, 1), ...all.slice(-ABOVE_MAX)].flatMap((m) => (byAnApp(m) || typeof m.user !== "string" ? [] : [m.user])))];
+  const answered = new Set<string>();
+  await Promise.all(
+    people.map(async (user) => {
+      const member = links.memberOf(sql, user);
+      if (member && (await to.closedTo(app.bot, member)) === null) answered.add(user);
+    }),
+  );
+  return above(all, (user) => answered.has(user), where, Boolean(cursor));
+}
+
+const called = (c: Record<string, unknown> | undefined, id: string): string => (typeof c?.name === "string" ? `#${c.name}` : `channel ${id}`);
 
 /** Who said it, or why it is nobody's word: an app wrote it, or somebody of another workspace. */
 function spoken(m: Copy, app: InSlack): Spoken | "not_a_person" | "other_team" {
   if (m.type !== "message" || (m.subtype !== undefined && !PERSON_SUBTYPES.has(m.subtype as string))) return "not_a_person";
-  // Slack marks what an app wrote with one of these, also when it wrote it as a person who let it.
-  if (m.bot_id || m.app_id || m.bot_profile) return "not_a_person";
+  if (byAnApp(m)) return "not_a_person";
   if (typeof m.user !== "string" || !/^[UW][A-Z0-9]+$/.test(m.user) || m.user === app.user || m.user === "USLACKBOT") return "not_a_person";
   for (const team of [m.team, m.user_team, m.source_team]) if (team !== undefined && team !== app.team) return "other_team";
   return { user: m.user, thread: typeof m.thread_ts === "string" ? m.thread_ts : (m.ts as string) };
@@ -122,17 +212,26 @@ const isPublic = (c: Record<string, unknown> | undefined, id: string): boolean =
 
 const isDirect = (c: Record<string, unknown> | undefined, id: string, user: string): boolean => c?.id === id && c.is_im === true && c.user === user;
 
+/** The app is in Slack as it was when Slack was asked. */
+const isAsRead = (sql: Sql, attempt: string, app: InSlack): boolean => sql.exec("SELECT 1 FROM bot_apps WHERE attempt = ? AND bot_token = ?", attempt, app.sealed).length > 0;
+
 /** The message has its answer: once, and only while the app is as it was when Slack was asked. */
-function settled(sql: Sql, { attempt, channel, ts }: Hint, app: InSlack, reason: string, then?: (sql: Sql) => void): void {
+function settled(sql: Sql, { attempt, channel, ts, signed }: Hint, app: InSlack, reason: string, session: string | null, then?: (sql: Sql) => void): void {
   const now = Date.now();
+  const took = reason === "taken";
   const first = sql.transaction(() => {
-    if (!sql.exec("SELECT 1 FROM bot_apps WHERE attempt = ? AND bot_token = ?", attempt, app.sealed).length) return false;
+    if (!isAsRead(sql, attempt, app)) return false;
     // Kept until a message that old is refused for its age.
     sql.exec("DELETE FROM bot_heard WHERE at < ?", now - 2 * HEARD_MS);
     if (!sql.exec("INSERT OR IGNORE INTO bot_heard (attempt, channel, ts, at) VALUES (?, ?, ?, ?) RETURNING ts", attempt, channel, ts, now).length) return false;
     then?.(sql);
-    // It answers nobody yet, so it has taken nothing: what follows in the thread is not its.
-    const waited = tookOrNot(sql, channel, ts, app.bot, false);
+    if (took) sql.exec("UPDATE bot_place SET read_to = MAX(?, COALESCE(read_to, '')) WHERE session_id = ?", ts, session);
+    else if (signed || session) {
+      if (session) marks.drop(sql, session, ts);
+      oweEyes(sql, { attempt, channel, ts, on: false });
+    }
+    // What it took and names nobody after is its too; what it did not is not.
+    const waited = tookOrNot(sql, channel, ts, app.bot, took);
     if (waited) owed.due(sql, waited);
     return true;
   });

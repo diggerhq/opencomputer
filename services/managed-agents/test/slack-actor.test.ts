@@ -1986,11 +1986,11 @@ describe("the Slack actor: whom a message is for, with a bot's app beside it", (
     expect(await inputs(at(1))).toEqual(["one"]);
   });
 
-  it("forgets after a day what no thread needs, and keeps which bot has one", async () => {
+  it("forgets after a day what no thread needs, and keeps which bot has one until it has taken nothing there for long", async () => {
     const { org, say } = await beside();
     const old = (s: number) => `${began - 2 * 86_400 + s}.000100`;
     await inSlack(org, (exec) => {
-      for (const [ts, app, state, key] of [[old(1), "sp_bot", "taken", "a"], [old(2), "sp_bot", "taken", "a"], [old(3), "sp_bot", "not", "a"], [old(4), "", "taken", "b"]]) exec("INSERT INTO named VALUES ('C1', ?, ?, ?, 0, ?, 0)", ts, app, key, state);
+      for (const [ts, app, state, key] of [[old(1), "sp_bot", "taken", "a"], [old(2), "sp_bot", "taken", "a"], [old(3), "sp_bot", "not", "a"], [old(4), "", "taken", "b"], [old(5), "sp_bot", "taken", "c"]]) exec("INSERT INTO named VALUES ('C1', ?, ?, ?, 0, ?, ?)", ts, app, key, state, key === "c" ? 1 : Date.now() + 60_000);
       for (const [s, missed] of [[1, 0], [2, 1]]) exec("INSERT INTO whom VALUES ('C1', ?, 'a', '[]', ?)", old(s!), missed);
     });
     await say("<@UBOT> now", at(1));

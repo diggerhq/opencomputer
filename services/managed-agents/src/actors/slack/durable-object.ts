@@ -6,7 +6,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { type AcceptResult, type MessageProgress } from "../session-log/contract.js";
-import { type SlackEcho } from "../org/contract.js";
+import { conversationId, type SlackEcho, slackKey } from "../org/contract.js";
 import { type BillingNotice, type BillingNoticeResult, type EdgeStamps, type SlackGrant, type SlackRpc } from "./contract.js";
 import { POSTED_BY, POSTED_FOR } from "../../slack-api/posted-for.js";
 import { type Reply } from "../../durable/rpc-reply.js";
@@ -58,8 +58,8 @@ import {
   sessionGoneText,
 } from "./access.js";
 import { botApp, type BotAppsAt, dropBotApp, leaveWorkspace, startBotApp } from "./bot-apps.js";
-import { checkBotApp, hearBotApp, type Hint, type Notice, tellNotice, tokenOfBot } from "./bot-events.js";
-import { readHeard } from "./bot-heard.js";
+import { checkBotApp, type Eyes, eyesOf, hearBotApp, type Hint, type Notice, oweEyes, putEyes, tellNotice, tokenOfBot } from "./bot-events.js";
+import { placeOf, readHeard } from "./bot-heard.js";
 import { installBotApp } from "./bot-install.js";
 import { ACCESS_VIEW, ownerView, readOnlyView, submittedKey, submittedPeople } from "./access-view.js";
 import {
@@ -890,10 +890,26 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       return;
     }
     if (call === "botHeard") {
-      await readHeard(this.botApps(), body as Hint, (bot, member) => orgOf(this.env, this.org()).closedTo(bot, member));
+      const org = orgOf(this.env, this.org());
+      await readHeard(this.botApps(), body as Hint, {
+        closedTo: (bot, member) => org.closedTo(bot, member),
+        take: ({ user, member }, message) => org.takeFromSlack(this.memberOfSlack(message.team, user, member), message),
+        // Asked as the bot's own app: the organization's may not be in Slack. Kept with what that one found, as it is one workspace.
+        names: (app) => new Names(this.sql, (id) => this.calledInSlack(id, new ThreadAccess((method, asked) => slackApi(app.token, method, asked), app.team)), (work) => this.ctx.waitUntil(work)),
+        send: () => this.ctx.waitUntil(this.sendOwedNow()),
+      });
       return void this.ctx.waitUntil(this.sendOwedNow()); // what it is told is owed in a group of its own
     }
-    if (call === "botNotice") return tellNotice(this.botApps(), body as Notice);
+    if (call === "botEyes") {
+      // 👀 still on its way to Slack lands first, so that it can come off.
+      await this.acking.get(eyesOf(body as Eyes));
+      return putEyes(this.botApps(), body as Eyes);
+    }
+    if (call === "botNotice")
+      return tellNotice(this.botApps(), body as Notice, async ({ bot, team, channel, thread }, post) => {
+        const writer = writers.idOf(this.sql, conversationId(bot, slackKey({ team, channel, thread })));
+        return writer !== undefined && (await threadWriterOf(this.env, writer).post({ org: this.org(), thread: { team, channel, ts: thread, bot }, ...post })) === "taken";
+      });
     if (call === "botAppGone") return checkBotApp(this.botApps(), (body as { attempt: string }).attempt);
     console.warn(JSON.stringify({ level: "warn", event: "slack.owed_unknown", call }));
   }
@@ -937,11 +953,13 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     await this.ready();
     const teamId = settings.get(this.sql, "slackTeamId") ?? "";
     if (!(await this.threadAccess().member(slackUser))) return null;
-    const member = links.memberOf(this.sql, slackUser);
-    const subject = member ?? `slack:${teamId}:${slackUser}`;
+    return this.memberOfSlack(teamId, slackUser, links.memberOf(this.sql, slackUser));
+  }
+
+  private memberOfSlack(teamId: string, slackUser: string, member: string | undefined): Principal {
     return {
       org: this.org(),
-      subject,
+      subject: member ?? `slack:${teamId}:${slackUser}`,
       kind: "member",
       via: "slack",
       scopes: [...MEMBER_SCOPES],
@@ -1158,9 +1176,9 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     return [...forwarded, ...linked];
   }
 
-  private async calledInSlack(id: string): Promise<string | undefined> {
+  private async calledInSlack(id: string, access = this.threadAccess()): Promise<string | undefined> {
     if (/^[UW]/.test(id)) {
-      const name = await this.threadAccess().name(id);
+      const name = await access.name(id);
       // The id is what it says when it could not find out.
       return name === id ? undefined : name;
     }
@@ -1238,8 +1256,9 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     await this.ready();
     this.org();
     const key = threads.keyOf(this.sql, sessionId);
-    const where = key ? parseSessionKey(key) : null;
-    if (!key || !where) return;
+    if (!key) return this.botProgress(sessionId, said);
+    const where = parseSessionKey(key);
+    if (!where) return;
     const ids = await marks.ids(this.sql, key);
     if (!ids.size) return;
     // 👀 still on its way to Slack lands first, so that it can come off.
@@ -1253,6 +1272,22 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     });
     // Off SessionLog's call: Slack's answers are this actor's to wait for.
     this.ctx.waitUntil(this.sendPosts([key]));
+  }
+
+  /** The same of a published bot's conversation, whose messages' 👀 is its own app's. */
+  private async botProgress(sessionId: string, said: MessageProgress[]): Promise<void> {
+    const place = placeOf(this.sql, sessionId);
+    if (!place) return;
+    const ids = await marks.ids(this.sql, sessionId);
+    if (!ids.size) return;
+    this.sql.transaction(() => {
+      for (const one of said) {
+        const { on, off } = marks.apply(this.sql, sessionId, ids, one);
+        for (const ts of on) oweEyes(this.sql, { ...place, ts, on: true });
+        for (const ts of off) oweEyes(this.sql, { ...place, ts, on: false });
+      }
+    });
+    this.ctx.waitUntil(this.sendOwedNow());
   }
 
   /** Reads its own rows and nothing else: a claim is made beside a turn's start (thread-writer/claim.ts). */
@@ -1529,9 +1564,21 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   async hearBotApp(attempt: string, d: Parameters<SlackRpc["hearBotApp"]>[1]): ReturnType<SlackRpc["hearBotApp"]> {
     await this.ready();
-    const heard = await hearBotApp(this.botApps(), attempt, d);
+    const heard = await hearBotApp(this.botApps(), attempt, d, (eyes) => this.signForBot(eyes));
     if (heard.result === "accepted") this.ctx.waitUntil(this.sendOwedNow());
     return heard;
+  }
+
+  /** 👀 at once, off the caller's path. Lost, it is not put again: by then the turn has begun, or is about to. */
+  private signForBot(eyes: Eyes): void {
+    const at = eyesOf(eyes);
+    const sign = putEyes(this.botApps(), eyes)
+      .catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "slack.ack_failed", message: errorText(error) })))
+      .finally(() => {
+        if (this.acking.get(at) === sign) this.acking.delete(at);
+      });
+    this.acking.set(at, sign);
+    this.ctx.waitUntil(sign);
   }
 
   // ------------------------------------------------------------------ the team router (`slack-team:<teamId>`)

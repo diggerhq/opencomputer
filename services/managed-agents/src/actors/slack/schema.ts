@@ -73,4 +73,6 @@ export const STEPS: ((sql: Sql) => void)[] = [
     sql.exec("CREATE INDEX whom_ts ON whom (ts)");
     sql.exec("CREATE INDEX whom_missed ON whom (key, ts) WHERE missed = 1");
   },
+  // Where in Slack a published bot's conversation is, as its app last took a message there (bot-heard.ts). `offered`: the message its log was last given, `read_to`: the last one taken.
+  (sql) => sql.exec("CREATE TABLE bot_place (session_id TEXT PRIMARY KEY, attempt TEXT NOT NULL, channel TEXT NOT NULL, offered TEXT NOT NULL, read_to TEXT, at INTEGER NOT NULL)"),
 ];

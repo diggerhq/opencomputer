@@ -43,7 +43,7 @@ const SAYS_MS = 10_000;
 const MAIN_SAYS_MS = 60_000;
 /** Longer than any app repeats or retries a message. */
 const KEPT_MS = 24 * 60 * 60_000;
-/** What an app missed in a thread, for it to read when it is next spoken to. */
+/** What an app missed in a thread, for it to read when it is next spoken to; and how long a bot that takes nothing there keeps one. */
 const MISSED_MS = 30 * KEPT_MS;
 
 /** The bots in Slack, by their user there. */
@@ -85,32 +85,34 @@ export function whom(tx: Sql, { key, channel, ts }: Message, named: Named[]): Wh
   return { apps };
 }
 
-/** The app that has the thread at that time. One no longer in Slack has none: it is as if nobody had been named. */
+/** The app that has the thread at that time. One no longer in Slack has none, nor a bot that took nothing there for long: it is as if nobody had been named. */
 function lastNamed(sql: Sql, key: string, ts: string, now: number): { app: string } | { waits: string; ms: number } {
   const rows = sql.exec<{ app: string; state: string; until: number }>("SELECT app, state, until FROM named WHERE key = ? AND ts < ? AND state != 'not' ORDER BY ts DESC, place DESC", key, ts);
   const there = new Set([MAIN, ...bots(sql).values()]);
   for (const { app, state, until } of rows) {
-    if (state === "taken") return { app: there.has(app) ? app : MAIN };
+    if (state === "taken") return { app: there.has(app) && (app === MAIN || until > now) ? app : MAIN };
     if (there.has(app) && until > now) return { waits: app, ms: until - now };
   }
   return { app: MAIN };
 }
 
-/** Whether the bot may be the one a message without a name is for: what it is sent without one is otherwise not looked at. */
-export function mayHave(sql: Sql, bot: string, key: string, ts: string): boolean {
+/** Whether a message without a name is the bot's: what it is sent without one is otherwise not looked at. `waits`: it may be, and that is not known yet. */
+export function has(sql: Sql, bot: string, key: string, ts: string): "yes" | "no" | "waits" {
   const last = lastNamed(sql, key, ts, Date.now());
-  return "waits" in last || last.app === bot;
+  return "waits" in last ? "waits" : last.app === bot ? "yes" : "no";
 }
 
 /** The organization's app has the message, and says what became of it when it was its turn. */
 export const mainHasIt = (tx: Sql, channel: string, ts: string): void => void tx.exec("UPDATE named SET until = ? WHERE channel = ? AND ts = ? AND app = ? AND state = 'pending'", Date.now() + MAIN_SAYS_MS, channel, ts, MAIN);
 
 /**
- * An app that a message names took it, or did not: refused, could not read it, or only said that it cannot reply. What
- * is taken stays so. Returns the owed group of the organization's app that may have waited for this, if a message named it.
+ * An app took a message, or did not: refused, or could not read it. What is taken stays so. A bot has the thread from
+ * the message that named it for as long as it takes one there now and then, also one that names nobody. Returns the owed
+ * group of the organization's app that may have waited for this, if the message named this one.
  */
 export function said(tx: Sql, channel: string, ts: string, app: string, took: boolean): string | null {
   const row = tx.exec<{ key: string }>("UPDATE named SET state = ? WHERE channel = ? AND ts = ? AND app = ? AND state != 'taken' RETURNING key", took ? "taken" : "not", channel, ts, app)[0];
+  if (took && app !== MAIN) tx.exec("UPDATE named SET until = ? WHERE app = ? AND state = 'taken' AND key = (SELECT key FROM whom WHERE channel = ? AND ts = ?)", Date.now() + MISSED_MS, app, channel, ts);
   const where = row && parseSessionKey(row.key);
   return where ? processGroup(`${where.channelId}:${where.threadTs}`) : null;
 }
@@ -124,7 +126,7 @@ export const caughtUp = (tx: Sql, key: string, ts: string): void => void tx.exec
 function prune(tx: Sql, now: number): void {
   const before = (ms: number) => `${Math.floor((now - ms) / 1_000)}.000000`;
   tx.exec("DELETE FROM whom WHERE ts < ? AND (missed = 0 OR ts < ?)", before(KEPT_MS), before(MISSED_MS));
-  // Who has a thread is kept for as long as that is a bot: without a row it is the organization's app.
-  tx.exec("DELETE FROM named WHERE ts < ? AND (state != 'taken' OR EXISTS (SELECT 1 FROM named n WHERE n.key = named.key AND n.state = 'taken' AND (n.ts > named.ts OR (n.ts = named.ts AND n.place > named.place))))", before(KEPT_MS));
+  // Which bot has a thread is kept until it has taken nothing there for long: without a row it is the organization's app.
+  tx.exec("DELETE FROM named WHERE ts < ? AND (state != 'taken' OR until < ? OR EXISTS (SELECT 1 FROM named n WHERE n.key = named.key AND n.state = 'taken' AND (n.ts > named.ts OR (n.ts = named.ts AND n.place > named.place))))", before(KEPT_MS), now);
   tx.exec("DELETE FROM named WHERE ts < ? AND app = ?", before(KEPT_MS), MAIN);
 }
