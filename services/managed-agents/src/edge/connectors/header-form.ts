@@ -34,7 +34,7 @@ export async function submitHeaderForm(request: Request, deps: ConnectDeps): Pro
     tools = await new RemoteServer({ url: view.connector.url, credential: header }, () => undefined).listTools();
   } catch (error) {
     if (!(error instanceof RemoteFailure)) throw error;
-    return refuse(error.trouble === "sign_in_refused" ? `${view.connector.name} did not accept this key.` : `${error.message}.`);
+    return refuse(error.trouble === "sign_in_refused" ? `${view.connector.name} did not accept this key in the header ${name}. Check both: its documentation says which header the key goes in.` : `${error.message}.`);
   }
   if (!(await store.setHeaderCredential(view.connection.id, header))) return outcome(view.connector.name, "error", GONE, 404);
   await store.recordListing(view.connection.id, tools, startedAt);

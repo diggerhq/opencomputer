@@ -1,6 +1,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { attachmentsInReach, narrowestGrantedConnections } from "../src/edge/computer-grants.js";
@@ -297,6 +298,18 @@ describe("a built-in service's account, granted over the API", () => {
     expect((await api("DELETE", `/session/${ID}`)).body.stillReachedBy).toEqual([]);
     await api("PUT", `/session/${ID}`);
     expect((await api("DELETE", `/session/${RUN}`)).body.stillReachedBy).toMatchObject([{ scope: "session", subject: ID }]);
+  });
+
+  it("removed answers with no more than a page of what is left", async () => {
+    const org = "grants-built-in-many";
+    const { account, id, api, named } = await granting(org, "U1");
+    await runInDurableObject(account, async (instance) => {
+      for (let i = 0; i < 51; i += 1) await (instance as AccountDurableObject).grantComputerServiceConnection({ connectionId: id, scope: "session", subject: keyOf(org, `7.${i}`), grantedBy: DANA });
+    });
+    await api("PUT", "/user/me");
+    named.length = 0;
+    expect((await api("DELETE", "/user/me")).body.stillReachedBy).toHaveLength(50);
+    expect(named).toHaveLength(50);
   });
 
   it("is not a model connection's, answers its grants alone, and takes no list of tools", async () => {
