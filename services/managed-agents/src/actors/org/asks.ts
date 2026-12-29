@@ -96,11 +96,15 @@ const verbOf = (e: Entry): string => (writes(e) ? "write to" : e.kind === "repos
  */
 const question = (bot: SessionRec, e: Entry & Pick<BotProposal, "label" | "file"> & Tools): { what: string; options: { label: string }[] } => {
   const verb = verbOf(e);
-  if (writes(e))
+  if (writes(e)) {
+    const words = (label: string) => `Let ${titleOf(bot).slice(0, 60)} push to ${label}, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. Its approval counts as a review: where one is enough, they can have it merge their own pull request. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.`;
+    // A need holds 500 characters. A long name gives way, never the warning; the proposal has the name whole.
+    const room = 500 - words("").length;
     return {
-      what: `Let ${titleOf(bot).slice(0, 60)} push to ${e.label}, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. Its approval counts as a review: where one is enough, they can have it merge their own pull request. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.`.slice(0, 500),
+      what: words(e.label.length > room ? `${e.label.slice(0, room - 1)}…` : e.label),
       options: [{ label: "Yes, it can write to it" }, { label: "No" }],
     };
+  }
   if (e.kind === "secret")
     return {
       what: `${titleOf(bot).slice(0, 80)} asks you for the secret ${e.label}${e.file ? ", as a file" : ""}. Anyone who can talk to it can get the value out of it, so give it one made for this bot, which reaches no more than it needs.`,
