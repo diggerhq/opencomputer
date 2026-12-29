@@ -85,9 +85,12 @@ export function following<S>(kind: Kind, name: string, byName: () => S, byId: (i
       if (at !== null) (visited ??= new Set()).add(at);
       if (refusal.kind === "moved" && refusal.generation > generation && !visited?.has(refusal.to)) {
         const known = hints.get(key);
-        if (known && (known.generation > refusal.generation || (known.generation === refusal.generation && known.to !== refusal.to))) return giveUp();
-        generation = refusal.generation;
-        at = refusal.to;
+        // A concurrent call may have followed a later move while this reply was in flight.
+        if (known?.generation === refusal.generation && known.to !== refusal.to) return giveUp();
+        const next = known && known.generation > refusal.generation ? known : refusal;
+        if (visited?.has(next.to)) return giveUp();
+        generation = next.generation;
+        at = next.to;
         if (!known || known.generation < generation) {
           if (hints.size >= HINTS) hints.clear();
           hints.set(key, { to: at, generation });

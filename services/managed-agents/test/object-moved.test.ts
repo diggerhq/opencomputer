@@ -52,6 +52,47 @@ describe("a stub that follows a move", () => {
     expect(calls).toEqual(["c.read"]);
   });
 
+  it("uses the newer hint when a first move's reply arrives after a second move", async () => {
+    let release!: (reply: unknown) => void;
+    const delayed = new Promise((resolve) => { release = resolve; });
+    const objects = { [A]: (() => delayed) as Answer, [C]: serves };
+    const { calls, log } = world(objects);
+    const pending = log.append!(1);
+    expect(calls).toEqual(["A.append"]);
+    objects[A] = moved(C, 2);
+    expect(await log.read!()).toBe("read:");
+    release(refused("log", A, movedRefusal(B, 1)));
+    expect(await pending).toBe("append:1");
+    expect(calls).toEqual(["A.append", "A.read", "c.read", "c.append"]);
+    expect(hintOf("log", A)).toEqual({ to: C, generation: 2 });
+  });
+
+  it("never chooses between conflicting destinations at the same generation", async () => {
+    let release!: (reply: unknown) => void;
+    const delayed = new Promise((resolve) => { release = resolve; });
+    const { calls, log } = world({ [A]: (method) => method === "append" ? delayed : refused("log", A, movedRefusal(C, 1)), [C]: serves });
+    const pending = log.append!(1);
+    await log.read!();
+    release(refused("log", A, movedRefusal(B, 1)));
+    await expect(pending).rejects.toThrow(movedRefusal(B, 1));
+    expect(calls).toEqual(["A.append", "A.read", "c.read"]);
+    expect(hintOf("log", A)).toEqual({ to: C, generation: 1 });
+  });
+
+  it("starts the named call immediately and resolves in one wrapper microtask", async () => {
+    const { calls, log } = world({ [A]: serves });
+    const order: string[] = [];
+    const done = log.read!().then(() => order.push("read"));
+    expect(calls).toEqual(["A.read"]);
+    await Promise.resolve();
+    order.push("first");
+    await Promise.resolve();
+    order.push("second");
+    await done;
+    expect(order).toEqual(["first", "read", "second"]);
+    expect(calls).toEqual(["A.read"]);
+  });
+
   it("asks the name again when a hint leads to an object that owns nothing", async () => {
     const objects: Record<string, Answer> = { [A]: moved(B, 1), [B]: serves, [C]: serves };
     const { calls, log } = world(objects);
