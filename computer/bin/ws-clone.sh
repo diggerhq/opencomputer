@@ -2,7 +2,7 @@
 # ws-clone.sh <clones> <repo> <url> <filter> <branch> <setup>…
 #
 # Clone <url> as <clones>/<repo> (cloneRepo in src/workspaces/clones.ts): into
-# <repo>.cloning, renamed when complete, so a clone that exists is whole. Then
+# .<repo>.cloning, which no repository can be named, renamed when complete, so a clone that exists is whole. Then
 # its garbage collection is told never to prune (ws_keep in ws-lib.sh), and
 # each <setup> command runs through `sh -c` in the clone, stopping at the first
 # that fails. <filter> (`blob:none` for a partial clone) and <branch> may be
@@ -16,7 +16,7 @@ set -eu
 clones=$1 repo=$2 url=$3 filter=$4 branch=$5
 shift 5
 clone=$clones/$repo
-tmp=$clone.cloning
+tmp=$clones/.$repo.cloning
 
 if [ -e "$clone/.git" ]; then
   ws_ok "$repo" present
@@ -30,7 +30,7 @@ if ! ws_in "$clones" git clone --quiet ${filter:+"--filter=$filter"} ${branch:+-
   exit 0
 fi
 # -T: onto <clone>, never into it. An empty directory there is replaced; one
-# with something in it fails the rename, and <repo>.cloning stays until the next call.
+# with something in it fails the rename, and .<repo>.cloning stays until the next call.
 ws_cleanup() { :; }
 if ! mv -T -- "$tmp" "$clone" 2>"$ws_tmp/err"; then
   ws_failed "$repo" "$(ws_why "Command failed: mv -T $tmp $clone")"

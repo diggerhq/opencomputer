@@ -212,6 +212,12 @@ const EMPTY_ACTIVITY: SessionActivity = {
   lastSettledTurn: null,
 };
 
+/** The repositories a GitHub token is narrowed to: by bare name, or by GitHub's id. Neither: all the installation grants. */
+interface OnlyRepositories {
+  repositories?: string[];
+  repositoryIds?: number[];
+}
+
 /**
  * One row of the account's session projection: what a list returns, held
  * at the revision the Session object last published. Rows written before
@@ -3448,6 +3454,8 @@ export class AccountDurableObject extends DurableObject<Env> {
     permissionsUpTo?: Record<string, GitHubAppPermission>;
     /** Narrow the token to these repositories (bare names in the installation's account). */
     repositories?: string[];
+    /** The same by GitHub's ids; an empty list is refused, not read as all. */
+    repositoryIds?: number[];
   }): Promise<GitHubTokenMint> {
     const installation = this.ctx.storage.sql
       .exec<GitHubInstallationRow>(
@@ -3457,9 +3465,9 @@ export class AccountDurableObject extends DurableObject<Env> {
       .toArray()[0];
     if (!installation) return { outcome: "not_connected" };
     if (input.permissionsUpTo && !input.permissions) {
-      return this.mintWithinGrant(installation, input.permissionsUpTo, input.repositories);
+      return this.mintWithinGrant(installation, input.permissionsUpTo, input);
     }
-    return this.mintForInstallation(installation, input.permissions, input.repositories);
+    return this.mintForInstallation(installation, input.permissions, input);
   }
 
   /**
@@ -3471,7 +3479,7 @@ export class AccountDurableObject extends DurableObject<Env> {
   private async mintWithinGrant(
     installation: GitHubInstallationRow,
     ceiling: Record<string, GitHubAppPermission>,
-    repositories?: string[],
+    only: OnlyRepositories,
   ): Promise<GitHubTokenMint> {
     const mint = async (permissions: Record<string, string>): Promise<GitHubTokenMint> => {
       const within = permissionsWithin(ceiling, permissions);
@@ -3484,7 +3492,7 @@ export class AccountDurableObject extends DurableObject<Env> {
           retryable: false,
         };
       }
-      return this.mintForInstallation(installation, within, repositories);
+      return this.mintForInstallation(installation, within, only);
     };
     let granted = await this.installationGrant(installation, false);
     if (granted.outcome !== "granted") return granted;
@@ -3549,7 +3557,7 @@ export class AccountDurableObject extends DurableObject<Env> {
   private async mintForInstallation(
     installation: GitHubInstallationRow,
     permissions: Record<string, GitHubAppPermission> | undefined,
-    repositories?: string[],
+    only: OnlyRepositories = {},
   ): Promise<GitHubTokenMint> {
     const config = this.gitHubAppConfig();
     if (!config) return { outcome: "app_not_configured" };
@@ -3559,7 +3567,8 @@ export class AccountDurableObject extends DurableObject<Env> {
         appJwt: await gitHubAppJwt(config.appId, key),
         installationId: installation.github_installation_id,
         ...(permissions ? { permissions } : {}),
-        ...(repositories?.length ? { repositories } : {}),
+        ...(only.repositories?.length ? { repositories: only.repositories } : {}),
+        ...(only.repositoryIds ? { repositoryIds: only.repositoryIds } : {}),
       });
       return { outcome: "minted", ...minted };
     } catch (error) {
@@ -7010,24 +7019,31 @@ export class AccountDurableObject extends DurableObject<Env> {
 
   /** The service a connection serves, if it may be attached to a project or granted to the computer. */
   private attachableService(connectionId: string, target: string): { connection: Connection; service: string } {
+    const found = this.attachable(connectionId, target);
+    if (typeof found === "string") throw new Error(found);
+    return found;
+  }
+
+  /** As `attachableService`, answering why not. */
+  private attachable(connectionId: string, target: string): { connection: Connection; service: string } | string {
     const connection = this.getConnection(connectionId);
     if (
       !connection ||
       connection.kind !== "tool" ||
       connection.status !== "connected"
     ) {
-      throw new Error("A connected tool connection is required");
+      return "A connected tool connection is required";
     }
     const row = this.connectionRow(connection.id);
     if (!row || row.credential_ciphertext) {
-      throw new Error(`Only managed OAuth connections can be attached to ${target}`);
+      return `Only managed OAuth connections can be attached to ${target}`;
     }
     const service =
       connection.provider === "google"
         ? googleServiceForScopes(connection.scopes)
         : connection.provider;
     if (!service || !["gmail", "calendar", "drive", "sheets", "github", "linear"].includes(service)) {
-      throw new Error(`Connection service cannot be attached to ${target}`);
+      return `Connection service cannot be attached to ${target}`;
     }
     return { connection, service };
   }
@@ -7084,7 +7100,7 @@ export class AccountDurableObject extends DurableObject<Env> {
   // user or everyone on it. Who may grant is the caller's check (the dashboard route, or
   // the gateway from Slack); this stores and lists.
 
-  listComputerServiceAttachments(service?: string): ComputerServiceAttachment[] {
+  listComputerServiceAttachments(service?: string, connectionId?: string): ComputerServiceAttachment[] {
     return this.ctx.storage.sql
       .exec<ComputerServiceAttachmentRow>(
         `SELECT a.connection_id,
@@ -7101,10 +7117,12 @@ export class AccountDurableObject extends DurableObject<Env> {
                 c.status, c.created_at, c.updated_at
          FROM computer_service_attachments a
          JOIN connections c ON c.id = a.connection_id
-         WHERE (? IS NULL OR a.service = ?)
+         WHERE (? IS NULL OR a.service = ?) AND (? IS NULL OR a.connection_id = ?)
          ORDER BY a.service, a.label, a.scope, a.scope_subject`,
         service ?? null,
         service ?? null,
+        connectionId ?? null,
+        connectionId ?? null,
       )
       .toArray()
       .map((row) => ({
@@ -7121,6 +7139,10 @@ export class AccountDurableObject extends DurableObject<Env> {
       }));
   }
 
+  computerMayBeGranted(connectionId: string): boolean {
+    return typeof this.attachable(connectionId, "the computer") !== "string";
+  }
+
   /** One grant per service, label and audience: granting again replaces the connection behind it. */
   grantComputerServiceConnection(input: {
     connectionId: string;
@@ -7129,7 +7151,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     grantedBy: string;
   }): ComputerServiceAttachment {
     const subject = input.scope === "everyone" ? "" : input.subject;
-    if (!["session", "user", "everyone"].includes(input.scope)) throw new Error("Unknown grant scope");
+    if (!["session", "user", "everyone", "bot"].includes(input.scope)) throw new Error("Unknown grant scope");
     if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     if (!input.grantedBy) throw new Error("A grant needs who granted it");
     const { connection, service } = this.attachableService(input.connectionId, "the computer");

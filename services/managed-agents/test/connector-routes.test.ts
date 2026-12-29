@@ -208,10 +208,17 @@ describe("a tool", () => {
       expect(await counted()).toEqual([{ total: 2, approved: 0, held: 2, changed: 1 }, "review_tools"]);
       const answer = await api(ALICE, "POST", `${path}/tools/unapprove`, { digests: [which === "now" ? changed.digest : changed.previous.digest] });
       expect(answer.body.tools.find((tool: { name: string }) => tool.name === "echo"), which).toMatchObject({ state: "held", previous: null });
-      expect(await counted()).toEqual([{ total: 2, approved: 0, held: 2, changed: 0 }, null]);
+      expect(await counted()).toEqual([{ total: 2, approved: 0, held: 2, changed: 0 }, "review_tools"]);
+      // Asked again, as after an answer that was lost, it answers the same.
+      expect(await api(ALICE, "POST", `${path}/tools/unapprove`, { digests: [which === "now" ? changed.digest : changed.previous.digest] }), which).toEqual(answer);
       expect((await api(ALICE, "POST", `${path}/tools/approve`, { revision, digests: [changed.digest] })).status).toBe(200);
     }
     expect(await refusal(ALICE, "POST", `${path}/tools/unapprove`, { digests: [first!.digest, "sha256:none"] })).toEqual([400, "invalid_request"]);
+    // What it was approved as before is not what is approved now, and one unknown digest takes back nothing.
+    expect(await refusal(ALICE, "POST", `${path}/tools/unapprove`, { digests: [first!.digest] })).toEqual([400, "invalid_request"]);
+    const now = (await api(ALICE, "GET", `${path}/tools`)).body.tools[0];
+    expect(await refusal(ALICE, "POST", `${path}/tools/unapprove`, { digests: [now.digest, "sha256:none"] })).toEqual([400, "invalid_request"]);
+    expect((await counted())[0]).toMatchObject({ approved: 1 });
   });
 
   it("taken back leaves the grants to others too, until it is granted again", async () => {
@@ -227,7 +234,11 @@ describe("a tool", () => {
     await api(alice, "PUT", `${path}/grants/everyone/all`);
     expect(await pinned()).toEqual(["echo", "wipe"]);
     await api(alice, "POST", `${path}/tools/unapprove`, { digests });
-    expect(await refusal(alice, "PUT", `${path}/grants/everyone/all`)).toEqual([409, "connection_not_connected"]);
+    expect(await refusal(alice, "PUT", `${path}/grants/everyone/all`)).toEqual([409, "no_approved_tools"]);
+    await api(alice, "DELETE", path);
+    for (const [at, body] of [["approve", { revision, digests }], ["unapprove", { digests }]] as const) {
+      expect(await refusal(alice, "POST", `${path}/tools/${at}`, body), at).toEqual([409, "connection_disconnected"]);
+    }
   });
 });
 

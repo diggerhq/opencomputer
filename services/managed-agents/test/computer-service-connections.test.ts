@@ -4,6 +4,7 @@ import { SignJWT } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { ComputerServiceAttachment } from "../src/protocol.js";
+import type { Subject } from "../src/auth/subject.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import worker from "../src/edge/index.js";
 import { routeComputerServiceConnections } from "../src/edge/computer-service-connections.js";
@@ -161,8 +162,12 @@ describe("computer service attachments", () => {
 
     // Thread and personal grants come from Slack; the dashboard lists and revokes them too.
     await account().grantComputerServiceConnection({ connectionId: "route-bob", scope: "user", subject: "U_BOB", grantedBy: "U_BOB" });
-    const listed = (await (await call(person("carol"), "GET")).json()) as { attachments: Array<{ connectionId: string }> };
-    expect(listed.attachments.map((g) => g.connectionId).sort()).toEqual(["route-alice", "route-bob"]);
+    const listed = async (who: RequestIdentity) =>
+      ((await (await call(who, "GET")).json()) as { attachments: Array<{ connectionId: string }> }).attachments.map((g) => g.connectionId).sort();
+    expect(await listed(person("carol", "admin"))).toEqual(["route-alice", "route-bob"]);
+    // Bob's own is his to see; to Carol, who is no admin, only what is for everyone.
+    expect(await listed(person("bob"))).toEqual(["route-alice", "route-bob"]);
+    expect(await listed(person("carol"))).toEqual(["route-alice"]);
 
     expect((await call(person("carol"), "DELETE", { connectionId: "route-bob", scope: "user", subject: "U_BOB" })).status).toBe(404);
     expect((await call(person("carol"), "DELETE", { connectionId: "route-alice", scope: "nobody" })).status).toBe(400);
@@ -198,6 +203,30 @@ describe("computer service attachments", () => {
     expect(await left()).toEqual(["session:T1:C5:5.2"]);
     expect((await call(person("dana"), "DELETE", { connectionId: "revoke-one", scope: "session", subject: "T1:C5:5.1" })).status).toBe(404);
     await a.revokeComputerServiceConnection({ connectionId: "revoke-one" });
+  });
+
+  it("lists a member the grants that are theirs by their Slack name too, and still lists when the Computer does not answer", async () => {
+    await linear("seen-dana", "dana");
+    await linear("seen-erin", "erin", "erin");
+    const a = account();
+    await a.grantComputerServiceConnection({ connectionId: "seen-dana", scope: "session", subject: "T1:C7:7.1", grantedBy: "U_DANA" });
+    await a.grantComputerServiceConnection({ connectionId: "seen-erin", scope: "session", subject: "T1:C7:7.2", grantedBy: "U_ERIN" });
+    // Made by Dana, and made for Dana, with an account that is not theirs.
+    await a.grantComputerServiceConnection({ connectionId: "seen-erin", scope: "session", subject: "T1:C7:7.3", grantedBy: "U_DANA" });
+    await a.grantComputerServiceConnection({ connectionId: "seen-erin", scope: "user", subject: "U_DANA", grantedBy: "U_ERIN" });
+    const seen = async (who: RequestIdentity, names: () => Promise<string[]>) => {
+      const bindings = { ACCOUNTS: env.ACCOUNTS, COMPUTERS: { getByName: () => ({ grantorNames: names }) } };
+      const response = (await routeComputerServiceConnections(new Request(PATH), bindings, who))!;
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { attachments: ComputerServiceAttachment[] }).attachments
+        .filter((g) => g.connectionId.startsWith("seen-")).map((g) => g.subject).sort();
+    };
+    expect(await seen(person("dana"), async () => ["U_DANA", "dana"])).toEqual(["T1:C7:7.1", "T1:C7:7.3", "U_DANA"]);
+    expect(await seen(person("frank"), async () => ["frank"])).toEqual([]);
+    const down = async () => { throw new Error("down"); };
+    expect(await seen(person("dana"), down)).toEqual(["T1:C7:7.1"]);
+    expect(await seen(person("frank", "admin"), down)).toHaveLength(4);
+    for (const connectionId of ["seen-dana", "seen-erin"]) await a.revokeComputerServiceConnection({ connectionId });
   });
 
   it("refuses the computer, project keys and other routes", async () => {
@@ -237,19 +266,24 @@ describe("computer service attachments", () => {
 
 // The one line between a built-in service's answer and the use summary of the bot (design 031 3.4), lost once in a merge.
 describe("a session's call to a built-in service", () => {
-  it("is told to Org when the service took it, and not when it refused", async () => {
+  it("is told to Org when the service took it, and not when it or the platform refused", async () => {
     await linear("used-linear", "alice", "used");
     await account().grantComputerServiceConnection({ connectionId: "used-linear", scope: "everyone", subject: "", grantedBy: "alice" });
     const secret = "a-secret-for-the-edge-of-32-bytes!";
     const token = await new SignJWT({ org_id: "local", principal: "computer", session_key: "T1:C7:7.7" })
       .setProtectedHeader({ alg: "HS256" }).setIssuer("opencomputer-edge").setAudience("managedagents").setExpirationTime("2m").sign(new TextEncoder().encode(secret));
     const recordUses = vi.fn(async () => undefined);
+    let subject: Subject = { kind: "owner" };
+    const org = { recordUses, subjectOf: async () => subject };
+    const computer = { grantAudience: async (sessionKey: string) => ({ sessionKey, ownerId: "alice" }) };
     const bindings = {
       ...env, OC_MANAGED_AGENTS_SECRET: secret, COMPOSIO_API_KEY: "test", COMPOSIO_LINEAR_AUTH_CONFIG_ID: "test",
-      ORGS: { getByName: () => ({ recordUses }), idFromName: (name: string) => name, get: () => ({ recordUses }) },
+      ORGS: { getByName: () => org, idFromName: (name: string) => name, get: () => org },
+      COMPUTERS: { getByName: () => computer, idFromName: (name: string) => name, get: () => computer },
     };
     let status = 401;
-    vi.stubGlobal("fetch", async () => Response.json({ status, data: {} }));
+    const service = vi.fn(async () => Response.json({ status, data: {} }));
+    vi.stubGlobal("fetch", service);
     const ask = async () => {
       const context = createExecutionContext();
       const response = await worker.fetch(new Request("https://managedagents.test/v1/connections/linear/fetch", {
@@ -257,14 +291,24 @@ describe("a session's call to a built-in service", () => {
         body: JSON.stringify({ service: "linear", label: "used", path: "/graphql", body: "{}" }),
       }), bindings as never, context);
       await waitOnExecutionContext(context);
-      return ((await response.json()) as { status: number }).status;
+      return { http: response.status, ...((await response.json()) as { status?: number; error?: { code?: string } }) };
     };
     try {
-      expect(await ask()).toBe(401);
+      expect(await ask()).toMatchObject({ http: 200, status: 401 });
       expect(recordUses).not.toHaveBeenCalled();
       status = 200;
-      expect(await ask()).toBe(200);
+      expect(await ask()).toMatchObject({ http: 200, status: 200 });
       expect(recordUses).toHaveBeenCalledExactlyOnceWith("T1:C7:7.7", [expect.objectContaining({ kind: "connection", id: "used-linear", operation: "call" })]);
+      // The same key when its session acts as a published bot: the route is open to it, and the grant for everyone is not its.
+      // Then as nobody, which the door stops.
+      recordUses.mockClear();
+      service.mockClear();
+      subject = { kind: "bot", bot: "cs_bot1" };
+      expect(await ask()).toMatchObject({ http: 404, error: { code: "connection_not_found" } });
+      subject = { kind: "none" };
+      expect(await ask()).toMatchObject({ http: 403, error: { code: "session_ended" } });
+      expect(service).not.toHaveBeenCalled();
+      expect(recordUses).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }

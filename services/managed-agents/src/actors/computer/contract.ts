@@ -19,6 +19,8 @@ export type StartSpec = {
   role: RoleSpec | null;
   /** For a scheduled run's thread: the thread its schedule is on, whose connections and secrets it also gets (design 027 5.6). */
   scheduledBy?: string;
+  /** The published bot the session runs as (its id), itself or a thread beneath it; absent: a person's. Set once, with the session. */
+  bot?: string;
   harness?: string;
   trace?: string;
   /** Write its row and start nothing: its runner comes up with the first entry that arrives (design 028 3.4, a bot's conversation). */
@@ -39,6 +41,12 @@ export interface AccessCarry {
   apiAccessDefault: "owner" | "org" | null;
 }
 
+/** A repository a published bot may read (design 031 3.2), by GitHub's id; `fullName` as last seen. */
+export interface BotRepository {
+  id: number;
+  fullName: string;
+}
+
 /** Every RPC method of Computer, grouped by its caller. */
 export interface ComputerRpc {
   // ---------------------------------------------------------------- Org
@@ -52,6 +60,14 @@ export interface ComputerRpc {
   setSurfaces(sessionId: string, surfaces: SessionSurface[]): Promise<void>;
   /** Org: the knowledge repository; Slack: people or credentials. */
   changed(source: "org" | "slack"): Promise<void>;
+
+  // ---------------------------------------------------------------- a published bot's repositories
+  // Who may call is the caller's to decide; these only keep the rows, which the bot's next token is held to.
+  botRepositories(bot: string): Promise<BotRepository[]>;
+  /** Given for reading. Asks GitHub: null, and nothing kept, for a repository the organization's installations do not grant. */
+  putBotRepository(bot: string, id: number): Promise<BotRepository | null>;
+  /** Taken back; without `id`, all the bot has. */
+  removeBotRepository(bot: string, id?: number): Promise<void>;
 
   // ---------------------------------------------------------------- SessionLog
   /** Its owed `drain` only: the session's drain is owed here; resolves once delivered, or waiting for the host. */

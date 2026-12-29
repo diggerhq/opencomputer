@@ -1108,3 +1108,117 @@ describe("what a session does with repositories", () => {
     expect(frames.find((f) => f.t === "token")).toMatchObject({ result: { token: "ghs_x" } });
   });
 });
+
+/** Design 031 3.2, at the host's socket: the only place these are refused, as the host takes what it is given. */
+describe("what a published bot's session is handed", () => {
+  const [BOTS, PERSONS] = ["cs_handout00000bot", "cs_handout0000pers"] as const;
+  const joined = async (org: string, subjectOf: (id: string) => unknown = () => ({ kind: "bot", bot: "bot_a" })) => {
+    const { stub } = await computer(org);
+    const mints: any[] = [];
+    const listed = [{ id: 101, fullName: "acme/api", installationId: 1 }, { id: 102, fullName: "acme/web", installationId: 1 }];
+    await inside(stub, (instance) => {
+      const had = instance.actors.org();
+      instance.actors.org = () => ({ ...had, recordUses: async () => undefined, subjectOf: async (id: string) => subjectOf(id) });
+      instance.account = () => ({
+        listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
+        mintGitHubInstallationToken: async (input: unknown) => (mints.push(input), { outcome: "minted", token: "ghs_x", expiresAt: "2027-01-01T00:00:00Z" }),
+      });
+      for (const method of ["repositoryPushCredential", "threadMirrorPushCredential", "threadHistoryCredential"]) instance[method] = async () => ({ token: method, expiresAt: "2027-01-01T00:00:00Z" });
+      instance.refreshRepositories = async () => {
+        instance.put("repositories", JSON.stringify(listed));
+        return listed;
+      };
+    });
+    const h = await host(org, 9);
+    await inside(stub, (instance, state) => {
+      instance.put("repositories", JSON.stringify(listed));
+      for (const [key, id, bot] of [["api:bot", BOTS, "bot_a"], ["api:person", PERSONS, null]]) {
+        state.storage.sql.exec("INSERT INTO sessions (runner_key, session_id, bot, team_id, channel_id, thread_ts, title, status, created_at, updated_at) VALUES (?, ?, ?, '', '', '', 'One', 'idle', 1, 1)", key, id, bot);
+      }
+    });
+    let asked = 0;
+    const token = async (sessionId: string | undefined, frame: Record<string, unknown> = {}) => {
+      const id = `t${(asked += 1)}`;
+      h.socket.send(JSON.stringify({ t: "token", id, ...(sessionId ? { sessionId } : {}), ...frame }));
+      const answers = await until(() => h.frames, (all) => all.some((f) => f.t === "token" && f.id === id), "token");
+      const { result, error } = answers.find((f) => f.t === "token" && f.id === id);
+      return error ?? result?.error ?? result?.token;
+    };
+    return { stub, mints, token };
+  };
+
+  it("is a read token on the bot's own repositories, and nothing for one it was not given", async () => {
+    const { stub, mints, token } = await joined("org_bot_token");
+    expect(await token(BOTS)).toMatch(/no repository/);
+    expect(await stub.putBotRepository("bot_a", 999)).toBeNull();
+    expect(await stub.putBotRepository("bot_a", 101)).toEqual({ id: 101, fullName: "acme/api" });
+    await stub.putBotRepository("bot_b", 102);
+    expect(await token(BOTS, { repos: ["acme/web"] })).toMatch(/not given acme\/web/);
+    expect(mints).toEqual([]);
+    for (const repos of [undefined, ["acme/api"], ["acme/api", "acme/web"]]) expect(await token(BOTS, { repos })).toBe("ghs_x");
+    expect(mints).toEqual(Array(3).fill({ installationId: 1, permissionsUpTo: { contents: "read", metadata: "read" }, repositoryIds: [101] }));
+    await stub.removeBotRepository("bot_a", 101);
+    expect(await token(BOTS, { repos: ["acme/api"] })).toMatch(/not given/);
+    // A person's thread, on the same computer: as before.
+    expect(await token(PERSONS, { repos: ["acme/web"] })).toBe("ghs_x");
+    expect(mints.at(-1)).toMatchObject({ repositories: ["web"], permissionsUpTo: { contents: "write" } });
+  });
+
+  it("is no push to memory, automations or threads, which a person's thread and the host itself still get", async () => {
+    const { token } = await joined("org_bot_push");
+    const kinds = { "memory-repo": "repositoryPushCredential", "automation-repo": "repositoryPushCredential", "thread-mirror": "threadMirrorPushCredential", "thread-history": "threadHistoryCredential" };
+    for (const [kind, issuer] of Object.entries(kinds)) {
+      expect(await token(BOTS, { kind }), kind).toMatch(/no access/);
+      expect(await token(PERSONS, { kind }), kind).toBe(issuer);
+      expect(await token(undefined, { kind }), kind).toBe(issuer);
+    }
+  });
+
+  it("is nothing once the bot takes no messages, or when Org cannot say", async () => {
+    let answer = (): unknown => ({ kind: "none" });
+    const { stub, mints, token } = await joined("org_bot_none", () => answer());
+    await stub.putBotRepository("bot_a", 101);
+    for (const kind of ["github", "opencomputer", "memory-repo"]) expect(await token(BOTS, { kind })).toMatch(/has ended/);
+    answer = () => { throw new Error("Org is away"); };
+    expect(await token(BOTS)).toMatch(/Org is away/);
+    expect(mints).toEqual([]);
+    // A person's thread asks Org nothing.
+    expect(await token(PERSONS)).toBe("ghs_x");
+  });
+
+  it("is the organization's own model route, whoever owns the bot, and no secrets", async () => {
+    const { stub } = await joined("org_bot_model");
+    await inside(stub, async (instance, state) => {
+      const session = { key: "api:bot", kind: "api", owner: { slackUserId: "U0OWNER" }, model: "claude-opus-5-6" };
+      const sent: any[] = [];
+      instance.send = (frame: unknown) => (sent.push(frame), true);
+      instance.access.models.forDelivery = async () => { throw new Error("the owner's seat was asked"); };
+      const kinds: Record<string, string> = {};
+      instance.fallbacks.serving = async (provider: string, kind?: string) => (kinds[provider] && (!kind || kinds[provider] === kind) ? { id: "f", value: `${provider}-value`, kind: kinds[provider], position: 0 } : undefined);
+      instance.knownPlan = async () => ({ plan: "pro", known: true });
+      const asked: unknown[] = [];
+      instance.managedModel = async (_key: unknown, orgKey: unknown) => (asked.push(orgKey), { credentials: {}, fallback: false, route: { mode: "profile", profile: orgKey ? "anthropic-key" : "openrouter", vars: { token: "x" }, key: "k" } });
+
+      // Nothing connected: the platform's models. A subscription the organization holds is not used, and says nothing.
+      expect(await instance.routeBot(session)).toMatchObject({ model: { profile: "openrouter" } });
+      kinds.anthropic = "subscription";
+      expect(await instance.routeBot(session)).toMatchObject({ model: { profile: "openrouter" } });
+      kinds.anthropic = "api_key";
+      expect(await instance.routeBot(session)).toMatchObject({ model: { profile: "anthropic-key" } });
+      expect(asked).toEqual([null, null, "anthropic-value"]);
+      expect(sent.map((f) => [f.t, f.sessionKey])).toEqual(Array(3).fill(["model", "api:bot"]));
+
+      kinds.openai = "subscription";
+      expect(await instance.routeBot({ ...session, model: "gpt-6.3-astra" })).toMatchObject({ refused: true, error: { status: 403, message: expect.stringMatching(/OpenAI API key/) } });
+      // The organization keeps off the platform's models, and has no key of its own: no start.
+      delete kinds.anthropic;
+      state.storage.sql.exec("CREATE TABLE IF NOT EXISTS model_policy (id INTEGER PRIMARY KEY, fallback TEXT)");
+      state.storage.sql.exec("INSERT OR REPLACE INTO model_policy (id, fallback) VALUES (1, 'none')");
+      expect(await instance.routeBot(session)).toMatchObject({ refused: true, error: { code: "model_unavailable" } });
+      expect(sent).toHaveLength(3);
+
+      expect(await instance.api.deps.secretsFor(instance.api.rowByKey("api:bot"))).toEqual([]);
+      expect(instance.liveSessions().map((s: { key: string }) => s.key)).not.toContain("api:bot");
+    });
+  });
+});

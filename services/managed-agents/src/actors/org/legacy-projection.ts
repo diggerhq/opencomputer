@@ -100,7 +100,8 @@ const nameOf = (s: SessionRec): string | null => {
 };
 
 function placeRow(sql: Sql, s: SessionRec, version: number): Out {
-  const need = sql.exec<{ what: string }>("SELECT what FROM need WHERE session_id = ? AND state = 'open' ORDER BY created_at DESC, rowid DESC LIMIT 1", s.id)[0];
+  // One addressed to someone else, the person of a published bot's conversation, asks nothing of who reads this row.
+  const need = sql.exec<{ what: string }>("SELECT what FROM need WHERE session_id = ? AND state = 'open' AND audience = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", s.id, s.audience)[0];
   const note = sql.exec<{ what: string; result_id: string | null; at_seq: number }>("SELECT what, result_id, at_seq FROM note WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", s.id)[0];
   return {
     kind: "place",

@@ -76,7 +76,7 @@ Servers that sign people in with OAuth are not supported yet: `422 sign_in_not_s
 | `next.action` | Do this |
 | --- | --- |
 | `enter_header` | Open `next.url` in a browser and enter the key there, before `next.expiresAt`. Read the connection again for a new address. The key is kept once the server has accepted it, and no route returns it |
-| `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool you approved has changed |
+| `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool you approved has changed, or when none is approved any more |
 
 `tools` counts its tools as they were last read:
 
@@ -109,7 +109,7 @@ What you leave out stays as it was: a new tool stays held. When the list has cha
 {"digests": ["sha256:..."]}
 ```
 
-The tool is held from the next call on. For a tool that has changed, send its `digest` or the one in `previous`: the change is refused and `next` no longer asks about it. The tool also leaves the grants that reach other people. Approving it again does not give it back to them: grant again.
+The tool is held from the next call on. For a tool that has changed, send its `digest` or the one in `previous`: the change is refused. Sending the same again answers the same. The tool also leaves the grants that reach other people. Approving it again does not give it back to them: grant again.
 
 ## Grants
 
@@ -135,6 +135,7 @@ The same routes grant an account at a built-in service, such as Gmail or Linear:
 
 - `tools` and `scopes` are `null`: a grant gives the whole account.
 - Each scope and subject has one account per service and label. Granting another replaces it, so a grant to `everyone` can take the place of a teammate's.
+- A grant to a session that no longer exists may be listed under another name than a session id. `DELETE` takes that name too.
 - `409 connection_not_connected` means the account must be connected again first.
 
 ## In a session
@@ -154,7 +155,9 @@ People and their API keys use these routes. An API key acts as the person who cr
 | `400 invalid_request` | `field` names it |
 | `403 forbidden` | You may not do this |
 | `404 not_found` | No such thing, or one you cannot see |
-| `409 connection_not_connected` | None of its tools is approved, or it is disconnected |
+| `409 connection_disconnected` | It has ended, and its tools can no longer be approved or taken back |
+| `409 connection_not_connected` | None of its tools has been approved yet, or it is disconnected |
+| `409 no_approved_tools` | A grant that reaches other people has nothing to give: every approval was taken back |
 | `409 sign_in_refused` | The server no longer accepts the key |
 | `409 tool_not_approved` | A grant names a definition that is not approved |
 | `422 server_not_supported` | The address does not answer as an MCP server |

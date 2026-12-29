@@ -116,7 +116,9 @@ class ConnectorRoutes {
     }
     const match = CONNECTION.exec(pathname);
     if (!match) return null;
-    const [, id = "", part, scope, subject = ""] = match;
+    const [, id = "", part, scope, named = ""] = match;
+    const subject = decoded(named);
+    if (subject === null) return this.#refuse(invalid("subject", "The subject is not encoded as a path is."));
     const view = await this.#store.view(id);
     // Another kind's, or none's: the built-in services' routes answer where they have one.
     if (!view && this.#method !== "GET" && !part && !scope) return null;
@@ -286,7 +288,7 @@ class ConnectorRoutes {
       if (connection.ownerUserId !== this.#person?.userId) return { action: "enter_header", url: null, expiresAt: null };
       return { action: "enter_header", ...(await headerFormLink(this.deps.sealingKey, this.deps.origin, this.identity.accountId, connection.id)) };
     }
-    return connection.state !== "connected" || tools.changed > 0 ? { action: "review_tools", url: null, expiresAt: null } : null;
+    return connection.state !== "connected" || tools.changed > 0 || tools.approved === 0 ? { action: "review_tools", url: null, expiresAt: null } : null;
   }
 
   // ── Tools ──────────────────────────────────────────────────────────────────
@@ -318,9 +320,9 @@ class ConnectorRoutes {
       case "revision_moved":
         return this.#reply.error(409, "revision_moved", "The tools have changed since they were read. Read them again.");
       case "unknown_digest":
-        return this.#refuse(invalid("digests", "digests names a definition that is not among the tools."));
+        return this.#refuse(UNKNOWN_DIGEST);
       case "not_found":
-        return this.#reply.error(409, "connection_disconnected", "The connection is disconnected.");
+        return this.#disconnected();
     }
   }
 
@@ -331,10 +333,9 @@ class ConnectorRoutes {
     if ("error" in read) return this.#refuse(read);
     const { digests } = read.body;
     if (!areDigests(digests)) return this.#refuse(NOT_DIGESTS);
-    const inventory = await this.#store.unapprove(connection.id, digests);
-    return inventory
-      ? this.#reply.send(200, toolsOf(inventory))
-      : this.#refuse(invalid("digests", "digests names a definition that is not among the tools."));
+    const outcome = await this.#store.unapprove(connection.id, digests);
+    if ("inventory" in outcome) return this.#reply.send(200, toolsOf(outcome.inventory));
+    return outcome.refused === "not_found" ? this.#disconnected() : this.#refuse(UNKNOWN_DIGEST);
   }
 
   // ── Grants ─────────────────────────────────────────────────────────────────
@@ -349,11 +350,8 @@ class ConnectorRoutes {
   async #listServiceGrants(service: GrantedService): Promise<Response> {
     const page = this.#page("g", service.id);
     if ("error" in page) return this.#refuse(page);
-    const grants = await this.#services.list(service);
-    const end = page.after + page.limit;
-    return this.#reply.send(200, {
-      grants: grants.slice(page.after, end).map(grantOf), nextCursor: end < grants.length ? encodeCursor("g", end, service.id) : null,
-    });
+    const { grants, after } = await this.#services.list(service, page.after, page.limit);
+    return this.#reply.send(200, { grants: grants.map(grantOf), nextCursor: after === null ? null : encodeCursor("g", after, service.id) });
   }
 
   async #oneGrant(person: Caller, of: ConnectionView | { service: GrantedService }, scope: string, named: string): Promise<Response> {
@@ -361,7 +359,9 @@ class ConnectorRoutes {
     // A published bot's grants (scope `bot`, design 031) are listed here and changed on the bot.
     if (scope !== "session" && scope !== "user" && scope !== "everyone") return this.#notFound("Grant scope");
     if (scope === "everyone" && named !== "all") return this.#refuse(invalid("subject", "everyone's one subject is all."));
-    if (scope === "session" && !isSessionId(named)) return this.#refuse(invalid("subject", "A session is named by its cs_ id."));
+    // A built-in service's grant to a thread its Computer has forgotten is listed under the name it is stored by, and is removed by it.
+    const asListed = this.#method === "DELETE" && "service" in of;
+    if (scope === "session" && !isSessionId(named) && !asListed) return this.#refuse(invalid("subject", "A session is named by its cs_ id."));
     const subject = scope === "user" && named === "me" ? person.userId : named;
     if (this.#method === "PUT") return this.#grant(person, of, scope, subject);
     if ("connection" in of) return this.#revoke(of.connection.id, scope, subject);
@@ -397,6 +397,8 @@ class ConnectorRoutes {
     switch (outcome.refused) {
       case "not_connected":
         return this.#reply.error(409, "connection_not_connected", "The connection has no approved tools yet, or is disconnected.");
+      case "no_approved_tools":
+        return this.#reply.error(409, "no_approved_tools", "None of the connection's tools is approved now. Approve some first.");
       case "tool_not_approved":
         return this.#reply.error(409, "tool_not_approved", "Only definitions that are approved now can be granted.", { field: "tools" });
       case "not_found":
@@ -459,6 +461,7 @@ class ConnectorRoutes {
   #peopleOnly = (): Response => this.#reply.error(403, "forbidden", "Connections are made and granted by people, not by a session's or project's key, nor by an API key that names nobody as its creator.");
   #knownName = (service: string): Response =>
     this.#refuse(invalid("name", `${service} is the name of a service this server is not at. Choose a name that says what it is.`));
+  #disconnected = (): Response => this.#reply.error(409, "connection_disconnected", "The connection is disconnected.");
   #ownersOnly = (does: string): Response => this.#reply.error(403, "forbidden", `Only the person whose connection this is ${does}.`);
   #noMethod(allow: string): Response {
     const response = this.#reply.error(405, "method_not_allowed", `Use ${allow}.`);
@@ -469,6 +472,16 @@ class ConnectorRoutes {
 
 const isName = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && value.length <= NAME_MAX;
 
+/** A part of a path as it was before it was encoded; null when it cannot have been. */
+function decoded(part: string): string | null {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return null;
+  }
+}
+
+const UNKNOWN_DIGEST = invalid("digests", "digests names a definition that is not among the tools.");
 const NOT_DIGESTS = invalid("digests", `digests is a list of 1 to ${DIGESTS_MAX} tools' digests.`);
 const areDigests = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length > 0 && value.length <= DIGESTS_MAX && value.every((digest) => typeof digest === "string");

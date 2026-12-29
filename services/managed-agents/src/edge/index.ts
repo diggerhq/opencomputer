@@ -350,11 +350,12 @@ import {
 } from "./latency.js";
 import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboard/routes.js";
 import { routeAttachmentObject } from "../http/api/attachment-objects.js";
-import { API_SURFACE_HEADER, offApiTable } from "../http/api/dispatch.js";
+import { API_SURFACE_HEADER, notePerson, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
 import { grantorNames, routeComputerServiceConnections, threadNames } from "./computer-service-connections.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
 import { isComputerGrantRoute } from "./computer-principal.js";
+import { sessionKeyDoor } from "./session-key-door.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../http/slack/webhooks.js";
 
 export {
@@ -11487,6 +11488,8 @@ export default {
           ),
         );
       }
+      const refused = await sessionKeyDoor(request, env as Env & ActorEnv, identity, url);
+      if (refused) return withCors(refused);
 
       if (url.pathname === "/v1/mcp") {
         const account = env.ACCOUNTS.getByName(identity.accountId);
@@ -11501,6 +11504,8 @@ export default {
       }
 
       if (/^\/v1\/connect(?:ors|ions)(?:\/|$)/.test(url.pathname)) {
+        // These routes are not the session API's, and a grant made here is looked up by who the person is all the same.
+        await notePerson(env as Env & ComputerEdgeEnv, identity, identity.accountId);
         const account = env.ACCOUNTS.getByName(identity.accountId);
         const response = await routeConnectors(request, identity, {
           store: account.connectors() as unknown as RemoteConnectorStore,

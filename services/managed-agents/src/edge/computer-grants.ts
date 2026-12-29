@@ -7,6 +7,9 @@
  * also reaches what was granted for the thread its schedule is on (design 027
  * 5.6), after its own and before its owner's.
  *
+ * Beneath a published bot only what was granted to the bot counts (design 031
+ * 3.2). A session that is not live reaches nothing.
+ *
  * A thread's grant names it by its runner key, or by its `cs_` id (design 029
  * 4.2: read both before any writer says the id). Both are the same thread.
  */
@@ -30,8 +33,11 @@ export interface ComputerGrantAudience {
   scheduleKey?: string;
   /** The same schedule's thread, by its `cs_` id. */
   scheduleId?: string;
-  ownerId: string;
+  /** Absent when no identity of the owner is known: such a session reaches no grant for a person. */
+  ownerId?: string;
   ownerIds?: string[];
+  /** The published bot the session acts as: its grants are then the only ones that count. */
+  bot?: string;
 }
 
 interface Env {
@@ -60,13 +66,14 @@ function agreed(grants: ComputerServiceAttachment[], sessionId?: string): Comput
 }
 
 /** Whether a grant is for an audience, from the narrowest way it can be to the widest. */
-function tiersOf(audience: ComputerGrantAudience | null): Array<(a: ComputerServiceAttachment) => boolean> {
+function tiersOf(audience: ComputerGrantAudience): Array<(a: ComputerServiceAttachment) => boolean> {
+  if (audience.bot) return [(a) => a.scope === "bot" && a.subject === audience.bot];
   const thread = (key?: string, id?: string) => (a: ComputerServiceAttachment) =>
     a.scope === "session" && a.subject !== "" && (a.subject === key || a.subject === id);
   return [
-    thread(audience?.sessionKey, audience?.sessionId),
-    thread(audience?.scheduleKey, audience?.scheduleId),
-    (a) => !!audience && a.scope === "user" && (a.subject === audience.ownerId || !!audience.ownerIds?.includes(a.subject)),
+    thread(audience.sessionKey, audience.sessionId),
+    thread(audience.scheduleKey, audience.scheduleId),
+    (a) => a.scope === "user" && (a.subject === audience.ownerId || !!audience.ownerIds?.includes(a.subject)),
     (a) => a.scope === "everyone",
   ];
 }
@@ -81,10 +88,11 @@ export function narrowestGrantedConnections(
   audience: ComputerGrantAudience | null,
   label?: string,
 ): Connection[] {
+  if (!audience) return [];
   const candidates = label ? attachments.filter((a) => a.label === label) : attachments;
   for (const inTier of tiersOf(audience)) {
     const matched = candidates.filter(inTier);
-    if (matched.length > 0) return (matched[0]!.scope === "session" ? agreed(matched, audience?.sessionId) : matched).map((a) => a.connection);
+    if (matched.length > 0) return (matched[0]!.scope === "session" ? agreed(matched, audience.sessionId) : matched).map((a) => a.connection);
   }
   return [];
 }
@@ -112,15 +120,27 @@ export function reachableGrantedConnections(
   return [...reachable.values()];
 }
 
+const askComputer = async (env: Env, org: string, sessionKey: string): Promise<ComputerGrantAudience | null> =>
+  besideHosts(env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject>, org, env).grantAudience(sessionKey);
+
+/** Asks the Computer for `grantAudience` now, before the door has answered. It decides nothing: `grantAudience` reads it only once a subject is known. */
+export function aheadOfDoor(env: Env, identity: RequestIdentity): void {
+  if (!identity.sessionKey || !env.COMPUTERS) return;
+  identity.audienceAhead = askComputer(env, identity.accountId, identity.sessionKey);
+  // A request the door refuses never reads it; one that does still gets the failure.
+  identity.audienceAhead.catch(() => undefined);
+}
+
 /**
- * The live session a computer key acts for, and its owner. A key without one
- * (the host's own, or one whose thread has ended) reaches only grants for
- * everyone.
+ * The live session a computer key acts for, its owner, and the published bot it
+ * acts as. Null, which reaches nothing: a key without one, one whose thread has
+ * ended, and one whose subject the door (edge/index.ts) did not look up.
  */
 export async function grantAudience(env: Env, identity: RequestIdentity): Promise<ComputerGrantAudience | null> {
-  return identity.sessionKey && env.COMPUTERS
-    ? await besideHosts(env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject>, identity.accountId, env).grantAudience(identity.sessionKey)
-    : null;
+  const subject = identity.subject;
+  if (!identity.sessionKey || !env.COMPUTERS || !subject || subject.kind === "none") return null;
+  const audience = await (identity.audienceAhead ?? askComputer(env, identity.accountId, identity.sessionKey));
+  return audience && subject.kind === "bot" ? { ...audience, bot: subject.bot } : audience;
 }
 
 /** The connections a computer key may use for a service. */

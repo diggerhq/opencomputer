@@ -13,7 +13,9 @@ import type { ConnectorGrant } from "./contract.js";
 /** What this needs of the account. */
 export interface ServiceConnections {
   getConnection(id: string): Promise<Connection | null>;
-  listComputerServiceAttachments(): Promise<ComputerServiceAttachment[]>;
+  listComputerServiceAttachments(service?: string, connectionId?: string): Promise<ComputerServiceAttachment[]>;
+  /** Whether the connection is connected and of a service that can be granted. */
+  computerMayBeGranted(connectionId: string): Promise<boolean>;
   grantComputerServiceConnection(input: { connectionId: string; scope: ComputerGrantScope; subject: string; grantedBy: string }): Promise<unknown>;
   revokeComputerServiceConnection(input: { connectionId: string; scope: ComputerGrantScope; subject: string }): Promise<number>;
 }
@@ -38,20 +40,18 @@ export class ServiceGrants {
     return connection?.kind === "tool" ? { id: connection.id, ownerUserId: connection.ownerUserId } : null;
   }
 
-  async list(service: GrantedService): Promise<ServiceGrant[]> {
-    return this.#shown(service, await this.#stored(service.id));
+  /** A page in the order they were first made; only its own threads' names are asked for. */
+  async list(service: GrantedService, after: number, limit: number): Promise<{ grants: ServiceGrant[]; after: number | null }> {
+    const stored = await this.#stored(service.id);
+    const end = after + limit;
+    return { grants: await this.#shown(service, stored.slice(after, end)), after: end < stored.length ? end : null };
   }
 
   /** `ownerNames`: the connection's owner's, who is the one that grants. Null when the account cannot be granted now. */
   async grant(service: GrantedService, scope: ComputerGrantScope, subject: string, ownerNames: string[]): Promise<ServiceGrant | null> {
     const [name = subject, ...others] = scope === "user" ? ownerNames : [subject];
-    if ((await this.account.getConnection(service.id))?.status !== "connected") return null;
-    try {
-      await this.account.grantComputerServiceConnection({ connectionId: service.id, scope, subject: name, grantedBy: service.ownerUserId });
-    } catch (error) {
-      console.warn(JSON.stringify({ level: "warn", event: "connectors.service_grant_refused", connectionId: service.id, message: error instanceof Error ? error.message : String(error) }));
-      return null;
-    }
+    if (!(await this.account.computerMayBeGranted(service.id))) return null;
+    await this.account.grantComputerServiceConnection({ connectionId: service.id, scope, subject: name, grantedBy: service.ownerUserId });
     // Under two names one account would be offered twice.
     for (const other of others) await this.account.revokeComputerServiceConnection({ connectionId: service.id, scope, subject: other });
     const stored = (await this.#stored(service.id)).filter((grant) => grant.scope === scope && (scope === "everyone" || grant.subject === name));
@@ -73,8 +73,8 @@ export class ServiceGrants {
   }
 
   async #stored(connectionId: string): Promise<ComputerServiceAttachment[]> {
-    const all = await this.account.listComputerServiceAttachments();
-    return all.filter((grant) => grant.connectionId === connectionId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const stored = await this.account.listComputerServiceAttachments(undefined, connectionId);
+    return stored.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   async #shown(service: GrantedService, grants: ComputerServiceAttachment[]): Promise<ServiceGrant[]> {

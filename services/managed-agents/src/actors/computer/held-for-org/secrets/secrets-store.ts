@@ -93,6 +93,9 @@ export interface SecretContext {
   session?: { key: string; ownerId: string };
 }
 
+/** What anyone hears who sets a secret or variable on a published bot's thread, or when the bot asks for one. */
+const NO_SECRETS_TEXT = "A published bot has no secrets or variables.";
+
 export interface SecretsStoreDeps {
   sql: SqlStorage;
   encryptionKey: () => string | undefined;
@@ -105,6 +108,8 @@ export interface SecretsStoreDeps {
   member(userId: string): Promise<boolean>;
   /** Whether a person may write to a session (work 112: `can(instruct)`). Throws when Slack could not be asked. */
   instructs(sessionKey: string, userId: string): Promise<boolean>;
+  /** Whether a session runs as a published bot, which has no secrets (design 031 3.2). */
+  publishedBot(sessionKey: string): boolean;
   slack(method: string, body: Record<string, unknown>): Promise<SlackResult>;
   /**
    * The session a runner key names, if this workspace has its conversation. `ownerId` is its Slack owner;
@@ -403,6 +408,7 @@ export class SecretsStore {
       await this.deps.push(scope === "session" ? { key: owner } : scope === "user" ? { owner } : {});
       return `Removed \`${existing.name}\` from ${where}.`;
     }
+    if (scope === "session" && this.deps.publishedBot(owner)) return NO_SECRETS_TEXT;
     if (existing && !existing.variable)
       return `\`${cmd.name}\` is a secret in ${where}; a variable does not replace a secret. \`!secret rm ${cmd.name}\` first if it is not secret.`;
     const hint = confirmed ? undefined : credentialHint(cmd.name, cmd.value);
@@ -467,6 +473,7 @@ export class SecretsStore {
     }
     const owner = s.scope === "session" ? session!.key : s.scope === "user" ? userId : "*";
     if (s.scope === "session") {
+      if (this.deps.publishedBot(owner)) return { errors: { scope: NO_SECRETS_TEXT } };
       let refused: string | null;
       try {
         refused = await this.sessionSecretRefusal(owner, s.name, await this.slackWriter(userId));
@@ -506,6 +513,7 @@ export class SecretsStore {
   async request(sessionKey: string, req: SecretRequest): Promise<void> {
     const session = this.deps.session(sessionKey);
     if (!session) throw new Error(`unknown session ${sessionKey}`);
+    if (this.deps.publishedBot(session.key)) throw new Error(NO_SECRETS_TEXT);
     const problem = secretNameProblem(req.name);
     if (problem) throw new Error(`bad name: ${problem}`);
     const d: ButtonData = { k: session.key, n: req.name, ...(req.file ? { f: 1 as const } : {}), r: 1 };

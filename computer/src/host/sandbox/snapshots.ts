@@ -102,6 +102,11 @@ export interface SnapshotsDeps {
   mounts: Mounts;
   /** `sandboxScripts.helperScripts`. */
   helper(person: string, binds: Bind[]): ScriptRunner;
+  /**
+   * A repository's remote in the definition, '' for one it does not have (any more): which mirror a snapshot goes to
+   * and comes from is not the clone's word, whose configuration a session writes. Throws when there is no definition.
+   */
+  remote(name: string): string;
   /** `sandboxScripts.sessionScripts`: the scripts in a thread's running container. */
   scripts(id: string): ScriptRunner;
   /**
@@ -299,7 +304,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
         ...names.map((name) => ({ src: d.mounts.registry(r, name), dst: `${CLONES}/${name}/.git/worktrees`, ro: true })),
       ];
       try {
-        const out = await d.helper(r.person, binds).run('ws-snapshot.sh', [...(turn ? [`--turn=${turn}`] : []), WORKSPACE, storageNames(r).dir, ...names], { timeoutMs: SNAPSHOT_TIMEOUT_MS });
+        const out = await d.helper(r.person, binds).run('ws-snapshot.sh', [...(turn ? [`--turn=${turn}`] : []), WORKSPACE, storageNames(r).dir, ...names.map((name) => `${name}=${d.remote(name)}`)], { timeoutMs: SNAPSHOT_TIMEOUT_MS });
         repos = parseSnapshot(out, names);
       } catch (e) {
         const error = String((e as Error)?.message ?? e);
@@ -355,7 +360,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     try {
       const binds: Bind[] = [{ src: d.mounts.workspace(r), dst: WORKSPACE }];
       if (pushed.length) {
-        const fetched = rows(await d.helper(r.person, binds).run('ws-restore-fetch.sh', [WORKSPACE, thread, ...pushed.map((x) => `${x.name}=${x.snapshot}`)], { timeoutMs: RESTORE_FETCH_TIMEOUT_MS }));
+        const fetched = rows(await d.helper(r.person, binds).run('ws-restore-fetch.sh', [WORKSPACE, thread, ...pushed.map((x) => `${x.name}=${x.snapshot}=${d.remote(x.name)}`)], { timeoutMs: RESTORE_FETCH_TIMEOUT_MS }));
         for (const x of pushed) {
           const [status, why] = fetched.get(x.name) ?? ['failed', 'no result'];
           if (status !== 'ok') out.set(x.name, `not restored: ${why || 'failed'}`);
@@ -419,7 +424,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     }
     if (not.length || !want.length) return not.join(', ') || undefined;
     try {
-      const out = rows(await d.helper(r.person, []).run('ws-restore-fetch.sh', ['/tmp/verify', storageNames(r).dir, ...want], { timeoutMs: RESTORE_FETCH_TIMEOUT_MS }));
+      const out = rows(await d.helper(r.person, []).run('ws-restore-fetch.sh', ['/tmp/verify', storageNames(r).dir, ...want.map((w) => `${w}=${d.remote(w.slice(0, w.indexOf('=')))}`)], { timeoutMs: RESTORE_FETCH_TIMEOUT_MS }));
       for (const w of want) {
         const name = w.slice(0, w.indexOf('='));
         const [status, why] = out.get(name) ?? ['failed', 'no result'];

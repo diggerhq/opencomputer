@@ -7,12 +7,15 @@
 // - `subject` is whom a thread acts as: null for its owner, `bot:<id>` for a published bot and everything beneath it.
 //   It is written once, when the thread is made (tx.ts `addSession`), from the thread it is made beneath;
 // - whether a published bot takes a message is one question, asked of a thread's subject (`closedOf`): its log asks it
-//   as part of its access (access.ts, session-log), and what answers a caller before the log does asks the same.
+//   as part of its access (access.ts, session-log), and what answers a caller before the log does asks the same. A
+//   conversation takes one while its person is in the bot's audience: one taken out reads what was said and says no more.
 
 import type { BotAudience, BotState } from "../../api-objects/bot.js";
 import type { Closed } from "../../auth/principal.js";
+import type { Subject } from "../../auth/subject.js";
 import type { Sql } from "../../durable/sql.js";
-import { isSelf } from "./conversations.js";
+import { isSelf, ofSpeaker, personOf } from "./conversations.js";
+import { closeNeeds } from "./needs.js";
 import { parse } from "./parse-json.js";
 import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
 import { ownerLeft } from "./schedule-rows.js";
@@ -24,6 +27,12 @@ export const isPublished = (s: Pick<SessionRec, "bot_audience">): boolean => s.b
 
 export const audienceOfBot = (s: SessionRec): BotAudience | null => parse<BotAudience | null>(s.bot_audience, null);
 
+/** Whether `member` may talk to a published bot: its owner, and whom its audience names. */
+export function mayTalk(bot: SessionRec, member: string): boolean {
+  const audience = audienceOfBot(bot);
+  return bot.owner === member || audience === "org" || audience?.people.includes(member) === true;
+}
+
 export const stateOf = (sql: Sql, s: SessionRec): BotState => (!isPublished(s) ? "private" : ownerLeft(sql, s.id) ? "suspended" : "published");
 
 /** The bot published from this one, the latest if there are more. */
@@ -31,25 +40,40 @@ export const publishedAs = (sql: Sql, s: SessionRec): string | null =>
   sql.exec<{ id: string }>("SELECT id FROM session WHERE published_from = ? ORDER BY created_at DESC, id DESC LIMIT 1", s.id)[0]?.id ?? null;
 
 /** Why nothing is admitted to a thread that acts as a published bot; null where it is, and for every other thread. */
-export function closedOf(sql: Sql, s: Pick<SessionRec, "subject">): Closed | null {
+export function closedOf(sql: Sql, s: Pick<SessionRec, "subject" | "conversation_key">): Closed | null {
   if (s.subject === null) return null;
   const bot = readSession(sql, s.subject.slice("bot:".length));
   if (!bot || bot.done_at !== null) return "bot_ended";
   if (bot.opened_at === null) return "bot_closed";
-  return ownerLeft(sql, bot.id) ? "bot_suspended" : null;
+  if (ownerLeft(sql, bot.id)) return "bot_suspended";
+  if (!ofSpeaker(s)) return null;
+  const person = personOf(s.conversation_key!);
+  return person !== null && mayTalk(bot, person) ? null : "not_in_audience";
+}
+
+/** Whom a session acts as, for what decides what it may use: a bot that takes no message may use nothing either. */
+export function subjectOf(sql: Sql, sessionId: string): Subject {
+  const s = readSession(sql, sessionId);
+  if (!s || closedOf(sql, s) !== null) return { kind: "none" };
+  return s.subject === null ? { kind: "owner" } : { kind: "bot", bot: s.subject.slice("bot:".length) };
 }
 
 /** A published bot that was ended, above `s` or itself: it is not opened again, nor is anything beneath it. */
 export const endedForGood = (sql: Sql, s: SessionRec): boolean => chainOf(sql, s).some((up) => isPublished(up) && up.done_at !== null);
 
-/** Whether a member's published bots take a message has changed: every log that acts as one is told, and what is at work stops where they do not. */
+/**
+ * Whether a published bot takes a message, or whose, has changed: every log that acts as it is told, and what is at work
+ * stops where it does not. A conversation whose person is out of the audience asks them nothing any more.
+ */
 export function admissionChanged(tx: Tx, bot: SessionRec): void {
   if (!isPublished(bot)) return;
   // A new version: a log keeps only an access later than the one it holds.
   tx.stamp("session", bot.id);
   for (const s of [bot, ...descendantsOf(tx.sql, bot.id)]) {
     tx.sendAccess(s.id);
-    if (closedOf(tx.sql, s) !== null && working(summaryOf(s))) tx.interrupt(s.id);
+    const closed = closedOf(tx.sql, s);
+    if (closed !== null && working(summaryOf(s))) tx.interrupt(s.id);
+    if (closed === "not_in_audience") closeNeeds(tx, s.id, "withdrawn", "platform");
   }
 }
 

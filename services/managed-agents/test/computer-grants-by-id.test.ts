@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
-import { narrowestGrantedConnections } from "../src/edge/computer-grants.js";
+import { attachmentsInReach, narrowestGrantedConnections } from "../src/edge/computer-grants.js";
 import { grantorNames, routeComputerServiceConnections, threadNames } from "../src/edge/computer-service-connections.js";
 import type { ConnectorGrant } from "../src/edge/connectors/contract.js";
 import { grantsInReach } from "../src/edge/connectors/reach.js";
@@ -85,6 +85,23 @@ describe("a thread's grants by its key or its id", () => {
     // The run's own grant is not its schedule's.
     await grant(RUN);
     expect(narrowestGrantedConnections(await account.listComputerServiceAttachments("linear"), (await stub.grantAudience(ID))!)).toEqual([]);
+  });
+
+  it("for everyone reach a live thread whose owner is not known, and no thread that has ended", async () => {
+    const org = "grants-no-owner";
+    const stub = await computer(org);
+    const { account } = await grants(org);
+    await account.grantComputerServiceConnection({ connectionId: `lin-${org}`, scope: "everyone", subject: "", grantedBy: "U1" });
+    const stored = await account.listComputerServiceAttachments("linear");
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec("UPDATE sessions SET runner_key = 'app:x', owner_id = NULL, owner_user_id = NULL WHERE session_id = ?", ID);
+      state.storage.sql.exec("UPDATE sessions SET status = 'ended' WHERE session_id = ?", RUN);
+    });
+    const audience = await stub.grantAudience(ID);
+    expect(audience).toMatchObject({ sessionId: ID });
+    expect(audience!.ownerId).toBeUndefined();
+    expect(narrowestGrantedConnections(stored, audience)).toHaveLength(1);
+    expect(await stub.grantAudience(RUN)).toBeNull();
   });
 
   it("do not reach a thread whose id is another thread's runner key: the grant is that one's", async () => {
@@ -198,21 +215,22 @@ describe("a built-in service's account, granted over the API", () => {
     const account = env.ACCOUNTS.getByName(org);
     const id = `con_${"b".repeat(32)}`;
     await account.upsertManagedToolConnection({ id, provider: "linear", label: "default", ownerUserId: DANA, externalAccountId: `ca_${org}`, scopes: ["read"] });
-    const api = async (method: string, at = "", who: Partial<RequestIdentity> = {}) => {
-      const request = new Request(`https://managedagents.test/v1/connections/${id}/grants${at}`, { method });
+    const named: string[] = [];
+    const api = async (method: string, at = "", who: Partial<RequestIdentity> = {}, { part = "/grants", sent }: { part?: string; sent?: unknown } = {}) => {
+      const request = new Request(`https://managedagents.test/v1/connections/${id}${part}${at}`, { method, ...(sent ? { body: JSON.stringify(sent) } : {}) });
       const response = (await routeConnectors(request, { kind: "user", accountId: org, userId: DANA, role: "member", ...who } as RequestIdentity, {
         store: account.connectors() as never, origin: "https://app.example", sealingKey: undefined, disconnect: async () => null,
         threadAudience: (thread) => stub.grantAudience(thread) as never,
-        threadNames: (thread) => threadNames(env, org, thread),
+        threadNames: (thread) => (named.push(thread), threadNames(env, org, thread)),
         grantorNames: (user) => grantorNames(env, org, user),
         services: account as unknown as ServiceConnections,
       }))!;
-      const body = await response.json() as { grants?: Array<{ scope: string; subject: string }>; stillReachedBy?: unknown[]; error?: { code: string } };
+      const body = await response.json() as { grants?: Array<{ scope: string; subject: string }>; stillReachedBy?: unknown[]; nextCursor?: string | null; error?: { code: string } };
       return { status: response.status, body };
     };
     const stored = async () => (await account.listComputerServiceAttachments("linear")).map((g: ComputerServiceAttachment) => `${g.scope}:${g.subject}`).sort();
     const listed = async () => (await api("GET")).body.grants!.map((g) => `${g.scope}:${g.subject}`).sort();
-    return { stub, account, id, api, stored, listed };
+    return { stub, account, id, api, stored, listed, named };
   }
 
   it("is stored under the names a thread's own grant has, once, and shown by user id and session id", async () => {
@@ -231,6 +249,74 @@ describe("a built-in service's account, granted over the API", () => {
     expect((await api("DELETE", "/user/me")).body.stillReachedBy).toEqual([]);
     expect(await stored()).toEqual([]);
     expect((await api("DELETE", "/user/me")).status).toBe(404);
+  });
+
+  it("is listed in pages, each naming only its own threads, and no other account's", async () => {
+    const org = "grants-built-in-pages";
+    const { account, id, api, named } = await granting(org, "U1");
+    await account.upsertManagedToolConnection({ id: `con_${"c".repeat(32)}`, provider: "linear", label: "other", ownerUserId: DANA, externalAccountId: "ca_other", scopes: ["read"] });
+    await account.grantComputerServiceConnection({ connectionId: `con_${"c".repeat(32)}`, scope: "session", subject: keyOf(org, "1.2"), grantedBy: DANA });
+    for (const ts of ["1.2", "3.4", "9.9"]) await account.grantComputerServiceConnection({ connectionId: id, scope: "session", subject: keyOf(org, ts), grantedBy: DANA });
+    const seen: string[] = [];
+    for (let cursor: string | null | undefined, asked = 0; cursor !== null; asked += 1) {
+      named.length = 0;
+      const { body } = await api("GET", `?limit=1${cursor ? `&cursor=${cursor}` : ""}`);
+      expect([body.grants!.length, named.length], `page ${asked}`).toEqual([1, 1]);
+      seen.push(body.grants![0]!.subject);
+      cursor = body.nextCursor!;
+    }
+    expect(seen.sort()).toEqual([ID, RUN, keyOf(org, "9.9")].sort());
+  });
+
+  it("to a thread the Computer no longer knows is removed as it is listed", async () => {
+    const org = "grants-built-in-gone";
+    const { account, id, api, stored } = await granting(org, "U1");
+    const gone = keyOf(org, "9.9");
+    const give = () => account.grantComputerServiceConnection({ connectionId: id, scope: "session", subject: gone, grantedBy: DANA });
+    for (const at of [gone, encodeURIComponent(gone)]) {
+      await give();
+      expect((await api("GET")).body.grants).toMatchObject([{ scope: "session", subject: gone }]);
+      expect((await api("PUT", `/session/${at}`)).body.error?.code).toBe("invalid_request");
+      expect((await api("DELETE", `/session/${at}`)).status, at).toBe(200);
+      expect(await stored()).toEqual([]);
+    }
+    expect((await api("DELETE", "/session/%zz")).body.error?.code).toBe("invalid_request");
+  });
+
+  it("reaches a published bot by the bot's own grants alone", () => {
+    const given = [["bot", "bot_1"], ["bot", "bot_2"], ["session", "k"], ["user", "U1"], ["everyone", ""]].map(([scope, subject]) => ({ scope, subject }) as ComputerServiceAttachment);
+    expect(attachmentsInReach(given, { bot: "bot_1", sessionKey: "k", ownerId: "U1" })).toEqual([given[0]]);
+  });
+
+  it("removed from a session answers with what still reaches that session, not another's", async () => {
+    const org = "grants-built-in-left";
+    const { api } = await granting(org, "U1");
+    for (const thread of [ID, RUN]) expect((await api("PUT", `/session/${thread}`)).status).toBe(200);
+    // RUN was started by ID's schedule, so ID's grant reaches it; RUN's own does not reach ID.
+    expect((await api("DELETE", `/session/${ID}`)).body.stillReachedBy).toEqual([]);
+    await api("PUT", `/session/${ID}`);
+    expect((await api("DELETE", `/session/${RUN}`)).body.stillReachedBy).toMatchObject([{ scope: "session", subject: ID }]);
+  });
+
+  it("is not a model connection's, answers its grants alone, and takes no list of tools", async () => {
+    const { account, id, api } = await granting("grants-built-in-kind", "U1");
+    await runInDurableObject(account, (_instance, state) => {
+      state.storage.sql.exec("UPDATE connections SET kind = 'model' WHERE id = ?", id);
+    });
+    expect((await api("GET")).status).toBe(404);
+    await runInDurableObject(account, (_instance, state) => void state.storage.sql.exec("UPDATE connections SET kind = 'tool' WHERE id = ?", id));
+    for (const part of ["", "/tools"]) expect((await api("GET", "", {}, { part })).status, part).toBe(404);
+    const refused = await api("PUT", "/everyone/all", { role: "admin" }, { sent: { tools: [{ name: "x", digest: "y" }] } });
+    expect([refused.status, refused.body.error?.code]).toEqual([400, "invalid_request"]);
+    expect((await api("GET")).body.grants).toEqual([]);
+  });
+
+  it("fails as a failure, not as an account that is not connected", async () => {
+    const { account, api } = await granting("grants-built-in-broken", "U1");
+    await runInDurableObject(account, (_instance, state) => {
+      state.storage.sql.exec("CREATE TRIGGER broken BEFORE INSERT ON computer_service_attachments BEGIN SELECT RAISE(ABORT, 'storage broke'); END");
+    });
+    await expect(api("PUT", "/user/me")).rejects.toThrow("storage broke");
   });
 
   it("is stored under the user id for who has no linked Slack user", async () => {
