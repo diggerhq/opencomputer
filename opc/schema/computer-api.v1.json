@@ -885,6 +885,12 @@
       "scope": "work:write"
     },
     {
+      "name": "grant.ask",
+      "method": "POST",
+      "path": "/work/threads/{sid}/asks",
+      "scope": "work:write"
+    },
+    {
       "name": "highlight.set",
       "method": "PUT",
       "path": "/work/highlights/{highlightId}",
@@ -1062,6 +1068,7 @@
     "undo": "POST /work/ops/{opId}/undo",
     "need.answer": "POST /work/needs/{needId}/answer",
     "need.withdraw": "POST /work/needs/{needId}/withdraw",
+    "grant.ask": "POST /work/threads/{sid}/asks",
     "highlight.set": "PUT /work/highlights/{highlightId}",
     "page.set": "PUT /work/threads/{sid}/page",
     "page.dismiss": "POST /work/threads/{sid}/page/dismiss",
@@ -6207,6 +6214,90 @@
             "result"
           ]
         },
+        "grant.ask": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "sid": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "connection",
+                    "secret"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sid",
+                "kind",
+                "id",
+                "reason"
+              ],
+              "description": "Ask a published bot's owner to let the bot use something, for a session beneath it, by that session's own agent. `id`: a connection's service (`linear`), or a secret's name. Refused `not_published` for every other thread, which asks its person instead, and `no_secrets` for a secret, which a published bot cannot be given yet."
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "object",
+                  "properties": {
+                    "needId": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "owner": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "needId",
+                    "label",
+                    "owner"
+                  ],
+                  "description": "`owner`: the name of the person who was asked."
+                },
+                "protocol": {
+                  "type": "number",
+                  "const": 1
+                },
+                "version": {
+                  "type": "number"
+                },
+                "opId": {
+                  "type": "string"
+                },
+                "replayed": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "protocol",
+                "version"
+              ],
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ]
+        },
         "say": {
           "type": "object",
           "properties": {
@@ -6938,6 +7029,7 @@
         "page.set",
         "page.dismiss",
         "need.withdraw",
+        "grant.ask",
         "say",
         "route.answer",
         "route.confirm",
