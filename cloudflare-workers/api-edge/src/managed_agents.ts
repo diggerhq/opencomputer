@@ -3332,7 +3332,7 @@ export async function handleComputerSlackConnect(
 }
 
 const CONNECTOR_PAGE =
-  /^\/api\/managed-agents\/connect\/(header|sign-in|cn_[0-9a-f]{32}\/(?:callback|client\.json))$/;
+  /^\/api\/managed-agents\/connect\/(header|sign-in|catalogue|cn_[0-9a-f]{32}\/(?:callback|client\.json))$/;
 
 /**
  * Where a person gives a connector's connection its key or signs in for it, and where that connector's
@@ -3379,7 +3379,7 @@ export async function handleConnectorPage(
     env,
     `/v1/connect/${page}`,
     "The connection",
-    page === "header" || page === "sign-in",
+    page === "header" || page === "sign-in" || page === "catalogue",
     facts,
     32 * 1024,
     "__Secure-oc-connect-",

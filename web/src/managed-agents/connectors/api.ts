@@ -8,8 +8,10 @@ const connectorSchema = z.object({
   id: z.string(),
   name: z.string(),
   url: z.string(),
-  auth: z.enum(['none', 'header', 'oauth']),
+  auth: z.enum(['none', 'header', 'oauth', 'catalogue']),
   addedBy: z.string(),
+  /** The catalogue service it is, whose address is the platform's own and not worth showing. */
+  catalogue: z.string().nullable().optional(),
 })
 export type Connector = z.infer<typeof connectorSchema>
 
@@ -119,6 +121,28 @@ export const addConnector = (
   body: { name: string; url: string; auth?: 'header' },
   retryKey: string,
 ) => send('POST', '/connectors', body, connectorSchema, retryKey)
+
+const catalogueSchema = z.object({
+  services: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      /** The organization's connector for it, once somebody added it. */
+      connector: z.string().nullable(),
+    }),
+  ),
+})
+/** A service people connect without an address: the platform knows it. */
+export type CatalogueService = z.infer<
+  typeof catalogueSchema
+>['services'][number]
+
+export const listCatalogue = async () =>
+  (await apiFetch(`${BASE}/connectors/catalogue`, undefined, catalogueSchema))
+    .services
+
+export const addFromCatalogue = (catalogue: string, retryKey: string) =>
+  send('POST', '/connectors', { catalogue }, connectorSchema, retryKey)
 
 export const removeConnector = (id: string) =>
   send('DELETE', `/connectors/${id}`)

@@ -1324,6 +1324,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     encrypt: (value) => this.encryptSecret(value),
     decrypt: (ciphertext, iv) => this.decryptSecret(ciphertext, iv),
     disconnect: (id) => void this.disconnectConnection(id),
+    catalogueKey: () => (this.env as Env & { COMPOSIO_API_KEY?: string }).COMPOSIO_API_KEY,
   });
 
   /** The connector store, over RPC: `account.connectors().offered(…)` is one round trip. */
@@ -7499,6 +7500,8 @@ export class AccountDurableObject extends DurableObject<Env> {
   }
 
   disconnectConnection(id: string): Connection {
+    // Reads the credential at once, before it is wiped below.
+    this.ctx.waitUntil(this.connectorStore.releaseCatalogue(id));
     this.ctx.storage.sql.exec(
       `UPDATE connections
        SET status = 'disconnected', credential_ciphertext = NULL,
