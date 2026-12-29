@@ -216,8 +216,8 @@ import { ComputerTelemetry, entryTag, type HostAttachment } from "./telemetry/co
 import type { GatewayTelemetry } from "../../telemetry/gateway.js";
 import { type SlackInteraction, type SlackMessageJob, type SlackResult, slackThreadUrl } from "../../slack-api/web-api.js";
 
-/** What the edge's AccountDurableObject offers the computer. */
-interface AccountStub {
+/** What the edge's AccountDurableObject offers the computer. The self-hosted gateway's stand-in (selfhost/account.ts) implements it. */
+export interface AccountStub {
   listGitHubInstallations(): Promise<GitHubInstallation[]>;
   mintGitHubInstallationToken(input: {
     installationId: string;

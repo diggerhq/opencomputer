@@ -10,6 +10,7 @@
 // entry's Slack routes.
 
 import { DurableObject } from "cloudflare:workers";
+import type { AccountStub } from "../actors/computer/durable-object.js";
 import { seal, unseal } from "../crypto/seal.js";
 import type { SetupStatus, SetupWrite } from "./setup.js";
 
@@ -36,7 +37,7 @@ interface AccountEnv {
 
 const KEY = "setup";
 
-export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
+export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> implements AccountStub {
   /**
    * No GitHub App to install: /setup keeps an app's ID, slug and key, but no OAuth client and no
    * install flow, so the dashboard shows GitHub as not set up and /v1/github/connect answers 503
@@ -68,6 +69,26 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
   async grantableComputerConnections(): Promise<[]> {
     return [];
   }
+  async ownComputerConnections(): Promise<[]> {
+    return [];
+  }
+  async grantOwnComputerServiceConnection(): Promise<never> {
+    throw new Error("Connection not found");
+  }
+  async revokeOwnComputerServiceConnection(): Promise<number> {
+    return 0;
+  }
+  async moveSlackConnections(): Promise<number> {
+    return 0;
+  }
+  /** What a published bot was given: repositories alone, which the Computer keeps. */
+  async botConnections(): Promise<[]> {
+    return [];
+  }
+  async giveConnectionToBot(): Promise<"not_found"> {
+    return "not_found";
+  }
+  async takeConnectionFromBot(): Promise<void> {}
   async getConnection(): Promise<null> {
     return null;
   }
