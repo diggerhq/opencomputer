@@ -149,6 +149,9 @@ function publicSubscription(
   return {
     provider: subscription.provider,
     health: subscription.health,
+    ...(subscription.provider === "claude" && typeof subscription.backupHealth === "string" && SUBSCRIPTION_HEALTH.has(subscription.backupHealth)
+      ? { backupHealth: subscription.backupHealth }
+      : {}),
     ...(typeof subscription.limitedUntil === "string"
       ? { limitedUntil: subscription.limitedUntil }
       : {}),
@@ -453,6 +456,8 @@ const COMPUTER_ROUTES: ReadonlyArray<ComputerRoute> = [
     suffix: "/computer/agent/claude",
     shape: publicAgentConnect,
   },
+  { method: "PUT", suffix: "/computer/agent/claude/backup", shape: publicAgentConnect },
+  { method: "DELETE", suffix: "/computer/agent/claude/backup", shape: null },
   { method: "DELETE", suffix: "/computer/agent/claude", shape: null },
   {
     method: "POST",

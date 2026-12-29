@@ -205,7 +205,7 @@ export type AgentChoice = (typeof AGENT_CHOICES)[number];
 export type AgentHealth = ModelHealth | "unchecked";
 
 /** `agent` in GET /v1/computer (work 081, API). Usage figures stay off this org-scoped body. */
-export type AgentSubscriptionView = { provider: "claude" | "codex"; health: AgentHealth; limitedUntil?: string; setAt: string; plan?: string };
+export type AgentSubscriptionView = { provider: "claude" | "codex"; health: AgentHealth; backupHealth?: AgentHealth; limitedUntil?: string; setAt: string; plan?: string };
 
 export interface AgentView {
   choice: AgentChoice | null;
@@ -341,6 +341,8 @@ export interface ModelAccessAgents {
   disconnectCodex(user: string): Promise<void>;
   disconnect(user: string): Promise<void>;
   connectCodex(user: string, authJson: unknown): Promise<CodexConnectResult>;
+  connectBackup?(user: string, rawToken: unknown): Promise<ConnectResult>;
+  disconnectBackup?(user: string): Promise<void>;
   connect(user: string, rawToken: unknown): Promise<ConnectResult>;
 }
 

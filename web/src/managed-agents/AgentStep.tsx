@@ -65,6 +65,7 @@ import {
   isHarnessAvailable,
   orgFallbacksQueryKey,
   resumeClaudeSubscription,
+  removeClaudeBackup,
   setAgentChoice,
   subscriptionProviderSchema,
   type AgentChoice,
@@ -994,8 +995,10 @@ export function LinkSlack() {
  */
 function ClaudeConnect({
   replacing = false,
+  backup = false,
   onDone,
 }: {
+  backup?: boolean
   replacing?: boolean
   /** The server has the token. */
   onDone?: () => void
@@ -1008,16 +1011,19 @@ function ClaudeConnect({
   const [slow, setSlow] = useState(false)
   const sending = useRef('')
   const connect = useMutation({
-    mutationFn: () => connectClaudeSubscription(sending.current),
+    mutationFn: () => connectClaudeSubscription(sending.current, backup),
     onSuccess: async (result) => {
       await setAgent(result.agent)
-      trackAgentChosen('claude')
+      if (!backup) trackAgentChosen('claude')
       trackAgentConnected({
         provider: 'claude',
         verified: result.verified,
         via: result.via,
       })
-      if (result.verified) notifySuccess('Claude Code is connected.')
+      if (result.verified)
+        notifySuccess(
+          backup ? 'Claude backup saved.' : 'Claude Code is connected.',
+        )
       else notifySuccess("Saved. We'll check it when your computer starts.")
       onDone?.()
     },
@@ -1121,9 +1127,11 @@ function ClaudeConnect({
             ? slow
               ? 'Still checking…'
               : 'Checking…'
-            : replacing
-              ? 'Replace token'
-              : 'Connect Claude Code'}
+            : backup
+              ? 'Save backup'
+              : replacing
+                ? 'Replace token'
+                : 'Connect Claude Code'}
         </Button>
       </div>
       <p className="text-xs">Stored sealed. Sessions never see it.</p>
@@ -1145,6 +1153,15 @@ const HEALTH: Record<
 function healthLine(
   subscription: NonNullable<ComputerAgent['subscription']>,
 ): string {
+  if (subscription.backupHealth && subscription.health === 'limited') {
+    const active = ['ok', 'unchecked'].includes(subscription.backupHealth)
+    const reset = subscription.limitedUntil
+      ? new Date(subscription.limitedUntil).toLocaleString()
+      : null
+    return active
+      ? `Using backup until the primary resets${reset ? ' at ' + reset : ''}.`
+      : `Primary at its limit. Backup ${subscription.backupHealth === 'limited' ? 'also at its limit' : 'needs reconnecting'}.`
+  }
   if (subscription.provider === 'codex' && subscription.health === 'invalid')
     return 'This ChatGPT login stopped working. Reconnect it.'
   if (subscription.health !== 'limited') return HEALTH[subscription.health]
@@ -1268,6 +1285,15 @@ function ProviderRow({
   selecting: boolean
 }) {
   const { setAgent, reread } = useAgentCache()
+  const [addingBackup, setAddingBackup] = useState(false)
+  const removeBackup = useMutation({
+    mutationFn: removeClaudeBackup,
+    onSuccess: () => {
+      reread()
+      notifySuccess('Backup removed.')
+    },
+    onError: (error) => notifyError("Couldn't remove the backup.", error),
+  })
   const [connecting, setConnecting] = useState(false)
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
   const available = isHarnessAvailable(agent, provider)
@@ -1353,7 +1379,7 @@ function ProviderRow({
             <span className="sr-only sm:not-sr-only">Switching…</span>
           </span>
         ) : null}
-        {locked || connecting ? null : (
+        {locked || connecting || addingBackup ? null : (
           <div className="flex shrink-0 items-center gap-1">
             {canResume ? (
               <Button
@@ -1396,6 +1422,21 @@ function ProviderRow({
                       {provider === 'codex' ? 'Reconnect' : 'Replace'}
                     </DropdownMenuItem>
                   ) : null}
+                  {provider === 'claude' && available ? (
+                    <DropdownMenuItem onSelect={() => setAddingBackup(true)}>
+                      {subscription.backupHealth
+                        ? 'Replace backup'
+                        : 'Add backup'}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {subscription.backupHealth ? (
+                    <DropdownMenuItem
+                      disabled={removeBackup.isPending}
+                      onSelect={() => removeBackup.mutate()}
+                    >
+                      Remove backup
+                    </DropdownMenuItem>
+                  ) : null}
                   <DropdownMenuItem onSelect={() => setConfirmDisconnect(true)}>
                     Disconnect
                   </DropdownMenuItem>
@@ -1405,6 +1446,32 @@ function ProviderRow({
           </div>
         )}
       </div>
+      {subscription?.backupHealth && subscription.health !== 'limited' ? (
+        <p className="text-muted-foreground text-sm">
+          Backup ·{' '}
+          {
+            {
+              ok: 'Connected',
+              unchecked: 'Awaiting first use',
+              limited: 'At its limit',
+              invalid: 'Reconnect needed',
+              paused: 'Paused',
+            }[subscription.backupHealth]
+          }
+        </p>
+      ) : null}
+      {addingBackup ? (
+        <div className="space-y-3">
+          <p className="text-sm">
+            Sign in with a different Claude account. When your primary plan hits
+            its limit, threads use this backup until the primary resets.
+          </p>
+          <ClaudeConnect backup onDone={() => setAddingBackup(false)} />
+          <Button variant="ghost" onClick={() => setAddingBackup(false)}>
+            Cancel
+          </Button>
+        </div>
+      ) : null}
       {connecting ? (
         <SubscriptionConnect
           provider={provider}
@@ -1416,7 +1483,11 @@ function ProviderRow({
       <ConfirmDialog
         open={confirmDisconnect}
         onOpenChange={setConfirmDisconnect}
-        title={`Disconnect ${name}?`}
+        title={
+          subscription?.backupHealth
+            ? 'Disconnect both Claude plans?'
+            : `Disconnect ${name}?`
+        }
         description={
           runs
             ? `Threads run on OpenComputer credits (${agent.managedModel}) until you connect one again.`

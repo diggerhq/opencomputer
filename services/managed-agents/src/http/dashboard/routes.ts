@@ -185,6 +185,8 @@ export async function routeComputerDashboard(
     "GET /v1/computer",
     "POST /v1/computer",
     "GET /v1/computer/sessions",
+    "PUT /v1/computer/agent/claude/backup",
+    "DELETE /v1/computer/agent/claude/backup",
     "PUT /v1/computer/agent/claude",
     "DELETE /v1/computer/agent/claude",
     "POST /v1/computer/agent/claude/resume",
@@ -213,12 +215,20 @@ export async function routeComputerDashboard(
   if (route === "GET /v1/computer") return json(await body(env, accountId, identity.userId));
 
   // Work 081. The token is in the request body only: never logged, never echoed.
-  if (route === "PUT /v1/computer/agent/claude") {
+  if (route === "PUT /v1/computer/agent/claude" || route === "PUT /v1/computer/agent/claude/backup") {
     const input = await agentBody(request);
     if (input instanceof Response) return input;
-    const result = await computer.agentConnect(accountId, identity.userId, input.token);
+    const result = route.endsWith("/backup")
+      ? await computer.agentClaudeBackup(accountId, identity.userId, "connect", input.token)
+      : await computer.agentConnect(accountId, identity.userId, input.token);
+    if (!result) return problem(500, "backup_failed", "Could not connect the backup.");
     if (!result.ok) return problem(result.status, result.code, result.message);
     return json({ agent: result.agent, verified: result.verified, via: result.via });
+  }
+  if (route === "DELETE /v1/computer/agent/claude/backup") {
+    const result = await computer.agentClaudeBackup(accountId, identity.userId, "disconnect");
+    if (result && !result.ok) return problem(result.status, result.code, result.message);
+    return new Response(null, { status: 204 });
   }
   if (route === "DELETE /v1/computer/agent/claude") {
     await computer.agentDisconnect(accountId, identity.userId);

@@ -46,6 +46,7 @@ const agentSubscriptionSchema = z.object({
   // `codex` is a ChatGPT plan running Codex (work 082).
   provider: subscriptionProviderSchema,
   health: agentSubscriptionHealthSchema,
+  backupHealth: agentSubscriptionHealthSchema.optional(),
   limitedUntil: z.string().optional(),
   setAt: z.string(),
   /** ChatGPT only: the plan from the login ("plus", "pro"…). */
@@ -260,12 +261,20 @@ export async function unlinkComputerSlack() {
  * (about 9 s at worst) and answers in every branch, so this is never aborted:
  * an abort could cancel the save and make "Saved" untrue.
  */
-export function connectClaudeSubscription(token: string) {
+export function connectClaudeSubscription(token: string, backup = false) {
   return apiFetch(
-    '/managed-agents/computer/agent/claude',
+    backup
+      ? '/managed-agents/computer/agent/claude/backup'
+      : '/managed-agents/computer/agent/claude',
     { method: 'PUT', body: JSON.stringify({ token }) },
     computerAgentConnectSchema,
   )
+}
+
+export async function removeClaudeBackup() {
+  await apiFetch('/managed-agents/computer/agent/claude/backup', {
+    method: 'DELETE',
+  })
 }
 
 export async function disconnectClaudeSubscription() {
