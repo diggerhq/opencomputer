@@ -104,6 +104,18 @@ describe("GitHub App credentials", () => {
     expect(String(init.body)).not.toMatch(/repositories|repository_ids/);
   });
 
+  it("says which repositories a narrowed token is for, by the ids GitHub gave", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json(
+        { token: "opaque-token", expires_at: "2026-09-11T20:00:00Z", repositories: [{ id: 101, full_name: "acme/api", private: true }] },
+        { status: 201 },
+      ),
+    ));
+    await expect(
+      mintGitHubInstallationToken({ appJwt: "app-jwt", installationId: 123, permissions: { contents: "read" }, repositories: ["api"] }),
+    ).resolves.toMatchObject({ repositories: [{ id: 101, fullName: "acme/api" }] });
+  });
+
   it("reads the repository selection owned by a GitHub installation", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       Response.json({

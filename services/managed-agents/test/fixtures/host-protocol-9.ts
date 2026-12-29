@@ -59,6 +59,7 @@ type Carried = {
   refuseRoute: Same<Nine.RefuseRoute9, Extract<ModelRoute, { mode: "refuse" }>>;
   observed: Same<Omit<Nine.ModelObserved9, "sessionId">, Omit<ModelObserved, "sessionKey">>;
   delta: Same<Nine.Delta9, CalvinDelta>;
+  checkedOut: Same<From9<"checked-out">, Extract<CalvinHostToGateway, { t: "checked-out" }>>;
   token: Same<Omit<From9<"token">, "sessionId">, Omit<Extract<CalvinHostToGateway, { t: "token" }>, "sessionKey">>;
   previewRequest: Same<From9<"preview">["req"], CalvinPreviewRequest>;
   harness: Same<Harness9, CalvinHarness>;
@@ -192,6 +193,7 @@ export const toGateway: { [T in ToGateway]: Array<Pair<Extract<CalvinHostToGatew
     { eight: { t: "token", id: "r6", repos: ["acme/web"] }, nine: { t: "token", id: "r6", repos: ["acme/web"] } },
     { eight: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C0GENERAL1-1791000000-000100/turns.json" }, nine: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C0GENERAL1-1791000000-000100/turns.json" } },
   ],
+  "checked-out": [{ eight: { t: "checked-out", sessionId: SLACK_ID, repos: ["acme/web"] }, nine: { t: "checked-out", sessionId: SLACK_ID, repos: ["acme/web"] } }],
   preview: [{ eight: { t: "preview", id: "r8", from: PLAIN_ID, req: { port: 3000 } }, nine: { t: "preview", id: "r8", sessionId: PLAIN_ID, req: { port: 3000 } } }],
   unpreview: [{ eight: { t: "unpreview", id: "r9", from: SLACK_KEY, req: { name: "demo" } }, nine: { t: "unpreview", id: "r9", sessionId: SLACK_ID, req: { name: "demo" } } }],
   "secret-request": [{ eight: { t: "secret-request", id: "r10", from: SLACK_KEY, req: { name: "NPM_TOKEN", reason: "publish" } }, nine: { t: "secret-request", id: "r10", sessionId: SLACK_ID, req: { name: "NPM_TOKEN", reason: "publish" } } }],

@@ -275,6 +275,8 @@ export function decode(raw: { t: string }, rows: BridgeRows): Decoded {
       const row = rows.byId(sessionId);
       return row ? { frame: { ...rest, sessionKey: row.key } } : { refused: UNKNOWN_SESSION, answer: { t: "token", id: frame.id, error: UNKNOWN_SESSION } };
     }
+    case "checked-out":
+      return rows.byId(frame.sessionId) ? { frame } : { refused: UNKNOWN_SESSION };
     case "preview":
     case "unpreview":
     case "secret-request":
