@@ -18,18 +18,23 @@ export function ServiceCard({
   return (
     <Panel>
       <section aria-label={title}>
-        <div className="flex items-center gap-4 px-5 py-4">
-          <div className="bg-muted text-foreground flex size-9 shrink-0 items-center justify-center rounded-md">
-            {icon}
-          </div>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-semibold">{title}</h2>
-            <div className="text-muted-foreground mt-0.5 truncate text-sm">
-              {summary}
+        {/* Where the actions leave the title no room, they go under it. */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
+          <div className="flex min-w-0 flex-1 basis-56 items-center gap-4">
+            <div className="bg-muted text-foreground flex size-9 shrink-0 items-center justify-center rounded-md">
+              {icon}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-semibold">{title}</h2>
+              <div className="text-muted-foreground wide:truncate mt-0.5 text-sm">
+                {summary}
+              </div>
             </div>
           </div>
           {actions ? (
-            <div className="flex shrink-0 items-center gap-1">{actions}</div>
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              {actions}
+            </div>
           ) : null}
         </div>
         {children ? <div className="border-t">{children}</div> : null}

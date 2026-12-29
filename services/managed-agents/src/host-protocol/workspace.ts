@@ -1,5 +1,7 @@
 // The organization's workspace definition: the repositories a host clones.
 
+import type { PublishedBot9 } from "../../../../computer/contracts/host/frames.js";
+
 /** One repository of a workspace definition (calvin `WorkspaceRepo`). */
 export interface WorkspaceRepo {
   name: string;
@@ -30,17 +32,8 @@ export interface WorkspaceRepo {
   pushedAt?: string;
 }
 
-/** The published bot a session runs as, and every repository it may have (`PublishedBot9`, computer/contracts/host/frames.ts). */
-export interface PublishedBot {
-  id: string;
-  /**
-   * Which `repos` this is: when the list last changed (ms since the epoch), and always more than the last. The host follows
-   * none older than one it has seen, and refuses a new one over a minute ahead of its clock.
-   */
-  revision: number;
-  /** In any order. */
-  repos: Pick<WorkspaceRepo, "name" | "remote" | "branch">[];
-}
+/** The published bot a session runs as, and every repository it may have. The host's own declaration: what it refuses a frame without cannot be missed here. */
+export type PublishedBot = PublishedBot9;
 
 /**
  * The organization's workspace definition, sent in `welcome` (calvin
