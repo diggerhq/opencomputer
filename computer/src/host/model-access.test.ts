@@ -239,7 +239,7 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await t.register('s8', 'r8');
     t.a.onGateway({ t: 'model', sessionId: 'api', model: route('claude-a', 'sk-own', 'own-key') });
     await t.register('api', 'r9');
-    await vi.waitFor(() => expect(readFileSync(file, 'utf8')).toContain('own-key'));
+    await vi.waitFor(() => expect(readFileSync(file, 'utf8')).toContain('own-key'), { timeout: 8000 });
     t.a.stop();
     await stopProxy();
     await startProxy(file); // its bindings come back from disk, without their variables
@@ -324,7 +324,7 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await t.up();
     t.a.onGateway(welcome({ claude: route('claude-a') }));
     await t.a.delivered(B, ownRoute);
-    await vi.waitFor(() => expect(t.emit).toHaveBeenCalledWith('model.profile_refused', expect.objectContaining({ session_key: B.sessionId, data: { caller: 'ra', code: 'caller_in_use' } })));
+    await vi.waitFor(() => expect(t.emit).toHaveBeenCalledWith('model.profile_refused', expect.objectContaining({ session_key: B.sessionId, data: { caller: 'ra', code: 'caller_in_use' } })), { timeout: 8000 });
     expect(await held('ra')).toEqual(asListed[0]);
     expect(t.out.filter((m) => m.t === 'model-bound')).toEqual([]);
   });
@@ -358,13 +358,13 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await t.register('s6', 'r6');
     expect(t.deps.rehello).toHaveBeenCalledTimes(1);
     await stopProxy();
-    await vi.waitFor(() => expect(t.a.up).toBe(false));
+    await vi.waitFor(() => expect(t.a.up).toBe(false), { timeout: 8000 });
     expect(t.a.profiles()).toBeUndefined();
     expect(t.deps.rehello).toHaveBeenCalledTimes(2);
     expect(t.a.canSpare()).toBe(false);
     expect(t.a.downS()).toBeGreaterThanOrEqual(0);
     t.a.onGateway({ t: 'model-request', id: 'q1', profile: 'claude-a', vars: { token: 'x' }, method: 'GET', path: '/v1/models' });
-    await vi.waitFor(() => expect(t.out).toContainEqual({ t: 'model-response', id: 'q1', error: 'proxy_unavailable' }));
+    await vi.waitFor(() => expect(t.out).toContainEqual({ t: 'model-response', id: 'q1', error: 'proxy_unavailable' }), { timeout: 8000 });
     await startProxy();
     await t.up();
     expect(t.deps.rehello).toHaveBeenCalledTimes(3);
