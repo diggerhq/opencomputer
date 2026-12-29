@@ -114,10 +114,12 @@ describe("a published bot", () => {
     const a = member("usr_a", name);
     await org.access(PUB);
     await runInDurableObject(org, (_o, state) => publish(sqlOf(state.storage), PUB, name));
-    const say = (id: string, p: Principal, key: string, kind: "turn" | "dismiss" = "turn") => e.SESSION_LOG.getByName(id).accept(p, { id: key, kind, body: kind === "turn" ? { input: "Hello" } : { entryId: "x" } });
+    const say = (id: string, p: Principal, key: string, kind: "turn" | "dismiss" | "resume" = "turn") => e.SESSION_LOG.getByName(id).accept(p, { id: key, kind, body: kind === "turn" ? { input: "Hello" } : { entryId: "x" } });
     const closed = { ok: false, code: "refused", reason: "bot_closed" };
     expect(await say(MINE, a, "tn_000000000001")).toEqual(closed);
     expect(await say(PUB, platformPrincipal(name), "tn_000000000002")).toEqual(closed);
+    // One that was suspended is not set going again either.
+    expect(await say(MINE, a, "re_1", "resume")).toEqual(closed);
     // What stops or tidies is no message.
     expect(await say(MINE, a, "ds_1", "dismiss")).not.toMatchObject(closed);
     // Opened in Org, and the log not told yet: it asks before it refuses.

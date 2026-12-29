@@ -8,11 +8,12 @@ import type { LiveRpc } from "../live/contract.js";
 import type { SessionLogRpc } from "../session-log/contract.js";
 import type { SlackRpc } from "../slack/contract.js";
 import type { OrgEnv } from "./durable-object.js";
+import { membersAmong } from "./members.js";
 import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
 
 /** Every call Org makes out. A test replaces members of it. */
 export interface OrgOut {
-  computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "setSurfaces" | "changed" | "accessCarry" | "botGrants" | "putBotGrant" | "removeBotGrant">;
+  computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "setSurfaces" | "changed" | "accessCarry" | "botGrants" | "givableToBot" | "putBotGrant" | "removeBotGrant">;
   log(sessionId: string): Pick<SessionLogRpc, "setAccess" | "accept" | "destroy" | "events">;
   slack(): Pick<SlackRpc, "announce" | "notify" | "sessionGone" | "dropBotApp">;
   live(): Pick<LiveRpc, "publish">;
@@ -29,6 +30,8 @@ export interface OrgOut {
   account(): TokenMinter | null;
   /** The attachments' object store, or null where none is configured: a delete is then nothing to do. */
   attachments(): Attachments | null;
+  /** Those of `people` who are members of the organization; null where there is no edge to ask. Throws when it does not answer. */
+  members(people: string[]): Promise<string[] | null>;
   fetch: Fetch;
 }
 
@@ -58,6 +61,7 @@ export function orgOut(env: () => OrgEnv, org: () => string): OrgOut {
       env().WORK_INDEX ? ((env().WORK_INDEX!.getByName(org()) as unknown as { repository(): Promise<StoredRepository | null> }).repository()) : null,
     account: () => (env().ACCOUNTS ? (env().ACCOUNTS!.getByName(org()) as unknown as TokenMinter) : null),
     attachments: () => attachmentsOf(env()),
+    members: (people) => membersAmong(env(), org(), people),
     fetch: (url, init) => fetch(url, init),
   };
 }

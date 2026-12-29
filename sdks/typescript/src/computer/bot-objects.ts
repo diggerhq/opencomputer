@@ -268,11 +268,15 @@ export interface BotsClient {
   update(bot: string, body: BotSettings & { audience?: BotAudience }, o?: WriteOptions): Promise<Bot>;
   /**
    * Makes a published bot from a private one of yours, which goes on as it was. The same again, with any
-   * `idempotencyKey`, gives the same bot, and finishes one that was refused part way. `Refused` over an entry says
-   * which in `grant`, and why in `reason`.
+   * `idempotencyKey`, gives the same bot. Everything is checked first, and a refused one makes nothing. `Refused` over an
+   * entry says which in `grant`, and why in `reason`; `not_found` has no `reason`. With a `bot`, one was made and is
+   * not open: publish again to finish it, or `delete` it.
    */
   publish(bot: string, body: PublishBotBody, o?: WriteOptions): Promise<Bot>;
-  /** Ends it and its conversations. They can still be read; `create({ from })` opens it again. */
+  /**
+   * Ends a private bot and its conversations. They can still be read; `create({ from })` opens it again. Removes one that
+   * is still `publishing`. `Refused` for a published one: ending its session ends it, for good.
+   */
   delete(bot: string, o?: WriteOptions): Promise<void>;
   /** Tells the bot something without a conversation: it owes no reply. One it could not be given within a day is dropped. */
   tell(bot: string, text: string, o?: WriteOptions): Promise<{ turnId: string }>;
