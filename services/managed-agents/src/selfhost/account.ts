@@ -105,6 +105,9 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> impl
   async giveConnectionToBot(): Promise<"not_found"> {
     return "not_found";
   }
+  async givableToBot([first]: { connectionId: string }[]): Promise<{ connectionId: string; refused: "not_found" } | null> {
+    return first ? { connectionId: first.connectionId, refused: "not_found" } : null;
+  }
   async takeConnectionFromBot(): Promise<void> {}
   async getConnection(): Promise<null> {
     return null;

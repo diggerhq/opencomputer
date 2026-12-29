@@ -33,7 +33,7 @@ import { iso, isoOrNull } from "./iso.js";
 import { IDEM_TTL_MS } from "./limits.js";
 import { docOf } from "./mutations/doc.js";
 import { runMutation } from "./mutations/run.js";
-import { makeBot } from "./mutations/thread.js";
+import { deleteThread, makeBot } from "./mutations/thread.js";
 import { hearing, needsFor, readNeed } from "./needs.js";
 import { parse } from "./parse-json.js";
 import { descendantsOf, isConversation, readSession, topOf, type SessionRec } from "./records.js";
@@ -45,7 +45,7 @@ import { isMember, memberSees, ownsSession, seesSession, seesSql, writesSession 
 
 // ------------------------------------------------------------------ what a caller may reach
 
-const noBot = (): Refusal => refusal("not_found", 404, "No such bot.");
+export const noBot = (): Refusal => refusal("not_found", 404, "No such bot.");
 const noConversation = (): Refusal => refusal("not_found", 404, "No such conversation.");
 export const ownerOnly = (message: string): Refusal => refusal("forbidden", 403, message, { reason: "owner_only" });
 export const NOBODYS_KEY = "This API key does not say who made it. Use a key the bot's owner made.";
@@ -114,6 +114,18 @@ export function grantable(sql: Sql, p: Principal, id: string, giving: boolean): 
   if (refused) return refused;
   const published = listed(bot);
   return isRefusal(published) || !giving ? published : unlessEnded(published);
+}
+
+/** A published bot that never opened, for its owner to delete; null when `id` is anything else. */
+export function unopened(sql: Sql, p: Principal, id: string): SessionRec | null {
+  const bot = botFor(sql, p, id);
+  return !isRefusal(bot) && isPublished(bot) && bot.opened_at === null && ownsSession(p, bot) ? bot : null;
+}
+
+/** It goes with all that is beneath it: nobody has talked to it. What it was given its stores forget first (durable-object.ts). */
+export function removeUnopened(tx: Tx, bot: SessionRec): void {
+  for (const s of descendantsOf(tx.sql, bot.id).reverse()) deleteThread(tx, s);
+  deleteThread(tx, bot);
 }
 
 /** A published bot, for its card: its owner, and whoever may talk to it now. It is no history: one taken out keeps what was said, and not this. */
@@ -406,6 +418,7 @@ function run(tx: Tx, p: Principal, w: OneWrite, edge: WriteEdge): Reply<BotWritt
       const bot = botFor(sql, p, w.bot);
       if (isRefusal(bot)) return bot;
       if (!ownsSession(p, bot)) return ownerOnly("Only the bot's owner ends it.");
+      if (isPublished(bot) && bot.opened_at === null) return removeUnopened(tx, bot), { ok: true, op: "deleted" };
       if (isPublished(bot)) return refusal("refused", 409, NOT_DELETED, { reason: "published" });
       return (bot.done_at === null ? mutation(tx, p, "thread.done", { sid: bot.id }) : null) ?? { ok: true, op: "deleted" };
     }

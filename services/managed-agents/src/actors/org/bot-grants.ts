@@ -16,7 +16,7 @@ import { NOBODY, type Principal } from "../../auth/principal.js";
 import { idem } from "../../durable/idempotency.js";
 import type { Refusal, Reply } from "../../durable/rpc-reply.js";
 import type { Sql } from "../../durable/sql.js";
-import type { BotGrant, BotGrantChange, GrantsAfter } from "../computer/contract.js";
+import type { BotGrant, BotGrantChange, EntryRefused, GrantsAfter } from "../computer/contract.js";
 import type { GiveRefusal } from "../../edge/bot-grants.js";
 import { ownerChanged } from "./asks.js";
 import { admissionChanged, audienceOfBot, isPublished, needsAdmin, stateOf } from "./bot-state.js";
@@ -32,13 +32,14 @@ import type { Tx } from "./tx.js";
 const notPublished = (): Refusal => refusal("refused", 409, "Only a published bot has a list of what it can use: a private one uses what its owner does.", { reason: "not_published" });
 export const ownerCannotGive = (): Refusal => refusal("forbidden", 403, "Only an organization admin can let a bot for everyone use a connection.", { reason: "owner_cannot_give" });
 
-export const REFUSED: Record<GiveRefusal, () => Refusal> = {
+export const REFUSED: Record<EntryRefused["refused"], () => Refusal> = {
   not_found: () => refusal("not_found", 404, "You have no such connection, or the organization's GitHub App does not reach the repository."),
   not_connected: () => refusal("refused", 409, "The connection is not connected, or not one a bot can use.", { reason: "not_connected" }),
   no_approved_tools: () => refusal("refused", 409, "None of the connection's tools is approved now. Approve some first.", { reason: "no_approved_tools" }),
   tool_not_approved: () => refusal("refused", 409, "A tool has changed, or is not there any more. Read the connector's tools again and approve them as they are.", { reason: "tool_not_approved" }),
   no_tools: () => refusal("invalid_request", 400, "tools is for a connector: this connection is used as a whole.", { field: "tools" }),
   limit_reached: () => refusal("refused", 409, "The bot has as many secrets as a bot can have. Take one away first.", { reason: "limit_reached" }),
+  same_account: () => refusal("refused", 409, "Another connection in grants is to the same account, and a bot has one of them. Leave one out.", { reason: "same_account" }),
 };
 
 export const COMMITS_LOST = "Commits the bot has not pushed to this repository will be lost.";
@@ -96,6 +97,16 @@ export function audienceIn(raw: unknown): BotAudience | null {
   if (!people.every((m): m is string => typeof m === "string" && MEMBER_ID.test(m) && m !== NOBODY)) return null;
   return { people: [...new Set(people)].sort() };
 }
+
+/** Those `raw` lets in who are to be members: not the owner, nor one `now` has already, who may have left since. */
+export function letIn(raw: unknown, owner: string, now: BotAudience | null): string[] {
+  const audience = audienceIn(raw);
+  if (audience === null || audience === "org") return [];
+  const had = new Set([owner, ...(now === null || now === "org" ? [] : now.people)]);
+  return audience.people.filter((m) => !had.has(m));
+}
+
+export const noMember = (id: string): Refusal => refusal("invalid_request", 400, `${id} is not a member of this organization.`, { field: "audience", reason: "unknown_member" });
 
 /**
  * Who may talk to `bot` from here on. `connected`: whether it can use a connection, as the Computer said in this turn.

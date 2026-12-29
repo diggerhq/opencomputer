@@ -18,17 +18,18 @@ import { unavailable } from "../../durable/unavailable.js";
 import { type GrantsAfter, type StartSpec } from "../computer/contract.js";
 import type { BotAudience } from "../../api-objects/bot.js";
 import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type GrantWrite, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
-import { type Reply } from "../../durable/rpc-reply.js";
+import { type Refusal, type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
 import type { GrantKind } from "../../api-objects/bot.js";
 import { macOf } from "../../crypto/seal.js";
 import { askStart, gave, GIVE_CALL, toGive } from "./asks.js";
-import { subjectOf } from "./bot-state.js";
+import { audienceOfBot, subjectOf } from "./bot-state.js";
 import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as grants from "./bot-grants.js";
 import * as bots from "./bots.js";
+import type { MembersEnv } from "./members.js";
 import * as publishing from "./publish.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
@@ -63,7 +64,7 @@ import * as work from "./work.js";
 
 export type { OrgOut } from "./out.js";
 
-export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
+export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & MembersEnv & {
   /** For the digest a repeated write of a bot's secret is known by (writeGrant). */
   BLUE_CHANNEL_ENCRYPTION_KEY?: string;
   SERVERLESS_AGENTS_DB?: D1Database;
@@ -771,20 +772,63 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async writeBot(p: Principal, asked: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
     this.seen(p);
     if (asked.op === "publish") return this.publishBot(p, { ...asked, audience: await memberIds(asked.audience) }, edge);
+    if (asked.op === "delete") return this.deleteBot(p, asked, edge);
     if (asked.op !== "update" || asked.patch.audience === undefined) return this.wroteBot(p, asked, edge);
     const w = { ...asked, patch: { ...asked.patch, audience: await memberIds(asked.patch.audience) } };
     return this.inTurn(w.bot, async () => {
-      const bot = w.patch.audience === "org" ? bots.grantable(this.sql, p, w.bot, true) : null;
-      const list = bot && !("ok" in bot) ? await this.out.computer(bot.machine!).botGrants(bot.id) : [];
+      const bot = bots.grantable(this.sql, p, w.bot, true);
+      // Whoever may not change it is told so by the write.
+      if ("ok" in bot) return this.wroteBot(p, w, edge);
+      const stranger = await this.stranger(grants.letIn(w.patch.audience, bot.owner, audienceOfBot(bot)));
+      if (stranger) return stranger;
+      const list = w.patch.audience === "org" ? await this.out.computer(bot.machine!).botGrants(bot.id) : [];
       return this.wroteBot(p, w, edge, list.some((g) => g.kind === "connection"));
     });
   }
 
-  /** The published bot is made closed, given its entries one by one, and opened (publish.ts). */
+  /** Why these people cannot be let in, when one is no member; null when all may be. */
+  private async stranger(people: string[]): Promise<Refusal | null> {
+    if (people.length === 0) return null;
+    try {
+      const members = await this.out.members(people);
+      const none = members && people.find((m) => !members.includes(m));
+      return none ? grants.noMember(none) : null;
+    } catch (error) {
+      this.emit("org.members_unread", { error: errorText(error) }, "warn");
+      return { ok: false, code: "unavailable", status: 503, message: "Who is a member could not be checked. Try again.", retryAfterMs: 5_000 };
+    }
+  }
+
+  private async deleteBot(p: Principal, w: Extract<bots.OneWrite, { op: "delete" }>, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+    const from = bots.unopened(this.sql, p, w.bot)?.published_from;
+    if (!from) return this.wroteBot(p, w, edge);
+    // After the publish that may be making it: as that takes its turns, the bot it is of first.
+    return this.inTurn(from, () => this.inTurn(w.bot, async () => {
+      if (bots.unopened(this.sql, p, w.bot)) await this.takeAll(w.bot);
+      return this.wroteBot(p, w, edge);
+    }));
+  }
+
+  /** All that a bot which is to go was given, out of its stores. */
+  private async takeAll(bot: string): Promise<void> {
+    const computer = this.out.computer(this.org);
+    for (const { kind, id } of await computer.botGrants(bot)) await computer.removeBotGrant({ bot, kind, id });
+  }
+
+  /** What is asked for is checked; then the published bot is made closed, given its entries one by one, and opened (publish.ts). */
   private async publishBot(p: Principal, w: publishing.Publish, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
     const [hash, content] = [await hashOf(w), await hashOf(publishing.contentOf(w))];
     return this.inTurn(w.bot, async () => {
-      const going = publishing.beforePublish(this.sql, p, w, edge.idem, hash, content);
+      const before = () => publishing.beforePublish(this.sql, p, w, edge.idem, hash, content);
+      const asked = before();
+      if ("ok" in asked) return asked;
+      const computer = this.out.computer(this.org);
+      const refusedEntry = w.grants.length === 0 ? null : await computer.givableToBot({ owner: asked.source.owner, grants: w.grants });
+      const wrong = refusedEntry ? publishing.notGiven(refusedEntry) : await this.stranger(grants.letIn(asked.audience, asked.source.owner, null));
+      // `bot`: the one an earlier try left, which is still there to finish or to delete.
+      if (wrong) return { ...wrong, ...(asked.closed ? { bot: asked.closed.id } : {}) };
+      // Again, for what changed while the others were asked.
+      const going = before();
       if ("ok" in going) return going;
       const id = going.closed?.id ?? mintId("cs");
       const rows = going.closed ? [] : await surfaces.newSurfaces(id, p, undefined);
@@ -793,9 +837,14 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (!refused.ok) return refused;
         if (!going.closed) this.reportSessionCreated(p, id, edge.analyticsUserId, false);
 
-        // A refusal from here on leaves the bot closed, and says which it is.
-        const left = <T extends object>(r: T): T => ({ ...r, bot: id });
-        const computer = this.out.computer(this.org);
+        // A refusal from here on leaves the bot closed, and says which it is; or takes it away, when nobody could finish it.
+        const left = async (r: Refusal): Promise<Refusal> => {
+          const gone = publishing.sourceGone(this.sql, w);
+          if (!gone) return { ...r, bot: id };
+          await this.takeAll(id);
+          this.settle((tx) => bots.removeUnopened(tx, readSession(tx.sql, id)!));
+          return gone;
+        };
         const changed = (out: GrantsAfter) => {
           this.settle((tx) => grants.changed(tx, readSession(tx.sql, id)!, out.changes));
           return out.grants;
@@ -804,7 +853,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         for (const { kind, id: entry } of publishing.leftOver(list, w.grants)) list = changed(await computer.removeBotGrant({ bot: id, kind, id: entry }));
         for (const g of w.grants) {
           const out = await computer.putBotGrant({ bot: id, owner: going.source.owner, ...g });
-          if ("refused" in out) return left(publishing.notGiven(out.refused, g));
+          if ("refused" in out) return left(publishing.notGiven({ ...g, refused: out.refused }));
           list = changed(out);
         }
         const opened = publishing.notAll(list, w.grants) ?? this.settle((tx) => publishing.openPublished(tx, p, w, id, edge.idem, hash));

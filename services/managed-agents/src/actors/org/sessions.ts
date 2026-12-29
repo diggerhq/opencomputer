@@ -98,7 +98,7 @@ export function parseAccess(sql: Sql, value: unknown): SessionAccess | Refusal {
   if (given.length > ACCESS_PEOPLE_MAX) return bad("access.people", `At most ${ACCESS_PEOPLE_MAX} people.`);
   const people: string[] = [];
   for (const entry of given as string[]) {
-    // An email names the member who owns a session with it; a member id is taken as given (one who is not a member is refused by the edge).
+    // An email names the member who owns a session with it; a member id is taken as given: one who is no member has no way in.
     const id = MEMBER_ID.test(entry)
       ? entry
       : entry.includes("@")

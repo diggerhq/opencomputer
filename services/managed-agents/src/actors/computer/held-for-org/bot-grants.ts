@@ -6,8 +6,8 @@
 // sends one change to a bot at a time: what a change did is told by the list before it and after it.
 
 import { isDeepStrictEqual } from "node:util";
-import type { BotConnection, GiveConnection, GiveRefusal } from "../../../edge/bot-grants.js";
-import type { BotGrant, BotGrantChange, ComputerRpc, GrantsAfter, PutBotGrant, RepositoryRights } from "../contract.js";
+import type { BotConnection, GiveConnection, GiveRefusal, NotGivable } from "../../../edge/bot-grants.js";
+import type { BotGrant, BotGrantChange, ComputerRpc, EntryRefused, GrantsAfter, PutBotGrant, RepositoryRights } from "../contract.js";
 import type { SecretActor, SecretsStore } from "./secrets/secrets-store.js";
 
 interface Repository {
@@ -19,12 +19,15 @@ export interface BotGrantDeps {
   account(): {
     botConnections(bot: string): Promise<BotConnection[]>;
     giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
+    givableToBot(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): Promise<NotGivable | null>;
     takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
   };
   /** Every id a member holds connections under. */
   ownersOf(member: string): string[];
   /** The bot's repositories, and when each was added. */
   rows(bot: string): (Repository & { rights: RepositoryRights; at: number })[];
+  /** What the organization's installations grant, asked of GitHub now, as `put` asks. */
+  reached(): Promise<{ id?: number }[]>;
   put(bot: string, id: number, rights: RepositoryRights): Promise<Repository | null>;
   remove(bot: string, id: number): Promise<void>;
   /** What the organization's GitHub installations grant: as last listed, and listed again (undefined: it was a moment ago). */
@@ -49,6 +52,18 @@ export class BotGrants {
       ...(await this.repositories(bot)),
       ...this.deps.secrets.botRows(bot).map(({ name, file, at }): BotGrant => ({ kind: "secret", id: name, name, label: name, rights: "use", ...(file ? { file } : {}), available: true, addedAt: new Date(at).toISOString() })),
     ].sort((a, b) => (a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : a.id < b.id ? -1 : 1));
+  }
+
+  /** The first of `grants` that a bot of `owner`'s would not be given, asked before there is a bot. Writes nothing. */
+  async givable({ owner, grants }: { owner: string; grants: Pick<PutBotGrant, "kind" | "id" | "tools">[] }): Promise<EntryRefused | null> {
+    const connections = grants.filter((g) => g.kind === "connection");
+    const refused = connections.length === 0 ? null : await this.deps.account().givableToBot(connections.map(({ id, tools }) => ({ connectionId: id, owners: this.deps.ownersOf(owner), ...(tools ? { tools } : {}) })));
+    if (refused) return { kind: "connection", id: refused.connectionId, refused: refused.refused };
+    const repositories = grants.filter((g) => g.kind === "repository");
+    if (repositories.length === 0) return null;
+    const reached = new Set((await this.deps.reached()).map((r) => String(r.id)));
+    const none = repositories.find((g) => !REPOSITORY_ID.test(g.id) || !reached.has(g.id));
+    return none ? { kind: "repository", id: none.id, refused: "not_found" } : null;
   }
 
   async put({ bot, owner, kind, id, tools, rights = "read", secret, via, asked }: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }> {
