@@ -496,9 +496,10 @@ export interface OrgRpc {
   botUses(p: Principal, bot: string, q: { limit?: number; cursor?: string }): Promise<Reply<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }>>;
   /**
    * Whether the caller may do this about the bot's own Slack app, which only a published bot has (design 031, 7); the
-   * app itself is the Slack actor's. `add` and `remove` are its owner's; a bot that ended can still have its app removed.
+   * app itself is the Slack actor's. `add` and `remove` are its owner's; a bot that ended or is suspended can still have its app removed.
+   * `adds`: whether the caller may add it, now.
    */
-  botForSlack(p: Principal, bot: string, act: BotSlackAct): Promise<Reply<{ name: string; owner: boolean }>>;
+  botForSlack(p: Principal, bot: string, act: BotSlackAct): Promise<Reply<{ name: string; adds: boolean }>>;
   /** Every write of the bots API, under one `Idempotency-Key` rule. */
   writeBot(p: Principal, w: BotWrite, edge: { idem?: string; trace?: string; person?: CreateSession["person"]; analyticsUserId?: string }): Promise<Reply<BotWritten & { replayed: boolean }>>;
 

@@ -62,8 +62,8 @@ function rowOf(sql: Sql, bot: string): Row | null {
 
 export const redirectOf = (at: BotAppsAt) => `${at.origin}/api/managed-agents/computer/slack/apps/callback`;
 
-/** `owner`: whether the bot's owner asks, who alone is given the link to allow it. */
-export async function botApp(at: BotAppsAt, bot: string, owner: boolean): Promise<BotSlack> {
+/** `link`: whether who asks may put it in Slack, and so is given the link to allow it. */
+export async function botApp(at: BotAppsAt, bot: string, link: boolean): Promise<BotSlack> {
   const row = rowOf(at.sql, bot);
   if (!row) return { state: "none" };
   const teamId = row.team_id ?? settings.get(at.sql, "slackTeamId");
@@ -73,7 +73,7 @@ export async function botApp(at: BotAppsAt, bot: string, owner: boolean): Promis
     attempt: row.attempt,
     state: row.state,
     since: new Date(row.since).toISOString(),
-    ...(owner && click
+    ...(link && click
       ? {
           installUrl: slackAuthorizationUrl({
             clientId: row.client_id!,
@@ -120,8 +120,8 @@ export async function startBotApp(at: BotAppsAt, ask: StartBotApp): Promise<Repl
     const code = error instanceof SlackApiError ? rejection(error) : null;
     if (code) became("failed", code);
     else became("unknown", null);
-    // Slack's own code alone: the token is in no log.
-    console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_not_made", bot: ask.bot, attempt, outcome: code ? "failed" : "unknown", error: error instanceof SlackApiError ? error.code : "internal" }));
+    // Slack's own code, and where in our manifest it points: the token is in no log.
+    console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_not_made", bot: ask.bot, attempt, outcome: code ? "failed" : "unknown", error: error instanceof SlackApiError ? error.code : "internal", ...(error instanceof SlackApiError && error.manifestErrors?.[0]?.pointer ? { at: error.manifestErrors[0].pointer.slice(0, 120) } : {}) }));
   }
   return { ok: true, slack: await botApp(at, ask.bot, true), made: true };
 }
@@ -169,10 +169,16 @@ function rejection(error: SlackApiError): FailureCode | null {
     case "slack_rate_limited":
       return "rate_limited";
     case "slack_manifest_rejected":
-      return "app_not_accepted";
+      return faultOf(error.manifestErrors?.[0]?.pointer ?? "");
     default:
       return "token_not_accepted";
   }
+}
+
+/** What of the app Slack refused, by where in the manifest it points. */
+function faultOf(pointer: string): FailureCode {
+  if (/\/(display_)?name$/.test(pointer)) return "name_not_accepted";
+  return /url/.test(pointer) ? "address_not_accepted" : "app_not_accepted";
 }
 
 function words(code: FailureCode, name: string, team: string): string {
@@ -185,8 +191,12 @@ function words(code: FailureCode, name: string, team: string): string {
       return `Slack did not accept that token. Make a new one for ${team}'s Slack and paste it.`;
     case "rate_limited":
       return "Slack is asking us to slow down. Try again in a minute.";
+    case "name_not_accepted":
+      return `Slack did not accept "${name}" as an app's name. Rename the bot and try again.`;
+    case "address_not_accepted":
+      return "Slack could not use the address where OpenComputer listens for it. Your token is fine, and so is the bot. Try again in a minute; if it stays, tell whoever runs OpenComputer for you.";
     case "app_not_accepted":
-      return `Slack did not accept an app named "${name}". Rename the bot and try again.`;
+      return "Slack did not accept the app as we described it. That is ours to fix: your token is fine, and so is the bot.";
     case "not_allowed":
       return `Nobody clicked Allow for ${name}. Open Slack's page again, or ask an admin of ${team}'s Slack to.`;
     case "not_completed":

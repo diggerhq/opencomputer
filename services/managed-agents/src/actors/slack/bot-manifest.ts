@@ -3,13 +3,13 @@
 
 const NAME_MAX = 35;
 
-/** Public channels and its own direct messages, the names of who speaks, and what it says; no search, no private channel. */
+/** Why each is asked for is in design 031, 6.3. One that is added needs a click of every owner whose bot is in Slack. */
 export const BOT_SCOPES = ["app_mentions:read", "channels:history", "channels:read", "chat:write", "files:read", "files:write", "im:history", "im:read", "im:write", "reactions:write", "users:read"] as const;
 const EVENTS = ["app_mention", "app_uninstalled", "message.channels", "message.im", "tokens_revoked"] as const;
 
-/** A bot's name as Slack takes one: on one line, at most 35 characters. */
+/** A bot's name as Slack takes one: on one line, nothing in it that cannot be seen, at most 35 characters. */
 export function slackAppName(name: string): string {
-  const line = name.trim().replace(/\s+/g, " ");
+  const line = name.replace(/\p{Cf}|(?!\s)\p{Cc}/gu, "").trim().replace(/\s+/g, " ");
   const chars = [...line];
   if (line.length <= NAME_MAX) return line || "Bot";
   let kept = "";

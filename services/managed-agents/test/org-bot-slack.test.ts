@@ -8,6 +8,7 @@ import { sqlOf, type Sql } from "../src/durable/sql.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
 import { routeSlackPublic } from "../src/http/slack/webhooks.js";
+import { memberId } from "../src/ids/session-ids.js";
 
 /** A published bot's own Slack app (design 031 6.1): the real route, Org and Slack object; Slack's API is a fake. */
 
@@ -73,7 +74,7 @@ async function world(o: { published?: boolean; slack?: boolean; name?: string } 
   if (o.slack !== false) await inSlack((sql) => sql.exec("INSERT INTO settings (key, value) VALUES ('slackTeamId', 'T1'), ('slackTeamName', 'Acme')"));
   const path = `/bots/${bot}/slack`;
   return {
-    org, bot, inOrg, inSlack,
+    org, bot, inOrg, inSlack, person,
     get: (by?: string) => call("GET", path, undefined, by),
     add: (token: unknown = TOKEN, by?: string, idem?: string) => call("POST", path, { configurationToken: token }, by, idem),
     remove: (by?: string) => call("DELETE", path, undefined, by),
@@ -116,16 +117,47 @@ describe("a published bot's own Slack app", () => {
     expect(manifest.settings.interactivity.request_url).toBe(events.replace(/events$/, "interactivity"));
     expect(manifest.oauth_config.redirect_urls).toEqual([link.searchParams.get("redirect_uri")]);
     expect(link.searchParams.get("scope")!.split(",")).toEqual(manifest.oauth_config.scopes.bot);
+    // Whole, so that one more is seen: each has its reason in design 031, 6.3.
+    expect(manifest.oauth_config.scopes).toEqual({ bot: ["app_mentions:read", "channels:history", "channels:read", "chat:write", "files:read", "files:write", "im:history", "im:read", "im:write", "reactions:write", "users:read"] });
+    expect(manifest.settings.event_subscriptions.bot_events).toEqual(["app_mention", "app_uninstalled", "message.channels", "message.im", "tokens_revoked"]);
   });
 
-  it("keeps nothing of the token, and Slack's secrets only sealed", async () => {
+  it.each<[string, string, () => Response | Promise<Response>]>([
+    ["makes the app", "awaiting_consent", () => Response.json(MADE)],
+    ["refuses it", "failed", () => Response.json({ ok: false, error: "invalid_auth", needed: TOKEN })],
+    ["refuses the manifest", "failed", () => Response.json({ ok: false, error: "invalid_manifest", errors: [{ message: `no: ${TOKEN}`, pointer: "/settings" }] })],
+    ["does not answer", "unknown", () => Promise.reject(new Error(`Network connection lost: Bearer ${TOKEN}`))],
+  ])("keeps nothing of the token when Slack %s, and Slack's secrets only sealed", async (_name, state, answer) => {
     const w = await world();
-    await w.add(TOKEN, undefined, "k1");
+    create = answer;
+    const { body } = await w.add(TOKEN, undefined, "k1");
+    expect(body.state).toBe(state);
     const all = (sql: Sql) =>
       JSON.stringify(sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\'").map((t) => sql.exec(`SELECT * FROM "${t.name}"`)));
-    const kept = (await w.inSlack(all)) + (await w.inOrg(all)) + logged.join("\n");
-    expect(kept).toContain("A0BOT");
-    for (const secret of ["pasted-pasted", SECRETS.client_secret, SECRETS.signing_secret]) expect(kept).not.toContain(secret);
+    const stored = (await w.inSlack(all)) + (await w.inOrg(all));
+    expect(stored).toContain(body.attempt);
+    // The log line of an app that is not made is there to be looked at.
+    expect(logged.join("\n").includes("slack.bot_app_not_made")).toBe(state !== "awaiting_consent");
+    for (const secret of ["pasted-pasted", SECRETS.client_secret, SECRETS.signing_secret]) expect(stored + logged.join("\n") + JSON.stringify(body)).not.toContain(secret);
+  });
+
+  it("is one app when two requests reach the Slack object together", async () => {
+    const w = await world();
+    const ask = { bot: w.bot, name: "Releases", configurationToken: TOKEN };
+    const both = await runInDurableObject(bindings.SLACK.getByName(w.org), (slack) => Promise.all([slack.startBotApp(w.person("usr_a"), ask), slack.startBotApp(w.person("usr_a"), ask)]));
+    expect(both.map((r) => r.ok && r.made).sort()).toEqual([false, true]);
+    expect(creations()).toHaveLength(1);
+  });
+
+  it("is not another organization's to ask the Slack object for", async () => {
+    const w = await world();
+    const other = { ...w.person("usr_a"), org: "org_other" };
+    await runInDurableObject(bindings.SLACK.getByName(w.org), async (slack) => {
+      await expect(slack.botApp(other, w.bot, true)).rejects.toThrow("another organization");
+      await expect(slack.startBotApp(other, { bot: w.bot, name: "Releases", configurationToken: TOKEN })).rejects.toThrow("another organization");
+      await expect(slack.dropBotApp(other, w.bot)).rejects.toThrow("another organization");
+    });
+    expect(asked).toHaveLength(0);
   });
 
   it("is made once: another request, at the same time or later, answers with the attempt that is there", async () => {
@@ -167,10 +199,16 @@ describe("a published bot's own Slack app", () => {
     ["token_expired", "token_expired", "has expired"],
     ["invalid_auth", "token_not_accepted", "Acme's Slack"],
     ["ratelimited", "rate_limited", "in a minute"],
-    ["invalid_manifest", "app_not_accepted", "Releases"],
-  ])("says why when Slack refuses with %s, and can be tried again", async (error, code, says) => {
+    ["invalid_manifest at /display_information/name", "name_not_accepted", "Rename the bot"],
+    ["invalid_manifest at /features/bot_user/display_name", "name_not_accepted", '"Releases"'],
+    ["invalid_manifest at /settings/event_subscriptions/request_url", "address_not_accepted", "could not use the address"],
+    ["invalid_manifest at /oauth_config/redirect_urls/0", "address_not_accepted", "could not use the address"],
+    ["invalid_manifest at /oauth_config/scopes/bot", "app_not_accepted", "ours to fix"],
+    ["invalid_manifest", "app_not_accepted", "ours to fix"],
+  ])("says why when Slack refuses with %s, and can be tried again", async (answer, code, says) => {
     const w = await world();
-    create = () => Response.json({ ok: false, error });
+    const [error, pointer] = answer.split(" at ");
+    create = () => Response.json({ ok: false, error, ...(pointer ? { errors: [{ message: "Slack's own words", pointer }] } : {}) });
     const no = await w.add(TOKEN, undefined, "k1");
     expect(no.body).toMatchObject({ state: "failed", failure: { code, message: expect.stringContaining(says) } });
     expect((await w.get()).body).toEqual(no.body);
@@ -196,6 +234,39 @@ describe("a published bot's own Slack app", () => {
     const seen = (await w.get("usr_b")).body;
     expect(seen).toMatchObject({ state: "awaiting_consent" });
     expect(seen).not.toHaveProperty("installUrl");
+  });
+
+  it.each([
+    ["ended", "UPDATE session SET done_at = 1 WHERE id = ?", "bot_ended"],
+    ["still being published", "UPDATE session SET opened_at = NULL WHERE id = ?", "bot_closed"],
+    ["suspended, its owner gone", "INSERT INTO departed (member, at) SELECT owner, 1 FROM session WHERE id = ?", "bot_suspended"],
+  ])("is not added to a bot that is %s, and its owner still takes it away", async (_name, sql, reason) => {
+    const w = await world();
+    await w.add();
+    expect((await w.get()).body).toHaveProperty("installUrl");
+    await w.inOrg((db) => db.exec(sql, w.bot));
+    const seen = (await w.get()).body;
+    expect(seen).toMatchObject({ state: "awaiting_consent" });
+    expect(seen).not.toHaveProperty("installUrl");
+    expect(await w.add()).toMatchObject({ status: 409, body: { error: { reason } } });
+    expect((await w.remove()).status).toBe(204);
+    expect(await w.add()).toMatchObject({ status: 409, body: { error: { reason } } });
+    expect(creations()).toHaveLength(1);
+  });
+
+  it("is changed with a key its bot's owner made, and with none that names no maker", async () => {
+    const w = await world();
+    const nobody = await memberId("");
+    // Made with such a key, so its owner by name is nobody: every other such key has the same.
+    await w.inOrg((sql) => sql.exec("UPDATE session SET owner = ? WHERE id = ?", nobody, w.bot));
+    expect(await w.add(TOKEN, nobody)).toMatchObject({ status: 403, body: { error: { reason: "owner_only" } } });
+    expect(creations()).toHaveLength(0);
+    await w.inOrg((sql) => sql.exec("UPDATE session SET owner = 'usr_a' WHERE id = ?", w.bot));
+    expect((await w.add(TOKEN, "usr_a")).status).toBe(201);
+    await w.inOrg((sql) => sql.exec("UPDATE session SET owner = ? WHERE id = ?", nobody, w.bot));
+    expect((await w.get(nobody)).body).not.toHaveProperty("installUrl");
+    expect((await w.remove(nobody)).status).toBe(403);
+    expect((await w.get("usr_a")).body).toMatchObject({ state: "awaiting_consent" });
   });
 
   it.each([["xoxe-1-refresh"], ["xoxb-bot"], [""], [7]])("refuses %j as a token before Slack hears of it, without repeating it", async (token) => {
@@ -280,6 +351,8 @@ describe("the install of a bot's own Slack app", () => {
 
 it("a bot's name is cut to what Slack takes", () => {
   expect(slackAppName("  Release \n notes ")).toBe("Release notes");
+  expect(slackAppName("\u202eRe\u200blea\u0007ses\ufeff\u2066")).toBe("Releases");
+  expect(slackAppName("\u200b\u0000")).toBe("Bot");
   const long = slackAppName(`${"a".repeat(33)}😀 and more`);
   expect([long.length <= 35, long]).toEqual([true, `${"a".repeat(33)}…`]);
 });

@@ -4,6 +4,7 @@
 import { slackOf, type ActorEnv } from "../../actors/addresses.js";
 import type { OrgRpc } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
+import { memberId } from "../../ids/session-ids.js";
 import { refusalOf, type Reply } from "./reply.js";
 import { oneString } from "./request-body.js";
 
@@ -19,10 +20,13 @@ export async function botSlackRoute(request: Request, env: ActorEnv, p: Principa
     // `xoxe-` alone is Slack's refresh token, shown beside this one: it makes no app, and would let us act for longer than asked.
     if (!/^xoxe\.xox[bp]-[\w-]+$/.test(configurationToken)) return out.error(400, "invalid_request", "configurationToken is Slack's app configuration access token. It begins with xoxe.xoxp-", { field: "configurationToken" });
   }
+  // A key is its creator's; one that names nobody is nobody's, though its subject may be a bot's owner: that of another such key.
+  const nobodys = p.kind === "key" && p.subject === (await memberId(""));
+  if (nobodys && act !== "read") return out.error(403, "forbidden", "This API key does not say who made it. Use a key the bot's owner made.", { reason: "owner_only" });
   const may = await org().botForSlack(p, bot, act);
   if (!may.ok) return refusalOf(out, may);
   const slack = slackOf(env, p.org);
-  if (act === "read") return out.send(200, await slack.botApp(p, bot, may.owner));
+  if (act === "read") return out.send(200, await slack.botApp(p, bot, may.adds && !nobodys));
   if (act === "remove") {
     const gone = await slack.dropBotApp(p, bot);
     return gone.ok ? out.send(204, null) : refusalOf(out, gone);
