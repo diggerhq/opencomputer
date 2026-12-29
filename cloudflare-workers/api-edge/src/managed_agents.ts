@@ -3153,6 +3153,8 @@ async function forwardProviderCallback(
   allowFormPost = false,
   facts?: EdgeRequestFacts,
   maxFormBytes = 2048,
+  /** Who is signed in to the dashboard, for a return only one person may make. */
+  caller?: ManagedAgentsCaller | null,
 ): Promise<Response> {
   const post = allowFormPost && request.method === "POST";
   if (request.method !== "GET" && !post) {
@@ -3170,19 +3172,22 @@ async function forwardProviderCallback(
       status: 503,
     });
   }
+  const assertion =
+    caller && env.OC_MANAGED_AGENTS_SECRET
+      ? await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller)
+      : undefined;
   toBlue(facts);
   try {
-    const upstream = await fetch(
-      target,
-      form === undefined
-        ? { redirect: "manual" }
-        : {
-            method: "POST",
-            headers: { "content-type": "application/x-www-form-urlencoded" },
-            body: form,
-            redirect: "manual",
-          },
-    );
+    const upstream = await fetch(target, {
+      redirect: "manual",
+      headers: {
+        ...(assertion ? { "x-opencomputer-agent-token": assertion } : {}),
+        ...(form === undefined
+          ? {}
+          : { "content-type": "application/x-www-form-urlencoded" }),
+      },
+      ...(form === undefined ? {} : { method: "POST", body: form }),
+    });
     const headers = new Headers();
     for (const name of [
       "content-type",
@@ -3263,6 +3268,29 @@ export async function handleComputerSlackCallback(
     "Slack",
     false,
     facts,
+  );
+}
+
+/**
+ * Slack's OAuth redirect for a published bot's own Slack app (design 031). Its sealed `state` names the
+ * organization and the owner who started the install, and the backend takes it only in that person's
+ * dashboard session; it redirects to the bot's page.
+ */
+export async function handleBotSlackCallback(
+  request: Request,
+  env: ManagedAgentsEnv,
+  session: { orgID: string; userID: string } | null,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    "/v1/computer/slack/apps/callback",
+    "Slack",
+    false,
+    facts,
+    undefined,
+    session && { orgID: session.orgID, userID: session.userID },
   );
 }
 
