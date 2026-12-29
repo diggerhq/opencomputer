@@ -13,7 +13,7 @@
 //   again only while its caller may still send it;
 // - it is the same write as the app's: the mutations and `sessions.ts` do the work, and nothing is decided twice.
 
-import type { Bot, BotDoc, BotEvent, BotNeed, BotUse, Conversation, NeedState } from "../../api-objects/bot.js";
+import type { Bot, BotCard, BotDoc, BotEvent, BotNeed, BotUse, Conversation, NeedState } from "../../api-objects/bot.js";
 import { CLOSED_WORDS, type Closed, type Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { idem } from "../../durable/idempotency.js";
@@ -21,7 +21,9 @@ import type { Refusal, Reply } from "../../durable/rpc-reply.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { INBOX_MAX_WAITING } from "../session-log/contract.js";
-import { audienceOfBot, closedOf, isPublished, mayTalk, publishedAs, stateOf } from "./bot-state.js";
+import type { BotGrant } from "../computer/contract.js";
+import { cardOf, changeAudience, listed } from "./bot-grants.js";
+import { audienceOfBot, closedOf, isPublished, mayTalk, NOBODY, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage } from "./bot-feed.js";
 import { observedSince, usesOf } from "./bot-uses.js";
 import type { BotEventsQuery, BotWrite, BotWritten, CreateSession } from "./contract.js";
@@ -73,6 +75,9 @@ function talked(sql: Sql, p: Principal, bot: SessionRec): boolean {
 
 const closedFor = (closed: Closed): Refusal => refusal("refused", 409, CLOSED_WORDS[closed], { reason: closed });
 
+const isForAll = (s: SessionRec | null): boolean => s !== null && isSelf(s) && audienceOfBot(s) === "org";
+const withoutPerson = (): Refusal => refusal("forbidden", 403, "This API key has no person on record, and a published bot talks to people. Make a new key.", { reason: "key_without_person" });
+
 /** `bot` as one that is written to: who may is asked before this. */
 const unlessEnded = (bot: SessionRec): SessionRec | Refusal =>
   bot.done_at === null ? bot : refusal("refused", 409, isPublished(bot) ? CLOSED_WORDS.bot_ended : "The bot has ended. POST /bots with its id as from opens it again.", { reason: "bot_ended" });
@@ -97,6 +102,25 @@ function owned(sql: Sql, p: Principal, id: string, message: string): SessionRec 
   return ownsSession(p, bot) ? unlessEnded(bot) : ownerOnly(message);
 }
 
+/** A published bot, for what its owner alone does with what it can use; an ended one's too, to read it and to take from it. */
+export function grantable(sql: Sql, p: Principal, id: string, giving: boolean): SessionRec | Refusal {
+  const bot = botFor(sql, p, id);
+  if (isRefusal(bot)) return bot;
+  if (!isMember(p) || !ownsSession(p, bot)) return ownerOnly("Only the bot's owner sees or changes what it can use.");
+  const published = listed(bot);
+  return isRefusal(published) || !giving ? published : unlessEnded(published);
+}
+
+/** A published bot, for its card: its owner, and whoever talks to it or has. */
+export function carded(sql: Sql, p: Principal, id: string): SessionRec | Refusal {
+  const bot = partyTo(sql, p, id);
+  return isRefusal(bot) ? bot : listed(bot);
+}
+
+export function cardView(sql: Sql, bot: SessionRec, grants: BotGrant[]): BotCard {
+  return cardOf(sql, bot, nameOf(bot), firstWords(bot), grants);
+}
+
 /** The conversation of `bot` with this key, if there is one. An ended bot's ended with it. */
 function conversationWith(sql: Sql, bot: SessionRec, key: string): SessionRec | null {
   const s = readSession(sql, conversationId(bot.id, key));
@@ -113,7 +137,7 @@ function writtenIn(sql: Sql, p: Principal, bot: SessionRec, key: string): Sessio
 /** The conversation a caller writes in, by the key they name it with: the bot, the key it is kept by, and its row if there is one. */
 function talkTo(sql: Sql, p: Principal, id: string, named: string): { bot: SessionRec; key: string; found: SessionRec | null } | Refusal {
   const party = partyTo(sql, p, id);
-  if (isRefusal(party)) return party;
+  if (isRefusal(party)) return p.subject === NOBODY && isForAll(readSession(sql, id)) ? withoutPerson() : party;
   const speaker = isPublished(party) && isMember(p);
   const key = storedKey(party, p.subject, named);
   // One speaker a conversation: the owner too writes in theirs alone.
@@ -135,13 +159,20 @@ const needTo = (p: Principal, need: BotNeed): BotNeed => ({ ...need, conversatio
 const eventTo = (p: Principal, e: BotEvent): BotEvent =>
   ({ ...e, conversation: keyTo(p, e.conversation), ...(e.data.need ? { data: { ...e.data, need: needTo(p, e.data.need as BotNeed) } } : {}) });
 
+const nameOf = (s: SessionRec): string | null => {
+  const summary = summaryOf(s);
+  return s.title ?? summary.agentTitle ?? summary.title ?? null;
+};
+/** The first paragraph of what a bot keeps about itself. */
+const firstWords = (s: SessionRec): string | null => s.page_summary?.trim().split(/\n\s*\n/)[0] || null;
+
 function botView(sql: Sql, p: Principal, s: SessionRec): Bot {
   const summary = summaryOf(s);
   const doc = docView(sql, s);
   return {
     id: s.id,
-    name: s.title ?? summary.agentTitle ?? summary.title ?? null,
-    summary: s.page_summary?.trim().split(/\n\s*\n/)[0] || null,
+    name: nameOf(s),
+    summary: firstWords(s),
     doc: { rev: doc.rev, at: doc.at },
     settings: summary.settings ?? emptySummary({}, null).settings!,
     state: stateOf(sql, s),
@@ -287,6 +318,8 @@ export interface WriteEdge {
   id: string;
   machine: string;
   surfaces: SurfaceSpec[];
+  /** For a bot that is to be for everyone: whether it can use a connection. */
+  connected?: boolean;
 }
 
 /** One write, whole or not at all. `hash` is the request's; `key` its `Idempotency-Key`. */
@@ -323,7 +356,9 @@ function run(tx: Tx, p: Principal, w: BotWrite, edge: WriteEdge): Reply<BotWritt
     case "update": {
       const bot = owned(sql, p, w.bot, "Only the bot's owner changes it.");
       if (isRefusal(bot)) return bot;
-      const { settings, ...rest } = w.patch;
+      const { settings, audience, ...rest } = w.patch;
+      const refused = audience === undefined ? null : changeAudience(tx, bot, audience, edge.connected === true);
+      if (refused) return refused;
       const changed = patchSession(sql, tx.now, p, bot.id, { ...rest, ...(settings ? { settings: { id: crockfordId("ie"), body: settings, ...(edge.trace ? { trace: edge.trace } : {}) } } : {}) });
       return changed.ok ? { ok: true, op: "bot", bot: botView(sql, p, readSession(sql, bot.id)!), made: false } : changed;
     }

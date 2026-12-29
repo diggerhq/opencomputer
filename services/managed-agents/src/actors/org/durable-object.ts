@@ -24,6 +24,7 @@ import { cursor } from "../../durable/cursor.js";
 import { askStart, gave, GIVE_CALL, toGive, type AskKind } from "./asks.js";
 import { subjectOf } from "./bot-state.js";
 import { recordUses, type UsedEntry } from "./bot-uses.js";
+import * as grants from "./bot-grants.js";
 import * as bots from "./bots.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
@@ -66,9 +67,8 @@ export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
   WORK_INDEX?: DurableObjectNamespace;
 };
 
-/** `access.people` with WorkOS user ids (the dashboard's) as member ids; Org checks the rest. */
-async function memberIds(access: unknown): Promise<CreateSession["access"]> {
-  const a = access as CreateSession["access"];
+/** `access`, or a bot's audience, with the WorkOS user ids (the dashboard's) in its `people` as member ids; Org checks the rest. */
+async function memberIds<A extends CreateSession["access"] | BotAudience>(a: A): Promise<A> {
   if (!a || typeof a !== "object" || !Array.isArray(a.people)) return a;
   return { ...a, people: await Promise.all(a.people.map((e) => (typeof e === "string" && /^user_[0-9A-Za-z]{1,64}$/.test(e) ? memberId(e) : e))) };
 }
@@ -243,15 +243,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       case "Attachments.delete":
         return this.out.attachments()?.delete(attachmentKey(this.org, sessionId, body.id as string));
       // What a published bot's owner said yes to (asks.ts). A throw is tried again; `false` is that it can no longer be given.
-      case GIVE_CALL: {
-        const needId = body.needId as string;
-        const give = toGive(sql, needId);
-        if (!give) return;
-        const account = this.out.account();
-        if (!account) throw new Error("the Account object is not bound");
-        const given = await account.giveConnectionToBot(give);
-        return this.settle((tx) => gave(tx, needId, given));
-      }
+      case GIVE_CALL:
+        return this.giveAsked(body.needId as string);
       case "Attachments.removeAll":
         return this.out.attachments()?.removeAll(attachmentPrefix(this.org, sessionId));
       default:
@@ -297,6 +290,35 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   /** A hand-up tried ahead of another turn for the self: that turn is not held back by it, and its own call retries. */
   private async handUpAhead(bot: string): Promise<void> {
     await this.handUp(bot, false).catch(() => undefined);
+  }
+
+  /** An entry a bot asked for, which its owner said yes to (asks.ts). */
+  private async giveAsked(needId: string): Promise<void> {
+    const asked = toGive(this.sql, needId);
+    if (!asked) return;
+    return this.inTurn(asked.bot.id, async () => {
+      const give = toGive(this.sql, needId);
+      if (!give) return;
+      if (!give.allowed) return this.settle((tx) => gave(tx, needId, false, "audience"));
+      const { bot, entry } = give;
+      const out = await this.out.computer(bot.machine!).putBotGrant({ bot: bot.id, owner: bot.owner, kind: entry.kind, id: entry.id });
+      this.settle((tx) => {
+        if (!("refused" in out)) grants.changed(tx, readSession(tx.sql, bot.id)!, out.changes);
+        gave(tx, needId, !("refused" in out));
+      });
+    });
+  }
+
+  private readonly turns = new Map<string, Promise<unknown>>();
+
+  /** One change at a time of what a bot can use and of whom it answers (bot-grants.ts): each asks the Computer in between. */
+  private inTurn<T>(bot: string, change: () => Promise<T>): Promise<T> {
+    const mine = (this.turns.get(bot) ?? Promise.resolve()).then(change);
+    const over = mine.catch(() => undefined).then(() => {
+      if (this.turns.get(bot) === over) this.turns.delete(bot);
+    });
+    this.turns.set(bot, over);
+    return mine;
   }
 
   /** Send what is owed. Awaited by tests; a method leaves it to `waitUntil`. */
@@ -697,13 +719,52 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return bots.listUses(this.sql, p, bot, q);
   }
 
-  async writeBot(p: Principal, w: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+  async botGrants(p: Principal, id: string): ReturnType<OrgRpc["botGrants"]> {
     this.seen(p);
+    // Its `rev` is of before the list is read: a change made in between makes a write from this list late, never early.
+    const bot = bots.grantable(this.sql, p, id, false);
+    return "ok" in bot ? bot : { ok: true, ...grants.grantsView(bot, await this.out.computer(bot.machine!).botGrants(bot.id)) };
+  }
+
+  async writeGrant(p: Principal, w: GrantWrite, edge: Parameters<OrgRpc["writeGrant"]>[2]): ReturnType<OrgRpc["writeGrant"]> {
+    this.seen(p);
+    const hash = await hashOf(w);
+    return this.inTurn(w.bot, async () => {
+      const bot = bots.grantable(this.sql, p, w.bot, w.op === "put");
+      if ("ok" in bot) return bot;
+      const before = grants.beforeWrite(this.sql, p, bot, w, edge.idem, hash);
+      if (before) return before;
+      const computer = this.out.computer(bot.machine!);
+      const entry = { bot: bot.id, kind: w.kind, id: w.id };
+      const out = w.op === "put" ? await computer.putBotGrant({ ...entry, owner: bot.owner, ...(w.tools ? { tools: w.tools } : {}) }) : await computer.removeBotGrant(entry);
+      return this.settle((tx) => grants.afterWrite(tx, p, w, out, edge.idem, hash));
+    });
+  }
+
+  async botCard(p: Principal, id: string): ReturnType<OrgRpc["botCard"]> {
+    this.seen(p);
+    const bot = bots.carded(this.sql, p, id);
+    return "ok" in bot ? bot : { ok: true, card: bots.cardView(this.sql, bot, await this.out.computer(bot.machine!).botGrants(bot.id)) };
+  }
+
+  async writeBot(p: Principal, asked: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+    this.seen(p);
+    if (asked.op !== "update" || asked.patch.audience === undefined) return this.wroteBot(p, asked, edge);
+    const w = { ...asked, patch: { ...asked.patch, audience: await memberIds(asked.patch.audience) } };
+    return this.inTurn(w.bot, async () => {
+      const bot = w.patch.audience === "org" ? bots.grantable(this.sql, p, w.bot, true) : null;
+      const list = bot && !("ok" in bot) ? await this.out.computer(bot.machine!).botGrants(bot.id) : [];
+      return this.wroteBot(p, w, edge, list.some((g) => g.kind === "connection"));
+    });
+  }
+
+  private async wroteBot(p: Principal, w: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2], connected = false): ReturnType<OrgRpc["writeBot"]> {
     const hash = await hashOf(w);
     const id = mintId("cs");
     const out = bots.write(this.sql, Date.now(), p, w, edge.idem, hash, {
       id,
       machine: this.org,
+      connected,
       surfaces: w.op === "create" ? await surfaces.newSurfaces(id, p, undefined) : [],
       ...(edge.person ? { person: edge.person } : {}),
       ...(edge.trace ? { trace: edge.trace } : {}),

@@ -36,6 +36,7 @@ import {
 } from "./linear-service.js";
 import { linearConnectionPrincipal } from "./linear-contract.js";
 import { googleServiceForScopes } from "../connections/selection.js";
+import { BotConnections, type BotConnection, type GiveConnection, type GiveRefusal } from "./bot-grants.js";
 import { ConnectorStore, ensureConnectorSchema } from "./connectors/store.js";
 import {
   LinearConnections,
@@ -7202,23 +7203,34 @@ export class AccountDurableObject extends DurableObject<Env> {
     });
   }
 
-  /**
-   * What a published bot's owner said yes to (design 031 5): the bot may use a connection of theirs. False when it is no
-   * longer theirs, or no longer one that can be given: asking again would not help.
-   */
-  giveConnectionToBot(input: { connectionId: string; ownerUserId: string; bot: string; grantedBy: string }): boolean {
-    if (!this.grantableTo(input.ownerUserId, input.connectionId)) return false;
-    this.grantComputerServiceConnection({ connectionId: input.connectionId, scope: "bot", subject: input.bot, grantedBy: input.grantedBy });
-    return true;
+  /** The connections a published bot was given (./bot-grants.ts): the Computer composes them with its repositories. */
+  private readonly botGrants = new BotConnections(
+    {
+      listComputerServiceAttachments: () => this.listComputerServiceAttachments(),
+      grantComputerServiceConnection: (input) => this.grantComputerServiceConnection(input),
+      revokeComputerServiceConnection: (input) => this.revokeComputerServiceConnection(input),
+      getConnectionForUser: (id, owner) => this.getConnectionForUser(id, owner),
+      attachable: (id) => {
+        try {
+          return Boolean(this.attachableService(id, "the computer"));
+        } catch {
+          return false;
+        }
+      },
+    },
+    this.connectorStore,
+  );
+
+  botConnections(bot: string): BotConnection[] {
+    return this.botGrants.of(bot);
   }
 
-  private grantableTo(ownerUserId: string, connectionId: string): boolean {
-    if (!this.getConnectionForUser(connectionId, ownerUserId)) return false;
-    try {
-      return Boolean(this.attachableService(connectionId, "the computer"));
-    } catch {
-      return false;
-    }
+  giveConnectionToBot(give: GiveConnection): GiveRefusal | null {
+    return this.botGrants.give(give);
+  }
+
+  takeConnectionFromBot(bot: string, connectionId: string): void {
+    this.botGrants.take(bot, connectionId);
   }
 
   /** The owners' connections the computer can use, each with where it is granted (work 080, `!connections`). */

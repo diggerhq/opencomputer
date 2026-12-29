@@ -63,7 +63,7 @@
 
 import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
-import type { AccessCarry, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import type { AccessCarry, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, PutBotGrant, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
 import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode, subjectBlocked } from "./host-bridge.js";
 import type { OrgCiSettings } from "../org/contract.js";
@@ -108,11 +108,13 @@ import { type SealPurpose, seal, unseal } from "../../crypto/seal.js";
 import { type DiskReport, diskDecision } from "./machine/disk-growth.js";
 import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.js";
 import { type ComputerInstallation, type ComputerRepository, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
+import { BotGrants } from "./held-for-org/bot-grants.js";
 import { BotRepositories } from "./held-for-org/bot-repositories.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { CLAUDE_OAUTH_PROFILE, MANAGED_MODEL_PROVIDER, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession, routeBotSession, type RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
+import type { BotConnection, GiveConnection, GiveRefusal } from "../../edge/bot-grants.js";
 import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
   ORG_KEY_PROVIDERS,
@@ -233,6 +235,9 @@ interface AccountStub {
   ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
   revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
   moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
+  botConnections(bot: string): Promise<BotConnection[]>;
+  giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
+  takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
 }
 
 export interface ComputerSession {
@@ -407,6 +412,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
   private readonly botRepos: BotRepositories;
+  private readonly grantsOfBots: BotGrants;
   /**
    * Work 097, 6b: subscription routing behind one seam (model-access.ts).
    * `models`: members' subscriptions and each session's model route (work
@@ -650,6 +656,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       owned: (ownerUserIds) => this.account().ownComputerConnections(ownerUserIds),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       granted: (sessionKey, service) => this.send({ t: "connection-granted", sessionKey, service }),
+    });
+    this.grantsOfBots = new BotGrants({
+      account: () => this.account(),
+      ownersOf: (member) => this.appConnections.ownersOf(member),
+      rows: (bot) => this.botRepos.rows(bot),
+      put: (bot, id) => this.putBotRepository(bot, id),
+      remove: (bot, id) => this.botRepos.remove(bot, id),
+      listed: () => this.cachedRepositories(),
+      relist: () => this.relist(),
     });
     this.billing = new ComputerRuntimeBilling({
       sql,
@@ -2495,6 +2510,22 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   connectionToAsk(q: Parameters<AppConnections["toAsk"]>[0]): Promise<ConnectionToAsk> {
     return this.appConnections.toAsk(q);
+  }
+
+  repositoryToAsk(bot: string, fullName: string): ReturnType<ComputerRpc["repositoryToAsk"]> {
+    return this.grantsOfBots.repositoryToAsk(bot, fullName);
+  }
+
+  botGrants(bot: string): ReturnType<ComputerRpc["botGrants"]> {
+    return this.grantsOfBots.of(bot);
+  }
+
+  putBotGrant(put: PutBotGrant): ReturnType<ComputerRpc["putBotGrant"]> {
+    return this.grantsOfBots.put(put);
+  }
+
+  removeBotGrant(q: Parameters<ComputerRpc["removeBotGrant"]>[0]): ReturnType<ComputerRpc["removeBotGrant"]> {
+    return this.grantsOfBots.remove(q);
   }
 
   /** Whether the session is beneath a published bot. */

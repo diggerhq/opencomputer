@@ -1,7 +1,7 @@
 // Org's contract (tracks and threads, spec 35 and 36.1): its RPC methods and the values they pass,
 // the session rows and feed rows the edge and other actors hold, and the limits both sides check.
 
-import type { Bot, BotDoc, BotEvent, BotNeed, BotUse, Conversation, NeedState } from "../../api-objects/bot.js";
+import type { Bot, BotAudience, BotCard, BotDoc, BotEvent, BotGrants, BotNeed, BotUse, Conversation, GrantKind, NeedState } from "../../api-objects/bot.js";
 import type { UsedEntry } from "./bot-uses.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
@@ -156,13 +156,16 @@ export interface BotEventsQuery {
 export type BotWrite =
   | { op: "create"; body: Pick<CreateSessionBody, "title" | "model" | "effort" | "mode" | "speed" | "metadata">; doc?: string }
   | { op: "from"; from: string }
-  | { op: "update"; bot: string; patch: Pick<SessionPatch, "title" | "metadata"> & { settings?: SettingsEntry["body"] } }
+  | { op: "update"; bot: string; patch: Pick<SessionPatch, "title" | "metadata"> & { settings?: SettingsEntry["body"]; audience?: BotAudience } }
   | { op: "delete"; bot: string }
   | { op: "conversation"; bot: string; key: string }
   | { op: "message"; bot: string; key: string; text: string }
   | { op: "answer"; bot: string; need: string; option?: number; text?: string }
   | { op: "doc"; bot: string; baseRev: number; text: string }
   | { op: "tell"; bot: string; text: string };
+
+/** One change to what a published bot can use. `rev`: the list it was made from. */
+export type GrantWrite = { bot: string; kind: GrantKind; id: string } & ({ op: "put"; tools?: { name: string; digest: string }[]; rev: number } | { op: "delete"; rev?: number });
 
 export type BotWritten =
   | { op: "bot"; bot: Bot; made: boolean }
@@ -287,8 +290,8 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "ask
   /** Set by `proposal.accept` alone, for a `move` the copy from tracks carried: the depth cap does not refuse it. */
   carried?: true;
 };
-/** One entry of what a bot can use, to be asked for (design 031 5). `ownerUserId`: the identity of the bot's owner that has the connection. */
-export type AskFacts = { kind: "connection"; id: string; label: string; rights: string; ownerUserId: string };
+/** One entry of what a bot can use, to be asked for (design 031 5). */
+export type AskFacts = { kind: GrantKind; id: string; label: string; rights: string };
 /** What the edge looks that entry up with. `used`: the connections the bot it was made from has used, the latest first. */
 export type AskStart = { bot: string; machine: string; owner: string; ownerName: string | null; used: string[] };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
@@ -501,6 +504,11 @@ export interface OrgRpc {
   botNeeds(p: Principal, bot: string, conversation?: string): Promise<Reply<{ needs: BotNeed[] }>>;
   botDoc(p: Principal, bot: string): Promise<Reply<{ doc: BotDoc }>>;
   botUses(p: Principal, bot: string, q: { limit?: number; cursor?: string }): Promise<Reply<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }>>;
+  /** What a published bot can use, for its owner. */
+  botGrants(p: Principal, bot: string): Promise<Reply<BotGrants>>;
+  writeGrant(p: Principal, w: GrantWrite, edge: { idem?: string }): Promise<Reply<BotGrants & { replayed: boolean }>>;
+  /** The same for anyone it talks to: by name, with who made it. */
+  botCard(p: Principal, bot: string): Promise<Reply<{ card: BotCard }>>;
   /** Every write of the bots API, under one `Idempotency-Key` rule. */
   writeBot(p: Principal, w: BotWrite, edge: { idem?: string; trace?: string; person?: CreateSession["person"]; analyticsUserId?: string }): Promise<Reply<BotWritten & { replayed: boolean }>>;
 

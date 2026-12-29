@@ -11,22 +11,21 @@
 //   is anyone told that the bot has it;
 // - these needs are the platform's (`IS_PLATFORM_NEED`): no message answers one, and no agent withdraws one.
 
-import type { BotProposal } from "../../api-objects/bot.js";
+import type { BotProposal, GrantKind } from "../../api-objects/bot.js";
 import { byOf, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { closedOf } from "./bot-state.js";
+import { closedOf, needsAdmin } from "./bot-state.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { AskFacts, AskStart } from "./contract.js";
 import { applied, refuse, refuseKeeping, type MutationOutcome, type MutationRefusal } from "./mutations/outcome.js";
 import { addNeed, addNote, closeNeed, notice, readNeed, settle, type NeedRec } from "./needs.js";
 import { parse } from "./parse-json.js";
 import { nameOfMember, readSession, type SessionRec } from "./records.js";
-import { adminsOf } from "./sessions.js";
 import type { Tx } from "./tx.js";
 import { isOwnSession } from "./who-may.js";
 
-export type AskKind = "connection" | "secret";
+export type AskKind = GrantKind | "secret";
 /** The place of yes in an ask's options; the other is no. */
 const YES = 0;
 export const NO = 1;
@@ -45,12 +44,9 @@ function asking(sql: Sql, p: Principal, sid: unknown, kind: unknown): { s: Sessi
   if (closed) return refuse("refused", closed);
   if (kind === "secret") return refuse("refused", "no_secrets");
   const bot = readSession(sql, s.subject.slice("bot:".length))!;
-  // What a grant to everyone needs an admin for, a bot everyone talks to does too (design 031 3.1).
-  if (needsAdmin(sql, bot)) return refuse("refused", "owner_cannot_give");
+  if (kind === "connection" && needsAdmin(sql, bot)) return refuse("refused", "owner_cannot_give");
   return { s, bot };
 }
-
-const needsAdmin = (sql: Sql, bot: SessionRec): boolean => parse<unknown>(bot.bot_audience, null) === "org" && !adminsOf(sql).includes(bot.owner);
 
 /** Before the edge looks the entry up: whose it would be, and which connections the bot it was made from has used. */
 export function askStart(sql: Sql, p: Principal, sid: string, kind: AskKind): Reply<AskStart> {
@@ -80,7 +76,7 @@ export function ask(tx: Tx, p: Principal, args: { sid: unknown; kind: unknown; r
   if (current.some((n) => n.state === "answered" && saidNo(n) && askers(tx.sql, n.id).includes(s.id))) return refuse("refused", "declined");
   const open = current.find((n) => n.state === "open");
   if (open) {
-    asked(tx, open.id, s.id, entry.ownerUserId);
+    asked(tx, open.id, s.id);
     return reply(open.id);
   }
   // Asked before the audience changed: it says what is no longer so, and this ask is in its place.
@@ -88,7 +84,7 @@ export function ask(tx: Tx, p: Principal, args: { sid: unknown; kind: unknown; r
   const { kind, id, label, rights } = entry;
   const proposal: BotProposal = { kind, id, label, rights, audience: JSON.parse(audience), asked: { sessionId: s.id, reason: args.reason, at: new Date(tx.now).toISOString() } };
   const needId = addNeed(tx, { sessionId: bot.id, ...question(bot, entry), recommend: null, holds: null, proposal });
-  asked(tx, needId, s.id, entry.ownerUserId);
+  asked(tx, needId, s.id);
   tx.occurFor("thread.attention", bot, byOf(p));
   return reply(needId);
 }
@@ -97,8 +93,8 @@ const saidNo = (n: NeedRec): boolean => parse<{ option?: number }>(n.answer, {})
 const sameAudience = (n: NeedRec, bot: SessionRec): boolean => JSON.stringify(proposalOf(n)!.audience) === JSON.stringify(parse<unknown>(bot.bot_audience, null));
 const askers = (sql: Sql, needId: string): string[] => sql.exec<{ session_id: string }>("SELECT session_id FROM bot_ask WHERE need_id = ? ORDER BY at, session_id", needId).map((r) => r.session_id);
 
-function asked(tx: Tx, needId: string, sessionId: string, ownerUserId: string): void {
-  tx.sql.exec("INSERT INTO bot_ask (need_id, session_id, owner_user, at) VALUES (?, ?, ?, ?) ON CONFLICT (need_id, session_id) DO NOTHING", needId, sessionId, ownerUserId, tx.now);
+function asked(tx: Tx, needId: string, sessionId: string): void {
+  tx.sql.exec("INSERT INTO bot_ask (need_id, session_id, at) VALUES (?, ?, ?) ON CONFLICT (need_id, session_id) DO NOTHING", needId, sessionId, tx.now);
 }
 
 /** Tell every session that asked, where it still takes a message. Each goes on by itself, and answers its own person. */
@@ -136,25 +132,39 @@ export function answerAsk(tx: Tx, p: Principal, need: NeedRec, bot: SessionRec, 
   return applied();
 }
 
-/** The owed call that puts an entry the owner said yes to in its store. */
-export const GIVE_CALL = "Account.give";
-
-/** What to write for a yes; null when the bot has ended since, and nothing is to be given. */
-export function toGive(sql: Sql, needId: string): { connectionId: string; ownerUserId: string; bot: string; grantedBy: string } | null {
-  const need = readNeed(sql, needId);
-  const bot = need && readSession(sql, need.session_id);
-  const by = sql.exec<{ owner_user: string }>("SELECT owner_user FROM bot_ask WHERE need_id = ? ORDER BY at, session_id LIMIT 1", needId)[0];
-  if (!need || !bot || bot.done_at !== null || !by) return null;
-  return { connectionId: proposalOf(need)!.id, ownerUserId: by.owner_user, bot: bot.id, grantedBy: bot.owner };
+/** The bot's owner put the entry on its list themselves: whoever asked for it has it, and nobody is asked any more. */
+export function answeredByGrant(tx: Tx, p: Principal, bot: SessionRec, entry: { kind: GrantKind; id: string }): void {
+  for (const need of tx.sql.exec<NeedRec>("SELECT * FROM need WHERE session_id = ? AND state = 'open' AND json_extract(proposal, '$.kind') = ? AND json_extract(proposal, '$.id') = ?", bot.id, entry.kind, entry.id)) {
+    if (!closeNeed(tx, need, "answered", byOf(p), { option: YES, via: "choice" })) continue;
+    settle(tx, bot.id);
+    tellGiven(tx, need);
+  }
 }
 
-/** The entry's store has answered: `given`, or it can no longer be. */
-export function gave(tx: Tx, needId: string, given: boolean): void {
+/** The owed call that puts an entry the owner said yes to in its store. */
+export const GIVE_CALL = "Computer.putBotGrant";
+
+/** What to write for a yes; null when the bot has ended since, and nothing is to be given. */
+export function toGive(sql: Sql, needId: string): { bot: SessionRec; entry: BotProposal; allowed: boolean } | null {
+  const need = readNeed(sql, needId);
+  const bot = need && readSession(sql, need.session_id);
+  if (!need || !bot || bot.done_at !== null) return null;
+  const entry = proposalOf(need)!;
+  // Yes was to the audience of then, by one who could give it to them. What changed in between is not covered by it.
+  return { bot, entry, allowed: sameAudience(need, bot) && !(entry.kind === "connection" && needsAdmin(sql, bot)) };
+}
+
+const tellGiven = (tx: Tx, need: NeedRec): void =>
+  tell(tx, need.id, [`This bot can now use ${proposalOf(need)!.label}: its owner said yes.`, "Go on with what needed it, and answer the person here."]);
+
+/** The entry's store has answered: `given`, or `why` it was not. */
+export function gave(tx: Tx, needId: string, given: boolean, why: "gone" | "audience" = "gone"): void {
   const need = readNeed(tx.sql, needId);
   const bot = need && readSession(tx.sql, need.session_id);
   if (!need || !bot) return;
-  const { label } = proposalOf(need)!;
-  if (given) return tell(tx, needId, [`This bot can now use ${label}: its owner said yes.`, "Go on with what needed it, and answer the person here."]);
-  addNote(tx, { sessionId: bot.id, what: `${titleOf(bot)} was not given ${label}: it is no longer a connection of yours that can be given.`, resultId: null, audience: bot.audience });
-  tell(tx, needId, [`${label} could not be given to this bot: its owner's connection is gone.`, "Tell the person here in one line that you cannot reach it."]);
+  if (given) return tellGiven(tx, need);
+  const { kind, label } = proposalOf(need)!;
+  const because = why === "audience" ? "who can talk to it changed before it was" : kind === "repository" ? "the organization's GitHub App does not reach it any more" : "it is no longer a connection of yours that can be given";
+  addNote(tx, { sessionId: bot.id, what: `${titleOf(bot)} was not given ${label}: ${because}.`, resultId: null, audience: bot.audience });
+  tell(tx, needId, [`${label} could not be given to this bot.`, "Tell the person here in one line that you cannot reach it."]);
 }

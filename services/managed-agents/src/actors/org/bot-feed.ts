@@ -15,6 +15,7 @@ import type { BotProposal } from "../../api-objects/bot.js";
 import { cursor } from "../../durable/cursor.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
+import type { BotGrantChange } from "../computer/contract.js";
 import { isPerson } from "./audience.js";
 import type { SummaryOccurrence } from "./contract.js";
 import { iso } from "./iso.js";
@@ -190,6 +191,13 @@ export function occurred(tx: Tx, feed: Feed, s: SessionRec, o: SummaryOccurrence
 export function refused(tx: Tx, feed: Feed, s: SessionRec, entry: { id: string; by: string; error: string | null; at: string }): void {
   if (!feed.conversation || !isPerson(entry.by) || entry.error === null) return;
   write(tx, feed.bot.id, { key: `${s.id}:inbox:${entry.id}`, type: "message.refused", sessionId: s.id, messageId: entry.id, by: entry.by, data: { messageId: entry.id, reason: entry.error }, at: tx.now });
+}
+
+/** What a published bot can use has changed (bot-grants.ts): one event of its own thread, so its owner's alone, for each change. */
+export function grantsChanged(tx: Tx, bot: SessionRec, rev: number, changes: BotGrantChange[]): void {
+  changes.forEach(({ change, kind, id, label }, i) =>
+    write(tx, bot.id, { key: `${bot.id}:grants:${rev}:${i}`, type: "bot.grants.changed", sessionId: bot.id, by: `user:${bot.owner}`, data: { rev, change, grant: { kind, id, label } }, at: tx.now }),
+  );
 }
 
 /** A need as the bots API states it, as it stands in its row now. */

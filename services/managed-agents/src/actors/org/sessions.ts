@@ -17,7 +17,7 @@ import { slackFilesSetting } from "./attachments.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
 import { recheckSources } from "./actor.js";
 import { accessRows, audienceOf } from "./audience.js";
-import { closedOf, ownerMoved } from "./bot-state.js";
+import { closedOf, memberMoved } from "./bot-state.js";
 import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
 import { agentsOf, conversationsOf, isSelf, ofSpeaker, selfOf } from "./conversations.js";
@@ -54,7 +54,7 @@ export function seen(sql: Sql, p: Principal): void {
   // A Slack principal never says whether its member is an admin: it neither makes nor unmakes one.
   if (p.kind !== "member" || !p.subject.startsWith("usr_") || p.via === "slack") return;
   // Back in the organization: what they own may run again (schedule-turns.ts).
-  if (sql.exec("DELETE FROM departed WHERE member = ? RETURNING member", p.subject).length > 0) transact(sql, Date.now(), (tx) => ownerMoved(tx, p.subject));
+  if (sql.exec("DELETE FROM departed WHERE member = ? RETURNING member", p.subject).length > 0) transact(sql, Date.now(), (tx) => memberMoved(tx, p.subject));
   const admins = parse<string[]>(meta.admins, []);
   if (p.admin === admins.includes(p.subject)) return;
   const next = p.admin ? [...admins, p.subject] : admins.filter((a) => a !== p.subject);
@@ -66,7 +66,7 @@ export const adminsOf = (sql: Sql): string[] => parse<string[]>(sql.exec<{ admin
 // ------------------------------------------------------------------ access (spec 36.2)
 
 export const ACCESS_PEOPLE_MAX = 50;
-const MEMBER_ID = /^usr_[0-9a-z]{1,64}$/;
+export const MEMBER_ID = /^usr_[0-9a-z]{1,64}$/;
 const MODES: SessionAccess["mode"][] = ["owner", "org", "people"];
 
 /**

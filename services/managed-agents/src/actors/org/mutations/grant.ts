@@ -6,7 +6,7 @@ import { refuse, type MutationFn } from "./outcome.js";
 import type { MutationName } from "./table.js";
 
 const grantAsk: MutationFn = (tx, p, args, edge) => {
-  if (args.kind !== "connection" && args.kind !== "secret") return refuse("invalid_request", "kind");
+  if (args.kind !== "connection" && args.kind !== "repository" && args.kind !== "secret") return refuse("invalid_request", "kind");
   if (!isStr(args.reason, 200)) return refuse("invalid_request", "reason");
   return ask(tx, p, { sid: args.sid, kind: args.kind, reason: args.reason }, edge.ask);
 };
