@@ -323,7 +323,9 @@ import {
   COMPUTER_GRANT_HINT,
   computerGrantedConnections,
   computerReachableConnections,
+  grantAudience,
 } from "./computer-grants.js";
+import { handleMcpRoute, type SessionConnectors } from "./connectors/mcp-route.js";
 import { connectionCallSucceeded } from "./connection-use.js";
 import { SessionLogDurableObject } from "../actors/session-log/durable-object.js";
 // Kept for the class that exists in production; removed with a deleted_classes migration (org/work-index.ts).
@@ -11471,6 +11473,17 @@ export default {
             "computer_key_forbidden",
             "The computer cannot connect, attach or grant credentials; a person does that from Slack or the dashboard.",
           ),
+        );
+      }
+
+      if (url.pathname === "/v1/mcp") {
+        const account = env.ACCOUNTS.getByName(identity.accountId);
+        return withCors(
+          await handleMcpRoute(request, identity, {
+            connectors: account.connectors() as unknown as SessionConnectors,
+            audience: () => grantAudience(env, identity),
+            waitUntil: (promise) => context.waitUntil(promise),
+          }),
         );
       }
 

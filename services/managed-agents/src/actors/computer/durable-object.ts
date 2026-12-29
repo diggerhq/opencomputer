@@ -65,7 +65,7 @@ import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-hist
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
-import { asSlackHasIt, type BridgeRows, decode, deliveryRefusal, encode } from "./host-bridge.js";
+import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode } from "./host-bridge.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
@@ -3124,11 +3124,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** The one place a session's frame is written to a socket, in the format it was welcomed with. False: not sayable in it, so not sent. */
   private sendOn(ws: WebSocket, command: CalvinGatewayToHost): boolean {
-    if (socketProtocol(ws) < SESSION_PROTOCOL) {
+    const old = socketProtocol(ws) < SESSION_PROTOCOL;
+    const features = old ? [] : ((ws.deserializeAttachment() as HostAttachment | null)?.features ?? []);
+    const refused = botRefusal(command, features);
+    if (old && !refused) {
       ws.send(JSON.stringify(asSlackHasIt(command)));
       return true;
     }
-    const encoded = encode(command, this.bridgeRows, (ws.deserializeAttachment() as HostAttachment | null)?.features);
+    const encoded = refused ? { refused } : encode(command, this.bridgeRows, features);
     if ("refused" in encoded) {
       console.error(JSON.stringify({ level: "error", event: "computer.frame_refused", t: command.t, reason: encoded.refused }));
       return false;

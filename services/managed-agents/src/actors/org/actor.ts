@@ -453,8 +453,10 @@ export function waitedFor(tx: Tx, id: string, summary: LogSummary): void {
  * read by the agents of all the threads above it too, so none of those may be shared either.
  */
 export function mayReadSource(sql: Sql, from: SessionRec, to: SessionRec): boolean {
-  // Nothing beneath a published bot is given a thread to read, by a link or by where words came from (design 031 2).
-  if (to.subject !== null) return false;
+  // Neither a link nor where words came from crosses the line around a published bot (design 031 2): nothing beneath it
+  // is given a thread to read, and none beneath it is read from outside, where what others said to it would reach an
+  // agent that holds the owner's access.
+  if (to.subject !== null || from.subject !== null) return false;
   if (from.audience === "org") return true;
   if (from.owner !== to.owner && !sharedWith(from).includes(`user:${to.owner}`)) return false;
   return !chainOf(sql, to).some((up) => isShared(up) || (channelOf(up) !== null && channelOf(up) !== channelOf(from)));

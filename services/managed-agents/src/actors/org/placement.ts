@@ -2,7 +2,7 @@
 
 import type { Sql } from "../../durable/sql.js";
 import { isPublished } from "./bot-state.js";
-import { chainOf, descendantsOf, readSession } from "./records.js";
+import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
 import { THREAD_DEPTH_MAX } from "./mutations/table.js";
 
 /** How many levels a thread and what is under it take: 1 for a thread with nothing under it. */
@@ -41,13 +41,20 @@ export function placeRefusal(sql: Sql, id: string, parent: string | null): Place
   return chain.length + heightOf(sql, id) > THREAD_DEPTH_MAX ? "too_deep" : null;
 }
 
+/** Why `p` has nothing more beneath it, whoever starts it: it is a bot's conversation, or as deep as a thread goes. */
+export function fullRefusal(sql: Sql, p: SessionRec): "is_conversation" | "too_deep" | null {
+  if (p.conversation_key !== null) return "is_conversation";
+  return chainOf(sql, p).length + 1 > THREAD_DEPTH_MAX ? "too_deep" : null;
+}
+
 /**
  * Why no thread is started under `parent` (null: at the top level) by one who acts as `as`: a thread's `subject`, or null
- * for a person and all that acts as one. Beneath a published bot, only what acts as it starts a thread, and nowhere else (design 031 2).
+ * for a person and all that acts as one. Beneath a published bot, only what acts as it starts a thread, and nowhere else
+ * (design 031 2). A schedule's run is started by its own thread, so only `fullRefusal` can refuse it.
  */
 export function startRefusal(sql: Sql, as: string | null, parent: string | null): PlaceRefusal | null {
   const p = parent === null ? null : readSession(sql, parent);
-  if (p && p.conversation_key !== null) return "is_conversation";
-  if ((p?.subject ?? null) !== as) return "bot_boundary";
-  return p && chainOf(sql, p).length + 1 > THREAD_DEPTH_MAX ? "too_deep" : null;
+  const full = p && fullRefusal(sql, p);
+  if (full === "is_conversation") return full;
+  return (p?.subject ?? null) !== as ? "bot_boundary" : full;
 }
