@@ -35,7 +35,7 @@ export const isNobody = (p: Principal): boolean => p.kind === "key" && p.subject
 /** Why a published bot takes no message: still being published, ended, its owner has left the organization, or whose conversation it is may not use it any more. */
 export type Closed = "bot_closed" | "bot_ended" | "bot_suspended" | "not_in_audience";
 export const CLOSED_WORDS: Record<Closed, string> = {
-  bot_closed: "The bot is still being published. Try again in a moment.",
+  bot_closed: "The bot is still being published. If that was refused, publish it again to finish it.",
   bot_ended: "The bot has ended.",
   bot_suspended: "The bot is suspended: its owner has left the organization.",
   not_in_audience: "You can no longer write to this bot. What was said here stays yours to read.",
@@ -99,9 +99,13 @@ export const isPerson = (p: Principal): boolean => p.kind === "member" || p.kind
  */
 export const knows = (p: Principal, access: Access, sessionId: string) => p.via === "slack" || mayRead(p, access, sessionId);
 
+const STOPS: ReadonlySet<string> = new Set(["interrupt", "cancel", "stop", "suspend"]);
+
 /** Who may put an entry of this kind (an `InboxKind`) in a session's inbox (spec 36.2): SessionLog's rule, and Org's before it owes one. */
 export function mayWrite(p: Principal, kind: string, access: Access, sessionId: string): boolean {
   if (access.published && isNobody(p)) return false;
+  // Closed to whoever talks to it: they read what was said, and nothing they send does anything (design 031 2).
+  if (access.published && access.closed && isPerson(p) && access.owner !== p.subject) return false;
   const by = byOf(p);
   // `agents` (the session that started it, its track's agent) write whatever `writers` says (spec 40.7).
   const listed = (access.writers !== "members" && access.writers.includes(by)) || (p.kind === "agent" && !!access.agents?.includes(by));
@@ -110,6 +114,6 @@ export function mayWrite(p: Principal, kind: string, access: Access, sessionId: 
   if (kind === "settings") return isPerson(p) && (members || listed || access.owner === p.subject);
   // Stopping work (an interrupt, a turn's cancel, a subagent's stop, a suspend): any person who may read it; of a published
   // bot, those who write and its owner, who answers for it and may do nothing else in another's conversation (design 031 2).
-  if (kind === "interrupt" || kind === "cancel" || kind === "stop" || kind === "suspend") return p.kind === "platform" || members || listed || (isPerson(p) && (access.published ? access.owner === p.subject : mayRead(p, access, sessionId)));
+  if (STOPS.has(kind)) return p.kind === "platform" || members || listed || (isPerson(p) && (access.published ? access.owner === p.subject : mayRead(p, access, sessionId)));
   return p.kind === "platform" || members || listed;
 }

@@ -1,16 +1,13 @@
-import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import type { BotAudience } from "../src/api-objects/bot.js";
 import { mayRead, mayWrite, NOBODY, type Principal } from "../src/auth/principal.js";
 import { memberId } from "../src/ids/session-ids.js";
 import { accessOf } from "../src/actors/org/access.js";
-import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { sessionRow } from "../src/actors/org/feed-rows.js";
+import { addNeed, hearing, needsFor } from "../src/actors/org/needs.js";
 import { readSession } from "../src/actors/org/records.js";
-import { sqlOf, type Sql } from "../src/durable/sql.js";
-import type { AccountDurableObject } from "../src/edge/account-do.js";
-import type { RequestIdentity } from "../src/edge/auth.js";
-import { routeComputerApi } from "../src/http/api/dispatch.js";
+import { summaryOf } from "../src/actors/org/summary.js";
+import { transact } from "../src/actors/org/tx.js";
+import { ANA, BEN, CAT, error, PEOPLE, world } from "./bot-world.js";
 import { open, publish } from "./published-bot.js";
 
 /**
@@ -19,66 +16,7 @@ import { open, publish } from "./published-bot.js";
  * request to the rows, through the real route, Org, Computer and Account; GitHub's list of repositories is given.
  */
 
-const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; COMPUTERS: DurableObjectNamespace; ACCOUNTS: DurableObjectNamespace<AccountDurableObject> };
 vi.setConfig({ testTimeout: 30_000 });
-
-const [ANA, BEN, CAT] = ["usr_a", "usr_b", "usr_c"] as [string, string, string];
-const PEOPLE: BotAudience = { people: [ANA, BEN] };
-let worlds = 0;
-
-async function world(audience: BotAudience = PEOPLE) {
-  const n = ++worlds;
-  const org = `org_grants${n}`;
-  const [BOT, PRIVATE] = [`cs_${n.toString(16).padStart(12, "0")}0f01`, `cs_${n.toString(16).padStart(12, "0")}0f02`];
-  const person = (subject: string): Principal => ({ org, subject, kind: "key", via: "api", scopes: ["sessions:read", "sessions:write", "work:read", "work:write"], audiences: ["org", `member:${subject}`], admin: false, credential: { id: "key_1", expiresAt: null } });
-  const agent = (id: string): Principal => ({ ...person(ANA), subject: id, kind: "agent", via: "agent", audiences: [], session: id });
-  const call = async (as: string | Principal, method: string, path: string, body?: unknown, idem?: string): Promise<{ status: number; body: any }> => {
-    const url = new URL(`https://blue.test/v1/computer${path}`);
-    const identity = { kind: "user", userId: "user_1", accountId: org, organizationId: org, ocPrincipal: typeof as === "string" ? person(as) : as } as RequestIdentity;
-    const request = new Request(url, { method, headers: { "content-type": "application/json", ...(idem ? { "idempotency-key": idem } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
-    const res = await routeComputerApi(request, env as never, identity, org, { computerApi: vi.fn() } as never, url.pathname.slice("/v1/computer".length));
-    const text = await res.text();
-    return { status: res.status, body: text ? JSON.parse(text) : null };
-  };
-
-  const stub = bindings.ORGS.getByName(org);
-  await stub.listBots(person(ANA), {});
-  const store = <T>(fn: (sql: Sql) => T): Promise<T> => runInDurableObject(stub, (_i, state) => fn(sqlOf(state.storage)));
-  await store((sql) => {
-    publish(sql, BOT, org, null, audience);
-    open(sql, BOT);
-  });
-  await stub.createSession(person(ANA), { id: PRIVATE });
-  expect((await call(ANA, "POST", "/bots", { from: PRIVATE })).status).toBe(201);
-
-  // The organization's computer: whose dashboard user each member is, and what its GitHub App reaches.
-  const reached = [{ id: 77, fullName: "acme/billing" }];
-  await runInDurableObject(bindings.COMPUTERS.getByName(org), (instance, state) => {
-    state.storage.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('accountId', ?), ('repositories', ?)", org, JSON.stringify(reached));
-    for (const m of [ANA, BEN]) state.storage.sql.exec("INSERT INTO dashboard_members (member, user_id) VALUES (?, ?)", m, `user_${m}`);
-    Object.assign(instance, { refreshRepositories: async () => reached, relist: async () => reached });
-  });
-  /** A connected connector of `owner`'s, with two tools of which `approved` is. */
-  const connection = (owner: string, name: string, approved: string | null = "read"): Promise<string> =>
-    runInDurableObject(bindings.ACCOUNTS.getByName(org), (instance, state) => {
-      const connectors = instance.connectors();
-      const { connector } = connectors.createConnector({ name, url: `https://${name.toLowerCase()}.example/mcp`, auth: "none", addedBy: owner });
-      const { id } = connectors.createConnection({ connectorId: connector.id, ownerUserId: `user_${owner}`, label: owner })!;
-      const { sql } = state.storage;
-      sql.exec("UPDATE connections SET status = 'connected' WHERE id = ?", id);
-      ["read", "wipe"].forEach((tool, i) => {
-        sql.exec("INSERT INTO connector_tools (connection_id, name, position, digest, definition_json, approved_digest, approved_definition_json) VALUES (?, ?, ?, ?, '{}', ?, '{}')", id, tool, i, `d_${tool}`, tool === approved ? `d_${tool}` : null);
-        sql.exec("INSERT INTO connector_tool_aliases (alias, connection_id, tool, digest) VALUES (?, ?, ?, ?)", `${id}_${tool}`, id, tool, `d_${tool}`);
-      });
-      return id;
-    });
-  const at = `/bots/${BOT}/grants`;
-  const events = async () => (await call(ANA, "GET", `/bots/${BOT}/events?types=bot.grants.changed`)).body.events.map((e: any) => [e.data.change, e.data.grant.label]);
-  const admins = (list: string[]) => store((sql) => void sql.exec("UPDATE meta SET admins = ? WHERE k = 1", JSON.stringify(list)));
-  return { BOT, PRIVATE, at, stub, person, agent, call, store, connection, events, admins };
-}
-
-const error = (r: { status: number; body: any }) => [r.status, r.body?.error?.code, r.body?.error?.reason ?? r.body?.error?.field];
 
 describe("what a published bot can use", () => {
   it("is put, listed and taken by its owner, each change once on the feed and in rev", async () => {
@@ -227,10 +165,13 @@ describe("what each reader is given of its needs and events", () => {
       for (const [sid, text] of [[ben, "one"], [cat, "one"], [ben, "two"], [cat, "two"], [cat, "three"]] as const)
         sql.exec("INSERT INTO bot_event (bot, key, type, session_id, data, at) VALUES (?, ?, 'message.received', ?, ?, 5)", w.BOT, `${sid}:${text}`, sid, JSON.stringify({ messageId: `m_${text}`, text, truncated: false }));
     });
+    /** A session's own need, as its agent raises it: the need, its event and the state. */
+    const raise = (sid: string, what: string) => w.store((sql) => transact(sql, Date.now(), (tx) => void addNeed(tx, { sessionId: sid, what, options: null, recommend: null, holds: null })));
+    const id = (end: string) => `${w.BOT.slice(0, -4)}00${end}`;
     const read = async (who: string | Principal, path: string) => (await w.call(who, "GET", path)).body;
     const needs = async (who: string | Principal) => (await read(who, `/bots/${w.BOT}/needs`)).needs.map((n: any) => n.what);
     const feed = async (who: string | Principal) => (await read(who, `/bots/${w.BOT}/events?limit=500`)).events as any[];
-    return { ...w, ben, cat, ask, repository, read, needs, feed };
+    return { ...w, ben, cat, ask, raise, id, repository, read, needs, feed };
   };
 
   it("a conversation's key and a speaker read their own; the bot's key every conversation; the owner's asks are the owner's", async () => {
@@ -254,14 +195,96 @@ describe("what each reader is given of its needs and events", () => {
     expect(await sources(w.agent(w.BOT))).toEqual([w.ben, w.cat].sort());
     expect(await sources(ANA)).toEqual([w.BOT, w.ben, w.cat].sort());
 
-    // Nor by the other reads an agent beneath the bot has of it.
-    for (const sid of [w.ben, w.cat, w.BOT]) {
-      for (const path of [`/bots/${w.BOT}/needs`, `/bots/${w.BOT}/events`, `/work/threads/${w.BOT}/page`, "/work"]) {
-        const body = JSON.stringify(await w.read(w.agent(sid), path));
-        expect(body, `${sid} ${path}`).not.toContain(ASK);
-        expect(body, `${sid} ${path}`).not.toContain(` as ${ANA}`);
+  });
+
+  it("what a need says goes to the same agents by every read; the threads and their titles stay shared", async () => {
+    const w = await asked();
+    expect((await w.repository()).status).toBe(200);
+    // Each conversation starts work, which is placed beneath the bot, and it needs something; so does the bot itself, of its owner.
+    const work = { ben: w.id("a1"), cat: w.id("a2"), own: w.id("a3") };
+    for (const who of ["ben", "cat"] as const) expect(await w.stub.createSession(w.agent(w[who]), { id: work[who], title: `Work of ${who}` })).toMatchObject({ ok: true });
+    // Work the bot started by itself is no conversation's: its agent hears neither them nor what the bot itself needs.
+    expect(await w.stub.createSession(w.agent(w.BOT), { id: work.own, title: "Work of its own" })).toMatchObject({ ok: true });
+    const saying = { [work.ben]: "Ben's work asks", [work.cat]: "Cat's work asks", [w.BOT]: "The bot asks", [w.cat]: "Which quarter?" };
+    for (const sid of [work.ben, work.cat, w.BOT]) await w.raise(sid, saying[sid]!);
+
+    const reads = (sid: string) => [`/bots/${w.BOT}/needs`, `/bots/${w.BOT}/events?limit=500`, `/work/threads/${w.BOT}/page`, "/work/overview", `/work/threads/${sid}/start`];
+    const all = Object.values(saying);
+    const hears = { [w.ben]: ["Ben's work asks"], [work.ben]: ["Ben's work asks"], [w.cat]: ["Cat's work asks", "Which quarter?"], [work.cat]: ["Cat's work asks", "Which quarter?"], [work.own]: [], [w.BOT]: all };
+    for (const [sid, mine] of Object.entries(hears)) {
+      const said = new Set<string>();
+      for (const path of reads(sid)) {
+        const { status, body } = await w.call(w.agent(sid), "GET", path);
+        // A work thread is no party to the bot, and reads the bots API of it as anyone else does.
+        if (status !== 200) expect([status, path.startsWith("/bots/")], `${sid} ${path}`).toEqual([404, true]);
+        const text = JSON.stringify(body);
+        for (const what of all) if (text.includes(what)) said.add(what);
+        for (const what of all.filter((what) => !mine.includes(what))) expect(text, `${sid} ${path}`).not.toContain(what);
+        expect(text, `${sid} ${path}`).not.toContain("acme/billing");
+        expect(text, `${sid} ${path}`).not.toContain(` as ${ANA}`);
       }
+      if (sid === w.BOT) expect([...said].sort()).toEqual([...mine].sort());
     }
+    // It is not that they read nothing there.
+    for (const path of ["/work/overview", `/work/threads/${w.ben}/start`]) {
+      const text = JSON.stringify(await w.read(w.agent(w.ben), path));
+      for (const shared of ["Ben's work asks", "Work of ben", "Work of cat"]) expect(text, path).toContain(shared);
+    }
+    expect(await w.needs(w.agent(w.ben))).toEqual(["Ben's work asks"]);
+    expect((await w.needs(w.agent(w.cat))).sort()).toEqual(["Cat's work asks", "Which quarter?"]);
+    expect((await w.needs(w.agent(w.BOT))).sort()).toEqual([...all].sort());
+    expect(await w.needs(ANA)).toHaveLength(all.length + 1);
+  });
+
+  it("nor does the bot's state say that its owner was asked, or hide what else it waits on", async () => {
+    const w = await asked();
+    const told = async (sid: string) => {
+      const as = w.agent(sid);
+      const line = (await w.read(as, "/work/overview")).threads.find((t: any) => t.id === w.BOT).state;
+      const start = (await w.read(as, `/work/threads/${sid}/start`)).start.threads.find((t: any) => t.id === w.BOT).state;
+      const one = (await w.read(as, `/work/threads/${w.BOT}`)).rows.find((r: any) => r.id === w.BOT).blocked;
+      const listed = (await w.read(as, "/work/threads")).rows.find((r: any) => r.id === w.BOT).blocked;
+      const found = (await w.read(as, "/work/search?q=Bot")).rows.find((r: any) => r.id === w.BOT).blocked;
+      const session = (await w.read(as, `/sessions/${w.BOT}`)).session.blocked;
+      return [line, start, one, listed, found, session];
+    };
+    const waits = (yes: boolean) => [...Array(2).fill(yes ? "needs_you" : "idle"), ...Array(4).fill(yes)];
+    await w.store((sql) => void sql.exec("UPDATE session SET title = 'Bot' WHERE id = ?", w.BOT));
+    for (const sid of [w.ben, w.BOT]) expect(await told(sid)).toEqual(waits(false));
+    expect((await w.repository()).status).toBe(200);
+    for (const sid of [w.ben, w.BOT]) expect(await told(sid)).toEqual(waits(false));
+    expect((await w.read(ANA, `/sessions/${w.BOT}`)).session.blocked).toBe(true);
+    // A turn of its own failed: that is said, the ask open or not.
+    await w.store((sql) => {
+      const summary = { ...summaryOf(readSession(sql, w.BOT)!), lastTurn: { id: "tn_1", status: "failed" } };
+      sql.exec("UPDATE session SET summary = ? WHERE id = ?", JSON.stringify(summary), w.BOT);
+    });
+    for (const sid of [w.ben, w.BOT]) expect(await told(sid)).toEqual(waits(true));
+  });
+
+  it("a speaker hears nothing of what is the owner's even if the bot's own thread were theirs to see", async () => {
+    const w = await asked();
+    expect((await w.repository()).status).toBe(200);
+    await w.call(ANA, "PUT", `${w.at}/repository/77`, { rev: 0 });
+    await w.store((sql) => void sql.exec("UPDATE session SET audience = 'org' WHERE id = ?", w.BOT));
+    for (const path of [`/bots/${w.BOT}/needs`, `/bots/${w.BOT}/events?limit=500`]) expect(JSON.stringify(await w.read(BEN, path)), path).not.toContain("acme/billing");
+  });
+
+  // No read gets this far today: whoever is not the owner is not shown the bot's own thread, nor a bot's agent another bot.
+  it("what a bot asks its owner is no other person's, and what one bot's threads need no other bot's agents'", async () => {
+    const w = await asked();
+    expect((await w.repository()).status).toBe(200);
+    const OTHER = w.id("b1");
+    await w.store((sql) => (publish(sql, OTHER, w.person(ANA).org, null, { people: [ANA, BEN, CAT] }), open(sql, OTHER)));
+    const theirs = (await w.call(BEN, "POST", `/bots/${OTHER}/conversations/me/messages`, { text: "Hello" })).body.sessionId as string;
+    const [asks, heard] = await w.store((sql) => {
+      const bot = readSession(sql, w.BOT)!;
+      const hears = (as: string) => [w.BOT, w.ben, w.cat].filter((sid) => hearing(sql, w.agent(as))(readSession(sql, sid)!));
+      return [[ANA, BEN, CAT].map((who) => needsFor(sql, w.person(who), bot).length), { bot: hears(w.BOT), ben: hears(w.ben), other: hears(OTHER), theirs: hears(theirs) }];
+    });
+    expect(asks).toEqual([1, 0, 0]);
+    // Ben talks to both, under the same key.
+    expect(heard).toEqual({ bot: [w.BOT, w.ben, w.cat], ben: [w.ben], other: [], theirs: [] });
   });
 
   it("nor does a cursor say that the owner was asked: it names an event of the reader's own", async () => {
@@ -273,6 +296,9 @@ describe("what each reader is given of its needs and events", () => {
     await w.repository();
     expect(await Promise.all(readers.map(end))).toEqual(before);
     expect(await end(ANA)).not.toBe(owners);
+    // The same end is on the bot and in a send's answer, where a client starts to read.
+    expect((await w.read(w.agent(w.BOT), `/bots/${w.BOT}`)).cursor).toBe(before[4]);
+    expect((await w.call(BEN, "POST", `/bots/${w.BOT}/conversations/me/messages`, { text: "Again" })).body.cursor).toBe(before[0]);
     // It is where they read on from; and nobody else's is.
     const after = (who: string, c: string) => w.call(who, "GET", `/bots/${w.BOT}/events?after=${encodeURIComponent(c)}`);
     expect((await after(BEN, before[0]!)).body.events).toEqual([]);
@@ -281,8 +307,24 @@ describe("what each reader is given of its needs and events", () => {
     const page = (await w.call(CAT, "GET", `/bots/${w.BOT}/events?limit=1`)).body;
     expect(page).toMatchObject({ events: [first], hasMore: true });
     expect((await after(CAT, page.cursor)).body.events).toEqual(rest);
+    // Refused, they are given their own end to start again from, not how much there is in all.
+    expect((await after(BEN, owners)).body.cursor ?? (await after(BEN, owners)).body.error.cursor).toBe(before[0]);
     const back = (await w.call(CAT, "GET", `/bots/${w.BOT}/events?before=latest&limit=${rest.length}`)).body;
     expect((await w.call(CAT, "GET", `/bots/${w.BOT}/events?before=${encodeURIComponent(back.cursor)}`)).body.events).toEqual([first]);
+  });
+
+  it("a cursor outlives the thread its event was of: what came after it is still read", async () => {
+    const w = await asked();
+    const bot = w.agent(w.BOT);
+    const WORK = w.id("a1");
+    expect(await w.stub.createSession(bot, { id: WORK, title: "Work" })).toMatchObject({ ok: true });
+    await w.raise(WORK, "The work asks");
+    const at = (await w.read(bot, `/bots/${w.BOT}/events?limit=500`)).cursor as string;
+    await w.raise(w.ben, "Ben is asked");
+    expect(await w.stub.mutate({ ...w.person(ANA), kind: "member", via: "app" }, { name: "thread.delete", args: { sid: WORK }, idem: "gone" })).not.toHaveProperty("error");
+    expect(await w.store((sql) => sql.exec("SELECT 1 FROM bot_event WHERE session_id = ?", WORK).length)).toBe(0);
+    const next = await w.call(bot, "GET", `/bots/${w.BOT}/events?after=${encodeURIComponent(at)}`);
+    expect(next).toMatchObject({ status: 200, body: { events: [{ type: "need.opened", sessionId: w.ben }], hasMore: false } });
   });
 
   it("a no holds until the owner gives it on the list themselves; what they take away after may be asked for again", async () => {

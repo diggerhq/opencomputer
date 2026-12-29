@@ -132,9 +132,13 @@ const linkedTo = (sql: Sql, id: string | undefined, target: string): boolean =>
 /**
  * Whether a person may write to a thread (spec 36.2, as its SessionLog decides it): its owner, or one
  * who sees it and is among its writers. A published bot's conversation is its person's to write in, not the bot's
- * owner's (design 031 2). The platform may; an agent is not asked here.
+ * owner's (design 031 2), for as long as they may talk to the bot. The platform may; an agent is not asked here.
  */
-export function writesSession(sql: Sql, p: Principal, s: SessionRec): boolean {
+export const writesSession = (sql: Sql, p: Principal, s: SessionRec): boolean =>
+  isWriter(sql, p, s) && !(isMember(p) && s.owner !== p.subject && closedOf(sql, s) !== null);
+
+/** `writesSession` whether or not the bot is closed to them: for a message, which is told why it is refused (`closedOf`). */
+export function isWriter(sql: Sql, p: Principal, s: SessionRec): boolean {
   if (p.kind === "platform") return true;
   if (!isMember(p) || !seesSession(sql, p, s)) return false;
   if (s.owner === p.subject && !ofSpeaker(s)) return true;

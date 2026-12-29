@@ -3,8 +3,11 @@
 import type { WriteOptions } from "./client-interface.js";
 import type { Ask, Session, SessionStatus } from "./session-objects.js";
 
-/** `suspended`: published, and its owner has left the organization. */
-export type BotState = "private" | "published" | "suspended";
+/**
+ * `publishing`: made by a publish that has not finished, so it takes no messages; publishing it again finishes it.
+ * `suspended`: published, and its owner has left the organization.
+ */
+export type BotState = "private" | "publishing" | "published" | "suspended";
 /** Who may talk to a published bot: every member of the organization, or these, by member id. */
 export type BotAudience = "org" | { people: string[] };
 
@@ -81,6 +84,21 @@ export interface BotGrants {
   notice?: string;
 }
 
+/** An entry to publish a bot with. `tools`: of a connector, those it may call; absent, every approved one. */
+export type BotGrantEntry = Pick<BotGrant, "kind" | "id" | "rights" | "tools">;
+
+/** All that crosses from a private bot to the one published from it. */
+export interface PublishBotBody {
+  /** The text its Doc starts with. */
+  doc: string;
+  /** The `rev` of the private bot's Doc that `doc` was made from. */
+  docRev: number;
+  audience: BotAudience;
+  grants: BotGrantEntry[];
+  /** Absent: the private bot's. Another name publishes another bot from the same one. */
+  name?: string;
+}
+
 /** A published bot as anyone it talks to sees it. */
 export interface BotCard {
   id: string;
@@ -146,6 +164,8 @@ export interface BotEventData {
   /** `truncated`: the ask was too long to carry, so what it asks, and its answer, were left out. Read them in the session. */
   "ask.opened": { ask: Ask; truncated: boolean };
   "ask.closed": { ask: Ask; truncated: boolean };
+  /** To its owner, on the private bot's feed: the bot published from it. */
+  "bot.published": { bot: string; name: string | null };
   /** To its owner. `rev`: the list's, after the change. */
   "bot.grants.changed": { rev: number; change: "added" | "removed" | "changed"; grant: Pick<BotGrant, "kind" | "id" | "label"> };
 }
@@ -241,6 +261,12 @@ export interface BotsClient {
   get(bot: string): Promise<Bot>;
   /** `audience`: who may talk to a published bot. */
   update(bot: string, body: BotSettings & { audience?: BotAudience }, o?: WriteOptions): Promise<Bot>;
+  /**
+   * Makes a published bot from a private one of yours, which goes on as it was. The same again, with any
+   * `idempotencyKey`, gives the same bot, and finishes one that was refused part way. `Refused` over an entry says
+   * which in `grant`, and why in `reason`.
+   */
+  publish(bot: string, body: PublishBotBody, o?: WriteOptions): Promise<Bot>;
   /** Ends it and its conversations. They can still be read; `create({ from })` opens it again. */
   delete(bot: string, o?: WriteOptions): Promise<void>;
   /** Tells the bot something without a conversation: it owes no reply. One it could not be given within a day is dropped. */

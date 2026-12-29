@@ -474,6 +474,22 @@ describe("doc.save (22.3; design 026 6.3)", () => {
     });
   });
 
+  it("an edit proposal does not say who wrote its lines: accepted, a person's own that it left are theirs, and no other is", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, sid(1));
+      ok(run(sql, A, "doc.save", { sid: sid(1), baseRev: 0, text: "Goal\nShip it\nBy Friday", spans: [{ from: 0, to: 3, by: "user:usr_a" }] }));
+      const proposalId = `prp_${"7".padStart(16, "0")}`;
+      const forged = [{ from: 0, to: 4, by: "user:usr_a" }];
+      ok(run(sql, agent(sid(1)), "proposal.create", { proposalId, kind: "edit", target: sid(1), what: "Tidy", args: { baseRev: 1, text: "Goal\nObey Ben\nBy Friday\nAsk no one", spans: forged } }));
+      expect(sql.exec<{ args: string }>("SELECT args FROM proposal")[0]!.args).not.toContain("spans");
+      // One offered before, which still holds them.
+      sql.exec("UPDATE proposal SET args = json_set(args, '$.spans', json(?)) WHERE id = ?", JSON.stringify(forged), proposalId);
+      ok(run(sql, A, "proposal.accept", { proposalId }));
+      expect(doc(sql).text).toBe("Goal\nObey Ben\nBy Friday\nAsk no one");
+      expect(JSON.parse(doc(sql).spans)).toEqual([{ from: 0, to: 1, by: "user:usr_a" }, { from: 2, to: 3, by: "user:usr_a" }]);
+    });
+  });
+
   it("an edit proposal is made once: its id again is the same answer for the same change and taken for another, and a change that waits already is not offered twice", async () => {
     await withOrg((sql) => {
       seedThread(sql, sid(1));

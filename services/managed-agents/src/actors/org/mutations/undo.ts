@@ -8,12 +8,12 @@
 import { actorOwner, correction, nameOf } from "../actor.js";
 import { isPerson } from "../audience.js";
 import { endedForGood, privateRows } from "../bot-state.js";
-import { conversationFree, follow, holderOf, isSelf, personKey } from "../conversations.js";
+import { conversationFree, follow, isSelf, personKey } from "../conversations.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { isConversation, readSession } from "../records.js";
 import type { Tx } from "../tx.js";
-import { isMember } from "../who-may.js";
+import { holdsSession, isMember } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
 import { readSchedule } from "../schedule-rows.js";
 import { byFor } from "./args.js";
@@ -34,11 +34,10 @@ function planOf(op: OpRec): Plan {
   return { fields: { rows: { [rk]: { title: fields.title ?? null, title_by: fields.title_by ?? null } } }, inverse: { rows: { [rk]: { title: inverse.title ?? null, title_by: inverse.titleBy ?? null } } } };
 }
 
-/** The member the op's row belongs to: whoever holds the thread it was done to. */
-function ownerOf(tx: Tx, op: OpRec): string | null {
+/** Whether what was done is `p`'s to take back: they hold the thread it was done to, as they had to for doing it. */
+function theirsToUndo(tx: Tx, p: Principal, op: OpRec): boolean {
   const s = op.session_id ? readSession(tx.sql, op.session_id) : null;
-  if (s) return holderOf(s);
-  return op.audience.startsWith("member:") ? op.audience.slice(7) : null;
+  return s ? holdsSession(tx.sql, p, s) : isMember(p) && op.audience === `member:${p.subject}`;
 }
 
 const split = (rk: string): [Table, string] => {
@@ -92,7 +91,7 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   if (resolution !== undefined && resolution !== null && resolution !== "force" && resolution !== "rest") return refuse("invalid_request", "resolution");
   const op = tx.sql.exec<OpRec>("SELECT * FROM op WHERE id = ?", opId)[0];
   if (!op) return refuse("not_found");
-  if (p.kind !== "platform" && !(isMember(p) && ownerOf(tx, op) === p.subject)) return refuse("not_found");
+  if (p.kind !== "platform" && !theirsToUndo(tx, p, op)) return refuse("not_found");
   if (op.undone_by !== null) return refuse("refused", "undone");
   // A merge is undone on GitHub, by `result.revert`.
   if (op.name === "result.merge" || op.name === "result.revert") return refuse("refused", "on_github");

@@ -31,21 +31,21 @@ export const isPublished = (s: Pick<SessionRec, "bot_audience">): boolean => s.b
 
 export const audienceOfBot = (s: SessionRec): BotAudience | null => parse<BotAudience | null>(s.bot_audience, null);
 
-/** Whether `member` may talk to a published bot: its owner, and whom its audience names. */
+/** Whether `member` may talk to a published bot: its owner, and whom its audience names once it is open. Until then nobody else knows of it (publish.ts). */
 export function mayTalk(bot: SessionRec, member: string): boolean {
   if (member === NOBODY) return false;
   const audience = audienceOfBot(bot);
-  return bot.owner === member || audience === "org" || audience?.people.includes(member) === true;
+  return bot.owner === member || (bot.opened_at !== null && (audience === "org" || audience?.people.includes(member) === true));
 }
 
-export const stateOf = (sql: Sql, s: SessionRec): BotState => (!isPublished(s) ? "private" : ownerLeft(sql, s.id) ? "suspended" : "published");
+export const stateOf = (sql: Sql, s: SessionRec): BotState => (!isPublished(s) ? "private" : ownerLeft(sql, s.id) ? "suspended" : s.opened_at === null ? "publishing" : "published");
 
 /** What a grant to everyone needs an admin for, a bot everyone talks to does too (design 031 3.1): one of whose owner is none. */
 export const needsAdmin = (sql: Sql, bot: SessionRec): boolean => audienceOfBot(bot) === "org" && !adminsOf(sql).includes(bot.owner);
 
-/** The bot published from this one, the latest if there are more. */
+/** The bot published from this one, the latest if there are more. One still being published is none yet (publish.ts). */
 export const publishedAs = (sql: Sql, s: SessionRec): string | null =>
-  sql.exec<{ id: string }>("SELECT id FROM session WHERE published_from = ? ORDER BY created_at DESC, id DESC LIMIT 1", s.id)[0]?.id ?? null;
+  sql.exec<{ id: string }>("SELECT id FROM session WHERE published_from = ? AND opened_at IS NOT NULL ORDER BY opened_at DESC, id DESC LIMIT 1", s.id)[0]?.id ?? null;
 
 /** Why nothing is admitted to a thread that acts as a published bot; null where it is, and for every other thread. */
 export function closedOf(sql: Sql, s: Pick<SessionRec, "subject" | "conversation_key">): Closed | null {
