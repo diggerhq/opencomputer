@@ -208,9 +208,12 @@ const COLUMNS: Array<[string, string]> = [
 /** How long after such a frame a runner may still be on its way up: its clones are fetched before it first reports. */
 const START_LASTS_MS = 10 * 60_000;
 
+/** What a session's row says of a runner that has gone: it ended, or the host lost it. */
+const isGone = (status: string | null | undefined): boolean => status === "stopped" || status === "error";
+
 /** What a report says its runner takes, as `runner_features` keeps it: nothing said is nothing taken, and no runner is null. */
 function featuresOf(report: CalvinSessionReport): string | null {
-  if (report.status === "stopped" || report.status === "error") return null;
+  if (isGone(report.status)) return null;
   return JSON.stringify(Array.isArray(report.features) ? report.features.filter((f) => typeof f === "string").slice(0, 32) : []);
 }
 
@@ -903,11 +906,11 @@ export class ComputerSessionsApi {
 
   /**
    * Whether a published bot's session has ended: its runner is gone and none is being started. The row alone does not
-   * say so: it stays `stopped` until the next runner reports itself, which is after that one's clones were asked for.
+   * say so: it stays `stopped` or `error` until the next runner reports itself, which is after that one's clones were asked for.
    */
   ended(key: string): boolean {
     const row = [...this.deps.sql.exec<{ status: string | null; at: number | null }>("SELECT status, start_sent_at AS at FROM sessions WHERE runner_key = ?", key)][0];
-    return row?.status === "stopped" && (row.at === null || row.at < this.now() - START_LASTS_MS);
+    return isGone(row?.status) && (row!.at === null || row!.at < this.now() - START_LASTS_MS);
   }
 
   /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
@@ -1362,8 +1365,8 @@ export class ComputerSessionsApi {
       featuresOf(report),
       report.key,
     );
-    if (report.status !== "stopped") this.deps.sql.exec("UPDATE sessions SET start_sent_at = NULL WHERE runner_key = ? AND start_sent_at IS NOT NULL", report.key);
-    if (report.status === "stopped" || report.status === "error") {
+    if (!isGone(report.status)) this.deps.sql.exec("UPDATE sessions SET start_sent_at = NULL WHERE runner_key = ? AND start_sent_at IS NOT NULL", report.key);
+    else {
       const row = this.rowByKey(report.key);
       if (row?.activeTurnId) this.deps.waitUntil(this.deps.scheduleRecover(this.now() + RECOVER_AFTER_MS + 1_000));
     }

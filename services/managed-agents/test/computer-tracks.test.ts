@@ -1275,8 +1275,9 @@ describe("what a published bot's session is handed", () => {
     expect(await token(PERSONS)).toBe("ghs_x");
   });
 
-  it("is nothing once the session has ended, until a message starts it again, whose clones are fetched before its runner reports", async () => {
-    const { stub, mints, token } = await joined("org_bot_stopped");
+  // `error` is what the host says of a runner that went without saying it stopped.
+  it.each(["stopped", "error"])("is nothing once the session's runner is gone (%s), until a message starts it again, whose clones are fetched before its runner reports", async (gone) => {
+    const { stub, mints, token } = await joined(`org_bot_${gone}`);
     await stub.putBotRepository("bot_a", 101);
     const reports = (key: string, status: string) => inside(stub, (instance) => instance.report({ key, status }));
     const sent = (ago = 0) => inside(stub, (instance, state) => {
@@ -1286,7 +1287,7 @@ describe("what a published bot's session is handed", () => {
     const refused = async () => {
       for (const more of [{}, { kind: "opencomputer" }, { bot: "bot_a" }]) expect(await token(BOTS, more), JSON.stringify(more)).toMatch(/has ended/);
     };
-    for (const key of ["api:bot", "api:person"]) await reports(key, "stopped");
+    for (const key of ["api:bot", "api:person"]) await reports(key, gone);
     await refused();
     expect(mints).toEqual([]);
     expect(await token(PERSONS)).toBe("ghs_x");
@@ -1294,12 +1295,12 @@ describe("what a published bot's session is handed", () => {
     await sent();
     expect(await token(BOTS)).toBe("ghs_x");
     // The runner before it, whose end is told only now.
-    await reports("api:bot", "stopped");
+    await reports("api:bot", gone);
     expect(await token(BOTS)).toBe("ghs_x");
     // Its runner is up: from here its end is an end.
     await reports("api:bot", "idle");
     expect(await token(BOTS)).toBe("ghs_x");
-    await reports("api:bot", "stopped");
+    await reports("api:bot", gone);
     await refused();
     // A start of which nothing came.
     await sent(11 * 60_000);
