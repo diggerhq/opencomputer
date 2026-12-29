@@ -9,12 +9,12 @@ import { startCheckIns, thought } from "../check-in.js";
 import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
-import { conversationFree, conversationsOf, isSelf, personKey, selfOf } from "../conversations.js";
+import { conversationFree, conversationsOf, heldAudience, isSelf, personKey, selfOf } from "../conversations.js";
 import { childrenOf, descendantsOf, isConversation, readSession, threadOfTrack, type SessionRec } from "../records.js";
 import { liveSchedules, readRun, readSchedule } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
-import { isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
+import { holdsSession, isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
 import { byFor, isSid, isStr, isTid, optStr } from "./args.js";
 import { Changes } from "./changes.js";
 import { finishOf, markDone, reopenChain } from "./done.js";
@@ -37,6 +37,9 @@ export const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "obj
 
 /** 19.2: "They own the session" for a member; the platform (a rule) always; never an agent. */
 export const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
+
+/** The same of what is its holder's: a published bot's conversation is its person's, not its owner's (`holdsSession`). */
+export const holderOnly = (tx: Tx, p: Principal, s: SessionRec): boolean => p.kind === "platform" || holdsSession(tx.sql, p, s);
 
 /** 19.2: "It is the agent's own session" (the platform too); never a member. */
 export const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
@@ -119,9 +122,9 @@ const threadDone: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   const bot = botStarted(tx, p, t.s);
-  if (!ownerOnly(p, t.s) && !bot) return refuse("not_found");
   // It ends with its bot and no other way (design 028 3.4).
   if (isConversation(tx.sql, t.s)) return refuse("refused", "is_conversation");
+  if (!ownerOnly(p, t.s) && !bot) return refuse("not_found");
   if (t.s.done_at !== null) return applied();
   if (bot) {
     if (!isStr(args.outcome, 500)) return refuse("invalid_request", "outcome");
@@ -163,10 +166,10 @@ const threadKeep: MutationFn = (tx, p, args) => {
   if (typeof args.keep !== "boolean") return refuse("invalid_request", "keep");
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
-  if (!ownerOnly(p, t.s)) return refuse("not_found");
+  if (!holderOnly(tx, p, t.s)) return refuse("not_found");
   const ch = new Changes(tx, byFor(p, args));
   ch.set("session", t.s.id, args.keep ? { keep: 1, earlier_at: null } : { keep: 0 });
-  const op = ch.op({ name: "thread.keep", args: { sid: t.s.id, keep: args.keep }, sessionId: t.s.id, audience: t.s.audience });
+  const op = ch.op({ name: "thread.keep", args: { sid: t.s.id, keep: args.keep }, sessionId: t.s.id, audience: heldAudience(t.s) });
   return applied({ op });
 };
 
@@ -243,6 +246,9 @@ function optionsOf(v: unknown): NeedOption[] | null {
   return out;
 }
 
+/** Those the need asks hear of it. */
+const attention = (tx: Tx, s: SessionRec, by: string): boolean => tx.occurFor("thread.attention", { id: s.id, audience: heldAudience(s) }, by);
+
 /**
  * `thread.attention` (design 026 5.2): opens a need, or with `what: null` withdraws every open need
  * of the thread (what a runner from before needs means by it). The same question asked again while
@@ -278,12 +284,12 @@ const threadAttention: MutationFn = (tx, p, args, edge) => {
   const before = edge.anchor === undefined && options.length === 0 ? open.filter(plain).at(-1) : undefined;
   if (before) {
     tx.sql.exec("UPDATE need SET what = ?, holds = ?, version = ? WHERE id = ?", what, (args.holds as string | null | undefined) || null, tx.version(), before.id);
-    tx.occurFor("thread.attention", t.s, by);
+    attention(tx, t.s, by);
     return applied({ needId: before.id });
   }
   if (open.length >= NEEDS_OPEN_MAX) return refuse("refused", "too_many_needs", { open: open.map((n) => ({ id: n.id, what: n.what })) });
-  const needId = addNeed(tx, { sessionId: t.s.id, what, options: options.length > 0 ? options : null, recommend: recommend as number | null, holds: (args.holds as string | null | undefined) || null, audience: t.s.audience });
-  tx.occurFor("thread.attention", t.s, by);
+  const needId = addNeed(tx, { sessionId: t.s.id, what, options: options.length > 0 ? options : null, recommend: recommend as number | null, holds: (args.holds as string | null | undefined) || null });
+  attention(tx, t.s, by);
   return applied({ needId });
 };
 
@@ -330,6 +336,8 @@ const threadDelete: MutationFn = (tx, p, args) => {
   if (!ownerOnly(p, t.s)) return refuse("not_found");
   // It goes with its bot, and no other way (design 028 7.7).
   if (isConversation(tx.sql, t.s)) return refuse("refused", "is_conversation");
+  // Those who talked to it keep what was said (design 031 1): it is marked Done.
+  if (isPublished(t.s)) return refuse("refused", "published");
   // `keep` keeps work, never a thread with a conversation's key: that never leaves the thread it is beneath, so it goes with it.
   const keyed = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key !== null);
   const under = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key === null);
@@ -364,7 +372,7 @@ const threadRename: MutationFn = (tx, p, args) => {
   if (p.kind === "agent") {
     if (reach(tx.sql, p, session) !== "act") return refuse("not_found");
     if (isPerson(session.title_by)) return refuse("refused", "user_set");
-  } else if (p.kind !== "platform" && !ownsSession(p, session)) return refuse("not_found");
+  } else if (!holderOnly(tx, p, session)) return refuse("not_found");
 
   const by = byOf(p);
   const next = title.trim();
@@ -379,7 +387,7 @@ const threadRename: MutationFn = (tx, p, args) => {
     inverse: { title: session.title, titleBy: session.title_by },
     fields: { title: next, title_by: by },
     sessionId: sid,
-    audience: session.audience,
+    audience: heldAudience(session),
   });
   return applied({ op });
 };

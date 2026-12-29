@@ -5,6 +5,8 @@ import {
 
 import type { ManagedAgentIdentity } from "../protocol.js";
 import type { Principal } from "../auth/principal.js";
+import type { ComputerGrantAudience } from "./computer-grants.js";
+import type { Subject } from "../auth/subject.js";
 import { API_SCOPES } from "../auth/scopes.js";
 import { memberId } from "../ids/session-ids.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
@@ -33,6 +35,10 @@ export interface RequestIdentity extends ManagedAgentIdentity {
   principal?: typeof COMPUTER_PRINCIPAL;
   /** The computer's Slack session the key was minted for, if the host named one. */
   sessionKey?: string;
+  /** Whom that session acts as, looked up for this request (edge/session-key-door.ts); never from the key. */
+  subject?: Subject;
+  /** The Computer's answer for that session's grants, where the door already asked (computer-grants.ts `aheadOfDoor`). */
+  audienceAhead?: Promise<ComputerGrantAudience | null>;
   /**
    * The API key the edge authenticated (work 084), from its `key_*` claims. Absent for a
    * dashboard session credential, which the computer API reads as "all scopes".
