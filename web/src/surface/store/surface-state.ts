@@ -1,4 +1,4 @@
-import type { ApiEvent, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Bot, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
 import type { Host, Location } from '../host'
 import type { Refusal } from './pulls'
 import type { Rows } from './rows'
@@ -98,6 +98,8 @@ export interface State extends Kept {
   // or pasted file is ignored.
   canAttach: boolean
   counts: Counts
+  // By id: the bots the API was asked about (bot-calls.ts).
+  bots: Record<string, Bot>
   convos: Record<string, Convo>
   // By bot: what its page shows above the line, read so far (design 028 8.3).
   above: Record<string, Above>

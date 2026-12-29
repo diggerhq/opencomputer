@@ -38,6 +38,7 @@ import {
 } from "./managed_agents";
 import { computerEnabledFor } from "./computer";
 import { cookieCredentialId, memberPrincipal } from "./principal";
+import { memberId } from "../../../services/managed-agents/src/ids/session-ids.js";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT, type SessionClaims } from "./jwt";
 import { enableManagedBilling } from "./model_billing";
 import { paywallContext } from "./billing_onramp";
@@ -333,15 +334,17 @@ async function handleListMembers(_req: Request, env: DashboardEnv, caller: Calle
     email: string; name: string | null; workos_user_id: string | null;
   }>();
   // Frontend OrgMember interface — bare array, camelCase.
-  return json((results ?? []).map((r) => ({
+  return json(await Promise.all((results ?? []).map(async (r) => ({
     id: r.user_id,
     membershipId: r.user_id, // we don't have a separate membership id; reuse
+    // What the computer API calls them: whoever a bot is published to is named by it.
+    memberId: await memberId(r.user_id),
     workosUserId: r.workos_user_id ?? undefined,
     email: r.email,
     name: r.name ?? r.email,
     role: r.role,
     status: "active",
-  })));
+  }))));
 }
 
 async function handleRemoveMember(

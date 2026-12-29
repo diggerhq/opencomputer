@@ -1071,7 +1071,7 @@ function Changes({ result }: { result: ResultRow }) {
           phone="act"
           className={phone ? 'mr-1' : cn(BTN, 'ml-2')}
         />
-        {!phone && thread && !thread.done && (
+        {!phone && thread && !thread.done && !thread.shared && (
           <Button
             size="sm"
             variant={merge ? 'outline' : 'secondary'}

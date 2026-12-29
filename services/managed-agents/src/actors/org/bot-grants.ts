@@ -106,6 +106,7 @@ export function letIn(raw: unknown, owner: string, now: BotAudience | null): str
   return audience.people.filter((m) => !had.has(m));
 }
 
+/** `id`: as the caller sent it. */
 export const noMember = (id: string): Refusal => refusal("invalid_request", 400, `${id} is not a member of this organization.`, { field: "audience", reason: "unknown_member" });
 
 /**

@@ -247,10 +247,9 @@ export function ToolsAndAccounts({
         <div className="min-w-0 flex-1 basis-64">
           <h2 className="text-sm font-semibold">Tools and accounts</h2>
           <p className="text-muted-foreground mt-0.5 text-sm text-pretty">
-            Add one once. Then choose where it works: one thread
-            {viewer.alone
-              ? ' or all your threads.'
-              : `, all your threads or everyone at ${viewer.org}.`}
+            Add one once. Then choose where it works: one thread, all your
+            threads,{viewer.alone ? '' : ` everyone at ${viewer.org},`} or a
+            bot.
           </p>
         </div>
         <Button

@@ -31,7 +31,20 @@ const CODES: Record<string, string> = {
   bot_suspended: 'the bot is suspended, as its owner has left the organization',
   not_in_audience: 'you can no longer write to this bot',
   bot_access: 'a bot is its owner’s alone',
-  published: 'a published bot is not deleted; mark it Done',
+  published: 'a published bot is closed, not deleted: mark it done',
+  // What a published bot asked its owner for (design 031 8).
+  stale: 'who can talk to the bot changed after it asked, so this no longer says what you would be agreeing to. It will ask again if it still needs it',
+  owner_only: 'only the bot’s owner can answer this',
+  owner_cannot_give: 'only an admin of your organization can let a bot for everyone use an account',
+  same_account: 'another one ticked is the same account, and a bot uses one of them',
+  press_a_choice: 'this one is answered with one of its buttons',
+  not_open: 'it is already answered',
+  no_approved_tools: 'none of its tools is approved now, so approve some first',
+  tool_not_approved: 'one of its tools has changed, so read its tools again and approve them',
+  not_connected: 'it is not connected any more',
+  unknown_member: 'someone you named is not in your organization any more',
+  already_published: 'it is published already',
+  invalid_request: 'something in it was not accepted',
   conflict: 'it changed meanwhile',
   not_found: 'it no longer exists',
   internal: 'something went wrong on our side',
@@ -62,8 +75,10 @@ const CODES: Record<string, string> = {
 }
 
 export const OUT_OF_CREDITS = new Set(['insufficient_credits', 'http_402'])
-export function sayFailure(f: Pick<Failure, 'code' | 'reason'>): string {
-  return CODES[f.reason] || f.reason || CODES[f.code] || f.code
+export function sayFailure(f: Pick<Failure, 'code' | 'reason' | 'detail'>): string {
+  // Our words first. The API's sentence, which is written for who calls it, only where there are none.
+  const { message } = (f.detail ?? {}) as { message?: unknown }
+  return CODES[f.reason] || CODES[f.code] || (typeof message === 'string' && message) || f.reason || f.code
 }
 
 // Why a pull request was not merged, or its merge not reverted (work 118).
