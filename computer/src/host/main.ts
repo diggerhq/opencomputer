@@ -438,9 +438,9 @@ async function onGateway(m: GatewayToHost) {
     }
     case 'people': return org.peopleChanged(m);
     case 'secrets': {
-      // A session without a runner gets them with its next start.
+      // A session without a runner gets them with its next start, one whose start is under way with that (secret-sets.ts).
       const r = runners.find(m);
-      if (r) send(r.sock, { t: 'secrets', secrets: m.secrets } satisfies HostToRunner);
+      if (r) send(r.sock, { t: 'secrets', secrets: api.secrets(m.sessionId) ?? m.secrets } satisfies HostToRunner);
       return;
     }
     case 'connection-granted': {

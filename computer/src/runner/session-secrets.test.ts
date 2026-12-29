@@ -64,6 +64,21 @@ describe('SessionSecrets', () => {
     expect(seen()).toBe('two x');
   });
 
+  // A person's or a bot's secret may have a name the image has too.
+  it('puts back what the image had set once the secret that covered it is gone, here and in a process that started with it', () => {
+    process.env.TOKEN = "the image's";
+    const s = secrets();
+    const seen = () => execFileSync('bash', ['-c', `. "${s.envFile}"; echo "$TOKEN"`], { env: { ...process.env, TOKEN: 'old' }, encoding: 'utf8' }).trim();
+    s.apply([{ name: 'TOKEN', value: 'one', scope: 'bot' }]);
+    s.apply([{ name: 'TOKEN', value: 'two', scope: 'bot' }]);
+    expect([seen(), process.env.TOKEN]).toEqual(['two', 'two']);
+    s.layer('tool', { TOKEN: 'layered' });
+    s.apply([]);
+    expect([seen(), process.env.TOKEN]).toEqual(['layered', 'layered']);
+    s.layer('tool', {});
+    expect([seen(), process.env.TOKEN]).toEqual(["the image's", "the image's"]);
+  });
+
   it('finds a value inside a file about to be sent', () => {
     const s = secrets();
     s.apply([{ name: 'TOKEN', value: 'ghp_abcdefghij', scope: 'user' }]);

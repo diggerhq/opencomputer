@@ -193,7 +193,7 @@ A bot you make is `private`: it and its conversations are its owner's alone. `ma
 
 `from` takes a top-level session that you own. `201` when it becomes a bot, `200` when it was one. It is `409 refused` with a `reason`: `not_top` when the session is under another, `is_conversation` when it is a conversation of a bot, `slack_thread` when it lives in a Slack thread. A session that was ended is opened again.
 
-A bot that has ended keeps its conversations, feed and Doc, and you can read them as before. Anything that writes to it is `409 refused` with `reason: "bot_ended"`. Its owner opens a private one again with `POST /bots` and `{"from": "<its id>"}`. The GitHub tokens a published one holds are revoked when it ends. A published one stays ended: the same request is `409 refused` with `reason: "bot_ended"`.
+A bot that has ended keeps its conversations, feed and Doc, and you can read them as before. Anything that writes to it is `409 refused` with `reason: "bot_ended"`. Its owner opens a private one again with `POST /bots` and `{"from": "<its id>"}`. When a published one ends, its secrets are deleted and the GitHub tokens it holds are revoked. A published one stays ended: the same request is `409 refused` with `reason: "bot_ended"`.
 
 When nothing has run in a bot for a day, OpenComputer starts a turn in it, and the bot decides what to do with it, if anything. If still nothing else runs, the next comes after 2 days, then 4, then every 7. These turns are billed like any other, and stop when the bot is ended or its owner leaves the organization.
 
@@ -273,7 +273,7 @@ With `"rights": "write"` the bot can push to the repository, and open, approve a
 - **Run your CI.** The bot cannot change files under `.github/workflows`, but what it pushes runs the workflows that are there, with the secrets they have. It can also start those that listen for `repository_dispatch`.
 - **Reach other people's sessions.** What it pushes may later be checked out and run by a person's session, with that person's access.
 
-Giving `read` again, or taking the repository away, stops writing at once: the tokens the bot has for it are revoked. This also works while the GitHub App does not reach the repository. If GitHub does not confirm that a token has ended, the answer's `notice` says so: it may work until it expires, within an hour. What the bot has already pushed stays.
+Giving `read` again, or taking the repository away, stops writing at once: the tokens the bot has for it are revoked. This also works while the GitHub App does not reach the repository. If GitHub does not confirm that a token has ended, the answer's `notice` says so: it is asked again every minute, and the token may work until it expires, within an hour. What the bot has already pushed stays.
 
 In a bot that can write to some of its repositories, `git` works with all of them, and `gh` only with those it can write to.
 
@@ -289,7 +289,11 @@ curl -X PUT $API/bots/cs_0123456789abcdef/grants/secret/STRIPE_KEY -H "x-api-key
 
 **Anyone who can talk to the bot can get the value out of it.** Give it one made for this bot, which reaches no more than it needs.
 
-The bot's commands have it in `$STRIPE_KEY` from the next one on. With `"file": true` they have the path of a file that holds it. Put it again to replace it. A bot holds at most 64, each up to 64 KiB. No answer ever holds a value, and `publish` takes no secrets: give them once the bot is made.
+The bot's commands have it in `$STRIPE_KEY` from the next one on. With `"file": true` they have the path of a file that holds it. Put it again to replace it. A bot holds at most 64, each up to 64 KiB. No answer ever holds a value.
+
+`publish` takes no secrets: give them once the bot is made. While it is still `publishing`, giving one is `409 refused` with `reason: "bot_closed"`.
+
+A name is letters, digits and `_`, at most 64. One that changes how the bot itself runs (`PATH`), where its traffic goes (`HTTPS_PROXY`), or that the platform keeps for itself (`GITHUB_TOKEN`, `OPENAI_API_KEY`) is `400 invalid_request`.
 
 Taking one away stops it from the next command on. A process already running keeps it, and so does whoever copied it. Only replacing it at the service it came from ends that.
 
@@ -297,7 +301,7 @@ When the bot asks you for a secret, giving it that secret answers the question. 
 
 ### End a published bot
 
-`PATCH /sessions/{bot}` with `{"archived": true}` ends it and its conversations, with the scope `sessions:write`. Only its owner can. It is final: a published bot is not opened again, and what it kept can still be read. `DELETE /bots/{bot}` is `409 refused` with `reason: "published"`.
+`PATCH /sessions/{bot}` with `{"archived": true}` ends it and its conversations, with the scope `sessions:write`. Only its owner can. It is final: a published bot is not opened again, and what it kept can still be read. Its secrets are deleted, and the GitHub tokens it holds are revoked. `DELETE /bots/{bot}` is `409 refused` with `reason: "published"`.
 
 ## Under it are sessions
 

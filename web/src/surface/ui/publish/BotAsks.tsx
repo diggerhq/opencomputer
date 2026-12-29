@@ -108,7 +108,10 @@ function AskCard({
     if (!onGive || !value) return
     setSending(true)
     const told = await onGive(value)
-    if (!told?.failed) return onAnswered(true)
+    if (!told?.failed) {
+      setValue('')
+      return onAnswered(true)
+    }
     setSending(false)
     onRefused(told.text)
   }

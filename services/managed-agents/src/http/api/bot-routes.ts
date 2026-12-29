@@ -6,7 +6,7 @@ import { areFeedTypes, isClientKey, isMember, personKey, type BotGrantAsked, typ
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { BotAudience, GrantKind } from "../../api-objects/bot.js";
 import type { Principal } from "../../auth/principal.js";
-import { SECRET_MAX_BYTES, secretNameProblem } from "../../actors/computer/contract.js";
+import { SECRET_MAX_BYTES, botSecretNameProblem } from "../../actors/computer/contract.js";
 import { botSlackRoute } from "./bot-slack-routes.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
 import { fieldsOf, intParam, invalid, oneString, type Invalid } from "./request-body.js";
@@ -113,7 +113,7 @@ async function secretOf(request: Request, entry: Pick<GrantWrite, "bot" | "kind"
   const read = await fieldsOf(request, ["rights", "value", "file", "rev"]);
   if ("error" in read) return read;
   const { rights, value, file = false, rev } = read.body;
-  if (secretNameProblem(entry.id)) return invalid("id", SECRET_NAME);
+  if (botSecretNameProblem(entry.id)) return invalid("id", SECRET_NAME);
   if (rights !== undefined && rights !== "use") return invalid("rights", "rights of a secret is use.");
   if (typeof value !== "string" || value === "") return invalid("value", "value is the secret, a string.");
   if (new TextEncoder().encode(value).length > SECRET_MAX_BYTES) return { error: [413, "payload_too_large", `A secret is at most ${SECRET_MAX_BYTES} bytes.`, { field: "value" }] };
@@ -121,7 +121,7 @@ async function secretOf(request: Request, entry: Pick<GrantWrite, "bot" | "kind"
   if (!Number.isInteger(rev) || (rev as number) < 0) return invalid("rev", REV);
   return { ...entry, op: "put", rev: rev as number, secret: { value, file } };
 }
-export const SECRET_NAME = "A secret's name is letters, digits and _, not starting with a digit, at most 64, and not one that changes how the bot itself runs or where its traffic goes.";
+export const SECRET_NAME = "A secret's name is letters, digits and _, not starting with a digit, at most 64, and not one that changes how the bot itself runs, where its traffic goes, or what the platform sets for it, as GITHUB_TOKEN.";
 const REV = "rev is the one of the list the change was made from.";
 
 const GRANTS_MAX = 50;

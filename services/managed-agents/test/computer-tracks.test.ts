@@ -1306,12 +1306,46 @@ describe("what a published bot's session is handed", () => {
     const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await inside(stub, (_i, state) => void state.storage.sql.exec("UPDATE bot_tokens SET sealed = 'x'"));
     expect(await stub.removeBotRepository("bot_a", 101)).toEqual({ tokenOut: true });
+    // Nobody can ask GitHub to end that one again, so it is not kept: what is left is the one from before.
+    expect(await inside(stub, (_i, state) => [...state.storage.sql.exec("SELECT owed, rights FROM bot_tokens")])).toEqual([{ owed: 1, rights: "write" }]);
     expect(warned.mock.calls.flat().join()).toContain('"reason":"sealed"');
     warned.mockRestore();
     await stub.putBotRepository("bot_a", 101);
     await token(BOTS);
     await inside(stub, (_i, state) => void state.storage.sql.exec("UPDATE bot_tokens SET expires_at = 1"));
     expect(await stub.removeBotRepository("bot_a", 101)).toEqual({});
+  });
+
+  it("is owed to GitHub until it says a token has ended, or the token's hour is over", async () => {
+    const { stub, revoked, token } = await joined("org_bot_owed");
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const github = (up: boolean) => inside(stub, (instance) => void (instance.botTokens.deps.revoke = async (value: string) => (revoked.push(value), up)));
+    /** The minute until the next try, over. */
+    const later = () => inside(stub, async (instance, state) => {
+      state.storage.sql.exec("UPDATE _owed SET at = 1 WHERE call = 'bot-tokens'");
+      await instance.api.runOwed();
+      return [...state.storage.sql.exec("SELECT tries FROM _owed WHERE call = 'bot-tokens'")].length;
+    });
+    const kept = () => inside(stub, (_i, state) => [...state.storage.sql.exec("SELECT owed FROM bot_tokens")].map((r: any) => r.owed));
+    await stub.putBotRepository("bot_a", 101);
+    await token(BOTS);
+    await github(false);
+    await stub.endBot("bot_a");
+    expect([revoked.length, await kept()]).toEqual([1, [1]]);
+    // Given to nobody meanwhile: one that asks is made another.
+    await github(true);
+    await token(BOTS);
+    expect(await kept()).toEqual([1, 0]);
+    await github(false);
+    expect([await later(), revoked.length]).toEqual([1, 2]);
+    await github(true);
+    expect([await later(), revoked.length, await kept()]).toEqual([0, 3, [0]]);
+
+    await github(false);
+    await stub.removeBotRepository("bot_a", 101);
+    await inside(stub, (_i, state) => void state.storage.sql.exec("UPDATE bot_tokens SET expires_at = 1"));
+    expect([await later(), revoked.length, await kept()]).toEqual([0, 4, []]);
+    warned.mockRestore();
   });
 
   it("is nothing for rights that are not known, and a repository given before there were rights is one to read", async () => {
@@ -1419,14 +1453,31 @@ describe("what a published bot's session is handed", () => {
     await stub.putBotGrant({ bot: "bot_b", owner: "usr_a", kind: "secret", id: "OTHER", secret: { value: "bs", file: false } });
     expect(await give("one")).toMatchObject({ grants: [{ id: "STRIPE_KEY" }], changes: [{ change: "added", kind: "secret", id: "STRIPE_KEY" }] });
     expect(await give("two")).toMatchObject({ changes: [{ change: "changed" }] });
-    // A delivery that read the list before the removal, and answers after it.
+    // A delivery that reads the list before the removal, and is sent after it.
     await inside(stub, async (instance) => {
-      const late = instance.api.deps.secretsFor(instance.api.rowByKey("api:bot"));
+      let went: any;
+      const late = instance.api.withSecrets(instance.api.rowByKey("api:bot"), (set: any) => (went = set));
       const taken = instance.removeBotGrant({ bot: "bot_a", kind: "secret", id: "STRIPE_KEY" });
-      expect([await late, (await taken).changes]).toMatchObject([[], [{ change: "removed" }]]);
+      await late;
+      expect([went, (await taken).changes]).toMatchObject([{ secrets: [], secretsRev: instance.secrets.rev() }, [{ change: "removed" }]]);
     });
     await until(() => frames, () => sent().length >= 3, "the pushes");
     expect(sent()).toEqual([[BOTS, [["STRIPE_KEY", "one"]]], [BOTS, [["STRIPE_KEY", "two"]]], [BOTS, []]]);
+    // Each set says how new it is, for the host to keep the newest whatever order a start sends them in.
+    const revs = frames.filter((f) => f.t === "secrets").map((f) => f.secretsRev);
+    expect(revs).toEqual([...new Set(revs)].sort((a, b) => a - b));
+  });
+
+  it("changes for a session whose runner is on its way up, though no report says it runs", async () => {
+    const { stub, frames } = await joined("org_bot_secret_start");
+    const sentAt = (ms: number) => inside(stub, (_i, state) => void state.storage.sql.exec("UPDATE sessions SET status = 'stopped', start_sent_at = ? WHERE bot IS NOT NULL", ms));
+    const give = (value: string) => stub.putBotGrant({ bot: "bot_a", owner: "usr_a", kind: "secret", id: "STRIPE_KEY", secret: { value, file: false } });
+    await sentAt(Date.now() - 11 * 60_000);
+    await give("one");
+    await sentAt(Date.now());
+    await give("two");
+    await until(() => frames, (all) => all.some((f) => f.t === "secrets"), "the push");
+    expect(frames.filter((f) => f.t === "secrets").map((f) => f.secrets[0].value)).toEqual(["two"]);
   });
 
   it("is nothing once the bot takes no messages, or when Org cannot say", async () => {

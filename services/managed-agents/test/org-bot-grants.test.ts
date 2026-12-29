@@ -726,9 +726,25 @@ describe("a published bot's secret", () => {
     expect(await w.has()).toHaveLength(1);
   });
 
+  it("is deleted when the bot is marked Done, and not given to a bot that is not open", async () => {
+    const w = await secrets();
+    const opened = (at: number | null) => runInDurableObject(w.stub, (_i, state) => void state.storage.sql.exec("UPDATE session SET opened_at = ? WHERE id = ?", at, w.BOT));
+    await opened(null);
+    expect(error(await w.put())).toEqual([409, "refused", "bot_closed"]);
+    await opened(1);
+    await w.put();
+    await w.put({}, "OTHER_KEY");
+    const rows = () => w.computer(async (_i, state) => [...state.storage.sql.exec("SELECT name FROM secrets WHERE scope = 'bot'")].length);
+    expect(await rows()).toBe(2);
+    await w.stub.mutate({ ...w.person(ANA), kind: "member", via: "app" } as Principal, { name: "thread.done", args: { sid: w.BOT }, idem: "done" } as never);
+    await runInDurableObject(w.stub, (org) => org.drain());
+    expect(await rows()).toBe(0);
+  });
+
   it("takes a name that cannot turn the bot, and a value of a size that can be sent", async () => {
     const w = await secrets();
-    for (const name of ["PATH", "LD_PRELOAD", "ANTHROPIC_BASE_URL", "HTTPS_PROXY", "1A", "a-b"]) {
+    const platforms = ["GITHUB_TOKEN", "GH_TOKEN", "GH_HOST", "CODEX_HOME", "NIX_PATH", "CALVIN_HOME", "OPENCOMPUTER_API_KEY", "LIM_IOS_INSTANCE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY"];
+    for (const name of ["PATH", "LD_PRELOAD", "ANTHROPIC_BASE_URL", "HTTPS_PROXY", "1A", "a-b", ...platforms]) {
       expect(error(await w.put({}, name)), name).toEqual([400, "invalid_request", "id"]);
       expect(error(await w.ask(name)), name).toEqual([400, "invalid_request", "id"]);
     }

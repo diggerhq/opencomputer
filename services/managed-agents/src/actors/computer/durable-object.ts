@@ -147,7 +147,7 @@ import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
 import { ComputerKeys, type SyncedKey } from "./held-for-org/keys/keys.js";
-import { type Ahead, type ApiRow, ComputerSessionsApi } from "./session-drain.js";
+import { type Ahead, type ApiRow, ComputerSessionsApi, START_LASTS_MS } from "./session-drain.js";
 import type { ApiOp, ApiReply, ApiRequest, SessionComputerOp } from "./contract.js";
 import type { PreviewComputerState } from "../../previews/worker.js";
 import type { CalvinGitHubToken } from "../../host-protocol/credentials.js";
@@ -164,13 +164,13 @@ import type { GatewayToHost9, HelloHead, HostToGateway9 } from "../../../../../c
 import type { ModelProfile, ModelRoute } from "../../host-protocol/model.js";
 import { type CalvinPerson, personFor } from "../../host-protocol/person.js";
 import type { CalvinPreviewConfig } from "../../host-protocol/previews.js";
-import type { SecretRequest, SessionSecret } from "../../host-protocol/secrets.js";
+import type { SecretRequest } from "../../host-protocol/secrets.js";
 import { parseSessionKey } from "../../host-protocol/session-key.js";
 import type { CalvinMode, CalvinSessionReport, CalvinHarness, CalvinSessionSpec } from "../../host-protocol/session.js";
 import type { WorkspaceDefinition } from "../../host-protocol/workspace.js";
 import { type SubmittedView, parseSecretCommand } from "./held-for-org/secrets/secrets.js";
 import { parseVariableCommand } from "./held-for-org/secrets/variables.js";
-import { type SecretsApiOp, SecretsStore } from "./held-for-org/secrets/secrets-store.js";
+import { type SecretsApiOp, SecretsStore, inOrder } from "./held-for-org/secrets/secrets-store.js";
 import { ConnectionLinks } from "./held-for-org/connection-links.js";
 import {
   CONNECTION_VIEW,
@@ -373,6 +373,8 @@ const MODEL_KEY_PROVISION_INTERVAL_MS = 10 * 60_000;
 
 /** How long a claimed computer's host has to say hello as the organization before it is logged as lost. */
 export const ASSIGN_ACK_MS = 3 * 60_000;
+/** How long after a token GitHub did not end it is asked again. */
+const REVOKE_AGAIN_MS = 60_000;
 /** How often an organization's object reminds the pool to look at itself. */
 const POOL_KICK_INTERVAL_MS = 5 * 60_000;
 
@@ -542,6 +544,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       seal: (token, bot) => seal(token, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "bot-github-token", bot),
       unseal: (sealed, bot) => unseal(sealed, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "bot-github-token", bot),
       revoke: revokeInstallationToken,
+      // Again and again: it ends by itself, as none outlives its hour.
+      owe: (bot) => owed.add(this.store, { group: `bot-tokens:${bot}`, key: `bot-tokens:${bot}`, call: "bot-tokens", body: bot, at: Date.now() + REVOKE_AGAIN_MS, schedule: { every: REVOKE_AGAIN_MS } }),
     });
     this.publishedBots = new PublishedBots(sql);
     this.secrets = new SecretsStore({
@@ -756,6 +760,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       slackPerson: (slackUserId) => this.person(slackUserId),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
       secretsFor: async (row) => row.bot !== null ? this.secrets.forBot(row.bot) : this.secrets.forSession(row.key, this.secretsOwner(row), this.scheduleKey(row.key)),
+      secretsRev: () => this.secrets.rev(),
       filePasses: async (sessionId, files) => {
         const token = await this.slackToken.get();
         return token ? filePasses(files, token, { organizationId: this.accountId(), sessionId }, env.BLUE_CHANNEL_ENCRYPTION_KEY) : {};
@@ -2376,6 +2381,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The calls owed here that are not drains: notices to Slack, a billing one measured when shown (086 funnel). */
   private async sendOwed(call: string, body: unknown): Promise<void> {
     if (call === "held") return this.actors.slack().held(body as string);
+    if (call === "bot-tokens") {
+      if (!(await this.botTokens.retry(body as string))) throw new Error("GitHub has not said that every token is revoked");
+      return;
+    }
     if (call !== "billing") {
       console.warn(JSON.stringify({ level: "warn", event: "computer.owed_unknown", call }));
       return;
@@ -3801,27 +3810,30 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     };
   }
 
-  /** Secrets changed: send each affected running session its new set. */
+  /** The sessions a change of the secrets is sent to: those that run, and those sent a start that may still be on its way up. */
+  private static readonly TAKES_SECRETS = "(status IN ('starting', 'idle', 'busy') OR start_sent_at > ?)";
+
+  /** Secrets changed: send each affected session its new set. */
   private async pushSecrets(which: { key?: string; owner?: string }): Promise<void> {
     const live = [...this.ctx.storage.sql.exec<{ key: string; ownerId: string | null; ownerUserId: string | null }>(
-      "SELECT runner_key AS key, owner_id AS ownerId, owner_user_id AS ownerUserId FROM sessions WHERE status IN ('starting', 'idle', 'busy') AND bot IS NULL",
+      `SELECT runner_key AS key, owner_id AS ownerId, owner_user_id AS ownerUserId FROM sessions WHERE ${ComputerDurableObject.TAKES_SECRETS} AND bot IS NULL`, Date.now() - START_LASTS_MS,
     )];
     for (const session of live) {
       if (!session.ownerId && !session.ownerUserId) continue;
       const owner = this.secretsOwner(session);
       const schedule = this.scheduleKey(session.key);
       if ((which.key && session.key !== which.key && schedule !== which.key) || (which.owner && owner !== which.owner)) continue;
-      const secrets: SessionSecret[] = await this.secrets.forSession(session.key, owner, schedule);
-      this.send({ t: "secrets", sessionKey: session.key, secrets });
+      await inOrder(() => this.secrets.forSession(session.key, owner, schedule), () => this.secrets.rev(), (set) => this.send({ t: "secrets", sessionKey: session.key, ...set }));
     }
   }
 
-  /** A published bot's secrets changed: send its running sessions its new set. One sent nothing gets it with its next delivery. */
+  /** A published bot's secrets changed: send its sessions its new set. One sent nothing gets it with its next delivery. */
   private async pushBotSecrets(bot: string): Promise<void> {
-    const live = [...this.ctx.storage.sql.exec<{ key: string }>("SELECT runner_key AS key FROM sessions WHERE status IN ('starting', 'idle', 'busy') AND bot = ?", bot)];
+    const live = [...this.ctx.storage.sql.exec<{ key: string }>(`SELECT runner_key AS key FROM sessions WHERE ${ComputerDurableObject.TAKES_SECRETS} AND bot = ?`, Date.now() - START_LASTS_MS, bot)];
     if (live.length === 0) return;
-    const secrets = await this.secrets.forBot(bot);
-    for (const { key } of live) this.send({ t: "secrets", sessionKey: key, secrets });
+    await inOrder(() => this.secrets.forBot(bot), () => this.secrets.rev(), (set) => {
+      for (const { key } of live) this.send({ t: "secrets", sessionKey: key, ...set });
+    });
   }
 
   // ------------------------------------------------------------------ GitHub
@@ -4012,7 +4024,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         if (await this.botTokens.keep(wanted, minted)) {
           // Kept first, then asked: a bot that ended meanwhile either finds this one to take back, or is seen here.
           if ((await this.actors.org().subjectOf(bot)).kind === "bot") return BotTokens.forHost(this.minted(minted, sessionId).token);
-          await this.endBotTokens(bot);
+          await this.botTokens.takeBack(bot, undefined);
         }
         throw new Error("What this bot can use has just changed. Try again.");
       }
@@ -4052,8 +4064,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return (await this.botTokens.takeBack(bot, id)) ? {} : { tokenOut: true };
   }
 
-  async endBotTokens(bot: string): Promise<void> {
-    await this.botTokens.takeBack(bot, undefined);
+  async endBot(bot: string): Promise<void> {
+    const ended = this.botTokens.takeBack(bot, undefined);
+    if (this.secrets.removeAllOfBot(bot)) await this.pushBotSecrets(bot);
+    await ended;
   }
 
   /**

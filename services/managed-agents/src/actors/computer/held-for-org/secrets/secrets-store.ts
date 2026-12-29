@@ -11,8 +11,6 @@
 // Variables (`!var`, variables.ts) are rows with `variable` set: stored and
 // delivered the same way, shown in Slack, never redacted by the runner.
 
-import { isDeepStrictEqual } from "node:util";
-
 import {
   type ButtonData,
   type ModalData,
@@ -128,6 +126,19 @@ export interface SecretsStoreDeps {
   wake(session: { key: string }, userId: string, text: string, ts: string): Promise<void>;
 }
 
+/**
+ * Hands `send` a set as it is in the step it is sent, with its number. Unsealing takes time, and a set read before a
+ * removal and sent after it would give the secret back; one read while something changed is read again. What changes
+ * after `send` is pushed after it, with a higher number.
+ */
+export async function inOrder<T>(read: () => Promise<SessionSecret[]>, rev: () => number, send: (set: { secrets: SessionSecret[]; secretsRev: number }) => T): Promise<T> {
+  for (;;) {
+    const secretsRev = rev();
+    const secrets = await read();
+    if (rev() === secretsRev) return send({ secrets, secretsRev });
+  }
+}
+
 export class SecretsStore {
   constructor(private deps: SecretsStoreDeps) {
     deps.sql.exec(`
@@ -216,6 +227,14 @@ export class SecretsStore {
     this.deps.sql.exec("DELETE FROM secret_events WHERE ts < ?", now - EVENTS_KEPT_MS);
   }
 
+  /**
+   * Which state of the secrets this is: grows with every set, replacement, removal and expiry (each writes its event in
+   * the same step, and the newest event is never cleaned away). A host never puts an older set over a newer one.
+   */
+  rev(): number {
+    return this.deps.sql.exec<{ rev: number }>("SELECT COALESCE(MAX(rowid), 0) AS rev FROM secret_events").one().rev;
+  }
+
   private scopesFor(sessionKey: string | undefined, ownerId: string | undefined): Array<[SecretScope, string]> {
     return [
       ...(sessionKey ? [["session", sessionKey] as [SecretScope, string]] : []),
@@ -285,16 +304,9 @@ export class SecretsStore {
 
   // ---------------------------------------------------------------- a published bot's
 
-  /**
-   * What the sessions of a published bot get: what its owner gave the bot, and no other row. As it is when this
-   * answers, not when it began: a set read before a removal and sent after it would give the secret back.
-   */
-  async forBot(bot: string): Promise<SessionSecret[]> {
-    for (;;) {
-      const rows = this.sealedRows("bot", bot);
-      const secrets = await this.opened(rows);
-      if (isDeepStrictEqual(this.sealedRows("bot", bot), rows)) return secrets;
-    }
+  /** What the sessions of a published bot get: what its owner gave the bot, and no other row. */
+  forBot(bot: string): Promise<SessionSecret[]> {
+    return this.opened(this.sealedRows("bot", bot));
   }
 
   /** Names and when each was first given: never a value. */
@@ -310,6 +322,11 @@ export class SecretsStore {
 
   removeForBot(bot: string, name: string, actor: SecretActor): boolean {
     return this.remove("bot", bot, name, actor);
+  }
+
+  /** The bot has ended for good. How many it had. */
+  removeAllOfBot(bot: string): number {
+    return this.botRows(bot).filter(({ name }) => this.removeForBot(bot, name, { id: "system", surface: "system" })).length;
   }
 
   // ---------------------------------------------------------------- Slack

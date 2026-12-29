@@ -62,6 +62,17 @@ export function secretNameProblem(name: string, opts: { variable?: boolean } = {
   return undefined;
 }
 
+/**
+ * What the platform sets in a published bot's session itself: `gh`'s token, which follows the bot's repositories, and
+ * the variables of the model, Codex, Nix, the browser and the device tool. A person may cover these for their own sessions.
+ */
+const SET_FOR_BOT =
+  /^(GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN|PLAYWRIGHT_BROWSERS_PATH|DISABLE_AUTOUPDATER|RUST_LOG|LC_ALL|OPENAI_API_KEY)$|^(GH_|CODEX_|NIX_|CALVIN_|LIM_|OPC_|OPENCOMPUTER_|__)/i;
+
+/** `secretNameProblem`, for what a published bot is given or asks for. */
+export const botSecretNameProblem = (name: string): string | undefined =>
+  secretNameProblem(name) ?? (SET_FOR_BOT.test(name) ? `\`${name}\` is set by the platform in the bot's sessions` : undefined);
+
 // ------------------------------------------------------------------ encryption
 
 const encoder = new TextEncoder();

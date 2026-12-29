@@ -12,7 +12,7 @@ import type { OrgFallbackKind, OrgKeyProvider } from "./held-for-org/model-acces
 import type { CalvinCiSize, CalvinCiStatus } from "../../host-protocol/frames.js";
 
 /** What a secret can be, for a route to say why before anything is sent. */
-export { MAX_VALUE as SECRET_MAX_BYTES, secretNameProblem } from "./held-for-org/secrets/secrets.js";
+export { MAX_VALUE as SECRET_MAX_BYTES, botSecretNameProblem } from "./held-for-org/secrets/secrets.js";
 
 /** The organization's model fallbacks (work 164), as the dashboard routes name them. */
 export type { OrgFallbackKind, OrgKeyProvider };
@@ -135,8 +135,8 @@ export interface ComputerRpc {
   putBotRepository(bot: string, id: number, rights?: RepositoryRights): Promise<(BotRepository & TokenOut) | null>;
   /** Taken back, with the tokens for it; without `id`, all the bot has. */
   removeBotRepository(bot: string, id?: number): Promise<TokenOut>;
-  /** The bot has ended: every GitHub token it holds is revoked. Its repositories stay as rows, which nothing uses. */
-  endBotTokens(bot: string): Promise<void>;
+  /** The bot has ended for good: every GitHub token it holds is revoked, and its secrets are deleted. Its other grants stay as rows, which nothing uses. */
+  endBot(bot: string): Promise<void>;
 
   // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
   // The Org decides who may call, and sends one change to a bot at a time.

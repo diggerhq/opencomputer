@@ -2,10 +2,10 @@
 //
 // Invariants:
 // - a token here covers only repositories its bot has now, with no more rights than it has to each: what takes a
-//   repository away, or lowers it to reading, takes its tokens out of here in the same step (`takeBack`), and none is
-//   put here after that (`keep` looks again);
-// - one taken out is revoked at GitHub. When GitHub does not say it is, it may work until it expires, within an hour, and
-//   the owner is told so (`takeBack` says whether all ended);
+//   repository away, or lowers it to reading, marks its tokens `owed` in the same step (`takeBack`), and none is put here
+//   after that (`keep` looks again);
+// - an owed one is given to nobody, and is here until GitHub says it is revoked or it has expired, within an hour: it is
+//   tried at once, then again and again (`retry`). The owner is told when the first try did not end all (`takeBack`);
 // - the host is told a token expires so soon that it keeps none (computer/src/host/tokens.ts), so what a bot may do
 //   next is decided here, each time;
 // - they are stored sealed, and never logged.
@@ -47,6 +47,8 @@ export interface BotTokenDeps {
   unseal(sealed: string, context: string): Promise<string>;
   /** False when GitHub did not say it is revoked. */
   revoke(token: string): Promise<boolean>;
+  /** Has `retry` called for the bot, in this step's transaction, until it says none is left. */
+  owe(bot: string): void;
 }
 
 /** One with less left is not given again: what it is for may take a while. */
@@ -67,12 +69,17 @@ export class BotTokens {
       sealed TEXT NOT NULL,
       expires_at INTEGER NOT NULL
     )`);
+    try {
+      deps.sql.exec("ALTER TABLE bot_tokens ADD COLUMN owed INTEGER NOT NULL DEFAULT 0");
+    } catch {
+      // Already there.
+    }
   }
 
   async kept({ bot, asker, rights, repositoryIds }: BotTokenFor): Promise<string | null> {
-    this.deps.sql.exec("DELETE FROM bot_tokens WHERE expires_at <= ?", Date.now());
+    this.dropExpired();
     const [row] = [...this.deps.sql.exec<Row>(
-      "SELECT id, bot, sealed FROM bot_tokens WHERE bot = ? AND asker = ? AND rights = ? AND repo_ids = ? AND expires_at > ? ORDER BY expires_at DESC LIMIT 1",
+      "SELECT id, bot, sealed FROM bot_tokens WHERE bot = ? AND asker = ? AND rights = ? AND repo_ids = ? AND owed = 0 AND expires_at > ? ORDER BY expires_at DESC LIMIT 1",
       bot, asker, rights, JSON.stringify(repositoryIds), Date.now() + LEFT_MS,
     )];
     return row ? this.open(row) : null;
@@ -82,12 +89,16 @@ export class BotTokens {
   async keep({ bot, asker, rights, repositoryIds }: BotTokenFor, { token, expiresAt }: Minted): Promise<boolean> {
     const sealed = await this.deps.seal(token, bot);
     const has = new Map(this.deps.repositories.of(bot).map((r) => [r.id, r.rights]));
-    if (!repositoryIds.every((id) => has.has(id) && (rights === "read" || has.get(id) === "write"))) {
-      await this.revoke(bot, token);
-      return false;
+    const may = repositoryIds.every((id) => has.has(id) && (rights === "read" || has.get(id) === "write"));
+    const row = this.deps.sql.exec<Row>(
+      "INSERT INTO bot_tokens (bot, asker, rights, repo_ids, sealed, expires_at, owed) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, bot, sealed",
+      bot, asker, rights, JSON.stringify(repositoryIds), sealed, Date.parse(expiresAt), may ? 0 : 1,
+    ).one();
+    if (!may) {
+      this.deps.owe(bot);
+      await this.revoke([row]);
     }
-    this.deps.sql.exec("INSERT INTO bot_tokens (bot, asker, rights, repo_ids, sealed, expires_at) VALUES (?, ?, ?, ?, ?, ?)", bot, asker, rights, JSON.stringify(repositoryIds), sealed, Date.parse(expiresAt));
-    return true;
+    return may;
   }
 
   /**
@@ -95,15 +106,20 @@ export class BotTokens {
    * False when one of them may still work.
    */
   async takeBack(bot: string, id: number | undefined, only?: "writes"): Promise<boolean> {
-    const rows = [...this.deps.sql.exec<Row & { expires_at: number }>(
-      `DELETE FROM bot_tokens WHERE bot = ? ${id === undefined ? "" : "AND EXISTS (SELECT 1 FROM json_each(repo_ids) WHERE value = ?)"} ${only ? "AND rights = 'write'" : ""} RETURNING id, bot, sealed, expires_at`,
+    this.dropExpired();
+    const rows = [...this.deps.sql.exec<Row>(
+      `UPDATE bot_tokens SET owed = 1 WHERE bot = ? AND owed = 0 ${id === undefined ? "" : "AND EXISTS (SELECT 1 FROM json_each(repo_ids) WHERE value = ?)"} ${only ? "AND rights = 'write'" : ""} RETURNING id, bot, sealed`,
       ...[bot, ...(id === undefined ? [] : [id])],
     )];
-    const ended = await Promise.all(rows.filter((row) => row.expires_at > Date.now()).map(async (row) => {
-      const token = await this.open(row);
-      return token === null ? this.notRevoked(bot, "sealed") : this.revoke(bot, token);
-    }));
-    return ended.every(Boolean);
+    if (rows.length === 0) return true;
+    this.deps.owe(bot);
+    return this.revoke(rows);
+  }
+
+  /** The bot's owed tokens once more. False while one may still work. */
+  async retry(bot: string): Promise<boolean> {
+    this.dropExpired();
+    return this.revoke([...this.deps.sql.exec<Row>("SELECT id, bot, sealed FROM bot_tokens WHERE bot = ? AND owed = 1", bot)]);
   }
 
   /** As the host is told it. */
@@ -116,13 +132,19 @@ export class BotTokens {
     return this.deps.unseal(row.sealed, row.bot).catch(() => null);
   }
 
-  private async revoke(bot: string, token: string): Promise<boolean> {
-    return (await this.deps.revoke(token)) || this.notRevoked(bot, "github");
+  private dropExpired(): void {
+    this.deps.sql.exec("DELETE FROM bot_tokens WHERE expires_at <= ?", Date.now());
   }
 
-  /** `sealed`: it could not be opened, so GitHub was not asked. */
-  private notRevoked(bot: string, reason: "sealed" | "github"): false {
-    console.warn(JSON.stringify({ level: "warn", event: "bot.token_not_revoked", bot, reason }));
-    return false;
+  /** Asks GitHub to end each. One it ended goes from here, and so does one that does not open, which nobody can ask about. */
+  private async revoke(rows: Row[]): Promise<boolean> {
+    const ended = await Promise.all(rows.map(async (row) => {
+      const token = await this.open(row);
+      const revoked = token !== null && (await this.deps.revoke(token));
+      if (revoked || token === null) this.deps.sql.exec("DELETE FROM bot_tokens WHERE id = ?", row.id);
+      if (!revoked) console.warn(JSON.stringify({ level: "warn", event: "bot.token_not_revoked", bot: row.bot, reason: token === null ? "sealed" : "github" }));
+      return revoked;
+    }));
+    return ended.every(Boolean);
   }
 }

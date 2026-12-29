@@ -62,6 +62,8 @@ export function beforeWrite(sql: Sql, p: Principal, bot: SessionRec, w: GrantWri
   if (first) return { ...(first.result as { ok: true } & BotGrants), replayed: true };
   if (w.rev !== undefined && w.rev !== bot.grants_rev) return refusal("conflict", 409, "What the bot can use, or who can talk to it, has changed since you read it.", { reason: "rev_moved", rev: bot.grants_rev });
   if (w.op === "put" && w.kind === "connection" && needsAdmin(sql, bot)) return ownerCannotGive();
+  // Finishing its publishing sets what it has anew, and that takes no secrets: one given now would be lost unsaid.
+  if (w.op === "put" && w.kind === "secret" && bot.opened_at === null) return refusal("refused", 409, "The bot is not open yet. Finish publishing it first.", { reason: "bot_closed" });
   return null;
 }
 

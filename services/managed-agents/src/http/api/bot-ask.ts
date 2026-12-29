@@ -8,7 +8,7 @@
 import { computerOf, type ActorEnv } from "../../actors/addresses.js";
 import type { AskFacts, MutateRequest, OrgRpc } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
-import { secretNameProblem } from "../../actors/computer/contract.js";
+import { botSecretNameProblem } from "../../actors/computer/contract.js";
 import { SECRET_NAME } from "./bot-routes.js";
 import { refusalOf, type Reply } from "./reply.js";
 import { asObject, bodyOf } from "./request-body.js";
@@ -28,7 +28,7 @@ export async function botAsk(c: { request: Request; env: ActorEnv; p: Principal;
   if (kind === "repository" && !REPOSITORY.test(id)) return out.error(400, "invalid_request", "A repository's id is its owner/name.", { field: "id" });
 
   if (rights !== undefined && !(kind === "repository" && (rights === "read" || rights === "write"))) return out.error(400, "invalid_request", "rights is read or write, of a repository.", { field: "rights" });
-  if (kind === "secret" && secretNameProblem(id)) return out.error(400, "invalid_request", SECRET_NAME, { field: "id" });
+  if (kind === "secret" && botSecretNameProblem(id)) return out.error(400, "invalid_request", SECRET_NAME, { field: "id" });
   if (file !== undefined && !(kind === "secret" && typeof file === "boolean")) return out.error(400, "invalid_request", "file is true or false, of a secret.", { field: "file" });
 
   const start = await c.org().askStart(p, sid, kind);

@@ -41,6 +41,7 @@ import type { ComputerKeys } from "./held-for-org/keys/keys.js";
 import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/api-shapes.js";
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
 import { type CalvinPerson, personForBot, personForMember } from "../../host-protocol/person.js";
+import { inOrder } from "./held-for-org/secrets/secrets-store.js";
 import type { SessionSecret } from "../../host-protocol/secrets.js";
 import type { CalvinSlackFile } from "../../host-protocol/slack-file.js";
 import { parseSessionKey, sessionKey } from "../../host-protocol/session-key.js";
@@ -201,12 +202,12 @@ const COLUMNS: Array<[string, string]> = [
   ["thread_writer", "TEXT"],
   // The published bot it runs as (design 031 3.2), from `start`. Whether the bot takes messages now is Org's to say.
   ["bot", "TEXT"],
-  // When a published bot's session was last sent a frame that starts its runner; null once a runner of it reports itself.
+  // When the session was last sent a frame that starts its runner; null once a runner of it reports itself.
   ["start_sent_at", "INTEGER"],
 ];
 
 /** How long after such a frame a runner may still be on its way up: its clones are fetched before it first reports. */
-const START_LASTS_MS = 10 * 60_000;
+export const START_LASTS_MS = 10 * 60_000;
 
 /** What a session's row says of a runner that has gone: it ended, or the host lost it. */
 const isGone = (status: string | null | undefined): boolean => status === "stopped" || status === "error";
@@ -258,6 +259,8 @@ export interface SessionsApiDeps {
   linkOfSlack: (slackUserId: string) => string | undefined;
   /** The vault's secrets for a session (secrets-store.ts `forSession`), sent with its `start`. Absent: none. */
   secretsFor?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId" | "bot">) => Promise<SessionSecret[]>;
+  /** The number of the secrets' state (secrets-store.ts `rev`), read around `secretsFor`. Absent: sets go without one. */
+  secretsRev?: () => number;
   /** Passes to the files a Slack message carries, by file id (slack-api/file-pass.ts). Absent: none are made. */
   filePasses?: (sessionId: string, files: CalvinSlackFile[]) => Promise<Record<string, string>>;
   slackTeamId: () => string | undefined;
@@ -861,15 +864,17 @@ export class ComputerSessionsApi {
     if (routed?.error) return;
     const as = this.runsAs(row);
     this.requireSayable(routed?.session ?? this.spec(row), as.bot);
-    const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
-    // Routing and secrets can also yield. Only the current session may start this folder.
-    if (row.originType === "slack" && !this.hasRow(sessionId)) return;
     const id = crypto.randomUUID();
-    this.startSent(row);
-    const sent = this.deps.send({
-      t: "start", id, session: routed?.session ?? this.spec(row), ...as, epoch: inbox.epoch, lastSeq: inbox.lastSeq,
-      ...(secrets ? { secrets } : {}), role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
+    const sent = await this.withSecrets(row, (secrets) => {
+      // Routing and secrets can also yield. Only the current session may start this folder.
+      if (row.originType === "slack" && !this.hasRow(sessionId)) return undefined;
+      this.startSent(row);
+      return this.deps.send({
+        t: "start", id, session: routed?.session ?? this.spec(row), ...as, epoch: inbox.epoch, lastSeq: inbox.lastSeq,
+        ...secrets, role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
+      });
     });
+    if (sent === undefined) return;
     if (!sent) return this.awaitHost(sessionId, true, [], token);
     this.pending.set(id, { sessionId, resolve: () => undefined, timer: setTimeout(() => this.settle(id, {}), HOST_CALL_TIMEOUT_MS) });
   }
@@ -903,9 +908,16 @@ export class ComputerSessionsApi {
     return row.bot === null ? {} : { bot: this.deps.publishedBot(row.bot) };
   }
 
-  /** Before a frame with a spec: what the host asks for the session from here on may be for its start (`ended`). */
+  /** `send` in the step the session's secrets are as they are now (secrets-store.ts `inOrder`), given what the frame says of them. */
+  private async withSecrets<T>(row: ApiRow, send: (secrets: { secrets?: SessionSecret[]; secretsRev?: number }) => T): Promise<T> {
+    const { secretsFor, secretsRev } = this.deps;
+    if (!secretsFor) return send({});
+    return secretsRev ? inOrder(() => secretsFor(row), secretsRev, send) : send({ secrets: await secretsFor(row) });
+  }
+
+  /** Before a frame with a spec: what the host asks for the session from here on may be for its start (`ended`), and a change of its secrets is for it too. */
   private startSent(row: ApiRow): void {
-    if (row.bot !== null) this.deps.sql.exec("UPDATE sessions SET start_sent_at = ? WHERE session_id = ?", this.now(), row.sessionId);
+    this.deps.sql.exec("UPDATE sessions SET start_sent_at = ? WHERE session_id = ?", this.now(), row.sessionId);
   }
 
   /**
@@ -937,7 +949,7 @@ export class ComputerSessionsApi {
   private async deliver(row: ApiRow, entry: InboxEntry, inbox: Inbox): Promise<DeliveredOutcome | "lost"> {
     let session = this.spec(row);
     this.requireSayable(session, this.runsAs(row).bot, entry);
-    // Asked for beside the route and the secrets, so a message with files waits for the longest of them, and one without for nothing.
+    // Asked for beside the route, so a message with files waits for the longer of them, and one without for nothing.
     // None for a published bot: a pass reads with the organization's Slack app.
     const passes = row.bot === null ? this.filePasses(row.sessionId, entry) : undefined;
     let model: RoutedApiSession["model"];
@@ -954,7 +966,6 @@ export class ComputerSessionsApi {
         model = routed.model;
       }
     }
-    const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
     // A turn's attachments (work 126) ride beside `params`, not in them: the runner reads the frame's own
     // `attachments` and takes an unknown field in `params` as `invalid_request`.
     const { attachments, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
@@ -972,30 +983,32 @@ export class ComputerSessionsApi {
       this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at), session_kind: session.kind, via: apiVia(entry.actor.via) });
     };
     const filePasses = passes && (await passes);
-    this.startSent(row);
-    const outcome = await this.ask({
-      t: "api",
-      id: crypto.randomUUID(),
-      sessionId: row.sessionId,
-      method: DRAIN_METHODS[entry.kind],
-      // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
-      params: { ...body, sessionId: row.sessionId, ...(turnId ? { turnId } : {}) },
-      ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
-      actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
-      member: entry.actor.subject,
-      idempotencyKey: entry.id,
-      ...(entry.trace ? { requestId: entry.trace } : {}),
-      session,
-      ...this.runsAs(row),
-      epoch: inbox.epoch,
-      lastSeq: inbox.lastSeq,
-      ...(secrets ? { secrets } : {}),
-      ...(model ? { model } : {}),
-      // Design 022 3.1: the surface the message came from (none: not on the frame, which the runner reads as null), and the set.
-      ...(entry.surfaceId ? { surfaceId: entry.surfaceId } : {}),
-      ...(surfaces ? { surfaces } : {}),
-      ...(filePasses ? { filePasses } : {}),
-    }, sent);
+    const outcome = await this.withSecrets(row, (secrets) => {
+      this.startSent(row);
+      return this.ask({
+        t: "api",
+        id: crypto.randomUUID(),
+        sessionId: row.sessionId,
+        method: DRAIN_METHODS[entry.kind],
+        // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
+        params: { ...body, sessionId: row.sessionId, ...(turnId ? { turnId } : {}) },
+        ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
+        actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
+        member: entry.actor.subject,
+        idempotencyKey: entry.id,
+        ...(entry.trace ? { requestId: entry.trace } : {}),
+        session,
+        ...this.runsAs(row),
+        epoch: inbox.epoch,
+        lastSeq: inbox.lastSeq,
+        ...secrets,
+        ...(model ? { model } : {}),
+        // Design 022 3.1: the surface the message came from (none: not on the frame, which the runner reads as null), and the set.
+        ...(entry.surfaceId ? { surfaceId: entry.surfaceId } : {}),
+        ...(surfaces ? { surfaces } : {}),
+        ...(filePasses ? { filePasses } : {}),
+      }, sent);
+    });
     if (sentAt !== undefined) {
       const duration_ms = Date.now() - sentAt;
       if (outcome.timedOut) this.emit("dispatch.replied", { ...dims, duration_ms, outcome: "timed_out", error_type: "timeout" }, "warn");

@@ -132,7 +132,7 @@ export interface MutationArgs {
   /**
    * Ask a published bot's owner to let the bot use something, for a session beneath it, by that session's own agent.
    * `id`: a connection's service (`linear`), a repository's `owner/name`, or a secret's name. Refused `not_published` for every other thread, which
-   * asks its person instead, and `no_secrets` for a secret, which a published bot cannot be given yet.
+   * asks its person instead.
    */
   "grant.ask": { sid: string; kind: "connection" | "repository" | "secret"; id: string; reason: string; /** Of a repository; absent: `read`. */ rights?: "read" | "write"; /** Of a secret: it is needed as a file. */ file?: boolean };
   /**
