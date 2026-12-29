@@ -25,7 +25,7 @@ import type { CalvinPerson } from "./person.js";
 import type { CalvinPreviewConfig, CalvinPreviewRequest, CalvinPreviewResult } from "./previews.js";
 import type { SecretRequest, SessionSecret } from "./secrets.js";
 import type { CalvinApiSessionStatus, CalvinHarness, CalvinRoleSpec, CalvinSessionAccess, CalvinSessionReport, CalvinSessionSpec } from "./session.js";
-import type { WorkspaceDefinition } from "./workspace.js";
+import type { PublishedBot, WorkspaceDefinition } from "./workspace.js";
 
 /**
  * The newest protocol this gateway takes, which is ahead of the hosts' while a new one is on its way: it ships here
@@ -193,6 +193,8 @@ export type CalvinGatewayToHostV4 =
       t: "start";
       id: string;
       session: CalvinSessionSpec;
+      /** Set for every session beneath a published bot, whose spec's owner is the bot. Only to a host that names `published-bots`. */
+      bot?: PublishedBot;
       role?: CalvinRoleSpec | null;
       epoch: number;
       lastSeq: number;
@@ -214,6 +216,8 @@ export type CalvinGatewayToHostV4 =
       idempotencyKey?: string;
       requestId?: string;
       session?: CalvinSessionSpec;
+      /** With `session`, as in `start`. */
+      bot?: PublishedBot;
       epoch?: number;
       lastSeq?: number;
       credentials?: CalvinHostCredentials;

@@ -10,6 +10,7 @@ import type { CalvinApiAttachment, CalvinGatewayToHost, CalvinHostToGateway } fr
 import type { ModelObserved, ModelProfile, ModelRoute } from "../../src/host-protocol/model.js";
 import type { CalvinPerson } from "../../src/host-protocol/person.js";
 import type { CalvinPreviewRequest } from "../../src/host-protocol/previews.js";
+import type { PublishedBot } from "../../src/host-protocol/workspace.js";
 import type { SecretRequest, SessionSecret } from "../../src/host-protocol/secrets.js";
 import type { CalvinHarness, CalvinRoleSpec, CalvinSessionSpec, CalvinSessionStatus } from "../../src/host-protocol/session.js";
 
@@ -50,6 +51,7 @@ type Carried = {
   secret: Same<Nine.SessionSecret9, SessionSecret>;
   secretRequest: Same<Nine.SecretRequest9, SecretRequest>;
   attachment: Same<Nine.Attachment9, CalvinApiAttachment>;
+  bot: Same<Nine.PublishedBot9, PublishedBot>;
   actor: Same<Nine.Actor9, CalvinApiActor>;
   journalReport: Same<Nine.JournalReport9, CalvinJournalReport>;
   profile: Same<Nine.ModelProfile9, ModelProfile>;
@@ -77,8 +79,11 @@ const member9: Home9 = { name: "Cy", email: "cy@example.com", dir: "user-usr_cy"
 
 const slackOrigin: SessionSpec9["origin"] = { type: "slack", slack: { teamId: "T01ACME", channelId: "C0GENERAL1", channelName: null, threadTs: "1791000000.000100", url: null } };
 
-/** Every kind of spec: a linked owner's thread, an unlinked owner's, a session with none, and a Slack thread's child, which has its origin and no thread. */
-export const specs: Record<"slack" | "unlinked" | "plain" | "child", Pair<CalvinSessionSpec, SessionSpec9>> = {
+export const bot: PublishedBot = { id: "cs_2b5d8f1g4h7j0k3m", repos: [{ name: "web", remote: "https://github.com/acme/web.git", clone: "lazy" }] };
+const botHome: Home9 = { name: "Triage", dir: `bot-${bot.id}`, gitName: "Triage via Computer", gitEmail: "triage@users.noreply.opencomputer.dev" };
+
+/** Every kind of spec: a linked owner's thread, an unlinked owner's, a session with none, a Slack thread's child, which has its origin and no thread, and one beneath a published bot. */
+export const specs: Record<"slack" | "unlinked" | "plain" | "child" | "bot", Pair<CalvinSessionSpec, SessionSpec9>> = {
   slack: {
     eight: { key: SLACK_KEY, kind: "thread", channel: "C0GENERAL1", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: linked, title: "Fix login", mode: "bypassPermissions", metadata: {}, sdkSessionId: "sdk-1" },
     nine: {
@@ -102,6 +107,10 @@ export const specs: Record<"slack" | "unlinked" | "plain" | "child", Pair<Calvin
   child: {
     eight: { key: PLAIN_ID, kind: "api", sessionId: PLAIN_ID, origin: { type: "slack" }, owner: linked, title: "Child", mode: "bypassPermissions" },
     nine: { sessionId: PLAIN_ID, storage: { dir: "cs-8h3j6n2w7x4y9z5b", codexName: "94973c3b725c2d3bae3405f9" }, origin: { type: "slack" }, owner: { id: "usr_ana", ...linked9 }, delivery: { mode: "plain", generation: 0 }, title: "Child", mode: "bypassPermissions" },
+  },
+  bot: {
+    eight: { key: PLAIN_ID, kind: "api", sessionId: PLAIN_ID, origin: { type: "opc" }, owner: { slackUserId: "", userId: `bot:${bot.id}`, ...botHome }, title: "Triage", mode: "bypassPermissions" },
+    nine: { sessionId: PLAIN_ID, storage: { dir: "cs-8h3j6n2w7x4y9z5b", codexName: "94973c3b725c2d3bae3405f9" }, origin: { type: "opc" }, owner: { id: `bot:${bot.id}`, ...botHome }, delivery: { mode: "plain", generation: 0 }, title: "Triage", mode: "bypassPermissions" },
   },
 };
 
@@ -139,6 +148,7 @@ export const toHost: { [T in ToHost]: Array<Pair<Extract<CalvinGatewayToHost, { 
   start: [
     { eight: { t: "start", id: "r1", session: specs.plain.eight, role: { name: "track", trackId: "tk_1" }, epoch: 2, lastSeq: 14, secrets }, nine: { t: "start", id: "r1", session: specs.plain.nine, epoch: 2, lastSeq: 14, secrets } },
     { eight: { t: "start", id: "r2", session: specs.slack.eight, role: null, epoch: 1, lastSeq: 0 }, nine: { t: "start", id: "r2", session: specs.slack.nine, epoch: 1, lastSeq: 0 } },
+    { eight: { t: "start", id: "r14", session: specs.bot.eight, bot, epoch: 1, lastSeq: 0 }, nine: { t: "start", id: "r14", session: specs.bot.nine, bot, epoch: 1, lastSeq: 0 } },
   ],
   api: [
     {
@@ -153,6 +163,10 @@ export const toHost: { [T in ToHost]: Array<Pair<Extract<CalvinGatewayToHost, { 
     {
       eight: { t: "api", id: "r13", sessionId: SLACK_ID, method: "asks.answer", params: { sessionId: SLACK_ID, askId: "ask_1", slack: { userId: "U04BO", value: "allow" } }, actor: { ...slackActor, id: "slack:T01ACME:U04BO" }, member: "slack:T01ACME:U04BO", session: specs.slack.eight },
       nine: { t: "api", id: "r13", sessionId: SLACK_ID, method: "asks.answer", params: { sessionId: SLACK_ID, askId: "ask_1" }, input: { authority: "driver", as: "slack-press", press: { userId: "U04BO", value: "allow" } } satisfies ApiInput9, actor: { ...slackActor, id: "slack:T01ACME:U04BO" }, member: "slack:T01ACME:U04BO", session: specs.slack.nine },
+    },
+    {
+      eight: { t: "api", id: "r15", sessionId: PLAIN_ID, method: "turns.send", params: { sessionId: PLAIN_ID, input: "hi" }, actor, member: "usr_cy", session: specs.bot.eight, bot },
+      nine: { t: "api", id: "r15", sessionId: PLAIN_ID, method: "turns.send", params: { sessionId: PLAIN_ID, input: "hi" }, actor, member: "usr_cy", session: specs.bot.nine, bot },
     },
     // No spec: the host knows the session.
     { eight: { t: "api", id: "r4", sessionId: PLAIN_ID, method: "sessions.suspend", params: { sessionId: PLAIN_ID }, actor, member: "platform" }, nine: { t: "api", id: "r4", sessionId: PLAIN_ID, method: "sessions.suspend", params: { sessionId: PLAIN_ID }, actor, member: "platform" } },
