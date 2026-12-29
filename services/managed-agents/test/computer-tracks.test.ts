@@ -875,6 +875,99 @@ describe("the Computer actor of tracks and threads", () => {
     expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM _owed WHERE call = 'thread.open'").one().n)).toBe(0);
   });
 
+  it("an owed send that is held holds no other group's later call: the alarm runs it beside the held one, once, and does not spin", async () => {
+    const org = "tt-owed-two-groups";
+    const { stub, fakes } = await computer(org);
+    const { frames } = await host(org);
+    const [A, B] = [SESSION(1), SESSION(2)];
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    await stub.start(spec(org, A));
+    const start = slackSpec(org, B) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    await until(() => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM alarms WHERE purpose = 'owed'").one().n), (n) => n === 0, "the starts' own owed calls done");
+    const opens: unknown[] = [];
+    const held = { reads: 0, passes: 0, release: () => {}, entries: [entry("in_a")] };
+    let refuse = 1;
+    await inside(stub, (instance) => {
+      const slack = instance.actors.slack();
+      instance.actors.slack = () => ({ ...slack, threadWriter: async () => "cd".repeat(32) });
+      instance.actors.threadWriter = () => ({
+        open: async (input: unknown) => {
+          if (refuse-- > 0) throw new Error("the writer is not reached");
+          opens.push(input);
+        },
+        events: async () => undefined,
+        deltas: async () => undefined,
+        committed: async () => undefined,
+      });
+      // A's SessionLog does not answer until released: its drain is a send that is held.
+      const log = instance.actors.log();
+      instance.actors.log = (id: string) =>
+        id !== A
+          ? log
+          : {
+              ...log,
+              inbox: async () => {
+                if (held.reads++ === 0) await new Promise<void>((resolve) => (held.release = resolve));
+                return { entries: held.entries.slice(), epoch: 3, lastSeq: 7 };
+              },
+              delivered: async (id: string, outcome: DeliveredOutcome) => {
+                fakes.delivered.push({ id, outcome });
+                held.entries = held.entries.filter((entry) => entry.id !== id);
+              },
+            };
+      const runOwed = instance.api.runOwed.bind(instance.api);
+      instance.api.runOwed = (group?: string) => (group === undefined && held.passes++, runOwed(group));
+      // Owed for a moment from now, so it is the alarm that sends it.
+      instance.api.owe(A, { at: Date.now() + 50 });
+    });
+    await until(() => held.reads, (n) => n === 1, "A's drain, from the alarm, held");
+    expect(held.passes).toBe(1);
+    // B's turn: the writer refuses its `open`, which is owed a second from now in a group of its own.
+    fakes.entries.push(entry("in_b"));
+    await stub.drain(B);
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM _owed WHERE call = 'thread.open'").one().n)).toBe(1);
+    await until(() => opens, (all) => all.length === 1, "B's owed open, while A is held");
+    expect([held.reads, frames.filter((frame) => frame.t === "api" && frame.sessionId === A).length]).toEqual([1, 0]);
+    // No spin: the alarm now waits for A's recovery deadline, and no pass is started meanwhile.
+    await sleep(200);
+    const passes = held.passes;
+    expect(passes).toBeLessThanOrEqual(3);
+    await sleep(300);
+    expect(held.passes).toBe(passes);
+    expect((await inside(stub, (_instance, state) => state.storage.getAlarm()))! - Date.now()).toBeGreaterThan(20_000);
+    // Released in the object, as its SessionLog's answer would arrive.
+    await inside(stub, () => held.release());
+    await until(() => fakes.delivered, (all) => all.some((one) => one.id === "in_a"), "A, once released");
+    await until(() => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM _owed").one().n), (n) => n === 0, "nothing owed");
+    expect(frames.filter((frame) => frame.t === "api" && frame.sessionId === A).length).toBe(1);
+    expect(fakes.delivered.filter((one) => one.id === "in_a").length).toBe(1);
+    await until(() => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM alarms WHERE purpose = 'owed'").one().n), (n) => n === 0, "the owed purpose done");
+  });
+
+  it("an alarm arms what is not due yet before it waits for what is: an instance lost in a purpose leaves the owed call its alarm", async () => {
+    const org = "tt-owed-armed-first";
+    const { stub } = await computer(org);
+    await host(org);
+    await stub.start(spec(org, SESSION(1)));
+    await until(() => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM alarms WHERE purpose = 'owed'").one().n), (n) => n === 0, "the start's own owed call done");
+    let release = () => {};
+    const at = Date.now() + 5_000;
+    const alarm = await inside(stub, async (instance, state) => {
+      instance.api.owe(SESSION(1), { at });
+      state.storage.sql.exec("INSERT INTO alarms (purpose, at) VALUES ('lifecycle', ?) ON CONFLICT(purpose) DO UPDATE SET at = excluded.at", Date.now() - 1);
+      // The platform's alarm is spent when it fires; the lifecycle purpose then never returns (the instance is lost in it).
+      await state.storage.deleteAlarm();
+      instance.lifecycle.tick = () => new Promise<void>((resolve) => (release = resolve));
+      void instance.alarm();
+      return state.storage.getAlarm();
+    });
+    expect(alarm).toBe(at);
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT purpose FROM alarms WHERE purpose IN ('owed', 'lifecycle')").toArray())).toEqual([{ purpose: "owed" }]);
+    await inside(stub, () => release());
+  });
+
   it("orders turns with the same log head across a rebuilt session row and a clock step back", async () => {
     const org = "tt-dispatch-clock";
     const { stub, fakes } = await computer(org);
