@@ -41,6 +41,7 @@ describe("self-hosted gateway: GitHub on the dashboard", () => {
       const res = await call("GET", path);
       expect(res.status, path).toBe(200);
     }
+    expect((await call("GET", `/v1/connections?connector=cn_${"a".repeat(32)}`)).status).toBe(404);
   });
 
   it("still answers other hosted routes 404", async () => {
