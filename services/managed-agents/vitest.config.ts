@@ -470,7 +470,7 @@ export default defineConfig({
         ],
         test: {
           name: "session-log",
-          include: ["test/session-log*.test.ts", "test/actor-shells.test.ts", "test/actor-module.test.ts", "test/dispatch.test.ts"],
+          include: ["test/session-log*.test.ts", "test/move-cancel.test.ts", "test/move-effects.test.ts", "test/actor-shells.test.ts", "test/actor-module.test.ts", "test/dispatch.test.ts"],
         },
       },
       {
@@ -515,7 +515,7 @@ export default defineConfig({
           environment: "node",
           include: [
             "test/auth.test.ts",
-            "test/boundaries.test.ts",
+            "test/boundaries.test.ts", "test/move-transport.test.ts",
             "test/cron.test.ts",
             "test/selfhost-setup.test.ts",
             "test/computer-grants.test.ts",
