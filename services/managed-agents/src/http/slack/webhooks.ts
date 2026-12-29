@@ -9,8 +9,7 @@ import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
 import { publicOrigin, slackRedirectUri } from "../../actors/computer/config.js";
 import { randomToken, sha256Hex } from "../../crypto/seal.js";
 import type { Principal } from "../../auth/principal.js";
-import { authenticateRequest, type ManagedAgentAuthEnv, NO_USER } from "../../edge/auth.js";
-import { memberId } from "../../ids/session-ids.js";
+import { type ManagedAgentAuthEnv, signedInMember } from "../../edge/auth.js";
 import { openInstallLink } from "../../slack-api/bot-address.js";
 import { orgOf, slackOf, type ActorEnv } from "../../actors/addresses.js";
 import { besideHosts } from "../../deployment-region.js";
@@ -244,9 +243,8 @@ async function botAppCallback(request: Request, env: SlackRouteEnv & ManagedAgen
   if (!link || (!code && !error)) return redirect(env, { ok: false, reason: "invalid_state" });
   // Taken in the dashboard session of the owner who was given the link, and in no other: sent to someone else, it does
   // nothing, whatever they click. All of this is before Slack is asked or anything is written.
-  const visitor = await authenticateRequest(request, env, url);
-  const person = visitor?.kind === "user" && !visitor.principal && !visitor.projectId && !visitor.apiKey && visitor.userId !== NO_USER ? await memberId(visitor.userId) : null;
-  if (person !== link.by || visitor?.accountId !== link.org) return redirect(env, { ok: false, reason: "other_person" });
+  const visitor = await signedInMember(request, env, url);
+  if (visitor?.member !== link.by || visitor.org !== link.org) return redirect(env, { ok: false, reason: "other_person" });
   const page = (outcome: { ok: boolean; reason?: string }) => {
     const to = new URL(`${publicOrigin(env)}/computer/work/t/${encodeURIComponent(link.bot)}`);
     to.searchParams.set("slack", outcome.ok ? "connected" : "error");

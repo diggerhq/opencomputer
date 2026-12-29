@@ -472,6 +472,7 @@ describe("the install of a bot's own Slack app", () => {
     ["its owner, signed in to another organization", async () => ({ org_id: "org_other", user_id: OWNER })],
     ["an API key of its owner", async (org) => ({ org_id: org, user_id: OWNER, key_id: "k", key_hash: "h", key_name: "ci", key_kind: "standard", key_scopes: [], key_expires_at: null, key_created_at: 1 })],
     ["the organization's computer", async (org) => ({ org_id: org, user_id: OWNER, principal: "computer" })],
+    ["a bot's own session", async (org) => ({ org_id: org, user_id: OWNER, principal: "computer", session_key: "cs_0000000000000b01" })],
     ["the edge, naming no person", async (org) => ({ org_id: org })],
   ])("is not taken in the browser of %s: nothing is asked of Slack or changed, and the owner's click still works", async (_who, session) => {
     const w = await waiting();
