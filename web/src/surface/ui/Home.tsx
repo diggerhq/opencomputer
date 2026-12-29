@@ -335,14 +335,15 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
 
 // A need: its options as buttons (the recommended one stronger), and in the detail what each does
 // and a reply in the person's own words.
-function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen: () => void }) {
+export function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen: () => void }) {
   const surface = useSurface()
   const { need } = props
   const [reply, setReply] = useState('')
   const options = need.options ?? []
   // Short options sit in the row; longer ones, or more than three, in its detail.
-  // A connector's are under the tools they give, which a row cuts off.
-  const inRow = !need.proposal?.tools && options.length <= 3 && options.reduce((n, o) => n + o.label.length, 0) <= 32
+  // What a bot asks for is above its answers where a row would cut it off: a connector's tools, and what a write gives.
+  const inFull = !!need.proposal?.tools || need.proposal?.rights === 'write'
+  const inRow = !inFull && options.length <= 3 && options.reduce((n, o) => n + o.label.length, 0) <= 32
   const buttons = options.map((o, i) => (
     <Button
       key={i}
@@ -368,7 +369,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
       buttons={inRow && options.length ? buttons : undefined}
       detail={
         <>
-          {need.proposal?.tools && <div><NeedAsk need={need} /></div>}
+          {inFull && <div><NeedAsk need={need} /></div>}
           {!inRow && <span className="flex flex-wrap items-center gap-1">{buttons}</span>}
           {need.holds && (
             <p className="text-muted-foreground">Waiting on this: {need.holds}</p>

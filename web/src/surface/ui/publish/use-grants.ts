@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Refused,
-  type BotGrant,
   type BotGrants,
   type NeedRow,
 } from '@opencomputer/sdk/computer'
@@ -23,7 +22,7 @@ export function useGrants(bot: string) {
     retry: false,
   })
   const again = () => client.invalidateQueries({ queryKey: keyFor(bot) })
-  const until = async (e: Pick<BotGrant, 'kind' | 'id' | 'rights'>) => {
+  const until = async (e: Pick<BotAsk['proposal'], 'kind' | 'id' | 'rights'>) => {
     for (const wait of UNTIL_GIVEN_MS) {
       await new Promise((done) => setTimeout(done, wait))
       await again()

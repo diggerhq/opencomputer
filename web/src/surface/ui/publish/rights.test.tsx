@@ -7,10 +7,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import type { Row } from '@opencomputer/sdk/computer'
-import { SurfaceContext } from '../../hooks'
+import { SurfaceContext, useS } from '../../hooks'
 import { Draft, emptyRows } from '../../store/rows'
 import type { Surface } from '../../store/surface-store'
 import type { ThreadView } from '../../store/views'
+import { NeedRowView } from '../Home'
 import { BotAsks } from './BotAsks'
 import { PublishedSections } from './PublishedSections'
 
@@ -68,7 +69,7 @@ const draw = async (
     host: { platform: 'web', people: vi.fn() },
     bots: {
       grants: {
-        list: async () => ({
+        list: vi.fn().mockResolvedValue({
           rev: 1,
           grants: given
             ? [
@@ -86,7 +87,9 @@ const draw = async (
         }),
       },
       conversations: {
-        list: async () => ({ conversations: [], nextCursor: null }),
+        list: vi
+          .fn()
+          .mockResolvedValue({ conversations: [], nextCursor: null }),
       },
     },
   } as unknown as Surface
@@ -122,4 +125,14 @@ it('lists a repository it can push to as that', async () => {
   const write = await draw(listed, { given: 'write' })
   expect(write).toContain('Can read, push and merge')
   expect(write).not.toContain('Read only')
+})
+
+const Row = () => {
+  const need = useS((s) => s.rows.need.get('nd_ask'))!
+  return <NeedRowView need={need} text={need.what} meta="" onOpen={() => {}} />
+}
+
+it('offers a yes to a write on Home only under the whole of what it gives', async () => {
+  expect(await draw(<Row />, { asked: 'read' })).toContain('Yes')
+  expect(await draw(<Row />, { asked: 'write' })).not.toContain('Yes')
 })
