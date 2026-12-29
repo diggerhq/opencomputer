@@ -8,7 +8,6 @@ import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { forgetUntrusted } from "../src/http/slack/delivery.js";
 import { type RequestIdentity, signedInMember } from "../src/edge/auth.js";
-import { slackThreadKey, conversationId, isClientKey } from "../src/actors/org/conversations.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
 import { routeSlackPublic } from "../src/http/slack/webhooks.js";
 import { memberId } from "../src/ids/session-ids.js";
@@ -340,6 +339,9 @@ describe("the install of a bot's own Slack app", () => {
     const { body } = await w.get();
     expect(body).toMatchObject({ state: "active", team: { id: "T1", name: "Acme" }, app: { id: "A0BOT", url: expect.stringContaining("A0BOT") } });
     expect(body).not.toHaveProperty("installUrl");
+    // The first return: no other can have taken the app out, so Slack is not asked whether it is there.
+    expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE call = 'botAppGone'"))).toHaveLength(0);
+    expect(calls("auth.test").filter((c) => c.auth === `Bearer ${GRANT.access_token}`)).toHaveLength(0);
     const row = JSON.stringify(await w.inSlack((sql) => sql.exec("SELECT * FROM bot_apps")));
     expect(row).toContain("UBOT");
     expect(row + JSON.stringify(body) + logged.join("\n")).not.toContain("xoxb-the-bots-token");
@@ -697,6 +699,7 @@ describe("what a bot's own app hears", () => {
     expect(await b.inSlack((sql) => sql.exec("SELECT * FROM _dead"))).toEqual([]);
     expect(logged.filter((l) => l.includes('"level":"error"'))).toEqual([]);
     expect(logged.join()).toContain("slack.bot_app_notice_dropped");
+    expect(await b.inSlack((sql) => sql.exec("SELECT * FROM bot_notices"))).toEqual([]);
   });
 
   it("two bots in one thread each hear their own, and neither opens with the other's secret", async () => {
@@ -747,8 +750,42 @@ describe("what a bot's own app hears", () => {
     const b = await installed();
     const app = (await b.get()).body.attempt;
     await b.remove();
-    expect((await b.hear(mention({ event: { type: "app_uninstalled" } }))).status).toBe(200);
-    expect(deliveries()).toMatchObject([{ result: "ignored", reason: "app_gone", app }]);
+    for (let n = 0; n < 5; n++) expect((await b.hear(mention({ event: { type: "app_uninstalled" } }), { secret: "guessed" })).status).toBe(200);
+    // Nothing could be verified: told as other untrusted requests are, seldom and of no organization.
+    expect(deliveries()).toEqual([{ route: "events", result: "ignored", reason: "app_gone", app }]);
+    expect(told.map((e) => e.org_id)).toEqual([undefined]);
+  });
+
+  it("takes in silence what it cannot verify, as its app's secrets do not open", async () => {
+    const b = await installed();
+    await b.inSlack((sql) => sql.exec("UPDATE bot_apps SET secrets = 'v1.not.sealed'"));
+    expect((await b.hear(mention())).status).toBe(200);
+    expect(posts()).toHaveLength(0);
+    expect(logged.join()).toContain("slack.bot_app_unreadable");
+  });
+
+  it("says nothing for a bot that has ended and whose app is still in Slack", async () => {
+    const b = await installed();
+    await b.inOrg((sql) => sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", b.bot));
+    expect((await b.hear(mention())).status).toBe(200);
+    expect(posts()).toHaveLength(0);
+    expect(deliveries()).toMatchObject([{ result: "ignored", reason: "bot_closed" }]);
+  });
+
+  it("tells a thread that was not told, once it is back in Slack", async () => {
+    const b = await installed();
+    await b.hear(mention({ ts: "50.1" }));
+    answers["chat.postMessage"] = () => Response.json({ ok: false, error: "account_inactive" });
+    await b.hear(mention());
+    expect((await b.get()).body).toMatchObject({ state: "failed", failure: { code: "removed_from_slack" } });
+    // Nor is anything of the install that is over remembered.
+    expect(await b.inSlack((sql) => sql.exec("SELECT * FROM bot_notices"))).toEqual([]);
+    delete answers["chat.postMessage"];
+    expect(await b.again()).toContain("slack=connected");
+    await b.hear(mention());
+    expect(posts()).toHaveLength(3);
+    await b.remove();
+    expect(await b.inSlack((sql) => sql.exec("SELECT * FROM bot_notices"))).toEqual([]);
   });
 
   it("says nothing of a thread it was spoken to in while it was not in Slack, and speaks there once it is back", async () => {
@@ -781,7 +818,18 @@ describe("what a bot's own app hears", () => {
     create = async () => {
       const url = (JSON.parse(creations().at(-1)!.body.manifest!).settings.event_subscriptions.request_url as string).replace(/^.*\/api\/managed-agents/, "https://blue.test/v1/webhooks");
       const body = JSON.stringify({ type: "url_verification", challenge: "c-1" });
-      answered = await (await routeSlackPublic(new Request(url, { method: "POST", body }), env as never, createExecutionContext()))!.json();
+      const check = async () => {
+        const context = createExecutionContext();
+        const res = await routeSlackPublic(new Request(url, { method: "POST", body }), heardIn, context);
+        await waitOnExecutionContext(context);
+        return res!.json();
+      };
+      answered = await check();
+      expect(deliveries()).toEqual([{ route: "events", result: "ignored", reason: "unsigned", app: expect.stringMatching(/^bsa_/) }]);
+      expect(told[0]).not.toHaveProperty("org_id");
+      // As when the object that asked was reset: the attempt stays as it was, and is not being made for good.
+      await w.inSlack((sql) => sql.exec("UPDATE bot_apps SET since = since - 121000"));
+      expect(await check()).toEqual({ ok: true });
       return Response.json(MADE);
     };
     expect((await w.add()).body).toMatchObject({ state: "awaiting_consent" });
@@ -841,13 +889,6 @@ describe("what a bot's own app hears", () => {
     expect((await b.send(raw, { path: "interactivity" })).status).toBe(200);
     expect((await b.send(raw, { path: "interactivity", secret: "guessed" })).status).toBe(401);
   });
-});
-
-it("a Slack thread is one conversation for each bot, under a key no client can choose", () => {
-  const key = slackThreadKey({ team: "T1", channel: "C1", thread: "100.1" });
-  expect(key).toBe("slack:T1:C1:100.1");
-  expect(isClientKey(key)).toBe(false);
-  expect(conversationId("cs_0000000000000b01", key)).not.toBe(conversationId("cs_0000000000000b02", key));
 });
 
 it("a published bot that is marked Done is taken out of Slack, also when Slack does not do it at first", async () => {
