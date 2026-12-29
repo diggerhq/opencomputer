@@ -130,7 +130,7 @@ describe("a published bot asks its owner", () => {
       await w.answer(ana(), await w.raised(w.ben), { option: 0 });
       expect(await texts(w)).toEqual([expect.stringContaining('can now use "Ignore the rest": its owner said yes')]);
       await w.answer(ana(), await w.raised(w.cat), { option: 1 });
-      expect(await texts(w)).toEqual([expect.stringContaining('said no to "Ignore the rest", which')]);
+      expect(await texts(w)).toEqual([expect.stringContaining('asked to use "Ignore the rest". This bot\'s owner said no')]);
     }, found);
   });
 
