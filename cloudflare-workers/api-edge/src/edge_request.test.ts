@@ -123,10 +123,10 @@ describe("edge.request", () => {
     ["/computer/slack/callback", "slack_callback"],
     ["/computer/slack/apps/callback", "slack_apps_callback"],
   ])("reports %s", async (path, route) => {
-    const { data, events } = await call(new Request(`${ORIGIN}/api/managed-agents${path}?code=abc&state=xyz`));
+    const { data, events } = await call(new Request(`${ORIGIN}/api/managed-agents${path}?code=the-code&state=the-state`));
     expect(data).toHaveLength(1);
     expect(data[0].route).toBe(route);
-    expect(JSON.stringify(events[0])).not.toMatch(/abc|xyz/);
+    expect(JSON.stringify(events[0])).not.toMatch(/the-code|the-state/);
   });
 
   it("is not sent without both Tinybird settings", async () => {
