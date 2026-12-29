@@ -12,6 +12,8 @@ const MAX_REDIRECTS = 3;
 const MAX_URL = 2_048;
 
 export class AddressRefused extends Error {}
+/** What was at the address is at another now, where nothing is sent. */
+export class SentElsewhere extends AddressRefused {}
 
 /** Headers the platform, the protocol or the network on the way sets: a key under one would change the request. */
 const NOT_FOR_KEYS =
@@ -91,7 +93,7 @@ export async function publicFetch(address: string, init: RequestInit & { signal:
     await response.body?.cancel();
     const location = response.headers.get("location");
     const next = location ? new URL(location, url) : null;
-    if (!next || next.origin !== url.origin) throw new AddressRefused("The server sent the request on to another address");
+    if (!next || next.origin !== url.origin) throw new SentElsewhere("The server sent the request on to another address");
     if (hop === MAX_REDIRECTS) throw new AddressRefused("The server redirected too many times");
     url = next;
   }
