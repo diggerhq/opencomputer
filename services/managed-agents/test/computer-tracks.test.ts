@@ -1396,7 +1396,7 @@ describe("what a published bot's session is handed", () => {
     const sent = () => frames.filter((f) => f.t === "secrets").map((f) => [f.sessionId, f.secrets.map((s: any) => [s.name, s.value])]);
     const give = (value: string) => stub.putBotGrant({ bot: "bot_a", owner: "usr_a", kind: "secret", id: "STRIPE_KEY", secret: { value, file: false } });
     await stub.putBotGrant({ bot: "bot_b", owner: "usr_a", kind: "secret", id: "OTHER", secret: { value: "bs", file: false } });
-    expect(await give("one")).toMatchObject({ changes: [{ change: "added", kind: "secret", id: "STRIPE_KEY" }] });
+    expect(await give("one")).toMatchObject({ grants: [{ id: "STRIPE_KEY" }], changes: [{ change: "added", kind: "secret", id: "STRIPE_KEY" }] });
     expect(await give("two")).toMatchObject({ changes: [{ change: "changed" }] });
     // A delivery that read the list before the removal, and answers after it.
     await inside(stub, async (instance) => {
