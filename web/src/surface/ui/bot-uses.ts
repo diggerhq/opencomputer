@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { derive, type BotUse } from '@opencomputer/sdk/computer'
 import { useS, useSurface } from '../hooks'
@@ -34,21 +35,24 @@ export function usedLine(u: Used, now = Date.now()): string {
   return u.checkedOut ? `Checked out · last used ${last}` : `Given a token ${last}`
 }
 
-export function useBotUses(bot: string, own: boolean) {
+/** `still`: as it was when first read here, for one who is deciding by it. */
+export function useBotUses(bot: string, own: boolean, still = false) {
   const surface = useSurface()
   // Read again once it, or a thread beneath it, has worked since: nothing else changes what it has used.
   const at = useS((s) => {
     const ix = ixOf(s.rows)
     return [s.rows.session.get(bot), ...derive.descendantsOf(ix, bot)].reduce((last, t) => (t && t.lastActiveAt > last ? t.lastActiveAt : last), '')
   })
+  const [first] = useState(at)
   const q = useInfiniteQuery({
-    queryKey: ['surface', 'bot-uses', bot, at],
+    queryKey: ['surface', 'bot-uses', bot, still ? first : at],
     queryFn: ({ pageParam }) => surface.botUses(bot, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: own,
     placeholderData: (held, was) => (was?.queryKey[2] === bot ? held : undefined),
     retry: false,
+    ...(still && { staleTime: Infinity }),
   })
   return {
     used: usedOf(q.data?.pages.flatMap((p) => p.uses) ?? []),
@@ -59,5 +63,6 @@ export function useBotUses(bot: string, own: boolean) {
     more: q.hasNextPage,
     loading: q.isFetchingNextPage,
     showMore: () => void q.fetchNextPage(),
+    again: () => void (q.data ? q.fetchNextPage() : q.refetch()),
   }
 }

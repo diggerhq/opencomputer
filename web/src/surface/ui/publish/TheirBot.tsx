@@ -1,7 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft } from 'lucide-react'
-import { Refused, type BotCard } from '@opencomputer/sdk/computer'
+import {
+  Refused,
+  type BotCard,
+  type SessionRow,
+} from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { listed } from '@/managed-agents/connectors/accounts'
@@ -9,8 +13,9 @@ import { useRefused, useS, useSurface, useThread } from '../../hooks'
 import { useIsPhone } from '../../phone/context'
 import { Foot } from '../../phone/kit'
 import { goBack } from '../../phone/nav'
-import { whyNot } from '../../store/bot-calls'
+import { isNone, whyNot } from '../../store/bot-calls'
 import { nextStep } from '../../store/next-step'
+import { nameOf as titleOf, talkWithTheirs } from '../../store/views'
 import { Composer } from '../Composer'
 import { Conversation } from '../Conversation'
 import { I } from '../icons'
@@ -33,6 +38,19 @@ const usesOf = (card: BotCard) =>
     u.kind === 'repository' ? `GitHub: ${u.label}` : u.label,
   )
 
+/** What the reader's chat says of its bot, to one the bot's card is no longer given to: they keep the chat. */
+const cardFrom = (chat: SessionRow, bot: string): BotCard => ({
+  id: bot,
+  name: titleOf(chat),
+  summary: null,
+  state: 'published',
+  maker: { id: chat.owner.id, name: chat.owner.name },
+  canUse: [],
+  notice: `${chat.owner.name ?? 'Its maker'} can read this chat.`,
+  createdAt: chat.createdAt,
+  endedAt: null,
+})
+
 /**
  * A teammate's published bot, to someone it talks to (design 031 7). The feed carries no row of it: its card and
  * the reader's own conversation with it are read here. `otherwise`: there is no such bot for them.
@@ -53,7 +71,7 @@ export function TheirBot({
       try {
         return await surface.bots.card(bot)
       } catch (e) {
-        if (e instanceof Refused) return null
+        if (isNone(e)) return null
         throw e
       }
     },
@@ -62,15 +80,16 @@ export function TheirBot({
   const talk = useQuery({
     queryKey: ['surface', 'bot-talk', bot],
     queryFn: () => surface.talkWith(bot),
-    enabled: !!card.data,
+    enabled: card.data !== undefined,
     retry: false,
   })
-  if (card.data === null) return otherwise
-  if (card.isError || talk.isError)
+  const chat = useS((s) => talkWithTheirs(s.rows, s.me, bot))
+  const failed = card.error ?? talk.error
+  if (failed)
     return (
       <div className={cn(IN, 'items-center justify-center gap-3')}>
-        <p className="text-muted-foreground text-sm">
-          Could not open this bot.
+        <p className="text-muted-foreground px-4 text-center text-sm text-pretty">
+          Could not open this. {sentence(whyNot(failed))}
         </p>
         <Button
           size="sm"
@@ -81,12 +100,14 @@ export function TheirBot({
         </Button>
       </div>
     )
-  if (!card.data || !talk.data) return <div className={IN} data-pane="thread" />
+  if (!talk.data) return <div className={IN} data-pane="thread" />
+  const known = card.data ?? (chat && cardFrom(chat, bot))
+  if (!known) return otherwise
   return (
     <div className="flex h-full min-w-0" data-pane-row="thread">
-      <Page card={card.data} talk={talk.data} sheet={sheet} />
+      <Page card={known} talk={talk.data} sheet={sheet} />
       <SidePane view="sections" title="In this bot" sheet={sheet}>
-        <About card={card.data} />
+        <About card={known} />
       </SidePane>
     </div>
   )

@@ -30,6 +30,10 @@ export function PhoneRowMenu() {
     if (!thread) return []
     const final = forLife(thread)
     const list: MenuItem[] = []
+    if (thread.shared) {
+      if (surface.canLink) list.push({ label: 'Copy link', onSelect: () => surface.copyLink({ thread: thread.id }) })
+      return list
+    }
     if (!thread.done && !thread.earlier) list.push({ label: doneLabel(surface, thread), onSelect: () => markDone(surface, thread, confirm) })
     else if (!final) list.push({ label: 'Bring back', onSelect: () => surface.reopen(thread.id) })
     if (mayBeBot(surface, thread)) list.push(botItem(surface, thread))

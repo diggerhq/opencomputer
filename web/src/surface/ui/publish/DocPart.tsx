@@ -10,11 +10,18 @@ const focus = (el: HTMLElement | null) => el?.focus()
 export function DocPart({
   text,
   onChange,
+  changed,
   editing,
   setEditing,
 }: {
   text: string
   onChange: (text: string) => void
+  /** Set when the bot's Doc is no longer the one shown here. `onTake` is null until the new one is here. */
+  changed: {
+    edited: boolean
+    onTake: (() => void) | null
+    onKeep: () => void
+  } | null
   editing: boolean
   setEditing: (editing: boolean) => void
 }) {
@@ -26,9 +33,41 @@ export function DocPart({
     if (el && !whole) setCut(el.scrollHeight > el.clientHeight + 1)
   }, [text, whole, editing])
   const lines = text.trim().split('\n').length
+  const notice = changed ? (
+    <div
+      role="status"
+      className="bg-status-pending-bg dark:bg-status-pending/25 mb-2 rounded-lg px-3 py-2 text-xs text-pretty"
+    >
+      <p>
+        {changed.edited
+          ? 'The bot’s Doc changed after you began. Below is what you wrote.'
+          : 'The bot’s Doc changed after you opened this. Below is the one from before.'}
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          phone="act"
+          disabled={!changed.onTake}
+          onClick={() => changed.onTake?.()}
+        >
+          Use the new one
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          phone="act"
+          onClick={changed.onKeep}
+        >
+          {changed.edited ? 'Keep mine' : 'Keep this one'}
+        </Button>
+      </div>
+    </div>
+  ) : null
   if (editing)
     return (
       <div className="px-2">
+        {notice}
         <Textarea
           ref={focus}
           aria-label="What it will know"
@@ -48,6 +87,7 @@ export function DocPart({
     )
   return (
     <div className="px-2">
+      {notice}
       {text.trim() ? (
         <div
           ref={box}

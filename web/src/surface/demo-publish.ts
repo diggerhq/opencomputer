@@ -2,7 +2,8 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotUse, Conversatio
 
 // What the demo host answers about publishing a bot (`?fake=bot`), and about one that is published
 // (`?fake=published`; design 031 7). In the address: `uses=many` for a bot that has used forty things,
-// `publish=refused|admin|moved|already|half` for a Publish that is refused, as the publish route does; `half` leaves the bot unfinished.
+// `publish=refused|admin|moved|already|half` for a Publish that is refused, as the publish route does; `half` leaves the bot unfinished;
+// `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in.
 
 const ME = 'usr_igor'
 const PRIVATE = 'cs_demo0releases00'
@@ -131,7 +132,7 @@ export function demoPublish(o: {
   const answered = (r: Row | undefined, version: number, option: number): Row[] =>
     r ? [{ ...r, version, state: 'answered', answer: { option }, answeredAt: iso(Date.now()) } as unknown as Row] : []
 
-  if (asked.get('access') === 'removed')
+  if (asked.get('access'))
     o.logs[DANAS_CHAT] = o.log(DANAS_CHAT, [{ by: 'me', input: 'Which release has the export fix?', answer: '3.10, which went out on 11 December. Exports now carry their time zone.', at: now - 2 * DAY }])
 
   /** The answer to a read or a write of a bot; undefined for another path. */

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { SearchField } from '@/components/search-field'
 import { TickRow } from '@/components/tick-row'
@@ -28,6 +29,8 @@ export function UsesPart({
   used,
   added,
   since,
+  unread,
+  reading,
   ticked,
   onTick,
   onAdd,
@@ -37,6 +40,10 @@ export function UsesPart({
   used: Used[]
   added: Entry[]
   since: string | null
+  /** Reads again what could not be read; null when all that was asked for is here. */
+  unread: (() => void) | null
+  /** There is more of it still to come. */
+  reading: boolean
   ticked: (e: Entry | Used) => boolean
   onTick: (e: Entry, on: boolean) => void
   onAdd: (e: Entry) => void
@@ -152,7 +159,20 @@ export function UsesPart({
         used.map(row)
       )}
       {added.map(row)}
-      {used.length || added.length ? null : (
+      {unread ? (
+        <p role="alert" className="px-2 py-1.5 text-xs text-pretty">
+          {used.length
+            ? 'The rest of what it has used could not be read.'
+            : 'What it has used could not be read.'}{' '}
+          <Button variant="link" size="xs" onClick={unread}>
+            Try again
+          </Button>
+        </p>
+      ) : reading ? (
+        <p role="status" className="text-muted-foreground px-2 py-1.5 text-xs">
+          Reading the rest of what it has used…
+        </p>
+      ) : used.length || added.length ? null : (
         <div className="mx-2 rounded-lg border border-dashed px-3 py-3">
           <p className="text-sm">Nothing yet, and that’s fine.</p>
           <p className="text-muted-foreground mt-0.5 text-xs text-pretty">

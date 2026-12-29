@@ -1,8 +1,8 @@
-import { memberId } from "../../../services/managed-agents/src/ids/session-ids.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "./index";
 import { handleDashboard, type DashboardEnv } from "./dashboard";
 import { hashAPIKey } from "./api_keys";
+import { memberPrincipal } from "./principal";
 
 // Org/account permissions: key auth is bound to membership, members manage only
 // their own keys, and nobody invites above their own role. Runs the edge's SQL
@@ -165,7 +165,8 @@ describe("API key auth is bound to membership", () => {
 describe("listing members", () => {
   it("says the id the computer API knows each by", async () => {
     const list = (await (await dash("member-1", "GET", "/org/members")).json()) as { id: string; memberId: string }[];
-    expect(list.find((m) => m.id === "member-2")?.memberId).toBe(await memberId("member-2"));
+    const { subject } = await memberPrincipal({ org: ORG, userId: "member-2", admin: false, via: "dashboard", credential: { id: "x", expiresAt: null } });
+    expect(list.find((m) => m.id === "member-2")?.memberId).toBe(subject);
     expect(list.every((m) => /^usr_/.test(m.memberId))).toBe(true);
   });
 });

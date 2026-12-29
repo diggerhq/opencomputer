@@ -39,6 +39,11 @@ const CODES: Record<string, string> = {
   same_account: 'another one ticked is the same account, and a bot uses one of them',
   press_a_choice: 'this one is answered with one of its buttons',
   not_open: 'it is already answered',
+  no_approved_tools: 'none of its tools is approved now, so approve some first',
+  tool_not_approved: 'one of its tools has changed, so read its tools again and approve them',
+  not_connected: 'it is not connected any more',
+  already_published: 'it is published already',
+  invalid_request: 'something in it was not accepted',
   conflict: 'it changed meanwhile',
   not_found: 'it no longer exists',
   internal: 'something went wrong on our side',
@@ -70,9 +75,9 @@ const CODES: Record<string, string> = {
 
 export const OUT_OF_CREDITS = new Set(['insufficient_credits', 'http_402'])
 export function sayFailure(f: Pick<Failure, 'code' | 'reason' | 'detail'>): string {
-  // The API's error has a sentence beside a reason that is a code.
+  // Our words first. The API's sentence, which is written for who calls it, only where there are none.
   const { message } = (f.detail ?? {}) as { message?: unknown }
-  return CODES[f.reason] || (typeof message === 'string' && message) || f.reason || CODES[f.code] || f.code
+  return CODES[f.reason] || CODES[f.code] || (typeof message === 'string' && message) || f.reason || f.code
 }
 
 // Why a pull request was not merged, or its merge not reverted (work 118).

@@ -68,9 +68,11 @@ export function BotLine({
 const iconOf = (kind: BotGrant['kind']) =>
   kind === 'repository' ? I.repo : I.connection
 
-/** A name for a member: one who left is no longer listed. */
+/** A name for a member: one who left is no longer listed, and none is until the list is read. */
 const nameOf = (people: People | null, id: string) =>
-  people?.members.find((m) => m.id === id)?.name ?? 'Someone who left'
+  people
+    ? (people.members.find((m) => m.id === id)?.name ?? 'Someone who left')
+    : 'A teammate'
 
 function whoLine(audience: BotAudience | null, people: People | null) {
   if (audience === 'org' || !audience)
@@ -128,7 +130,6 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
         <AudienceDialog
           bot={about}
           name={bot.title}
-          people={people}
           onClose={(changed) => {
             setChanging(false)
             // Its list moves with who can talk to it.
