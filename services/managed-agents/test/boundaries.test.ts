@@ -85,6 +85,7 @@ it("reads a session's key in one place, with the door right behind it", () => {
   expect(reads.sort()).toEqual(['edge/auth.ts "x-opencomputer-agent-token"', "edge/index.ts authenticateRequest("]);
   const index = readFileSync(path.join(SRC, "edge/index.ts"), "utf8");
   const between = index.slice(index.indexOf("await authenticateRequest("), index.indexOf("await sessionKeyDoor("));
-  // The /v1/ test for a missing identity, and the refusal of a person's own routes. No route is served in between.
+  // The /v1/ test for a missing identity, and the refusal of a person's own routes. The one thing served in between is a
+  // connector's page, to a caller who showed no key at all.
   expect(between.match(/url\.pathname/g)).toHaveLength(2);
 });

@@ -24,6 +24,8 @@ export const GONE = "This link has expired or was used. Go back to where you sta
 export type ConnectWay = "header" | "oauth";
 const PATHS: Record<ConnectWay, string> = { header: "header", oauth: "sign-in" };
 const PAGES = "/api/managed-agents/connect";
+/** Where a tab keeps its link while the person signs in to OpenComputer: the way there passes through an identity provider, which must not see it. */
+const KEPT = "oc-connect-link";
 
 export interface Visitor {
   userId: string;
@@ -53,12 +55,10 @@ export async function connectLink(
   const expiresAt = Date.now() + LINK_MS;
   const link = await seal(JSON.stringify({ way, connectionId, expiresAt }), sealingKey, "connector-form", accountId);
   return {
-    url: `${origin}${pageAddress(way, accountId, link)}`,
+    url: `${origin}${PAGES}/${PATHS[way]}#${new URLSearchParams({ org: accountId, link })}`,
     expiresAt: new Date(expiresAt).toISOString(),
   };
 }
-
-const pageAddress = (way: ConnectWay, org: string, link: string): string => `${PAGES}/${PATHS[way]}#${new URLSearchParams({ org, link })}`;
 
 interface Link {
   way: ConnectWay;
@@ -87,7 +87,7 @@ export async function openForm(
   if (!opened) return outcome("The service", "error", GONE, 400);
   if (opened.way !== way || opened.expiresAt <= Date.now()) return outcome("The service", "error", GONE, 404);
   const { visitor } = deps;
-  if (!visitor) return signInFirst(pageAddress(way, org, link));
+  if (!visitor) return signInFirst(way, org, link);
   const store = deps.storeOf(org);
   const view = await store.waiting(opened.connectionId, way);
   if (!view) return outcome("The service", "error", GONE, 404);
@@ -108,19 +108,22 @@ export const mayChange = (connector: Connector, person: { userId: string; admin:
 
 const NOT_YOURS = "Another person started this connection, and only they can finish it. If that was you, sign in to OpenComputer as the person who started it.";
 
-function signInFirst(returnTo: string): Response {
+function signInFirst(way: ConnectWay, org: string, link: string): Response {
   const title = "Sign in to OpenComputer";
+  const nonce = crypto.randomUUID();
+  const kept = escapeHtml(String(new URLSearchParams({ org, link })));
   return page(
     title,
-    `<div class="card"><section class="summary"><h1>${title}</h1><p>Only the person who started this connection can finish it.</p></section><div class="actions"><a class="button primary" href="/auth/login?${escapeHtml(String(new URLSearchParams({ returnTo })))}">Sign in</a></div></div>`,
+    `<div class="card"><section class="summary"><h1>${title}</h1><p>Only the person who started this connection can finish it.</p></section><div class="actions"><a class="button primary" href="/auth/login?${new URLSearchParams({ returnTo: `${PAGES}/${PATHS[way]}` })}">Sign in</a></div></div><script nonce="${nonce}" data-link="${kept}">try{sessionStorage.setItem("${KEPT}",document.currentScript.dataset.link)}catch(e){}</script>`,
     401,
+    `script-src 'nonce-${nonce}'; `,
   );
 }
 
-/** What an address opens: it posts the link out of its fragment to itself. */
+/** What an address opens: it posts the link out of its fragment, or the one its tab kept, to itself. */
 export function openingPage(title: string): Response {
   const nonce = crypto.randomUUID();
-  const script = `(function(){var h=new URLSearchParams(location.hash.slice(1)),f=document.getElementById("f"),o=h.get("org"),l=h.get("link");if(!o||!l){document.getElementById("m").textContent=${JSON.stringify(GONE)};return}f.org.value=o;f.link.value=l;history.replaceState(null,"",location.pathname);f.submit()})();`;
+  const script = `(function(){var k="";try{k=sessionStorage.getItem("${KEPT}")||"";sessionStorage.removeItem("${KEPT}")}catch(e){}var h=new URLSearchParams(location.hash.slice(1)||k),f=document.getElementById("f"),o=h.get("org"),l=h.get("link");if(!o||!l){document.getElementById("m").textContent=${JSON.stringify(GONE)};return}f.org.value=o;f.link.value=l;history.replaceState(null,"",location.pathname);f.submit()})();`;
   return page(
     title,
     `<form class="card" method="post" id="f"><section class="summary"><h1>${escapeHtml(title)}</h1><p id="m">Opening…</p></section><input type="hidden" name="org"><input type="hidden" name="link"></form><script nonce="${nonce}">${script}</script>`,

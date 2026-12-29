@@ -21,8 +21,13 @@ export const CLIENT_NAME = "OpenComputer";
 
 /** The server's sign-in cannot be used; the message says why, to the person. */
 export class SignInUnusable extends Error {}
-/** The tokens' endpoint answered, and not as one: trying it again gives nothing. */
-class NoTokensThere extends SignInUnusable {}
+/** The tokens' endpoint answered, and not as one: it may be somewhere else now. */
+export class NoTokensThere extends SignInUnusable {
+  /** `unexplained`: it gave a status and no reason, so the same request may do later. */
+  constructor(message: string, readonly unexplained = false) {
+    super(message);
+  }
+}
 export const noTokensThere = (error: unknown): boolean => error instanceof NoTokensThere || error instanceof SentElsewhere;
 
 export type ClientAuthMethod = "none" | "client_secret_basic" | "client_secret_post";
@@ -302,7 +307,7 @@ export async function authorizationAddress(
   return url.href;
 }
 
-/** `refused`: the service's own error code, which is final. Anything else about a request that failed is thrown. */
+/** `refused`: the service's own error code. Anything else about a request that failed is thrown. */
 export type TokenAnswer = { document: Document } | { refused: string };
 
 async function requestTokens(endpoint: string, client: OAuthClient, parameters: Record<string, string>): Promise<TokenAnswer> {
@@ -319,8 +324,8 @@ async function requestTokens(endpoint: string, client: OAuthClient, parameters: 
   // Some say what is wrong under a 200.
   if (typeof document?.error === "string" && status < 500 && status !== 429) return { refused: document.error.slice(0, 100) };
   if (status !== 200 || !document) {
-    const later = status >= 500 || status === 429 || status === 408;
-    throw new (later ? SignInUnusable : NoTokensThere)(`The service that signs people in answered ${status}`);
+    const message = `The service that signs people in answered ${status}`;
+    throw status >= 500 || status === 429 || status === 408 ? new SignInUnusable(message) : new NoTokensThere(message, true);
   }
   return { document };
 }

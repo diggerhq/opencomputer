@@ -86,13 +86,14 @@ export async function finishSignIn(request: Request, connectorId: string, deps: 
   const done = (...[provider, status, message, code]: Parameters<typeof outcome>) =>
     outcome(provider, status, message, code, { "set-cookie": `${name}=; Path=${COOKIE_PATH}; Max-Age=0; HttpOnly; Secure; SameSite=Lax` });
 
+  const { visitor } = deps;
+  // Before the state is spent, so that it still counts once they are signed in again.
+  if (!visitor) return outcome("The service", "error", "You are no longer signed in to OpenComputer. Sign in there in another tab, then reload this page.", 401);
   const store = deps.storeOf(org);
   const taken = await store.takeSignIn(await sha256Hex(state));
   if (!taken) return done("The service", "error", GONE, 404);
   const { view: { connector, connection }, signIn } = taken;
   const again = "Go back to where you started to try again.";
-  const { visitor } = deps;
-  if (!visitor) return done("The service", "error", `You are no longer signed in to OpenComputer. Sign in there first. ${again}`, 401);
   const stranger = strangerTo(taken.view, org, visitor);
   if (stranger) return done("The service", "error", stranger, 403);
   const editor = mayChange(connector, visitor);

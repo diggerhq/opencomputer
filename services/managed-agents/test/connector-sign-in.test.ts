@@ -117,9 +117,11 @@ describe("a sign-in", () => {
     const page = await (await post(form, null)).text();
     const login = new URL(/href="([^"]+)"/.exec(page)![1]!.replace(/&amp;/g, "&"), ORIGIN);
     const returned = new URL(login.searchParams.get("returnTo")!, ORIGIN);
-    expect([login.pathname, returned.pathname, Object.fromEntries(new URLSearchParams(returned.hash.slice(1)))]).toEqual(["/auth/login", new URL(`${PAGES}/sign-in`).pathname, form]);
+    // The link itself stays in the tab: what is in this address passes through the identity provider.
+    expect([login.pathname, returned.href]).toEqual(["/auth/login", `${PAGES}/sign-in`]);
+    expect(Object.fromEntries(new URLSearchParams(/data-link="([^"]+)"/.exec(page)![1]!.replace(/&amp;/g, "&")))).toEqual(form);
 
-    for (const [userId, status] of [["bob", 403], [visitor("alice", { accountId: "org-b" }), 403], [null, 401]] as const) {
+    for (const [userId, status] of [["bob", 403], [visitor("alice", { accountId: "org-b" }), 403]] as const) {
       const { state, ...way } = await sent(form);
       const answer = { state, code: "c1", iss: `https://${issuer}` };
       expect((await back(way, answer, userId)).status).toBe(status);
@@ -127,6 +129,19 @@ describe("a sign-in", () => {
     }
     expect(await tokenCalls()).toEqual([]);
     expect((await api("GET", `/connections/${id}`)).body.state).toBe("pending");
+
+    // Whose dashboard session lapsed meanwhile signs in there, and the same answer counts.
+    const { state, ...way } = await sent(form);
+    const answer = { state, code: "c1", iss: `https://${issuer}` };
+    expect((await back(way, answer, null)).status).toBe(401);
+    expect((await back(way, answer)).status).toBe(200);
+  });
+
+  it("is over once its time is", async () => {
+    const { state, ...way } = await sent((await waiting()).form);
+    await runInDurableObject(env.ACCOUNTS.getByName("org-a"), (_: AccountDurableObject, storage: DurableObjectState) => void storage.storage.sql.exec("UPDATE connector_sign_ins SET expires_at = ?", Date.now()));
+    expect((await back(way, { state, code: "c1", iss: `https://${issuer}` })).status).toBe(404);
+    expect(await tokenCalls()).toEqual([]);
   });
 
   it("ends with a connection whose tools wait for review, and a token no route shows", async () => {
@@ -174,6 +189,10 @@ describe("a sign-in", () => {
         expect(await response.text()).toContain("did not come from the service");
       }
     }
+    // Nor by another's where ours is not known to name itself.
+    await describeIssuer({ authorization_response_iss_parameter_supported: undefined });
+    const { state, ...way } = await sent((await waiting()).form);
+    expect((await back(way, { state, code: "c1", iss: "https://evil.example" })).status).toBe(400);
     expect(await tokenCalls()).toEqual([]);
   });
 
@@ -282,18 +301,22 @@ describe("a sign-in", () => {
     const root = (await waiting(connector, { ...ALICE, userId: "root", role: "admin" } as RequestIdentity)).form;
     const admin = visitor("root", { admin: true });
     await sent(root, {}, admin);
-    expect((await sent(root, mine, admin)).to.searchParams.get("client_id")).toBe("mine");
+    const { to, ...asAdmin } = await sent(root, mine, admin);
+    expect(to.searchParams.get("client_id")).toBe("mine");
+    // One who is no admin any more by the way back is signed in, and their app is not everybody's.
+    expect((await back(asAdmin, { state: asAdmin.state, code: "c1", iss: `https://${issuer}` }, "root")).status).toBe(200);
+    expect((await sent((await waiting(connector)).form)).to.searchParams.get("client_id")).toBe("ours");
   });
 });
 
 // The Worker's own line: the pages take the person from what the edge asserts, never from a key.
 it("tells the pages who is signed in to the dashboard, and never the owner of an API key", async () => {
   const secret = "a-secret-for-the-edge-of-32-bytes!";
-  const { form } = await waiting();
-  const open = async (claims?: Record<string, unknown>) => {
+  const { form, connector } = await waiting();
+  const open = async (claims?: Record<string, unknown>, page?: string) => {
     const token = claims && (await new SignJWT({ org_id: "org-a", ...claims }).setProtectedHeader({ alg: "HS256" }).setIssuer("opencomputer-edge").setAudience("managedagents").setExpirationTime("2m").sign(new TextEncoder().encode(secret)));
-    const request = new Request("https://managedagents.test/v1/connect/sign-in", { method: "POST", body: new URLSearchParams(form), headers: token ? { "x-opencomputer-agent-token": token } : {} });
-    const response = await worker.fetch(request as never, { ...env, OC_MANAGED_AGENTS_SECRET: secret, OC_MANAGED_AGENTS_ONLY: "true", BLUE_CHANNEL_ENCRYPTION_KEY: deps.sealingKey } as never, createExecutionContext());
+    const request = new Request(`https://managedagents.test/v1/connect/${page ?? "sign-in"}`, { ...(page ? {} : { method: "POST", body: new URLSearchParams(form) }), headers: token ? { "x-opencomputer-agent-token": token } : {} });
+    const response = await worker.fetch(request as never, { ...env, OC_MANAGED_AGENTS_SECRET: secret, OC_MANAGED_AGENTS_ONLY: "true", COMPUTER_PUBLIC_ORIGIN: ORIGIN, BLUE_CHANNEL_ENCRYPTION_KEY: deps.sealingKey } as never, createExecutionContext());
     return { status: response.status, text: await response.text() };
   };
   const alice = await open({ user_id: "alice", role: "member", user_name: "Alice", org_name: "Acme" });
@@ -302,28 +325,72 @@ it("tells the pages who is signed in to the dashboard, and never the owner of an
   expect((await open()).status).toBe(401);
   expect((await open({ user_id: "bob", role: "member" })).status).toBe(403);
   expect((await open({ user_id: "alice", role: "member", key_id: "key_1", key_hash: "0".repeat(64) })).status).toBe(401);
+
+  // What a service reads us by, with no key at all.
+  const described = await open(undefined, `${connector}/client.json`);
+  expect([described.status, JSON.parse(described.text)]).toMatchObject([200, { client_id: `${PAGES}/${connector}/client.json`, redirect_uris: [`${PAGES}/${connector}/callback`] }]);
+  // A session's key meets the door first, on every one of these pages.
+  for (const page of [undefined, `${connector}/client.json`]) {
+    const session = await open({ user_id: "alice", principal: "computer", session_key: THREAD }, page);
+    expect([session.status, session.text]).toEqual([403, expect.stringContaining("session_ended")]);
+  }
 });
 
 describe("a sign-in's token", () => {
-  it("is renewed where the service gives tokens now, and ends the connection when nowhere does", async () => {
+  /** A connection whose token its server refuses from now on, and the tokens' endpoints from now on. */
+  async function refused(over: Record<string, unknown>, forms: Record<string, unknown>) {
+    await set(host, { key: "Bearer first" });
+    await describeIssuer();
     const { id } = await signedIn();
     await set(host, { key: "Bearer second" });
-    await describeIssuer({ token_endpoint: `https://${issuer}/token2` }, { "/token": [{ status: 404, body: {} }], "/token2": [token({ access_token: "second", refresh_token: "r2" }), token({ access_token: "third", refresh_token: "r3" })] });
-    await listAgain(storeOf("org-a"), id);
-    await set(host, { key: "Bearer third" });
-    await listAgain(storeOf("org-a"), id);
-    // The second time straight to the new one.
-    expect((await calls(issuer)).filter((call) => call.path?.startsWith("/token")).map((call) => call.path)).toEqual(["/token", "/token", "/token2", "/token2"]);
+    await describeIssuer(over, forms);
+    return id;
+  }
+  const elsewhere = { redirectTo: "https://elsewhere.example/token" };
+  const second = token({ access_token: "second", refresh_token: "r2" });
 
-    for (const answer of [{ status: 404, body: {} }, { status: 400, body: { error: "a_code_of_its_own" } }]) {
-      await set(host, { key: "Bearer first" });
-      await describeIssuer();
-      const { id: lost } = await signedIn();
-      await set(host, { key: "Bearer second" });
-      await describeIssuer({}, { "/token": [answer] });
-      await expect(listAgain(storeOf("org-a"), lost)).rejects.toThrow();
-      expect((await api("GET", `/connections/${lost}`)).body).toMatchObject({ state: "disconnected", next: { action: "connect_again" } });
+  it("is renewed where the service gives tokens now", async () => {
+    for (const answer of [{ status: 404, body: {} }, elsewhere]) {
+      const id = await refused({ token_endpoint: `https://${issuer}/token2` }, { "/token": [answer], "/token2": [second, token({ access_token: "third", refresh_token: "r3" })] });
+      const before = (await calls(issuer)).length;
+      await listAgain(storeOf("org-a"), id);
+      await set(host, { key: "Bearer third" });
+      await listAgain(storeOf("org-a"), id);
+      // The second time straight to the new one.
+      expect((await calls(issuer)).slice(before).map((call) => call.path)).toEqual(["/token", "/token2", "/token2"]);
     }
+  });
+
+  it("ends the connection only when the service says it is over, or gives tokens nowhere", async () => {
+    const final = ["invalid_grant", "invalid_client", "unauthorized_client", "bad_refresh_token"].map((error) => ({ status: 400, body: { error } }));
+    for (const answer of [...final, elsewhere, { body: {} }]) {
+      const id = await refused({}, { "/token": [answer] });
+      await expect(listAgain(storeOf("org-a"), id)).rejects.toThrow();
+      expect((await api("GET", `/connections/${id}`)).body, JSON.stringify(answer)).toMatchObject({ state: "disconnected", next: { action: "connect_again", url: null } });
+    }
+    for (const answer of [{ status: 503, body: {} }, { status: 403, body: {} }, { status: 404, body: {} }, { status: 400, body: { error: "a_code_of_its_own" } }]) {
+      const id = await refused({}, { "/token": [answer, second] });
+      await expect(listAgain(storeOf("org-a"), id)).rejects.toThrow();
+      expect((await api("GET", `/connections/${id}`)).body.state, JSON.stringify(answer)).toBe("review");
+      await listAgain(storeOf("org-a"), id);
+    }
+  });
+
+  it("stays while its service cannot be found, and goes to no other that the server names since", async () => {
+    const id = await refused({}, { "/token": [elsewhere] });
+    await set(issuer, { documents: {} });
+    await expect(listAgain(storeOf("org-a"), id)).rejects.toThrow();
+    expect((await api("GET", `/connections/${id}`)).body.state).toBe("review");
+
+    const other = `other-${issuer}`;
+    await set(other, {
+      documents: { "/.well-known/oauth-authorization-server": { ...metadata(), issuer: `https://${other}`, token_endpoint: `https://${other}/token` } },
+      forms: { "/token": [second] },
+    });
+    await set(host, { documents: { "/.well-known/oauth-protected-resource/mcp": { resource: `https://${host}/mcp`, authorization_servers: [`https://${other}`] } } });
+    await expect(listAgain(storeOf("org-a"), id)).rejects.toThrow();
+    expect(await calls(other)).toEqual([]);
+    expect((await api("GET", `/connections/${id}`)).body.state).toBe("review");
   });
 
   it("is renewed once for all who wait, and the new pair kept before it is used", async () => {
@@ -335,17 +402,6 @@ describe("a sign-in's token", () => {
     await set(host, { key: "Bearer third" });
     await listAgain(storeOf("org-a"), id);
     expect((await tokenCalls()).at(-1)).toMatchObject({ refresh_token: "r2" });
-  });
-
-  it("that cannot be renewed ends the connection, and a service that is only down does not", async () => {
-    const { id } = await signedIn();
-    await set(host, { key: "Bearer second" });
-    await describeIssuer({}, { "/token": [{ status: 503, body: {} }] });
-    await expect(listAgain(storeOf("org-a"), id)).rejects.toThrow();
-    expect((await api("GET", `/connections/${id}`)).body.state).toBe("review");
-    await describeIssuer({}, { "/token": [{ status: 400, body: { error: "invalid_grant" } }] });
-    await expect(listAgain(storeOf("org-a"), id)).rejects.toThrow();
-    expect((await api("GET", `/connections/${id}`)).body).toMatchObject({ state: "disconnected", next: { action: "connect_again", url: null } });
   });
 
   it("that lacks a scope has the next sign-in ask for it beside those it has", async () => {

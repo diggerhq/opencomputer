@@ -32,7 +32,7 @@ import type {
 } from "./contract.js";
 import { aliasCandidates, definitionDigest, nameStem } from "./definition.js";
 import { mayCarryKey } from "./network.js";
-import { discoverSignIn, noTokensThere, RENEW_BEFORE_MS, renewTokens, type OAuthClient, type OAuthCredential, type SignedIn, type SignIn } from "./oauth.js";
+import { discoverSignIn, NoTokensThere, noTokensThere, RENEW_BEFORE_MS, renewTokens, type OAuthClient, type OAuthCredential, type SignedIn, type SignIn } from "./oauth.js";
 import { challengeOf } from "./probe.js";
 import { gives, grantsInReach } from "./reach.js";
 
@@ -49,8 +49,8 @@ const AUDIT_MS = 90 * 24 * 60 * 60_000;
 const RETRY_MS = 24 * 60 * 60_000;
 /** How long a person has to open the page they connect on, and then to finish at the service. */
 export const CONNECT_MS = 30 * 60_000;
-/** The refusals that a later try may pass; any other says the sign-in is over. */
-const REFUSED_FOR_NOW = ["temporarily_unavailable", "server_error", "slow_down", "ratelimited", "rate_limited", "internal_error"];
+/** The refusals that say a sign-in is over (RFC 6749 5.2), and GitHub's and Slack's own words for the first. After any other, a later try may pass. */
+const REFUSED_FOR_GOOD = ["invalid_grant", "invalid_client", "unauthorized_client", "bad_refresh_token", "invalid_refresh_token"];
 
 const WANTED_SCOPES_MAX = 200;
 
@@ -788,18 +788,22 @@ export class ConnectorStore extends RpcTarget {
     const { refreshToken } = held.oauth;
     if (!refreshToken) return null;
     const renewAt = (tokenEndpoint: string) =>
-      renewTokens({ ...held.oauth, refreshToken, tokenEndpoint }).catch((error) => {
-        if (noTokensThere(error)) return null;
+      renewTokens({ ...held.oauth, refreshToken, tokenEndpoint }).catch((error: Error) => {
+        if (noTokensThere(error)) return { none: error };
         throw error;
       });
     let answer = await renewAt(held.oauth.tokenEndpoint);
-    if (!answer) {
-      const moved = await this.#tokenEndpointNow(connectionId);
-      if (moved && moved !== held.oauth.tokenEndpoint) answer = await renewAt(moved);
+    if ("none" in answer) {
+      const now = await this.#tokenEndpointNow(connectionId);
+      if (now !== held.oauth.tokenEndpoint) answer = await renewAt(now);
     }
-    if (!answer) return null;
+    if ("none" in answer) {
+      // A refusal that gives no reason may be a proxy's, or a bad minute's.
+      if (answer.none instanceof NoTokensThere && answer.none.unexplained) throw answer.none;
+      return null;
+    }
     if ("refused" in answer) {
-      if (!REFUSED_FOR_NOW.includes(answer.refused)) return null;
+      if (REFUSED_FOR_GOOD.includes(answer.refused)) return null;
       throw new Error(`Renewing was refused: ${answer.refused}`);
     }
     const sealed = await this.#deps.encrypt(JSON.stringify({ oauth: answer.credential } satisfies Credential));
@@ -814,15 +818,12 @@ export class ConnectorStore extends RpcTarget {
     return answer.credential;
   }
 
-  /** Where the connector's own service gives tokens now, when it says. */
-  async #tokenEndpointNow(connectionId: string): Promise<string | undefined> {
+  /** Where the connector's own service gives tokens now. Throws when it does not say. */
+  async #tokenEndpointNow(connectionId: string): Promise<string> {
     const { url, issuer } = this.connector(this.connection(connectionId)?.connectorId ?? "") ?? {};
-    if (!url || !issuer) return undefined;
-    try {
-      return (await discoverSignIn(url, (await challengeOf(url)) ?? "", issuer))?.tokenEndpoint;
-    } catch {
-      return undefined;
-    }
+    const service = url && issuer ? await discoverSignIn(url, (await challengeOf(url)) ?? "", issuer) : null;
+    if (!service) throw new Error("The server does not say where it signs people in now");
+    return service.tokenEndpoint;
   }
 
   async #credential(connectionId: string): Promise<Credential | null> {
