@@ -97,8 +97,8 @@ describe("the feed of a client that does not announce `things`", () => {
     await withOrg((sql) => {
       seed(sql);
       transact(sql, Date.now(), (tx) => {
-        addNeed(tx, { sessionId: sid(2), what: "Which port?", options: null, recommend: null, holds: null, audience: "org" });
-        addNeed(tx, { sessionId: sid(2), what: "Ship on Friday?", options: null, recommend: null, holds: null, audience: "org" });
+        addNeed(tx, { sessionId: sid(2), what: "Which port?", options: null, recommend: null, holds: null });
+        addNeed(tx, { sessionId: sid(2), what: "Ship on Friday?", options: null, recommend: null, holds: null });
         addNote(tx, { sessionId: sid(3), what: "The draft is up", resultId: null, audience: "org" });
         tx.sql.exec("INSERT INTO doc (track_id, session_id, rev, text, spans, version, audience) VALUES (?, ?, 1, 'Goal', '[]', ?, 'org')", tid(1), sid(1), tx.version());
       });
@@ -170,7 +170,7 @@ describe("the feed of a client that does not announce `things`", () => {
         return f;
       };
 
-      transact(sql, Date.now(), (tx) => addNeed(tx, { sessionId: sid(3), what: "Pick one", options: null, recommend: null, holds: null, audience: "org" }));
+      transact(sql, Date.now(), (tx) => addNeed(tx, { sessionId: sid(3), what: "Pick one", options: null, recommend: null, holds: null }));
       let f = delta();
       expect(f.rows.filter((r) => r.kind === "place")).toMatchObject([{ id: sid(3), attention: "Pick one" }]);
       expect(f.rows.some((r) => r.kind === "need")).toBe(false);

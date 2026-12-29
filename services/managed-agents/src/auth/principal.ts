@@ -98,7 +98,8 @@ export function mayWrite(p: Principal, kind: string, access: Access, sessionId: 
   const members = access.writers === "members" && isPerson(p) && knows(p, access, sessionId);
   // The model and its settings: a person who may write, or its owner.
   if (kind === "settings") return isPerson(p) && (members || listed || access.owner === p.subject);
-  // Stopping work (an interrupt, a turn's cancel, a subagent's stop, a suspend): any person who may read it.
-  if (kind === "interrupt" || kind === "cancel" || kind === "stop" || kind === "suspend") return p.kind === "platform" || members || listed || (isPerson(p) && mayRead(p, access, sessionId));
+  // Stopping work (an interrupt, a turn's cancel, a subagent's stop, a suspend): any person who may read it; of a published
+  // bot, those who write and its owner, who answers for it and may do nothing else in another's conversation (design 031 2).
+  if (kind === "interrupt" || kind === "cancel" || kind === "stop" || kind === "suspend") return p.kind === "platform" || members || listed || (isPerson(p) && (access.published ? access.owner === p.subject : mayRead(p, access, sessionId)));
   return p.kind === "platform" || members || listed;
 }
