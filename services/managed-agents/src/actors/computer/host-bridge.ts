@@ -105,11 +105,12 @@ export function subjectBlocked({ owner }: Pick<CalvinSessionSpec, "owner">, bot:
 /** A frame for a host below 9: a Slack message or press without what its runner does not know, and would refuse the message for. */
 export function asSlackHasIt(frame: CalvinGatewayToHost): CalvinGatewayToHost {
   if (frame.t !== "api" || !isObject(frame.params)) return frame;
-  return { ...frame, params: withoutNames(frame.params) };
+  const { filePasses: _, ...rest } = frame;
+  return { ...rest, params: withoutNames(frame.params) };
 }
 
 function api(frame: ToHost<"api">, rows: BridgeRows, hostFeatures: readonly string[]): Encoded {
-  const { session, credentials: _, surfaces: _set, model, params, ...rest } = frame;
+  const { session, credentials: _, surfaces: _set, model, params, filePasses, ...rest } = frame;
   const row = rows.byId(frame.sessionId);
   if (!row) return { refused: "no session has this id" };
   if (isObject(params) && params.sessionId !== undefined && params.sessionId !== frame.sessionId) return { refused: "the params name another session" };
@@ -118,7 +119,7 @@ function api(frame: ToHost<"api">, rows: BridgeRows, hostFeatures: readonly stri
   if (spec && spec.sessionId !== frame.sessionId) return { refused: "the spec names another session" };
   // `slack` in params is what any caller could have written: it goes, and what the gateway vouches for of it is `input`.
   const { slack, ...plain } = isObject(params) ? params : { slack: undefined };
-  const input = frame.actor.via === "slack" && spec?.delivery.mode === "slack" ? slackInput(slack, plain, frame.actor.id, row, hostFeatures) : undefined;
+  const input = frame.actor.via === "slack" && spec?.delivery.mode === "slack" ? slackInput(slack, plain, frame.actor.id, row, hostFeatures, filePasses) : undefined;
   return {
     frame: { ...rest, params: isObject(params) ? plain : params, ...(input ? { input } : {}), ...(spec ? { session: spec } : {}), ...(model ? { model: route(model) } : {}) },
   };
@@ -128,7 +129,7 @@ function api(frame: ToHost<"api">, rows: BridgeRows, hostFeatures: readonly stri
  * The Slack message or press of an input, with whether its sender has the owner's rights. It goes typed to a runner that
  * takes it so: the one there is by its own report, and one still to start by its host's.
  */
-function slackInput(slack: unknown, params: Record<string, unknown>, actorId: string, row: BridgeRow, hostFeatures: readonly string[]): ApiInput9 | undefined {
+function slackInput(slack: unknown, params: Record<string, unknown>, actorId: string, row: BridgeRow, hostFeatures: readonly string[], passes?: Record<string, string>): ApiInput9 | undefined {
   if (!isObject(slack) || typeof slack.userId !== "string" || !slack.userId) return undefined;
   const authority = slack.userId === row.ownerId || (row.ownerUserId && actorId === row.ownerUserId) ? "owner" : "driver";
   const typed = (row.runnerFeatures === null ? hostFeatures : (JSON.parse(row.runnerFeatures) as string[])).includes("typed-input");
@@ -140,7 +141,7 @@ function slackInput(slack: unknown, params: Record<string, unknown>, actorId: st
   const turn = slackTurnOf({ slack });
   if (!turn) return undefined;
   const input = typed && typeof params.input === "string" ? typedForm(params.input, turn) : undefined;
-  return input ? { authority, as: "typed", input, requestHash: requestHash("turns.send", params, slackForm(turn)) } : { authority, as: "slack-turn", turn: slackForm(turn) };
+  return input ? { authority, as: "typed", input, requestHash: requestHash("turns.send", params, slackForm(turn)) } : { authority, as: "slack-turn", turn: slackForm(turn), ...(passes ? { passes } : {}) };
 }
 
 /** Why a session cannot be delivered to a host at 9, before anything is sent. Undefined: it can. */

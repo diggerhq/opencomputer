@@ -7,6 +7,7 @@ import {
   connectionButtonId,
   decodeConnectionButtonId,
   driversOnlyText,
+  PUBLISHED_BOT_TEXT,
   type GrantScope,
   REVOKE_PREFIX,
 } from "../src/actors/computer/held-for-org/connections.js";
@@ -35,6 +36,7 @@ let woken: Array<{ userId: string; text: string }>;
 let moved: Array<{ from: string; to: string }>;
 let c: ComputerConnections;
 let now: number;
+let published: boolean;
 
 beforeEach(() => {
   calls = [];
@@ -43,6 +45,7 @@ beforeEach(() => {
   moved = [];
   OWNED = structuredClone(OWNED_AT_START);
   now = 1_000_000;
+  published = false;
   drivers = new Set(["U_OWNER", "U_OTHER", "U_UNLINKED", "U_DRIVER"]);
   c = new ComputerConnections({
     slack: async (method, body): Promise<SlackResult> => {
@@ -55,6 +58,7 @@ beforeEach(() => {
       if (drivers === "lookup-fails") throw new Error("users.info failed");
       return key === SESSION.key && drivers.has(userId);
     },
+    publishedBot: async () => published,
     linkOfSlack: (slackUserId) =>
       ({ U_OWNER: "dash_owner", U_OTHER: "dash_other", U_DRIVER: "dash_driver", U_STRANGER: "dash_stranger" })[slackUserId],
     grantable: async (user, service) => (service === "linear" ? (OWNED[user] ?? []) : []),
@@ -418,6 +422,20 @@ describe("!connections (work 080, step 4)", () => {
     expect(revokeValues(last("chat.postEphemeral").blocks)).toHaveLength(2);
     expect((await c.revoke(old!, "U_OWNER")).text).toMatch(/^Revoked/);
     expect(grants.map((g) => g.subject)).toEqual(["T1:C1:9.9"]);
+  });
+
+  it("lists a published bot's grant without a button: it is changed on the bot", async () => {
+    grants.push({ connectionId: "conn_owner", ownerUserId: "dash_owner", scope: "bot", subject: "cs_bot", grantedBy: "dash_owner" } as never);
+    await c.list({ userId: "U_OWNER", channelId: "C1" });
+    const { blocks } = last("chat.postEphemeral");
+    expect(JSON.stringify(blocks)).toContain("A published bot");
+    expect(revokeValues(blocks)).toEqual([]);
+  });
+
+  it("refuses every grant to a published bot's thread, its owner's too", async () => {
+    published = true;
+    expect((await c.submit(submission("conn_owner", "session"), "U_OWNER")).errors).toEqual({ conn: PUBLISHED_BOT_TEXT });
+    expect(grants).toEqual([]);
   });
 
   it("revokes only for the connection's owner, so a forwarded button does nothing", async () => {
