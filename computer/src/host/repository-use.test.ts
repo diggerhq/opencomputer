@@ -14,10 +14,10 @@ const BOT = 'bot-cs_abcdefgh12345678';
 
 it('says which repository a name stands for in the folder it was checked out in', async () => {
   writeFileSync(process.env.SP_DEFINITION!, JSON.stringify({ repos: [{ name: 'web', remote: 'https://github.com/acme/web' }] }));
-  saveBotList(BOT, { repos: [{ name: 'web', remote: 'https://github.com/other/web' }], revision: 1, asked: 1 });
+  saveBotList(BOT, { repos: [{ name: 'web', remote: 'https://github.com/other/web' }], revision: 1, removing: [] });
   const said: unknown[] = [];
-  for (const dir of [BOT, 'slack-U1', undefined])
-    await sayCheckedOut({ ask: (m) => said.push('repos' in m && m.repos) > 0 }, 'cs_1', dir, Promise.resolve([{ name: 'web', path: '/workspace/web' }] as never));
+  for (const person of [BOT, 'slack-U1', undefined])
+    await sayCheckedOut({ ask: (m) => said.push('repos' in m && m.repos) > 0 }, { sessionId: 'cs_1', sandbox: person && { record: { person } } } as never, Promise.resolve([{ name: 'web', path: '/workspace/web' }] as never));
   await new Promise((r) => setImmediate(r));
   expect(said).toEqual([['other/web'], ['acme/web'], ['acme/web']]);
 });
