@@ -2,7 +2,7 @@ import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject,
 import { SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
-import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
+import { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { BOT_SCOPES, slackAppName } from "../src/actors/slack/bot-manifest.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
@@ -454,6 +454,7 @@ describe("the install of a bot's own Slack app", () => {
     const link = (teamId: string) => slack.install(member, { teamId, teamName: teamId === "T1" ? "Acme" : "Elsewhere", botToken: "xoxb-main", botUserId: "UMAIN" } as never);
     await link("T1");
     expect((await w.get()).body).toMatchObject({ state: "active" });
+    await w.inSlack((sql) => sql.exec("INSERT INTO bot_notices (attempt, place, at) SELECT attempt, 'C1:1.1', ? FROM bot_apps", Date.now()));
     // Slack does not answer: it is no less gone here.
     answers["apps.uninstall"] = () => Promise.reject(new Error("Network connection lost."));
     await (moves ? link("T2") : slack.unlink(member));
@@ -462,6 +463,8 @@ describe("the install of a bot's own Slack app", () => {
     expect(body).toMatchObject({ state: "failed", failure: { code: "workspace_changed", message: expect.stringContaining(moves ? "Make a token in Elsewhere's Slack" : "Connect your organization's Slack first") } });
     expect(body).not.toHaveProperty("installUrl");
     expect(await w.row()).toMatchObject({ bot_token: null, team_id: null });
+    // Nor is it remembered which threads it told in the workspace that was left.
+    expect(await w.inSlack((sql) => sql.exec("SELECT * FROM bot_notices"))).toEqual([]);
     if (moves) expect((await w.add()).body).toMatchObject({ state: "awaiting_consent", team: { id: "T2" } });
     else expect(await w.add()).toMatchObject({ status: 409, body: { error: { reason: "slack_not_connected" } } });
   });
@@ -759,9 +762,35 @@ describe("what a bot's own app hears", () => {
   it("takes in silence what it cannot verify, as its app's secrets do not open", async () => {
     const b = await installed();
     await b.inSlack((sql) => sql.exec("UPDATE bot_apps SET secrets = 'v1.not.sealed'"));
-    expect((await b.hear(mention())).status).toBe(200);
+    for (let n = 0; n < 3; n++) expect((await b.hear(mention(), { secret: "guessed" })).status).toBe(200);
     expect(posts()).toHaveLength(0);
-    expect(logged.join()).toContain("slack.bot_app_unreadable");
+    // Anyone can send to the address, so not a line for each.
+    expect(logged.filter((l) => l.includes("slack.bot_app_unreadable"))).toHaveLength(1);
+  });
+
+  it("remembers nothing of a thread when the app is removed while Org is asked about the bot", async () => {
+    const b = await installed();
+    const { subjectOf } = OrgDurableObject.prototype;
+    const asks = vi.spyOn(OrgDurableObject.prototype, "subjectOf").mockImplementationOnce(async function (this: OrgDurableObject, bot) {
+      expect((await b.remove()).status).toBe(204);
+      return subjectOf.call(this, bot);
+    });
+    await b.hear(mention());
+    expect(asks).toHaveBeenCalled();
+    expect(posts()).toHaveLength(0);
+    expect(deliveries()).toMatchObject([{ result: "accepted" }]);
+    expect(await b.inSlack((sql) => sql.exec("SELECT * FROM bot_notices"))).toEqual([]);
+  });
+
+  it("asks Org nothing about a bot in a thread that was told", async () => {
+    const b = await installed();
+    await b.hear(mention());
+    const asks = vi.spyOn(OrgDurableObject.prototype, "subjectOf");
+    await b.hear(mention({ ts: "100.2", thread: "100.1" }));
+    expect(asks).not.toHaveBeenCalled();
+    await b.hear(mention({ ts: "300.1" }));
+    expect(asks).toHaveBeenCalledTimes(1);
+    expect(posts()).toHaveLength(2);
   });
 
   it("says nothing for a bot that has ended and whose app is still in Slack", async () => {

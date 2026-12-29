@@ -98,11 +98,13 @@ export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery,
   if (parsed?.kind !== "message") return { result: "ignored", reason: "nothing_to_do", ...about };
   const { job } = parsed;
   if (!job.mentioned && job.channelType !== "im" && !job.text.includes(`<@${row.bot_user}>`)) return { result: "ignored", reason: "not_spoken_to", ...about };
-  // Its app may outlast it: taken out of Slack only once Slack does that.
-  if (!(await live(bot))) return { result: "ignored", reason: "bot_closed", ...about };
   const now = Date.now();
   // Each direct message is a thread of its own to Slack, and one conversation to who writes them.
   const place = job.channelType === "im" ? job.channelId : `${job.channelId}:${job.threadTs}`;
+  // Asked before Org is: most of what a bot hears is in a thread that was told.
+  if (at.sql.exec("SELECT 1 FROM bot_notices WHERE attempt = ? AND place = ? AND at >= ?", attempt, place, now - TOLD_MS).length) return { result: "ignored", reason: "told_already", ...about };
+  // Its app may outlast it: taken out of Slack only once Slack does that.
+  if (!(await live(bot))) return { result: "ignored", reason: "bot_closed", ...about };
   const tells = at.sql.transaction(() => {
     at.sql.exec("DELETE FROM bot_notices WHERE at < ?", now - TOLD_MS);
     if (!at.sql.exec("INSERT OR IGNORE INTO bot_notices (attempt, place, at) VALUES (?, ?, ?) RETURNING place", attempt, place, now).length) return false;
@@ -150,13 +152,21 @@ async function tokenOf(at: BotAppsAt, attempt: string): Promise<{ bot: string; s
   }
 }
 
-const unreadable = (bot: string, attempt: string): void => console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_unreadable", bot, attempt }));
+/** The attempts this isolate logged as unreadable. Anyone who has the address can send to it, so each is logged once. */
+const unreadables = new Set<string>();
+
+function unreadable(bot: string, attempt: string): void {
+  if (unreadables.has(attempt)) return;
+  unreadables.add(attempt);
+  console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_unreadable", bot, attempt }));
+}
 
 /** Owed: the bot's app says that it cannot answer in Slack yet (6.3). */
 export async function tellNotYet(at: BotAppsAt, { attempt, place, channel, thread, until }: Notice): Promise<void> {
   /** Not said, so the thread is not one that was told. */
   const unsaid = () => at.sql.exec("DELETE FROM bot_notices WHERE attempt = ? AND place = ?", attempt, place);
   const app = await tokenOf(at, attempt);
+  // It went after the bot was spoken to, and may have gone before the notice was remembered.
   if (!app) return void unsaid();
   const text = `I can't reply in Slack yet. You can talk to me in OpenComputer: ${at.origin}/computer/work/t/${app.bot}`;
   const answer = await slackApi(app.token, "chat.postMessage", { channel, thread_ts: thread, text, unfurl_links: false });
