@@ -53,16 +53,22 @@ describe("mintOpenComputerKey", () => {
  * forget its key and start again, and the doors must stop believing a key minted before it.
  */
 it("is believed because a session is given its subject in one place, where the session is made", () => {
-  const org = fileURLToPath(new URL("../src/actors/org", import.meta.url).href);
-  const write = /\bSET\b[^"`]*\bsubject\s*=|INSERT[^"`]*\bINTO session\b[^"`]*\bsubject\b/g;
-  const writes: string[] = [];
-  const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else if (entry.name.endsWith(".ts")) for (const _ of readFileSync(path, "utf8").match(write) ?? []) writes.push(path.slice(org.length + 1));
-    }
+  // All of the source, as any of it can run in Org. A name may be quoted.
+  const src = fileURLToPath(new URL("../src", import.meta.url).href);
+  const files = (readdirSync(src, { recursive: true }) as string[]).filter((path) => path.endsWith(".ts") && !path.includes("node_modules"));
+  const text = (path: string) => readFileSync(join(src, path), "utf8");
+  const writers = (write: RegExp) => files.flatMap((path) => (text(path).match(write) ?? []).map(() => path)).sort();
+  expect(writers(/\bSET\b[^"`]*["']?\bsubject\b["']?\s*=|\bINTO\s+["']?session\b[^"`]*["']?\bsubject\b/gi)).toEqual(["actors/org/tx.ts"]);
+
+  // What writes a session by column names it is given: a new one is added here with where its names are, and none is `subject`.
+  const named: Record<string, RegExp> = {
+    "actors/org/conversations.ts": /const ended = .*/,
+    "actors/org/mutations/changes.ts": /const COLUMNS\b[^=]*= \{\s*session: .*/,
   };
-  walk(org);
-  expect(writes).toEqual(["tx.ts"]);
+  expect(writers(/\bUPDATE\s+(?:session|\$\{\w+\})\s+SET\s+\$\{/gi)).toEqual(Object.keys(named));
+  for (const [path, names] of Object.entries(named)) {
+    const listed = names.exec(text(path))?.[0];
+    expect(listed).toContain("done_at");
+    expect(listed).not.toMatch(/\bsubject\b/);
+  }
 });
