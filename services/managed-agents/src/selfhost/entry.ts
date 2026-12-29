@@ -179,6 +179,9 @@ export default {
     if (url.pathname === "/api/managed-agents/computer/slack/apps/callback") {
       url.pathname = "/v1/computer/slack/apps/callback";
       request = new Request(url, request);
+    } else if (url.pathname.startsWith("/api/managed-agents/computer/slack/apps/")) {
+      url.pathname = url.pathname.replace("/api/managed-agents/", "/v1/webhooks/");
+      request = new Request(url, request);
     }
     // The Slack-native Connect link (connections.ts connectUrl) names the same proxy path.
     if (url.pathname === "/api/managed-agents/computer/connect") {

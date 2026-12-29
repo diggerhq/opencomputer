@@ -55,11 +55,16 @@ function configured(env: SlackRouteEnv): boolean {
   return Boolean(env.SLACK_COMPUTER_CLIENT_ID && env.SLACK_COMPUTER_CLIENT_SECRET && env.SLACK_COMPUTER_SIGNING_SECRET && env.SLACK_COMPUTER_SCOPES);
 }
 
+/** The address a published bot's own app was made with (slack-api/bot-address.ts). */
+const BOT_APP_PATH = /^\/v1\/webhooks\/computer\/slack\/apps\/([\w.-]+)\/(events|interactivity)$/;
+
 /** Slack's webhooks and the OAuth callback (their own authentication); null when the path is not one of them. */
 export async function routeSlackPublic(request: Request, env: SlackRouteEnv, context: ExecutionContext): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname === "/v1/webhooks/computer/slack/events" && request.method === "POST") return events(request, env, context);
   if (url.pathname === "/v1/webhooks/computer/slack/interactivity" && request.method === "POST") return interactions(request, env, context);
+  const bots = BOT_APP_PATH.exec(url.pathname);
+  if (bots && request.method === "POST") return botAppDelivery(request, env, context, bots[1]!, bots[2] === "events" ? "events" : "interactions");
   if (url.pathname === "/v1/computer/slack/callback" && request.method === "GET") return callback(env, url);
   if (url.pathname === "/v1/computer/slack/apps/callback" && request.method === "GET") return botAppCallback(env, url);
   return null;
@@ -232,6 +237,50 @@ function redirect(env: SlackRouteEnv, outcome: { ok: true } | { ok: false; reaso
     if (outcome.notified !== undefined) target.searchParams.set("notified", outcome.notified ? "1" : "0");
   }
   return new Response(null, { status: 302, headers: { location: target.toString(), "cache-control": "no-store" } });
+}
+
+/**
+ * What a published bot's own app hears (design 031, 6.2). The organization's Slack object verifies it, as it holds the
+ * app's signing secret, and Slack is answered after it: when that fails Slack sends it again.
+ */
+async function botAppDelivery(request: Request, env: SlackRouteEnv, context: ExecutionContext, token: string, route: "events" | "interactions"): Promise<Response> {
+  const delivery = slackDelivery(env, request, route, context);
+  const address = await openAddress(token, env.BLUE_CHANNEL_ENCRYPTION_KEY);
+  if (!address) {
+    delivery.end("rejected", { reason: UNVERIFIED });
+    return problem(404, "not_found", "No Slack app has this address");
+  }
+  const raw = await request.text();
+  const challenge = route === "events" ? challengeOf(raw) : null;
+  if (challenge !== null) {
+    // Before the signature: Slack asks while it makes the app, when we do not have its secret yet. It shows only that the address is ours.
+    delivery.end("ignored", { kind: "challenge" });
+    return json({ challenge });
+  }
+  const sent = { route, raw, signature: request.headers.get("x-slack-signature") ?? "", timestamp: request.headers.get("x-slack-request-timestamp") ?? "" };
+  let tries = 0;
+  try {
+    const { result, reason, team, kind } = await retried(() => slackOf(env, address.org).hearBotApp(address.attempt, sent), () => delivery.set({ tries: ++tries }));
+    if (result === "unverified" || result === "unknown") {
+      delivery.end("rejected", { reason: UNVERIFIED });
+      return result === "unknown" ? problem(404, "not_found", "No Slack app has this address") : problem(401, "invalid_signature", "Invalid Slack signature");
+    }
+    delivery.end(result, { org: address.org, ...(team ? { team } : {}), ...(kind ? { kind } : {}), ...(reason ? { reason } : {}) });
+    return route === "events" ? json({ ok: true }) : new Response(null, { status: 200 });
+  } catch (error) {
+    delivery.end("failed", { org: address.org }, error);
+    console.error(JSON.stringify({ level: "error", event: "slack.bot_delivery_failed", route, message: errorText(error) }));
+    return problem(503, "unavailable", "Try again");
+  }
+}
+
+function challengeOf(raw: string): string | null {
+  try {
+    const parsed = parseSlackEnvelope(JSON.parse(raw));
+    return parsed.kind === "challenge" ? parsed.challenge : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A published bot's own app comes back from Slack's Allow page (design 031, 6.1): to that bot's page, which says how it went. */

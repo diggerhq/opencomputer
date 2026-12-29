@@ -1,4 +1,4 @@
-import { createExecutionContext, env, runInDurableObject } from "cloudflare:test";
+import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
@@ -6,6 +6,7 @@ import { BOT_SCOPES, slackAppName } from "../src/actors/slack/bot-manifest.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
+import { slackThreadKey, conversationId, isClientKey } from "../src/actors/org/conversations.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
 import { routeSlackPublic } from "../src/http/slack/webhooks.js";
 
@@ -24,7 +25,7 @@ const GRANT = {
 };
 
 /** What Slack was asked, and what it answers to `apps.manifest.create`. */
-let asked: { method: string; auth: string | null; body: Record<string, string> }[] = [];
+let asked: { method: string; auth: string | null; body: Record<string, string>; json?: any }[] = [];
 let create: () => Response | Promise<Response>;
 /** What it answers to the other methods. */
 let answers: Record<string, () => Response | Promise<Response>>;
@@ -41,7 +42,8 @@ beforeEach(() => {
     const url = new URL(request.url);
     if (url.hostname !== "slack.com") return real(request);
     const method = url.pathname.replace("/api/", "");
-    asked.push({ method, auth: request.headers.get("authorization"), body: Object.fromEntries(new URLSearchParams(await request.text())) });
+    const text = await request.text();
+    asked.push({ method, auth: request.headers.get("authorization"), ...(text.startsWith("{") ? { body: {}, json: JSON.parse(text) } : { body: Object.fromEntries(new URLSearchParams(text)) }) });
     return method === "apps.manifest.create" ? create() : (answers[method] ?? (() => Response.json({ ok: true })))();
   });
   for (const level of ["log", "info", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation((...a) => void logged.push(a.map(String).join(" ")));
@@ -73,7 +75,7 @@ async function world(o: { published?: boolean; slack?: boolean; name?: string } 
   if (o.slack !== false) await inSlack((sql) => sql.exec("INSERT INTO settings (key, value) VALUES ('slackTeamId', 'T1'), ('slackTeamName', 'Acme')"));
   const path = `/bots/${bot}/slack`;
   return {
-    org, bot, inOrg, inSlack,
+    org, bot, inOrg, inSlack, call,
     get: (by?: string) => call("GET", path, undefined, by),
     add: (token: unknown = TOKEN, by?: string, idem?: string) => call("POST", path, { configurationToken: token }, by, idem),
     remove: (by?: string) => call("DELETE", path, undefined, by),
@@ -275,6 +277,136 @@ describe("the install of a bot's own Slack app", () => {
     expect(calls("apps.uninstall").at(-1)).toMatchObject({ auth: "Bearer xoxb-the-bots-token", body: { client_id: "1.2", client_secret: SECRETS.client_secret } });
     expect((await w.get()).body).toEqual({ state: "none" });
   });
+});
+
+const sign = async (raw: string, secret: string, at: number): Promise<string> => {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`v0:${at}:${raw}`)));
+  return `v0=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+};
+let events = 0;
+const mention = (o: { ts?: string; thread?: string; event?: object; envelope?: object } = {}) => ({
+  type: "event_callback", event_id: `Ev${++events}`, api_app_id: "A0BOT", team_id: "T1", ...o.envelope,
+  event: { type: "app_mention", user: "UASKS", text: "<@UBOT> what shipped?", channel: "C1", channel_type: "channel", ts: o.ts ?? "100.1", ...(o.thread ? { thread_ts: o.thread } : {}), ...o.event },
+});
+/** A bot whose app is in Slack; `hear` is Slack sending its address something, and all that follows from it. */
+async function installed(o: { at?: Awaited<ReturnType<typeof world>>; app?: string; signing?: string; user?: string; token?: string } = {}) {
+  const { app = "A0BOT", signing = SECRETS.signing_secret, user = "UBOT", token = GRANT.access_token } = o;
+  const w = o.at ?? (await world());
+  create = () => Response.json({ ok: true, app_id: app, credentials: { ...SECRETS, signing_secret: signing } });
+  answers["oauth.v2.access"] = () => Response.json({ ...GRANT, app_id: app, bot_user_id: user, access_token: token });
+  const state = stateOf((await w.add()).body.installUrl);
+  const address = JSON.parse(creations().at(-1)!.body.manifest!).settings.event_subscriptions.request_url as string;
+  await back(state);
+  const send = async (raw: string, how: { secret?: string; to?: string; path?: "events" | "interactivity"; age?: number } = {}) => {
+    const at = Math.floor(Date.now() / 1000) - (how.age ?? 0);
+    const url = (how.to ?? address).replace(/^.*\/api\/managed-agents/, "https://blue.test/v1/webhooks").replace(/events$/, how.path ?? "events");
+    const context = createExecutionContext();
+    const res = await routeSlackPublic(new Request(url, { method: "POST", body: raw, headers: { "x-slack-request-timestamp": String(at), "x-slack-signature": await sign(raw, how.secret ?? signing, at) } }), env as never, context);
+    await waitOnExecutionContext(context);
+    return res!;
+  };
+  /** What the app says, once what it owes is done. */
+  const settled = () => vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE call LIKE 'bot%'"))).toHaveLength(0), { timeout: 10_000 });
+  return { ...w, state, address, send, settled, hear: async (body: object, how?: Parameters<typeof send>[1]) => { const res = await send(JSON.stringify(body), how); await settled(); return res; } };
+}
+const posts = () => calls("chat.postMessage").map((a) => ({ auth: a.auth, ...a.json }));
+
+describe("what a bot's own app hears", () => {
+  it("reaches its bot, which says in the thread that it cannot reply in Slack yet, once for a message", async () => {
+    const b = await installed();
+    expect((await b.hear(mention({ ts: "100.2", thread: "100.1" }))).status).toBe(200);
+    expect(posts()).toEqual([expect.objectContaining({ auth: "Bearer xoxb-the-bots-token", channel: "C1", thread_ts: "100.1", text: expect.stringContaining(`/computer/work/t/${b.bot}`) })]);
+    // The same message as Slack's other event for a mention.
+    await b.hear(mention({ ts: "100.2", thread: "100.1", event: { type: "message" } }));
+    expect(posts()).toHaveLength(1);
+    await b.hear(mention({ ts: "100.3", thread: "100.1" }));
+    await b.hear(mention({ ts: "200.1", event: { type: "message", channel: "D1", channel_type: "im", text: "hello" } }));
+    expect(posts().slice(1)).toMatchObject([{ channel: "C1", thread_ts: "100.1" }, { channel: "D1", thread_ts: "200.1" }]);
+  });
+
+  it("two bots in one thread each hear their own, and neither opens with the other's secret", async () => {
+    const one = await installed();
+    const bot = (await one.call("POST", "/bots", { name: "Second" })).body.id as string;
+    await one.inOrg((sql) => sql.exec("UPDATE session SET bot_audience = '\"org\"', subject = 'bot:' || id, opened_at = 1, audience = 'org' WHERE id = ?", bot));
+    const path = `/bots/${bot}/slack`;
+    const two = await installed({ at: { ...one, bot, add: () => one.call("POST", path, { configurationToken: TOKEN }) }, app: "A0TWO", signing: "another-signing-secret", user: "UTWO", token: "xoxb-the-second" });
+    const text = "<@UBOT> and <@UTWO>, hello";
+    await one.hear(mention({ event: { text } }));
+    await two.hear(mention({ event: { text }, envelope: { api_app_id: "A0TWO" } }));
+    expect(posts().map((p) => p.auth)).toEqual(["Bearer xoxb-the-bots-token", "Bearer xoxb-the-second"]);
+    expect((await two.hear(mention({ ts: "100.9" }), { secret: SECRETS.signing_secret })).status).toBe(401);
+    // One bot's signed event at its own address, but of the other's app.
+    await one.hear(mention({ ts: "100.8", envelope: { api_app_id: "A0TWO" } }));
+    expect(posts()).toHaveLength(2);
+  });
+
+  it.each<[string, object]>([
+    ["another workspace's", { envelope: { team_id: "T2" } }],
+    ["a bot's", { event: { bot_id: "B1" } }],
+    ["what nobody said to it", { event: { type: "message", text: "lunch?" } }],
+  ])("answers nothing to %s message", async (_whose, o) => {
+    const b = await installed();
+    expect((await b.hear(mention(o))).status).toBe(200);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("answers nothing once the organization's Slack is another workspace", async () => {
+    const b = await installed();
+    await b.inSlack((sql) => sql.exec("UPDATE settings SET value = 'T9' WHERE key = 'slackTeamId'"));
+    await b.hear(mention());
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("refuses a wrong or old signature, a made-up address and one whose app was taken out", async () => {
+    const b = await installed();
+    expect((await b.hear(mention(), { secret: "guessed" })).status).toBe(401);
+    expect((await b.hear(mention(), { age: 600 })).status).toBe(401);
+    expect((await b.hear(mention(), { to: b.address.replace(/apps\/[^/]+/, "apps/made.up") })).status).toBe(404);
+    await b.remove();
+    expect((await b.hear(mention())).status).toBe(404);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("answers Slack's check of the address while the app is being made, before its secret is known", async () => {
+    const w = await world();
+    let answered: unknown;
+    create = async () => {
+      const url = (JSON.parse(creations().at(-1)!.body.manifest!).settings.event_subscriptions.request_url as string).replace(/^.*\/api\/managed-agents/, "https://blue.test/v1/webhooks");
+      const body = JSON.stringify({ type: "url_verification", challenge: "c-1" });
+      answered = await (await routeSlackPublic(new Request(url, { method: "POST", body }), env as never, createExecutionContext()))!.json();
+      return Response.json(MADE);
+    };
+    expect((await w.add()).body).toMatchObject({ state: "awaiting_consent" });
+    expect(answered).toEqual({ challenge: "c-1" });
+  });
+
+  it("is no longer in Slack when someone removes it there, and can be added again", async () => {
+    const b = await installed();
+    const removed = mention({ event: { type: "app_uninstalled" } });
+    // An old event, of an install before this one: its token still works.
+    await b.hear(removed);
+    expect((await b.get()).body).toMatchObject({ state: "active" });
+    answers["auth.test"] = () => Response.json({ ok: false, error: "account_inactive" });
+    await b.hear(removed);
+    expect((await b.get()).body).toMatchObject({ state: "failed", failure: { code: "removed_from_slack" }, installUrl: expect.any(String) });
+    expect(await back(b.state)).toContain("slack=connected");
+    expect((await b.get()).body).toMatchObject({ state: "active" });
+  });
+
+  it("takes an interaction only signed by its own app, and has nothing to do for it yet", async () => {
+    const b = await installed();
+    const raw = `payload=${encodeURIComponent(JSON.stringify({ type: "block_actions", api_app_id: "A0BOT", team: { id: "T1" }, user: { id: "UASKS" } }))}`;
+    expect((await b.send(raw, { path: "interactivity" })).status).toBe(200);
+    expect((await b.send(raw, { path: "interactivity", secret: "guessed" })).status).toBe(401);
+  });
+});
+
+it("a Slack thread is one conversation for each bot, under a key no client can choose", () => {
+  const key = slackThreadKey({ team: "T1", channel: "C1", thread: "100.1" });
+  expect(key).toBe("slack:T1:C1:100.1");
+  expect(isClientKey(key)).toBe(false);
+  expect(conversationId("cs_0000000000000b01", key)).not.toBe(conversationId("cs_0000000000000b02", key));
 });
 
 it("a bot's name is cut to what Slack takes", () => {

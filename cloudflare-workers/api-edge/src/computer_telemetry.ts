@@ -70,7 +70,10 @@ export function computerApiRouteFamily(suffix: string): string {
   const [, first, second, third] = parts;
   if (first === "slack") {
     // A published bot's own app (design 031).
-    if (second === "apps") return parts.length === 4 && third === "callback" ? "slack_apps_callback" : "other";
+    if (second === "apps") {
+      if (parts.length === 4 && third === "callback") return "slack_apps_callback";
+      return parts.length === 5 && (parts[4] === "events" || parts[4] === "interactivity") ? `slack_apps_${parts[4]}` : "other";
+    }
     return second === "callback" || second === "events" || second === "interactivity" ? `slack_${second}` : "other";
   }
   if (first === "connect") return "connect";
