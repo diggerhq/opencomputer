@@ -63,6 +63,8 @@ ws_quick=240
 # Git on the worktree, from its view, and on the throwaway repository with the worktree's files.
 of_wt() { ws_q "$wt" git --git-dir="$view" --work-tree="$wt" --no-optional-locks "$@"; }
 of_snap() { ws_q "$wt" git --git-dir="$bare" --work-tree="$wt" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+# The same with this script's input, which ws_q does not give; without an answer in time it says nothing.
+in_snap() { (cd "$wt" && exec timeout "$ws_quick" git --git-dir="$bare" --work-tree="$wt" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@") 2>"$ws_tmp/err"; }
 n=0
 for arg in "$@"; do
   n=$((n + 1))
@@ -108,7 +110,7 @@ for arg in "$@"; do
       sed -z -n "s/^160000 [^$ws_tab]*$ws_tab//p" "$ws_tmp/stage" >"$ws_tmp/subs" &&
       { printf '.\0' && sed -z 's/^/:(top,exclude,literal)/' "$ws_tmp/subs"; } >"$ws_tmp/paths" &&
       of_snap add --update --pathspec-from-file="$ws_tmp/paths" --pathspec-file-nul &&
-      (cd "$wt" && exec timeout "$ws_quick" git --git-dir="$bare" --work-tree="$wt" update-index -z --remove --stdin) <"$ws_tmp/subs" 2>"$ws_tmp/err"
+      in_snap update-index -z --remove --stdin <"$ws_tmp/subs"
   }; then
     ws_failed "$n" "$(ws_why 'could not read the worktree')"; unset GIT_INDEX_FILE; continue
   fi
@@ -151,7 +153,7 @@ for arg in "$@"; do
     empty=$(of_snap hash-object -w --stdin) &&
     sed -z "s#^#100644 $empty\t#" "$ws_tmp/deleted" >"$ws_tmp/gone" &&
     of_snap read-tree --empty &&
-    timeout "$ws_quick" git --git-dir="$bare" --work-tree="$wt" update-index -z --index-info <"$ws_tmp/gone" 2>"$ws_tmp/err" &&
+    in_snap update-index -z --index-info <"$ws_tmp/gone" &&
     gone=$(of_snap write-tree) &&
     of_snap read-tree --empty &&
     { [ ! -s "$ws_tmp/changed" ] || of_snap --literal-pathspecs reset --quiet "$tree" --pathspec-from-file="$ws_tmp/changed" --pathspec-file-nul; } &&
@@ -162,9 +164,9 @@ for arg in "$@"; do
   GIT_AUTHOR_DATE=$(of_snap show -s --format=%cI "$head") ||
     { ws_failed "$n" "$(ws_why 'could not read the date of HEAD')"; continue; }
   export GIT_AUTHOR_DATE GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
-  snap=$(printf 'Thread %s: what its worktree deleted after a turn\n' "$thread" | timeout "$ws_quick" git --git-dir="$bare" commit-tree "$gone") &&
+  snap=$(printf 'Thread %s: what its worktree deleted after a turn\n' "$thread" | in_snap commit-tree "$gone") &&
     snap=$(printf 'Thread %s: what its worktree changed or added after a turn\n\nBase: %s\nHead: %s\n' "$thread" "${base:--}" "$head" |
-      timeout "$ws_quick" git --git-dir="$bare" commit-tree "$kept" -p "$snap") || {
+      in_snap commit-tree "$kept" -p "$snap") || {
     ws_failed "$n" "could not commit the snapshot"; continue
   }
 
