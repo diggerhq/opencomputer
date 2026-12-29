@@ -163,7 +163,9 @@ class ConnectorRoutes {
     if (retry && "error" in retry) return this.#refuse(retry);
     const before = retry && (await this.#store.madeBefore(retry));
     if (before && "conflict" in before) return this.#reusedKey();
-    if (before) return this.#reply.send(201, connectorOf((await this.#store.connector(before.id))!));
+    if (before) return this.#reply.send(before.made ? 201 : 200, connectorOf((await this.#store.connector(before.id))!));
+    const there = await this.#store.connectorAt(url, retry ?? undefined);
+    if (there) return this.#reply.send(200, connectorOf(there));
 
     let found;
     try {
@@ -174,10 +176,10 @@ class ConnectorRoutes {
     if (found === "oauth" && auth !== "header") {
       return this.#reply.error(422, "sign_in_not_supported", 'This server signs people in with OAuth, which connectors do not support yet. If it also takes a key, add it with auth "header".');
     }
-    const connector = await this.#store.createConnector({
+    const { connector, made } = await this.#store.createConnector({
       name: asked.name, url, auth: auth === "header" ? "header" : found, addedBy: person.userId, ...(retry ? { retry } : {}),
     });
-    return this.#reply.send(201, connectorOf(connector));
+    return this.#reply.send(made ? 201 : 200, connectorOf(connector));
   }
 
   async #oneConnector(id: string): Promise<Response> {
