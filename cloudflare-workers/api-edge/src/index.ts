@@ -100,6 +100,7 @@ import {
   COMPUTER_PRINCIPAL,
   cookieCredentialId,
   keyPrincipal,
+  memberId,
   memberPrincipal,
   parseCookieCredentialId,
   principalHeaderMatches,
@@ -2467,6 +2468,28 @@ const edge = {
       }
       // The organization is its computer's word, which signed for it: nothing is read to check it.
       return json(await mintSessionKey(env.SESSION_JWT_SECRET, parsed.org_id, sessionKey, parsed.person === true));
+    }
+
+    // /internal/members — which of some member ids (`usr_…`) are members of an
+    // organization: managed agents asks before it lets them talk to a bot.
+    // Signed as /internal/computer-keys. Body: { org_id, members }. It answers
+    // with those of `members` alone, so it lists nobody the caller did not name.
+    if (path === "/internal/members" && req.method === "POST") {
+      const ts = req.headers.get("X-Timestamp") ?? "";
+      const sig = req.headers.get("X-Signature") ?? "";
+      const body = await req.text();
+      const ok = env.OC_MANAGED_CRED_HMAC_SECRET
+        ? constantTimeEqual(await hmacHex(env.OC_MANAGED_CRED_HMAC_SECRET, `${ts}.${body}`), sig)
+        : false;
+      if (!ok) return json({ error: "signature mismatch" }, 401);
+      if (!(Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) <= 300)) return json({ error: "timestamp out of window" }, 401);
+      const { org_id: orgID, members } = JSON.parse(body) as { org_id?: unknown; members?: unknown };
+      if (typeof orgID !== "string" || !orgID) return json({ error: "org_id required" }, 400);
+      if (!Array.isArray(members)) return json({ error: "members must be a list" }, 400);
+      const asked = new Set<unknown>(members);
+      const { results } = await env.OPENCOMPUTER_DB.prepare("SELECT user_id FROM org_memberships WHERE org_id = ?1").bind(orgID).all<{ user_id: string }>();
+      const all = await Promise.all(results.map((r) => memberId(r.user_id)));
+      return json({ members: all.filter((m) => asked.has(m)) });
     }
 
     // Auth flows. CLI device auth is deliberately edge-brokered: WorkOS tokens

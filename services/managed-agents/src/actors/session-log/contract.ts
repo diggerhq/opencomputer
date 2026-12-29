@@ -191,8 +191,10 @@ export interface RecoverInput extends SessionLogIdentity {
 
 /** What an inbox entry asks of the session's writer; every write reaches a host this way (spec 36.3). */
 export type InboxKind = "turn" | "answer" | "dismiss" | "interrupt" | "settings" | "compact" | "suspend" | "resume" | "cancel" | "stop";
-/** What puts a thread to work: a message, the answer it waits on, or a compaction. The rest stops it or sets it. */
+/** What is said to a thread: a message, the answer it waits on, or a compaction. Whom it is closed to is told why. */
 export const isMessage = (kind: InboxKind): boolean => kind === "turn" || kind === "answer" || kind === "compact";
+/** What puts a thread to work: a message, or going on where it was. The rest stops it or sets it. */
+export const putsToWork = (kind: InboxKind): boolean => isMessage(kind) || kind === "resume";
 export interface InboxEntry {
   id: string;
   kind: InboxKind;
