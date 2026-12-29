@@ -27,6 +27,7 @@ const connection: Connection = {
   account: { id: 'a', name: 'dana@acme.example' },
   owner: 'usr_dana',
   state: 'connected',
+  tools: { total: 2, approved: 1, changed: 0 },
   next: null,
 }
 const viewer = {
@@ -86,12 +87,13 @@ beforeEach(() => {
         request.startsWith(start),
       )
       if (no) return Promise.resolve(json(...no[1]))
-      if (path.endsWith('/tools/approve')) {
+      if (/\/tools\/(un)?approve$/.test(path)) {
         const { digests } = JSON.parse(body) as { digests: string[] }
+        const state = path.endsWith('/unapprove') ? 'held' : 'approved'
         inventory = {
-          revision: inventory.revision + 1,
+          ...inventory,
           tools: inventory.tools.map((t) =>
-            digests.includes(t.digest) ? { ...t, state: 'approved' } : t,
+            digests.includes(t.digest) ? { ...t, state, previous: null } : t,
           ),
         }
         return Promise.resolve(json(200, inventory))
@@ -162,10 +164,14 @@ const press = async (text: string) => {
 }
 const said = () => document.querySelector('[role=alert]')?.textContent ?? ''
 
-const tools = (grants: Grant[], who = viewer) => (
+const tools = (
+  grants: Grant[],
+  who = viewer,
+  state: Connection['state'] = 'connected',
+) => (
   <ToolsAndWhere
     connector={connector}
-    connection={connection}
+    connection={{ ...connection, state }}
     grants={grants}
     viewer={who}
     onLook={() => {}}
@@ -186,6 +192,10 @@ const service = (grants: Grant[], who = viewer) => (
 const ON = 'PUT /connections/con_1/grants'
 const OFF = 'DELETE /connections/con_1/grants'
 const APPROVE = 'POST /connections/con_1/tools/approve'
+const TAKE_BACK = 'POST /connections/con_1/tools/unapprove'
+
+/** Signed in, and its tools not chosen yet. */
+const added = (who = viewer) => tools([], who, 'review')
 
 describe('adding a connector', () => {
   beforeEach(() => {
@@ -196,7 +206,7 @@ describe('adding a connector', () => {
   })
 
   it('approves what is ticked, at the revision shown, for the person’s own threads', async () => {
-    await draw(tools([]))
+    await draw(added())
     tick('write')
     await press('Add Sentry')
     expect(sent).toEqual([
@@ -206,7 +216,7 @@ describe('adding a connector', () => {
   })
 
   it('gives everyone the tools ticked, and only when that is ticked', async () => {
-    await draw(tools([]))
+    await draw(added())
     tick('All my threads')
     tick('Everyone at Acme')
     await press('Add Sentry')
@@ -220,13 +230,13 @@ describe('adding a connector', () => {
     inventory.tools = Array.from({ length: 40 }, (_, i) =>
       tool(`t${i}`, 'held'),
     )
-    await draw(tools([]))
+    await draw(added())
     expect(document.querySelectorAll('[role=checkbox]').length).toBe(42)
     expect(document.body.textContent).toContain('40 of 40 ticked')
   })
 
   it('asks again when the tools changed while the person was choosing', async () => {
-    await draw(tools([]))
+    await draw(added())
     await moves(5, [tool('read', 'held'), tool('write', 'held', 'write-2')])
     expect(said()).toContain('changed while you were choosing')
     expect(button('Add Sentry')).toBeUndefined()
@@ -238,7 +248,7 @@ describe('adding a connector', () => {
   })
 
   it('never ticks by itself what was new, however often the tools change', async () => {
-    await draw(tools([]))
+    await draw(added())
     const write = tool('write', 'held', 'write-2')
     await moves(5, [tool('read', 'held'), write])
     await press('See what changed')
@@ -256,7 +266,7 @@ describe('adding a connector', () => {
 
   it('does not keep the tick of a tool that changed and changed back', async () => {
     const write = tool('write', 'held')
-    await draw(tools([]))
+    await draw(added())
     tick('write')
     tick('write')
     await moves(5, [tool('read', 'held'), tool('write', 'held', 'write-2')])
@@ -268,7 +278,7 @@ describe('adding a connector', () => {
 
   it('does not carry a tick over to words that were not read', async () => {
     inventory.tools = [tool('read', 'held'), tool('write', 'held')]
-    await draw(tools([]))
+    await draw(added())
     tick('write')
     tick('write')
     await moves(5, [tool('read', 'held'), tool('write', 'held', 'write-2')])
@@ -277,7 +287,7 @@ describe('adding a connector', () => {
   })
 
   it('gives everyone only the tools ticked', async () => {
-    await draw(tools([]))
+    await draw(added())
     tick('write')
     tick('Everyone at Acme')
     await press('Add Sentry')
@@ -287,7 +297,7 @@ describe('adding a connector', () => {
   })
 
   it('does not offer everyone to who is no admin, or not known to be one', async () => {
-    await draw(tools([], { ...viewer, admin: false }))
+    await draw(added({ ...viewer, admin: false }))
     expect(row('Everyone at Acme').disabled).toBe(true)
   })
 })
@@ -308,7 +318,7 @@ describe('changing where a connector works', () => {
   })
 
   it.each([
-    ['All my threads', [`${OFF}/user/me`]],
+    ['All my threads', [`${OFF}/user/usr_dana`]],
     ['Everyone at Acme', [`${OFF}/everyone/all`]],
     ['2 single threads', [`${OFF}/session/cs_1`, `${OFF}/session/cs_2`]],
   ])(
@@ -359,7 +369,7 @@ describe('changing where a connector works', () => {
       expect(button('Save')!.disabled).toBe(true)
       tick('All my threads')
       await press('Save')
-      expect(sent).toEqual([`${OFF}/user/me`])
+      expect(sent).toEqual([`${OFF}/user/usr_dana`])
     })
 
     it('leaves it alone when a tool is added', async () => {
@@ -402,15 +412,49 @@ describe('changing where a connector works', () => {
   })
 })
 
-describe('where a built-in account works', () => {
-  const PATH = '/computer/service-connections'
+describe('taking a tool back', () => {
+  beforeEach(() => {
+    inventory = {
+      revision: 1,
+      tools: [
+        tool('read', 'approved'),
+        tool('write', 'approved'),
+        tool('list', 'held'),
+      ],
+    }
+  })
 
-  it('turning it on for everyone names the account', async () => {
-    await draw(service([]))
-    expect(row('All my threads').disabled).toBe(true)
-    tick('Everyone at Acme')
+  it('takes back what is unticked before it adds what is ticked', async () => {
+    await draw(tools([]))
+    tick('write')
+    tick('list')
     await press('Save')
-    expect(sent).toEqual([`POST ${PATH} {"connectionId":"con_lin"}`])
+    expect(sent).toEqual([
+      `${TAKE_BACK} {"digests":["write"]}`,
+      `${APPROVE} {"revision":1,"digests":["list"]}`,
+    ])
+  })
+
+  it('ticks nothing by itself when every tool was taken back', async () => {
+    inventory.tools = [tool('read', 'held'), tool('write', 'held')]
+    await draw(tools([]))
+    expect(['read', 'write'].filter(isTicked)).toEqual([])
+    expect(button('Save')!.disabled).toBe(true)
+  })
+})
+
+describe('where a built-in account works', () => {
+  const PATH = '/connections/con_lin/grants'
+
+  // It has no tools, so naming any would be refused.
+  it.each([
+    ['All my threads', 'user/me'],
+    ['Everyone at Acme', 'everyone/all'],
+  ])('ticking %s turns on that alone', async (place, path) => {
+    await draw(service([]))
+    tick(place)
+    await press('Save')
+    expect(sent).toEqual([`PUT ${PATH}/${path} {}`])
   })
 
   it('takes away before it gives', async () => {
@@ -420,7 +464,7 @@ describe('where a built-in account works', () => {
     await press('Save')
     expect(sent.map((request) => request.split(' ')[0])).toEqual([
       'DELETE',
-      'POST',
+      'PUT',
     ])
   })
 
@@ -428,9 +472,7 @@ describe('where a built-in account works', () => {
     await draw(service([grant('user', 'usr_dana')]))
     tick('All my threads')
     await press('Save')
-    expect(sent).toEqual([
-      `DELETE ${PATH} ${JSON.stringify({ connectionId: 'con_lin', scope: 'user', subject: 'usr_dana' })}`,
-    ])
+    expect(sent).toEqual([`DELETE ${PATH}/user/usr_dana`])
   })
 
   it.each([
@@ -447,8 +489,7 @@ describe('where a built-in account works', () => {
       tick('All my threads')
       await draw(service(grants(after)))
       await press('Save')
-      expect(sent).toHaveLength(1)
-      expect(sent[0]).toMatch(/^DELETE .*"scope":"user"/)
+      expect(sent).toEqual([`DELETE ${PATH}/user/usr_dana`])
     },
   )
 
@@ -456,34 +497,28 @@ describe('where a built-in account works', () => {
     await draw(service([grant('user', 'usr_dana'), grant('everyone', '')]))
     tick('All my threads')
     await press('Save')
-    expect(sent).toHaveLength(1)
-    expect(sent[0]).toMatch(/^DELETE .*"scope":"user"/)
+    expect(sent).toEqual([`DELETE ${PATH}/user/usr_dana`])
   })
 
   it.each([
-    ['All my threads', 'user', 'usr_dana'],
-    ['Everyone at Acme', 'everyone', ''],
-    ['1 single thread', 'session', 'cs_1'],
-  ])(
-    'unticking %s takes back that one grant',
-    async (place, scope, subject) => {
-      await draw(
-        service([
-          grant('user', 'usr_dana'),
-          grant('everyone', ''),
-          grant('session', 'cs_1'),
-        ]),
-      )
-      tick(place)
-      await press('Save')
-      expect(sent).toEqual([
-        `DELETE ${PATH} ${JSON.stringify({ connectionId: 'con_lin', scope, subject })}`,
-      ])
-    },
-  )
+    ['All my threads', 'user/usr_dana'],
+    ['Everyone at Acme', 'everyone/all'],
+    ['1 single thread', 'session/cs_1'],
+  ])('unticking %s takes back that one grant', async (place, path) => {
+    await draw(
+      service([
+        grant('user', 'usr_dana'),
+        grant('everyone', ''),
+        grant('session', 'cs_1'),
+      ]),
+    )
+    tick(place)
+    await press('Save')
+    expect(sent).toEqual([`DELETE ${PATH}/${path}`])
+  })
 
   it('says when nothing was saved', async () => {
-    refuse[`POST ${PATH}`] = [403, { error: { message: 'Only an admin.' } }]
+    refuse[`PUT ${PATH}`] = [403, { error: { message: 'Only an admin.' } }]
     await draw(service([]))
     tick('Everyone at Acme')
     await press('Save')
@@ -510,6 +545,8 @@ describe('a tool its server changed', () => {
     )
     expect(document.querySelector('del')?.textContent).toBe('Never')
     expect(document.querySelector('mark')).toBeNull()
+    await press('Keep it off')
+    expect(sent).toEqual([`${TAKE_BACK} {"digests":["rm-2"]}`])
   })
 })
 

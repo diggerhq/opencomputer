@@ -198,6 +198,37 @@ describe("a tool", () => {
     expect(await refusal(ALICE, "POST", `${path}/tools/approve`, { revision, digests })).toEqual([409, "revision_moved"]);
   });
 
+  it("not listed by a server that is gone is a problem of its connection, until it lists again", async () => {
+    const { path, id } = await connected();
+    const read = async () => { const { state, next, problem } = (await api(ALICE, "GET", path)).body; return { state, next, problem }; };
+    const relist = async () => {
+      await runInDurableObject(env.ACCOUNTS.getByName("org-a"), (_: AccountDurableObject, state: DurableObjectState) => void state.storage.sql.exec("UPDATE connector_connections SET listed_at = 1"));
+      return (await api(ALICE, "GET", `${path}/tools`)).body.tools.length;
+    };
+    const well = { state: "connected", next: null, problem: null };
+    expect(await read()).toEqual(well);
+    await set({ tools: [echo, wipe], down: true });
+    expect(await relist()).toBe(2); // As they were last read.
+    const { problem, ...rest } = await read();
+    expect(rest).toEqual({ state: "connected", next: null });
+    expect(problem.message).toMatch(/^The server .*\.$/);
+    expect(Math.abs(Date.parse(problem.since) - Date.now())).toBeLessThan(30_000);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await relist();
+    expect((await read()).problem).toEqual(problem); // Since the first time.
+    await set({ tools: [echo, wipe], down: false });
+    await relist();
+    expect(await read()).toEqual(well);
+    // One that was asked before the list that is in says nothing about now.
+    await storeOf("org-a").listingFailed(id, "The server could not be reached.", Date.now() - 60_000);
+    expect(await read()).toEqual(well);
+    await set({ tools: [echo, wipe], down: true });
+    await relist();
+    await api(ALICE, "DELETE", path);
+    await storeOf("org-a").listingFailed(id, "The server could not be reached.", Date.now());
+    expect(await read()).toEqual({ state: "disconnected", next: null, problem: null });
+  });
+
   it("is counted, and refused its change by either digest", async () => {
     const { path, tools: [first] } = await connected(["echo"]);
     const counted = async () => { const { tools, next } = (await api(ALICE, "GET", path)).body; return [tools, next?.action ?? null]; };

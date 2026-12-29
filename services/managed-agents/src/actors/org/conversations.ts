@@ -37,6 +37,12 @@ export const conversationId = (bot: string, key: string): string => `cs_${crockf
 /** The key of the conversation a person has with a bot, by their member id. */
 export const personKey = (member: string): string => `user:${member}`;
 
+/**
+ * The key of the conversation a Slack thread is with a bot (design 031, 6.2). It names no app, so a bot whose app is
+ * made again goes on in the same conversation.
+ */
+export const slackThreadKey = (t: { team: string; channel: string; thread: string }): string => `slack:${t.team}:${t.channel}:${t.thread}`;
+
 /** A key a client may choose (design 028 7.6): the platform's own have a colon, which these cannot. */
 export const isClientKey = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(v) && !RESERVED_KEYS.has(v);
 

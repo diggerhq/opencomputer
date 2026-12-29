@@ -157,6 +157,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addBotAsks,
   // Design 031 7: the count of changes to what a published bot can use.
   addGrantsRev,
+  // Design 031 7: where the events of a published bot's deleted threads stood, for the cursors that name them.
+  goneEvents,
   // Design 031 4: what a published bot was asked to be, by which publishing it again finds it.
   addPublishedWith,
 ];
@@ -285,6 +287,11 @@ function addBotAsks(sql: Sql): void {
 function addGrantsRev(sql: Sql): void {
   if (!columnsOf(sql, "session").has("grants_rev")) sql.exec("ALTER TABLE session ADD COLUMN grants_rev INTEGER NOT NULL DEFAULT 0");
   if (columnsOf(sql, "bot_ask").has("owner_user")) sql.exec("ALTER TABLE bot_ask DROP COLUMN owner_user");
+}
+
+/** `bot_event_gone` (bot-feed.ts `placeOf`): no content, only the place. `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function goneEvents(sql: Sql): void {
+  sql.exec("CREATE TABLE IF NOT EXISTS bot_event_gone (key TEXT PRIMARY KEY, bot TEXT NOT NULL, n INTEGER NOT NULL)");
 }
 
 /** `session.published_with` (publish.ts). Only when missing, so `completeFolded` may run it too. */
@@ -475,6 +482,7 @@ export function completeFolded(sql: Sql): void {
   addBotState(sql);
   addBotAsks(sql);
   addGrantsRev(sql);
+  goneEvents(sql);
   addPublishedWith(sql);
 }
 
