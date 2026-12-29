@@ -79,7 +79,7 @@ function linkedBlock(l: Linked): string {
     const files = m.files?.length ? ` [files: ${m.files.map((f) => `${defang(f)} (not attached)`).join(", ")}]` : "";
     return `${gap ? `${gap}\n` : ""}${m.ts ? `[${time(m.ts)}] ` : ""}${defang(m.name)}${m.linked ? " (the linked message)" : ""}: ${defang(m.text)}${files}`;
   });
-  return [`<${TAG} id="${id}" url="${l.url}" in="${defang(l.where)}">`, whatItIs(l), ...lines, ...(l.unread ? ["[later replies not read: the thread is too long]"] : []), `</${TAG} id="${id}">`].join("\n");
+  return [`<${TAG} id="${id}" url="${l.url}" in="${defang(l.where)}">`, whatItIs(l), ...(l.unread && l.marked ? ["[Only the newest replies were read, and the message that began the thread if it is shown: the thread is too long]"] : []), ...lines, ...(l.unread && !l.marked ? ["[later replies not read: the thread is too long]"] : []), `</${TAG} id="${id}">`].join("\n");
 }
 
 function whatItIs(l: Extract<Linked, { ok: true }>): string {

@@ -324,7 +324,7 @@ export type MessageProgress =
   | { is: "steered"; id: string; messageSeq: number; turnId: string }
   /** The running turn read the steer recorded at this sequence. */
   | { is: "read"; messageSeq: number }
-  /** A turn finished, or was cancelled before it began. Its steers no longer wait on it. */
-  | { is: "ended"; turnId: string }
-  /** Message `id` was taken back, or its answer started no turn. */
-  | { is: "over"; id: string };
+  /** A turn finished, or was cancelled before it began. Its steers no longer wait on it. `refused`: the model's provider refused it before it did anything. */
+  | { is: "ended"; turnId: string; refused?: "insufficient_credits" }
+  /** Message `id` was taken back, its answer started no turn, or it was refused, with that code. */
+  | { is: "over"; id: string; refused?: string };

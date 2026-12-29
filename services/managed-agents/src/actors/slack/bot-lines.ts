@@ -1,0 +1,61 @@
+// What a published bot's app says in Slack where the bot itself cannot (design 031, 6.4): a message it took that will
+// not run, and a computer that is slow to start. And 👀, which goes when either is settled. The organization's own app
+// says these in its own words (durable-object.ts `noticesOf`, billing-notices.ts).
+
+import type { Sql } from "../../durable/sql.js";
+import type { MachineState } from "../org/contract.js";
+import type { MessageProgress } from "../session-log/contract.js";
+import { oweEyes, oweNotice } from "./bot-events.js";
+import { placeOf, tell } from "./bot-heard.js";
+import { marks } from "./marks.js";
+
+const why = (code: string, billing: string): string =>
+  code === "insufficient_credits"
+    ? `This did not run: my organization has no OpenComputer credits left, or no active plan. An admin can see to it here: ${billing}`
+    : code === "model_refused"
+      ? "This did not run: I have no model to run on. My owner can see why in OpenComputer."
+      : code === "computer_unavailable"
+        ? "This did not run: my computer could not be reached. Try again in a minute."
+        : `This did not run (${code}).`;
+
+const WAITS: Partial<Record<MachineState, string>> = {
+  waking: "My computer is starting, which takes a minute or two. I'll answer when it is up.",
+  provisioning: "My computer is being set up, which takes a few minutes the first time. I'll answer when it is up.",
+  failed: "My computer could not start. Your message waits until it does.",
+  parked: "My computer is offline. Your message waits until it is started again.",
+};
+
+/** What became of a bot's messages, in the caller's transaction. `ids`: its waiting messages by turn id. Told twice, it owes nothing more. */
+export function became(tx: Sql, session: string, ids: ReadonlyMap<string, string>, said: MessageProgress[], billing: string): void {
+  const place = placeOf(tx, session);
+  if (!place) return;
+  for (const one of said) {
+    const say = (id: string, code: string, under: string | null) =>
+      tell(tx, { ...place, place: `refused:${id}`, ...(under ? { thread: under } : {}), text: why(code, billing) }, session);
+    if (one.is === "began") {
+      const own = marks.under(tx, session, ids.get(one.turnId));
+      // A turn that no message began, as one an answer in the app goes on with, is answered where the last was.
+      tx.exec(`UPDATE bot_place SET turn = ?${own ? ", under = ?" : ""} WHERE session_id = ?`, one.turnId, ...(own ? [own.under] : []), session);
+    } else if (one.is === "over" && one.refused) {
+      const own = marks.under(tx, session, ids.get(one.id));
+      if (own) say(one.id, one.refused, own.under);
+    } else if (one.is === "ended") {
+      const ran = tx.exec<{ under: string | null }>("SELECT under FROM bot_place WHERE session_id = ? AND turn = ?", session, one.turnId)[0];
+      if (ran && one.refused) say(one.turnId, one.refused, ran.under);
+      if (ran) tx.exec("UPDATE bot_place SET turn = NULL WHERE session_id = ?", session);
+    }
+    const { on, off } = marks.apply(tx, session, ids, one);
+    for (const ts of on) oweEyes(tx, { ...place, ts, on: true });
+    for (const ts of off) oweEyes(tx, { ...place, ts, on: false });
+  }
+}
+
+/** The computer changed while the bot's messages wait on it: said once a state, under the latest of them. In the caller's transaction. */
+export function waitsForMachine(tx: Sql, session: string, state: MachineState): void {
+  if (state === "ready") return marks.untold(tx, session);
+  const place = placeOf(tx, session);
+  const text = WAITS[state];
+  if (!place || !text) return;
+  const last = marks.tell(tx, session, state);
+  if (last) oweNotice(tx, session, { ...place, place: `machine:${state}:${last.ts}`, ...(last.under ? { thread: last.under } : {}), text });
+}

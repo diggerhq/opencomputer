@@ -391,7 +391,8 @@ export type LinkRow = { thread: { id: string; title: string | null }; fromSeq: n
 export type ThreadLinks = { id: string; title: string; out: LinkRow[]; in: LinkRow[]; highlights: { seq: number; passage: string; by: string; at: string }[] };
 export type SlackEcho =
   | { kind: "refused"; threadKey: string; person: string; code: string }
-  | { kind: "machine"; state: MachineState; threadKeys: string[] };
+  /** `conversations`: published bots' in Slack, by session; `threadKeys`: the organization's own app's threads. */
+  | { kind: "machine"; state: MachineState; threadKeys: string[]; conversations?: string[] };
 export type SummaryPub = {
   sessionId: string;
   revision: number;

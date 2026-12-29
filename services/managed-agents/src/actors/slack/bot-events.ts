@@ -10,7 +10,7 @@ import { owed, RetryAfter } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
 import { sessionKey } from "../../host-protocol/session-key.js";
 import { parseInteraction, parseSlackEnvelope, type ParsedSlackEvent, slackApi, slackRateLimited, slackTokenDead, slackUnanswered } from "../../slack-api/web-api.js";
-import { appSecrets, beingMade, type BotAppsAt, forgetNotices, secretContext } from "./bot-apps.js";
+import { appSecrets, beingMade, type BotAppsAt, forgetPlaces, secretContext } from "./bot-apps.js";
 import { POST_SCHEDULE } from "./outbox.js";
 import { settings } from "./tables.js";
 import { has } from "./whom.js";
@@ -52,12 +52,14 @@ interface Installed {
   secrets: string | null;
 }
 
-/** Who is told why the bot does not answer them, and where. They alone see it. */
+/** A line of the bot's app that is no answer of the bot's. With neither `to` nor `text`, it was owed before bots replied in Slack, and is dropped. */
 export interface Notice {
   attempt: string;
-  /** Missing in one owed before bots replied in Slack, which said that they cannot: it is dropped. */
+  /** Who is told why the bot does not answer them. They alone see it. */
   to?: { user: string; why: "not_linked" | "not_in_audience" };
-  /** What `bot_notices` remembers it by. */
+  /** What everyone there is told, of a message the bot took (bot-lines.ts). */
+  text?: string;
+  /** What tells it from another, and what `bot_notices` remembers one with `to` by. */
   place: string;
   channel: string;
   /** None at the top level of a channel or a direct message, where they wrote. */
@@ -235,25 +237,35 @@ function unreadable(bot: string, attempt: string): void {
   console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_unreadable", bot, attempt }));
 }
 
+/** Owes a line, in the caller's transaction. Those of a `group` go one after another. One for everyone there is never a channel's own: where its thread is not known, nothing is said. */
+export const oweNotice = (tx: Sql, group: string, notice: Omit<Notice, "until">): void => {
+  if (notice.text && !notice.thread && !notice.channel.startsWith("D")) return;
+  owed.add(tx, { group: `bot:${notice.attempt}:${group}`, call: "botNotice", body: { ...notice, until: Date.now() + NOTICE_MS } satisfies Notice, schedule: { first: POST_SCHEDULE, every: NOTICE_MS } });
+};
+
 /**
- * Owed: the bot's app says to one person why it does not answer them (6.3). `byWriter`: has the writer of that place
+ * Owed: the bot's app says a line, as to one person why it does not answer them (6.3). `byWriter`: has the writer of that place
  * post it, in its order (6.4), and says whether it took it; it does not where there is none.
  */
-export async function tellNotice(at: BotAppsAt, { attempt, place, channel, thread, to, until }: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key: string }) => Promise<boolean>): Promise<void> {
+export async function tellNotice(at: BotAppsAt, { attempt, place, channel, thread, to, text: open, until }: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key?: string }) => Promise<boolean>): Promise<void> {
   /** Not said, so the place is not one that was told. */
   const unsaid = () => at.sql.exec("DELETE FROM bot_notices WHERE attempt = ? AND place = ?", attempt, place);
   const app = await tokenOf(at, attempt);
   // It went after the bot was spoken to; or this is the line that it cannot reply, which is not so any more; or it is no answer by now.
-  if (!app || !to || Date.now() > until) return void unsaid();
+  if (!app || !(to || open) || Date.now() > until) return void unsaid();
+  const direct = channel.startsWith("D");
   // A direct message is theirs alone to see as it is.
-  const alone = !channel.startsWith("D");
+  const alone = to && !direct;
   const method = alone ? "chat.postEphemeral" : "chat.postMessage";
   const text =
-    to.why === "not_linked"
+    open ??
+    (to!.why === "not_linked"
       ? `I can't answer you yet. I answer people whose Slack is linked to OpenComputer, and yours isn't. Link it here: ${at.origin}/managed-agents/connections`
-      : "I can't answer you. My owner chose whom I answer, and you are not on that list.";
+      : "I can't answer you. My owner chose whom I answer, and you are not on that list.");
   const args = { channel, ...(thread ? { thread_ts: thread } : {}), ...(alone ? { user: to.user } : {}), text, unfurl_links: false };
-  if ((thread || !alone) && (await byWriter({ bot: app.bot, team: app.team, channel, thread: alone ? thread! : null }, { method, args, key: `notice:${place}:${until}` }))) return;
+  // With a key the writer looks for what it posted, and posts it again when it is not there. What one person alone sees never is.
+  const key = alone ? {} : { key: `notice:${place}:${until}` };
+  if ((thread || direct) && (await byWriter({ bot: app.bot, team: app.team, channel, thread: direct ? null : thread! }, { method, args, ...key }))) return;
   const answer = await slackApi(app.token, method, args);
   if (slackRateLimited(answer) && Date.now() < until) throw new RetryAfter(`${method}: ${answer.error}`, answer.retryAfterMs ?? 0);
   if (answer.ok) return;
@@ -294,6 +306,6 @@ export async function checkBotApp(at: BotAppsAt, attempt: string): Promise<void>
 export function gone(at: BotAppsAt, attempt: string, app: { bot: string; sealed: string }): void {
   const was = at.sql.exec("UPDATE bot_apps SET state = 'failed', failure = 'removed_from_slack', since = ?, bot_token = NULL WHERE attempt = ? AND bot_token = ? RETURNING bot", Date.now(), attempt, app.sealed);
   if (!was.length) return;
-  forgetNotices(at.sql);
+  forgetPlaces(at.sql);
   console.log(JSON.stringify({ level: "info", event: "slack.bot_app_removed", bot: app.bot, attempt }));
 }

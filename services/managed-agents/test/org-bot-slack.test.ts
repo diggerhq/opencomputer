@@ -3,6 +3,7 @@ import { SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
 import { OrgDurableObject } from "../src/actors/org/durable-object.js";
+import { leaveWorkspace } from "../src/actors/slack/bot-apps.js";
 import { BOT_SCOPES, slackAppName } from "../src/actors/slack/bot-manifest.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { said, whom as whomOf } from "../src/actors/slack/whom.js";
@@ -1063,6 +1064,58 @@ describe("what a bot's own app hears", () => {
     expect(decided()).toEqual(["too_old"]);
   });
 
+  it("takes 👀 off a message it had given to its conversation, when it is too old by the time it is asked again", async () => {
+    const b = await installed();
+    vi.mocked(OrgDurableObject.prototype.takeFromSlack).mockRejectedValueOnce(new Error("Network connection lost."));
+    await b.send(JSON.stringify(mention()));
+    await vi.waitFor(async () => expect(await b.inSlack((sql) => sql.exec("SELECT tries FROM _owed WHERE call = 'botHeard'"))).toEqual([{ tries: 1 }]));
+    expect(eyes()).toEqual([["add", "100.1"]]);
+    // An hour on, as far as it can tell.
+    await b.inSlack((sql) => {
+      for (const [table, column] of [["_owed", "body"], ["marks", "ts"], ["bot_place", "offered"]]) sql.exec(`UPDATE ${table} SET ${column} = replace(${column}, ?, ?)`, at("100.1"), at("-3000.1"));
+      sql.exec("UPDATE _owed SET at = 0");
+    });
+    await runDurableObjectAlarm(bindings.SLACK.getByName(b.org));
+    await b.settled();
+    expect(decided()).toEqual(["too_old"]);
+    expect(eyes()).toEqual([["add", "100.1"], ["remove", "-3000.1"]]);
+    expect(await b.inSlack((sql) => sql.exec("SELECT * FROM marks"))).toEqual([]);
+  });
+
+  it.each([["steady", (n: number) => n], ["with a burst at its start", (n: number) => (n < 700 ? n / 10 : n)], ["with a burst at its end", (n: number) => (n < 700 ? n : 700 + (n - 700) / 10)]])("reads a thread too long for a page from its newest end: %s", async (_name, when) => {
+    const b = await installed();
+    const thread = Array.from({ length: 900 }, (_, n) => ({ type: "message", user: "UASKS", thread_ts: at("0.1"), ts: `${(began + when(n)).toFixed(3)}001`, text: `reply ${n}.` }));
+    thread[0]!.ts = at("0.1");
+    // docs.slack.dev, conversations.replies: a page from the oldest on, the first message in each, and a cursor while there is more.
+    answers["conversations.replies"] = (body) => {
+      if (body.ts !== at("0.1")) return messageRead(body);
+      const asked = thread.filter((m, n) => n > 0 && m.ts > (body.oldest ?? "") && m.ts < body.latest!);
+      const page = asked.slice(0, Number(body.limit));
+      return Response.json({ ok: true, messages: [thread[0], ...page], ...(asked.length > page.length ? { response_metadata: { next_cursor: "more" } } : {}) });
+    };
+    await b.hear(mention({ ts: "950.1", thread: "0.1" }));
+    const text = given[0]!.text;
+    const read = [...text.matchAll(/reply (\d+)\./g)].map((m) => Number(m[1]));
+    expect(read).toEqual([0, ...Array.from({ length: 40 }, (_, n) => 860 + n)]);
+    expect(text).toContain("the thread is too long");
+    expect(text).not.toContain("left out");
+    // One for the message itself, and the thread's: as many as the pages it was read by before, and one.
+    expect(calls("conversations.replies").length).toBeLessThanOrEqual(7);
+  });
+
+  it("says that it could not read a thread whose newest end is more than a page however little is asked", async () => {
+    const b = await installed();
+    answers["conversations.replies"] = (body) => {
+      if (body.ts !== at("0.1")) return messageRead(body);
+      const said = (ts: string, text: string) => ({ type: "message", user: "UASKS", thread_ts: at("0.1"), ts, text });
+      const from = Number(body.oldest ?? at("0.1"));
+      return Response.json({ ok: true, messages: [said(at("0.1"), "the question"), said((from + (Number(body.latest) - from) / 1_000).toFixed(6), "an old reply")], response_metadata: { next_cursor: "more" } });
+    };
+    await b.hear(mention({ ts: "950.1", thread: "0.1" }));
+    expect(given[0]!.text).toContain("too much was said there");
+    expect(given[0]!.text).not.toMatch(/newest replies were read|an old reply/);
+  });
+
   it("does not take a message from before it was installed, also when it was installed anew while one waited", async () => {
     const b = await installed();
     const installedAt = (short: string) => b.inSlack((sql) => sql.exec("UPDATE bot_apps SET since = ?", Number(at(short)) * 1_000));
@@ -1352,6 +1405,25 @@ describe("what a bot's own app hears", () => {
     delete answers["auth.test"];
     expect(await b.again()).toContain("slack=connected");
     expect((await b.get()).body).toMatchObject({ state: "active" });
+  });
+
+  it.each(["is removed in Slack", "is removed by its owner", "goes with the organization's Slack"])("forgets where it spoke when it %s, and no other app's places", async (how) => {
+    const b = await installed();
+    await b.hear(mention());
+    const left = () => b.inSlack((sql) => ["bot_place", "marks"].map((t) => sql.exec(`SELECT * FROM ${t}`).length));
+    expect(await left()).toEqual([1, 1]);
+    if (how === "is removed by its owner") await b.remove();
+    else if (how === "is removed in Slack") {
+      // Another bot's app, which stays.
+      await b.inSlack((sql) => {
+        sql.exec("INSERT INTO bot_apps (bot, attempt, name, state, since, started_by, bot_token) VALUES ('cs_other', 'bsa_other', 'Other', 'active', 0, 'usr_a', 'sealed')");
+        sql.exec("INSERT INTO bot_place (session_id, attempt, channel, offered, at) VALUES ('cs_there', 'bsa_other', 'C1', '1.1', 1); INSERT INTO marks (thread_key, ts) VALUES ('cs_there', '1.1'), ('T1:C1:1.1', '1.1')");
+      });
+      answers["auth.test"] = () => Response.json({ ok: false, error: "account_inactive" });
+      await b.hear(mention({ event: { type: "app_uninstalled" } }));
+      return expect(await left()).toEqual([1, 2]);
+    } else await b.inSlack((sql) => leaveWorkspace(sql));
+    expect(await left()).toEqual([0, 0]);
   });
 
   it("keeps the install that came while its owner was removing the one before", async () => {
