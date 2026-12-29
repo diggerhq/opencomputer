@@ -29,7 +29,7 @@ export async function sessionKeyDoor(request: Request, env: ActorEnv, identity: 
   }
   const listed = publishedMayCall(request.method, url.pathname);
   const asked = performance.now();
-  if (session && identity.sessionPerson && session === identity.sessionKey) {
+  if (session && identity.sessionPerson) {
     identity.subject = { kind: "owner" };
   } else {
     // The routes that use a connection ask the Computer next whom the session's grants are for: asked beside Org, not

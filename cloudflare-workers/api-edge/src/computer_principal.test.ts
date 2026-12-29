@@ -2,7 +2,7 @@
 // and no route that creates, attaches or grants a credential.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { isGrantRoute, proxyManagedAgents } from "./managed_agents";
+import { isGrantRoute, mintManagedAgentsAssertion, proxyManagedAgents } from "./managed_agents";
 
 const SESSION = "T0TESTTEAM1:C0TESTCHAN1:1792176058.240229";
 const COMPUTER = { orgID: "org_test", userID: "computer", principal: "computer" as const, sessionKey: SESSION };
@@ -73,5 +73,15 @@ describe("computer principal", () => {
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toBe("https://managedagents.test/v1/mcp");
     expect(Object.fromEntries(init.headers as Headers)).toMatchObject(headers);
+  });
+
+  it("asserts that its session is a person's thread only when its key says so, and never without a session", async () => {
+    const said = async (caller: object) => {
+      const jwt = await mintManagedAgentsAssertion("test-secret", { orgID: "org_test", userID: "computer", ...caller });
+      return (JSON.parse(atob(jwt.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as Record<string, unknown>).session_person;
+    };
+    expect(await said({ ...COMPUTER, sessionPerson: true })).toBe(true);
+    expect(await said(COMPUTER)).toBeUndefined();
+    expect(await said({ sessionPerson: true })).toBeUndefined();
   });
 });

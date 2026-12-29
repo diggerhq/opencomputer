@@ -134,7 +134,8 @@ export async function mintManagedAgentsAssertion(
   if (caller.role) payload.role = caller.role;
   if (caller.principal) payload.principal = caller.principal;
   if (caller.principal && caller.sessionKey) payload.session_key = caller.sessionKey;
-  if (caller.principal && caller.sessionKey && caller.sessionPerson) payload.session_person = true;
+  // Beside the session it is about: the key's own claim, or, on the session API, the agent the principal names.
+  if (caller.sessionPerson && (payload.session_key || caller.ocPrincipal?.kind === "agent")) payload.session_person = true;
   if (caller.key) {
     payload.key_id = caller.key.id;
     payload.key_hash = caller.key.hash;

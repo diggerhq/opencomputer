@@ -200,8 +200,7 @@ export async function authenticateRequest(
         (role !== undefined && typeof role !== "string") ||
         (principal !== undefined && principal !== COMPUTER_PRINCIPAL) ||
         (sessionKey !== undefined &&
-          (principal !== COMPUTER_PRINCIPAL || typeof sessionKey !== "string")) ||
-        (sessionPerson !== undefined && (!sessionKey || sessionPerson !== true))
+          (principal !== COMPUTER_PRINCIPAL || typeof sessionKey !== "string"))
       ) {
         return null;
       }
@@ -209,6 +208,8 @@ export async function authenticateRequest(
       if (apiKey === null) return null;
       const ocPrincipal = principalClaim(verified.payload.oc_principal, accountId);
       if (ocPrincipal === null) return null;
+      // Said as `true` beside the session it is about, or not at all.
+      if (sessionPerson !== undefined && (sessionPerson !== true || !(sessionKey || ocPrincipal?.kind === "agent"))) return null;
       const userName = verified.payload.user_name;
       const userEmail = verified.payload.user_email;
       return {
@@ -218,8 +219,9 @@ export async function authenticateRequest(
         userId: userId ?? NO_USER,
         role,
         ...(principal === COMPUTER_PRINCIPAL
-          ? { principal, ...(sessionKey ? { sessionKey } : {}), ...(sessionPerson ? { sessionPerson: true as const } : {}) }
+          ? { principal, ...(sessionKey ? { sessionKey } : {}) }
           : {}),
+        ...(sessionPerson ? { sessionPerson: true as const } : {}),
         ...(apiKey ? { apiKey } : {}),
         ...(ocPrincipal ? { ocPrincipal } : {}),
         ...(typeof userName === "string" && userName ? { userName } : {}),

@@ -139,10 +139,15 @@ describe("a session's key at the platform's door", () => {
     expect(asked).toEqual([]);
     expect(await door({})).toEqual({ status: 403, subject: { kind: "bot", bot: BOT }, timed: "number" });
     expect(asked).toEqual([THREAD]);
-    // The word is about the session it was signed beside: not another, and not none.
-    const agent = { ocPrincipal: { kind: "agent", session: WORK } };
-    expect(await door({ sessionPerson: true, ...agent })).toMatchObject({ status: 403, subject: undefined });
-    expect(await door({ sessionPerson: true, sessionKey: undefined, ...agent })).toMatchObject({ status: 403, subject: { kind: "bot" } });
+    // The session API names the session by its agent alone.
+    const agent = (session: string) => ({ principal: undefined, sessionKey: undefined, ocPrincipal: { kind: "agent", session } });
+    expect(await door({ sessionPerson: true, ...agent(THREAD) })).toMatchObject({ status: null, subject: { kind: "owner" } });
+    expect(asked).toEqual([THREAD]);
+    expect(await door(agent(WORK))).toMatchObject({ status: 403, subject: { kind: "bot" } });
+    expect(asked).toEqual([THREAD, WORK]);
+    // The word opens nothing beside two sessions, or none.
+    expect(await door({ sessionPerson: true, ocPrincipal: { kind: "agent", session: WORK } })).toMatchObject({ status: 403, subject: undefined });
+    expect(await door({ sessionPerson: true, sessionKey: undefined })).toMatchObject({ status: 403, subject: { kind: "none" } });
     expect(asked).toEqual([THREAD, WORK]);
   });
 

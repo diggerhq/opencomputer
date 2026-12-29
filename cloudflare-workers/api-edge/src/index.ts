@@ -1847,6 +1847,7 @@ async function computerApiCall(
       userName: caller.userName ?? null,
       userEmail: caller.userEmail ?? null,
       ocPrincipal: principal,
+      ...(caller.sessionPerson ? { sessionPerson: true } : {}),
     },
     "/api/managed-agents",
     facts,
