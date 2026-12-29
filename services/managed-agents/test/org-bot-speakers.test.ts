@@ -386,6 +386,15 @@ describe("what a message from Slack is answered under", () => {
     ]));
   });
 
+  it("tells Slack who can read it: the bot, its owner and their display name, never an email", async () => {
+    const { wrote, BOT, store } = await slackWorld();
+    await store((sql) => sql.exec("UPDATE session SET title = 'Docs', owner_name = 'Ana Lopez', owner_email = 'ana@example.com' WHERE id = ?", BOT));
+    expect((await wrote(BEN!)).readBy).toEqual({ bot: "Docs", owner: ANA, name: "Ana Lopez" });
+    // One whose name is not known is not called by their address.
+    await store((sql) => sql.exec("UPDATE session SET owner_name = NULL"));
+    expect((await wrote(BEN!)).readBy).toEqual({ bot: "Docs", owner: ANA, name: null });
+  });
+
   it("is refused in a channel, whose thread is the root, and when it is no message's; under one id it is the message's own", async () => {
     const { wrote } = await slackWorld();
     expect(await wrote(BEN!, { root: "10.1" })).toMatchObject({ ok: false, code: "invalid_request", field: "root" });

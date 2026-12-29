@@ -48,7 +48,8 @@ export function became(tx: Sql, session: string, ids: ReadonlyMap<string, string
       const ran = tx.exec<{ under: string | null }>("SELECT under FROM bot_place WHERE session_id = ? AND turn = ?", session, one.turnId)[0];
       if (ran && one.refused) say(one.turnId, one.refused, ran.under);
       if (ran) tx.exec("UPDATE bot_place SET turn = NULL WHERE session_id = ?", session);
-      if (ran && !one.refused) {
+      // One that failed or was stopped may have said nothing: only a completed one counts as an answer.
+      if (ran && !one.refused && !one.cut) {
         answered(tx, session);
         tx.exec("DELETE FROM bot_notices WHERE attempt = ? AND substr(place, 1, ?) = ?", place.attempt, noCredits(session).length, noCredits(session));
       }

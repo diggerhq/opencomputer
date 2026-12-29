@@ -201,12 +201,13 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       this.emit("thread.post_refused", { method: input.method, code: wrong }, "warn");
       return "refused";
     }
-    if (!took(this.sql, input)) {
+    const before = took(this.sql, input);
+    if (!before) {
       if (read(this.sql)?.holder !== "platform") return "not_holder";
       owePost(this.sql, input);
     }
     this.ctx.waitUntil(this.sendOwed());
-    return "taken";
+    return before ?? "taken";
   }
 
   async city(): Promise<string | null> {

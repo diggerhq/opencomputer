@@ -166,12 +166,12 @@ export interface ThreadWriterBinder {
 export interface ThreadWriterRpc {
   /**
    * Owe the thread a post. `taken`: committed when this returns, sent after, retried for about nine minutes; said again
-   * it is taken again, whoever holds the thread by then. `not_holder`: the runner writes the thread, so the caller
+   * it is taken again, whoever holds the thread by then. `said`: a bot's, said again, and it is in Slack. `not_holder`: the runner writes the thread, so the caller
    * posts it: said of the main app's place alone. `gone`: the session is deleted, and nobody does. `refused`: the post
    * names another place or another app than this writer's, and nobody posts it: under any other app it would be said by
    * someone else.
    */
-  post(input: ThreadPost): Promise<"taken" | "not_holder" | "gone" | "refused">;
+  post(input: ThreadPost): Promise<"taken" | "said" | "not_holder" | "gone" | "refused">;
   /**
    * The session is about to produce output for this thread: at dispatch, before the turn goes to the host.
    * Commits which session the thread shows. Said again for every turn; the caller does not wait for it, and owes
