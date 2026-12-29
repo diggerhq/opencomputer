@@ -125,9 +125,10 @@ WHERE s.rcv > now() - INTERVAL 30 MINUTE AND dateDiff('millisecond', s.rcv, if(r
 GROUP BY org_id`,
     value: 0,
     window: 2400,
-    shadow: true,
+    // Live to the SRE bot only since 2026-12-29 (trial 12-28 17:24 to 12-29 17:15: 0 firings, 176 sends, max 10.9 s).
+    botOnly: true,
     summary:
-      'An app or opc message waited over 20 s in the last 30 min before the runner took it, per organization. Slack is not covered: quiet here says nothing about Slack.',
+      'An app or opc message waited over 20 s in the last 30 min before the runner took it, per organization. This is about the wait only: `dispatch.replied` means the runner took the message, not that the person got an answer (a turn whose model requests all fail still replies). Slack is not covered: quiet here says nothing about Slack.',
   }),
   rule({
     uid: 'calvin-k8-rate-limited',
