@@ -3,7 +3,7 @@
 import { dispatchTable } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import { askedTable } from "./asked.js";
-import type { ThreadAbout, ThreadHolder, ThreadOpen, ThreadState } from "./contract.js";
+import type { SlackThread, ThreadAbout, ThreadHolder, ThreadOpen, ThreadState } from "./contract.js";
 import { goneTable } from "./lost.js";
 
 export const STEPS: ((sql: Sql) => void)[] = [
@@ -68,9 +68,7 @@ export function bind(sql: Sql, o: ThreadOpen): Refused | "late" | undefined {
     sql.exec("INSERT INTO thread (k, org, machine, team, channel, ts, bot, holder, surface, session, epoch, cursor, about, dispatched) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", o.org, o.machine, team, channel, ts ?? "", bot ?? null, holder, o.surface.id, o.session, o.epoch, o.seq ?? 0, JSON.stringify(o.about), o.dispatched);
     return undefined;
   }
-  if (now.org !== o.org || now.thread.team !== team || now.thread.channel !== channel || now.thread.ts !== ts || now.thread.bot !== bot) {
-    return "thread";
-  }
+  if (now.org !== o.org || !samePlace(now.thread, o.surface.thread)) return "thread";
   if (now.session !== o.session) return "session";
   if (sql.exec("SELECT 1 FROM thread WHERE k = 1 AND dispatched > ?", o.dispatched).length) return "late";
   sql.exec("UPDATE thread SET dispatched = ? WHERE k = 1 AND dispatched < ?", o.dispatched, o.dispatched);
@@ -138,6 +136,8 @@ export const about = (sql: Sql): ThreadAbout | null => {
 export function mark(sql: Sql, at: number, seq: number, turnId?: string): void {
   sql.exec("UPDATE thread SET opened_at = ?, opened_seq = ?, opened_turn = ? WHERE k = 1", Math.floor(at), seq, turnId ?? null);
 }
+
+export const samePlace = (a: SlackThread, b: SlackThread): boolean => a.team === b.team && a.channel === b.channel && a.ts === b.ts && a.bot === b.bot;
 
 export const marked = (sql: Sql) =>
   sql.exec<{ at: number; seq: number; turnId: string | null }>("SELECT opened_at AS at, opened_seq AS seq, opened_turn AS turnId FROM thread WHERE k = 1")[0] ?? null;

@@ -2,10 +2,12 @@ import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject,
 import { SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
+import { conversationId } from "../src/actors/org/conversations.js";
 import { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { BOT_SCOPES, slackAppName } from "../src/actors/slack/bot-manifest.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { said, whom as whomOf } from "../src/actors/slack/whom.js";
+import { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { APP_REQUESTS_A_MINUTE, appRequest } from "../src/http/slack/app-requests.js";
 import { forgetUntrusted } from "../src/http/slack/delivery.js";
@@ -16,7 +18,7 @@ import { memberId } from "../src/ids/session-ids.js";
 
 /** A published bot's own Slack app (design 031 6.1): the real route, Org and Slack object; Slack's API is a fake. */
 
-const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; SLACK: DurableObjectNamespace<SlackDurableObject> };
+const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; SLACK: DurableObjectNamespace<SlackDurableObject>; THREAD_WRITERS: DurableObjectNamespace<ThreadWriterDurableObject> };
 vi.setConfig({ testTimeout: 30_000 });
 
 const TOKEN = "xoxe.xoxp-1-pasted-pasted";
@@ -483,6 +485,39 @@ describe("the install of a bot's own Slack app", () => {
     expect(await w.inSlack((sql) => sql.exec("SELECT * FROM bot_notices"))).toEqual([]);
     if (moves) expect((await w.add()).body).toMatchObject({ state: "awaiting_consent", team: { id: "T2" } });
     else expect(await w.add()).toMatchObject({ status: 409, body: { error: { reason: "slack_not_connected" } } });
+  });
+
+  it.each<[string, (w: Awaited<ReturnType<typeof installed>>) => Promise<unknown>]>([
+    ["its owner takes it away", (w) => w.remove()],
+    ["the organization's Slack is unlinked", (w) => bindings.SLACK.getByName(w.org).unlink({ ...w.person("usr_a"), kind: "member" })],
+    ["Slack says it was removed", (w) => {
+      answers["auth.test"] = () => Response.json({ ok: false, error: "account_inactive" });
+      return w.hear(mention({ event: { type: "app_uninstalled" } }));
+    }],
+  ])("has each of its writers told when %s, again until all answered, and no other app's", async (_how, leave) => {
+    const w = await installed();
+    const slack = bindings.SLACK.getByName(w.org);
+    const claim = async (key: string, bot: string) => (await slack.threadWriter(key, conversationId(bot, key), bindings.THREAD_WRITERS.newUniqueId().toString(), bot))!;
+    // More than a page of them.
+    const its = await Promise.all(Array.from({ length: 51 }, (_, i) => claim(`slack:T1:C1:${i}.1`, w.bot)));
+    await claim("slack:T1:C1:0.1", "bot_another");
+    const told: string[] = [];
+    let lost = true;
+    vi.spyOn(ThreadWriterDurableObject.prototype, "detached").mockImplementation(async function (this: ThreadWriterDurableObject) {
+      const id = (this as unknown as { ctx: DurableObjectState }).ctx.id.toString();
+      if (id === its[0] && lost) throw ((lost = false), new Error("the writer did not answer"));
+      told.push(id);
+    });
+    const owes = () => w.inSlack((sql) => sql.exec<{ tries: number }>("SELECT tries FROM _owed WHERE call = 'detachWriters'"));
+    await leave(w);
+    expect(await slack.botAppToken(w.bot, "T1")).toBeNull();
+    await vi.waitFor(async () => expect(await owes()).toEqual([{ tries: 1 }]));
+    await w.inSlack((sql) => sql.exec("UPDATE _owed SET at = 0 WHERE call = 'detachWriters'"));
+    await vi.waitFor(async () => {
+      await runInDurableObject(slack, (o) => (o as unknown as { sendOwedNow(): Promise<void> }).sendOwedNow());
+      expect(await owes()).toEqual([]);
+    });
+    expect([...new Set(told)].sort()).toEqual([...its].sort());
   });
 
   it("takes no return, and makes no app to click for, once the organization's Slack is unlinked", async () => {

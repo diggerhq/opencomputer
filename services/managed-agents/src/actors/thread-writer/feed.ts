@@ -33,8 +33,9 @@ import { read, reader, type Reader, type Reported } from "../../../../../compute
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
 import { NOT_SENT } from "../../../../../computer/contracts/slack/message-writer.js";
 import { held, show, unmarked, type Held } from "../../../../../computer/contracts/slack/silent.js";
-import { seen, words, type Call, type Fold } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { seen, words, type Call } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Outcome } from "../../durable/dispatch.js";
+import type { Whose } from "./asked.js";
 import { Show, type Saved } from "./show.js";
 
 /** A place in the log: a seq, and the epoch it was read in. */
@@ -77,8 +78,8 @@ export interface Shortened {
 }
 
 export interface FeedOptions {
-  /** Send a call and say how it ended: to Slack under the generation that holds the thread, or to nobody (shadow). */
-  send(call: Call, fold?: Fold): Promise<Outcome>;
+  /** Send a call and say how it ended: to Slack under the generation that holds the thread, or to nobody (shadow). `whose`: a bot's (asked.ts). */
+  send(call: Call, whose?: Whose): Promise<Outcome>;
   /**
    * The log's events after a place in it, in order, and the epoch the log is in. The place is a seq and the epoch it
    * was read in (the session log's events cursor): a later epoch may have replaced events from some seq on, and only
@@ -196,8 +197,8 @@ export class Feed {
    * which may have shown live text of a block after it. Such an event does not end the fold's hold (`old`).
    */
   private back = false;
-  /** A given-up fold said a turn's status that the fold standing since did not know. */
-  private thinking = false;
+  /** A given-up fold said a turn's status that the fold standing since did not know: that turn. */
+  private thinking: { whose?: Whose } | undefined;
   /** Shows that were given up (`leave`): each still closes the messages it has open, and hears how. */
   private readonly left = new Set<number>();
   /** Those Shows, by life. One with a call out is owed: kept with the fold, so an object that wakes closes what it did not. */
@@ -403,7 +404,7 @@ export class Feed {
     const life = ++this.life;
     return new Show(saved, {
       hold,
-      send: (call, fold) => this.send(call, life, fold),
+      send: (call, whose) => this.send(call, life, whose),
       // One that was given up still says so: the answer of its last close is what takes it out of what is kept.
       gave: () => (life === this.life || this.left.has(life)) && this.settle(),
       now: this.now,
@@ -476,16 +477,17 @@ export class Feed {
 
   // ---- calls ----
 
-  private send(call: Call, life: number, fold: Fold): Promise<Outcome> {
+  /** `whose` is told as the call is made: one that waits for the log goes out when another turn may run. */
+  private send(call: Call, life: number, whose?: Whose): Promise<Outcome> {
     // A Show that was given up waits for nothing: what it still sends ends a stream.
-    if (this.left.has(life)) return this.out(call, life, fold);
-    if (this.queue.length === 0 && (this.applied <= this.held || early(call))) return this.out(call, life, fold);
-    return new Promise((resolve) => this.queue.push({ call, after: this.applied, go: () => resolve(this.out(call, life, fold)), drop: () => resolve({ type: "failed", code: NOT_SENT }) }));
+    if (this.left.has(life)) return this.out(call, life, whose);
+    if (this.queue.length === 0 && (this.applied <= this.held || early(call))) return this.out(call, life, whose);
+    return new Promise((resolve) => this.queue.push({ call, after: this.applied, go: () => resolve(this.out(call, life, whose)), drop: () => resolve({ type: "failed", code: NOT_SENT }) }));
   }
 
-  private out(call: Call, life: number, fold: Fold): Promise<Outcome> {
+  private out(call: Call, life: number, whose?: Whose): Promise<Outcome> {
     if (text(call)) this.sentText = true;
-    return this.o.send(call, fold).then((outcome) => {
+    return this.o.send(call, whose).then((outcome) => {
       // A Show that was given up hears how its closes ended. What it owes changed: said with the next store.
       if (this.left.has(life)) {
         // The thread is another's by now: its messages are not this Show's to close, and nothing is owed.
@@ -593,8 +595,9 @@ export class Feed {
    */
   private rest(): void {
     if (!this.thinking) return;
-    this.thinking = false;
-    if (!this.show.saved().fold.busy) void this.o.send({ n: 0, to: "session", status: "active" }); // no fold's call: no Show hears its answer
+    const { whose } = this.thinking;
+    this.thinking = undefined;
+    if (!this.show.saved().fold.busy) void this.o.send({ n: 0, to: "session", status: "active" }, whose); // no fold's call: no Show hears its answer
   }
 
   /** The read has the log's end. The first one of an object that woke says what its folds know of Slack by now. */
@@ -687,7 +690,7 @@ export class Feed {
     // then written whole by the Show that begins: a stop of a stream that has ended changes nothing.
     if (unknown.length) this.leave({});
     // The status it said is not known to what was kept either, and no close takes a status back.
-    if (now.fold.busy && !kept.saved.fold.busy) this.thinking = true;
+    if (now.fold.busy && !kept.saved.fold.busy) this.thinking = thought(now);
     this.stand(kept);
     // What the given-up Show still owes is stored with the next store, for an object that wakes before it has closed.
     if (unknown.length) this.dirty = true;
@@ -712,7 +715,8 @@ export class Feed {
     // One whose first write was out when it was kept is open as well.
     const open = [...new Set([...seen(was.saved.fold).flatMap((m) => (m.open ? [m.message] : [])), ...begins(was.saved)])];
     if (open.length) this.o.turned?.("reset", open);
-    if (this.show.saved().fold.busy) this.thinking = true;
+    const now = this.show.saved();
+    if (now.fold.busy) this.thinking = thought(now);
     this.leave();
     const kept: Kept = { ...begun(this.o.fresh(at), at), ...this.owes() };
     this.kept = this.keeping(kept);
@@ -757,7 +761,7 @@ export class Feed {
   private close(owed: Saved): void {
     const life = ++this.life;
     this.left.add(life);
-    this.gone.set(life, new Show(owed, { send: (call, fold) => this.send(call, life, fold), gave: () => this.settle(), now: this.now }));
+    this.gone.set(life, new Show(owed, { send: (call, whose) => this.send(call, life, whose), gave: () => this.settle(), now: this.now }));
   }
 
   /** Begin a Show from `kept`; the one before it sends and hears nothing more, unless it was given up (`leave`). */
@@ -781,6 +785,9 @@ export class Feed {
     this.show = this.begin(clone(kept.saved));
   }
 }
+
+/** Whose turn the session was last said to work for. */
+const thought = ({ turns }: Saved): { whose?: Whose } => (turns?.said ? { whose: { turn: turns.said.turn } } : {});
 
 /** What is kept before anything is folded: a fold, and the place in the log it starts after. */
 export const begun = (saved: Saved, at: At): Kept => ({ epoch: at.epoch, cursor: at.seq, saved, reader: reader() });

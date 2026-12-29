@@ -33,6 +33,8 @@ export interface SlackThread {
 /** What someone asked a bot for in Slack: the turn it began, the thread it was said in, and who said it. */
 export interface AskedTurn {
   turn: string;
+  /** Which dispatch it was (`ThreadOpen.dispatched`): one `open` may tell of several turns. */
+  dispatched: number;
   /** Absent: where the place itself is, so the top level of a direct message. */
   root?: string;
   /** Their Slack user id. */
@@ -162,9 +164,11 @@ export interface ThreadWriterRpc {
   /**
    * Owe the thread a post. `taken`: committed when this returns, sent after, retried for about nine minutes; said again
    * it is taken again, whoever holds the thread by then. `not_holder`: the runner writes the thread, so the caller
-   * posts it. `gone`: the session is deleted, and nobody does.
+   * posts it: said of the main app's place alone. `gone`: the session is deleted, and nobody does. `refused`: the post
+   * names another place or another app than this writer's, and nobody posts it: under any other app it would be said by
+   * someone else.
    */
-  post(input: ThreadPost): Promise<"taken" | "not_holder" | "gone">;
+  post(input: ThreadPost): Promise<"taken" | "not_holder" | "gone" | "refused">;
   /**
    * The session is about to produce output for this thread: at dispatch, before the turn goes to the host.
    * Commits which session the thread shows. Said again for every turn; the caller does not wait for it, and owes
@@ -182,6 +186,8 @@ export interface ThreadWriterRpc {
   deltas(input: ThreadFed & { deltas: FedDelta[] }): Promise<void>;
   /** The log holds everything up to `seq`. Owed by the log, at least once. */
   committed(input: ThreadFed & { seq: number }): Promise<void>;
+  /** A bot's place only: its app was taken out of Slack here, so its token is not to be used again. Said again it changes nothing. */
+  detached(): Promise<void>;
   /** The row, or null for a thread nothing was opened on. */
   state(): Promise<ThreadState | null>;
   /** The city it runs in, or null when not known. Stores nothing. */

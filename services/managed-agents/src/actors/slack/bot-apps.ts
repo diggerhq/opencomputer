@@ -12,6 +12,7 @@ import { mintId } from "../../ids/session-ids.js";
 import { sealAddress, sealInstallLink } from "../../slack-api/bot-address.js";
 import { BOT_SCOPES, botManifest, slackAppName } from "./bot-manifest.js";
 import { settings } from "./tables.js";
+import { writers } from "./writers.js";
 import { slackRateLimited, slackTokenDead } from "../../slack-api/web-api.js";
 
 /** Longer than Slack's answer can take: an attempt still `creating` after it lost its answer, as when this object was reset. */
@@ -162,7 +163,9 @@ export async function dropBotApp(at: BotAppsAt, bot: string): Promise<Reply<{ le
   if (row) {
     const out = await takeOut(at, row);
     if (out === "later") return refused("slack_unavailable", "Slack did not take the app out. Try again in a minute.", { retryAfterMs: 60_000 });
-    at.sql.exec("DELETE FROM bot_apps WHERE attempt = ? AND bot_token = ?", row.attempt, row.bot_token);
+    at.sql.transaction(() => {
+      if (at.sql.exec("DELETE FROM bot_apps WHERE attempt = ? AND bot_token = ? RETURNING bot", row.attempt, row.bot_token).length) writers.detached(at.sql, bot);
+    });
     forgetNotices(at.sql);
     // Installed again meanwhile, with another token.
     if (rowOf(at.sql, bot)) return refused("slack_unavailable", "The app was added to Slack again just now. Try again.", { retryAfterMs: 1_000 });
@@ -214,6 +217,7 @@ async function takeOut(at: BotAppsAt, row: Kept): Promise<"out" | "later" | "nev
 export function leaveWorkspace(sql: Sql): (at: BotAppsAt) => Promise<unknown> {
   const rows = sql.exec<Kept & Record<string, string>>(`SELECT ${KEPT} FROM bot_apps WHERE bot_token IS NOT NULL`);
   sql.exec(`UPDATE bot_apps SET state = 'failed', failure = 'workspace_changed', since = ?, bot_token = NULL, bot_user = NULL, team_id = NULL, team_name = NULL WHERE state = 'active' OR ${OPEN}`, Date.now());
+  for (const { bot } of rows) writers.detached(sql, bot);
   forgetNotices(sql);
   return (at) => Promise.all(rows.map((row) => takeOut(at, row)));
 }

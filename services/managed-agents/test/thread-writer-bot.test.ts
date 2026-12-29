@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ThreadOpen, ThreadState } from "../src/actors/thread-writer/contract.js";
+import type { ThreadOpen, ThreadPost, ThreadState } from "../src/actors/thread-writer/contract.js";
 import { cursor } from "../src/durable/cursor.js";
+import type { Sql } from "../src/durable/sql.js";
+import { migrate } from "../src/durable/migrations.js";
+import { STEPS as SLACK_STEPS } from "../src/actors/slack/schema.js";
+import { writers } from "../src/actors/slack/writers.js";
 import { sqlite } from "./fixtures/sqlite.js";
+import before from "./fixtures/thread-writer-dbf0a9308.json" with { type: "json" };
 
 /**
  * A published bot's conversation written by its thread's writer (work 218, E2·W), over a Slack that keeps what lands,
@@ -36,6 +41,10 @@ class FakeSlack {
   fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const method = url.pathname.split("/").at(-1)!;
+    if (url.host === "files.test") {
+      await new Response(init!.body, { duplex: "half" } as ResponseInit).arrayBuffer();
+      return new Response("OK");
+    }
     const token = new Headers(init?.headers).get("authorization")!.replace("Bearer ", "");
     const args: Args = init?.body ? JSON.parse(String(init.body)) : Object.fromEntries(url.searchParams);
     this.calls.push({ at: Date.now() - START, token, method, args });
@@ -78,6 +87,8 @@ class FakeSlack {
         return { ok: true, messages: this.messages.filter((m) => m.root === args.ts) };
       case "conversations.history":
         return { ok: true, messages: this.messages.filter((m) => m.root === undefined) };
+      case "files.getUploadURLExternal":
+        return { ok: true, upload_url: "https://files.test/up", file_id: `F${++this.n}` };
       default:
         return { ok: true };
     }
@@ -100,20 +111,27 @@ const organization = {
   botAppToken: vi.fn(async (bot: string, team: string) => (team === "T1" && TOKENS[bot] ? { token: TOKENS[bot], user: `U-${TOKENS[bot]}` } : null)),
 };
 
+type Asked = Omit<NonNullable<ThreadOpen["asked"]>[number], "dispatched"> & { dispatched?: number };
+
 /** One writer's object, and the session's frames as its Computer tells them. */
 class Writer {
-  private db = sqlite();
-  private seq = 0;
+  readonly db: Sql;
+  seq = 0;
   private dispatched = 0;
   private instance = 0;
   private log: { id: string; seq: number; type: string; turnId: string; data: unknown }[] = [];
-  private object!: { open(o: ThreadOpen): Promise<void>; events(i: unknown): Promise<void>; deltas(i: unknown): Promise<void>; committed(i: unknown): Promise<void>; state(): Promise<ThreadState | null> };
-  constructor(readonly session: string, readonly thread: ThreadOpen["surface"]["thread"]) {}
+  private object!: { open(o: ThreadOpen): Promise<void>; events(i: unknown): Promise<void>; deltas(i: unknown): Promise<void>; committed(i: unknown): Promise<void>; state(): Promise<ThreadState | null>; post(p: ThreadPost): Promise<string>; detached(): Promise<void>; alarm(): Promise<void> };
+  /** What the session's log and its attachments hold: null, the bytes are not stored yet. */
+  bytes: Uint8Array | null = new Uint8Array(4);
+  constructor(readonly session: string, readonly thread: ThreadOpen["surface"]["thread"], db: Sql = sqlite()) {
+    this.db = db;
+  }
 
   async wake(): Promise<this> {
     const { ThreadWriterDurableObject } = await import("../src/actors/thread-writer/durable-object.js");
     // The object before this one is gone: it reads and writes nothing more.
     const mine = ++this.instance;
+    if (mine > 1) vi.clearAllTimers(); // with what it waited for, Slack's answers too
     const run = (query: string, args: unknown[]) => {
       if (mine !== this.instance) throw new Error("evicted");
       return this.db.exec(query, ...args);
@@ -130,19 +148,28 @@ class Writer {
         return { ok: true, events: this.log.filter((e) => e.seq > seq), hasMore: false, cursor: cursor.encode("e", [1, this.seq]) };
       },
     };
-    const env = { SLACK: { getByName: () => organization }, SESSION_LOG: { idFromName: (n: string) => n, get: () => log, getByName: () => log } };
+    const env = { SLACK: { getByName: () => organization }, SESSION_LOG: { idFromName: (n: string) => n, get: () => log, getByName: () => log }, ATTACHMENTS: { get: async () => this.bytes && { body: new Response(this.bytes).body } }, ATTACHMENTS_URL_KEY: "k" };
     this.object = new ThreadWriterDurableObject({ storage, waitUntil: (p: Promise<unknown>) => waited.push(p) } as unknown as DurableObjectState, env as never) as never;
     return this;
   }
 
   state = () => this.object.state();
 
-  open(turn: string, asked?: ThreadOpen["asked"]): Promise<void> {
+  detached = () => this.object.detached();
+  alarm = () => this.object.alarm();
+  post = (thread: ThreadPost["thread"], key: string, more: Partial<ThreadPost> = {}) => this.object.post({ org: "org_1", thread, method: "chat.postMessage", args: { text: key }, key, ...more });
+
+  /** `dispatched`: when the Computer dispatched it, by default after every turn opened so far. */
+  open(turn: string, asked?: Asked[], dispatched = this.dispatched + 1): Promise<void> {
+    this.dispatched = Math.max(this.dispatched, dispatched);
     return this.object.open({
-      org: "org_1", machine: "m_1", session: this.session, surface: { id: "sf_1", thread: this.thread }, epoch: 1, dispatched: ++this.dispatched, head: this.seq, seq: this.seq, turnId: turn,
-      about: { facts: { key: this.session, mode: "default", cwd: "/w" }, title: "A question", starter: "U-first" }, ...(asked ? { asked } : {}),
+      org: "org_1", machine: "m_1", session: this.session, surface: { id: "sf_1", thread: this.thread }, epoch: 1, dispatched, head: this.seq, seq: this.seq, turnId: turn,
+      about: { facts: { key: this.session, mode: "default", cwd: "/w" }, title: "A question", starter: "U-first" }, ...(asked ? { asked: asked.map((a) => ({ dispatched, ...a })) } : {}),
     });
   }
+
+  /** The turns it keeps the place of. */
+  kept = () => this.db.exec<{ turn: string }>("SELECT turn FROM asked ORDER BY dispatched").map((r) => r.turn);
 
   event = (turn: string, type: string, data: unknown) => this.together([[turn, type, data]]);
 
@@ -184,6 +211,7 @@ const direct = { team: "T1", channel: "D1", ts: null, bot: "th_docs" };
 
 beforeEach(async () => {
   Object.assign(slack, { calls: [], messages: [], lose: [], takes: 0 });
+  vi.clearAllMocks();
   lines = [];
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: START });
   vi.stubGlobal("fetch", slack.fetch);
@@ -312,5 +340,372 @@ describe("a direct message, which has one writer", () => {
     await dm.event("t2", "turn.completed", {});
     await tick(5_000);
     expect(slack.of("chat.postMessage").filter((c) => c.args.metadata.event_payload.key.includes("/card.")).map((c) => c.args.thread_ts)).toEqual(["1.1", "2.2"]);
+  });
+});
+
+const SPEC = { root: "c", elements: { c: { type: "Card", props: { title: "Release" }, children: [] } } };
+const question = (id: string) => ({ ask: { id, question: { questions: [{ id: "q", header: "Which", text: `Which, ${id}?`, options: [{ label: "A" }, { label: "B" }] }] } } });
+/** Where each thing that is not a reply was made: a card, an ask or a note by its name, a file by its title. */
+const places = () =>
+  slack.calls.flatMap(({ method, args }) => {
+    if (method === "files.completeUploadExternal") return [[args.files[0].title, args.thread_ts]];
+    const key: string = args.metadata?.event_payload?.key ?? "";
+    return method === "chat.postMessage" && /\/(card|ask|note)\./.test(key) ? [[key.split("/")[1]!.replace(/^card.*/, "card"), args.thread_ts]] : [];
+  });
+
+describe("where a turn's things go", () => {
+  /** t1 asked under 1.1 and is over, t2 runs under 2.2. */
+  async function second() {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("t1", [{ turn: "t1", root: "1.1" }]);
+    await dm.answer("t1", "one", 1, 3);
+    await dm.open("t2", [{ turn: "t2", root: "2.2" }]);
+    await dm.event("t2", "message.received", { input: "two" });
+    return dm;
+  }
+  const things: [string, string, unknown, string][] = [
+    ["a file", "attachment.shared", { attachment: { id: "at_1", name: "a.txt", bytes: 4 }, caption: null, title: null, alt: null }, "a.txt"],
+    ["a card", "card.posted", { card: { id: "cd_1", spec: SPEC, catalog: "1" } }, "card"],
+    ["an ask", "ask.opened", question("ak_1"), "ask.ak_1"],
+  ];
+
+  it.each(things)("%s that the log tells late goes where its own turn was asked, also after an eviction", async (_what, type, data, name) => {
+    const dm = await second();
+    await dm.wake();
+    await dm.event("t1", type, data);
+    await tick(5_000);
+    expect(places()).toEqual([[name, "1.1"]]);
+  });
+
+  it.each(things)("%s still to be sent when the next turn begins, and when the object is evicted, goes where it was asked", async (what, type, data, name) => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("t1", [{ turn: "t1", root: "1.1" }]);
+    await dm.event("t1", "message.received", { input: "one" });
+    if (what === "a file") dm.bytes = null;
+    else slack.takes = 60_000; // the reply before it is under way, and it goes below that
+    await dm.event("t1", "message.completed", { blockId: "b1", text: "w1 " });
+    await dm.event("t1", type, data);
+    await dm.event("t1", "turn.completed", {});
+    await dm.open("t2", [{ turn: "t2", root: "2.2" }]);
+    await dm.event("t2", "message.received", { input: "two" });
+    Object.assign(slack, { calls: [], takes: 0 });
+    await dm.wake();
+    dm.bytes = new Uint8Array(4);
+    await dm.event("t2", "message.completed", { blockId: "b2", text: "w2 " });
+    await dm.event("t2", "turn.completed", {});
+    await tick(200_000);
+    expect(new Set(places().map(String))).toEqual(new Set([`${name},1.1`]));
+    expect(slack.shown.find((m) => m.words === "w2")!.root).toBe("2.2");
+  });
+
+  it("an ask closed long after more turns than are kept is taken away where it stands, and its turn is kept only until then", async () => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("t0", [{ turn: "t0", root: "1.1" }]);
+    await dm.event("t0", "message.received", { input: "one" });
+    await dm.event("t0", "ask.opened", question("ak_1"));
+    await dm.event("t0", "turn.completed", {});
+    for (let n = 1; n <= 60; n++) {
+      await dm.open(`t${n}`, [{ turn: `t${n}` }]);
+      await dm.together([[`t${n}`, "message.received", { input: "more" }], [`t${n}`, "message.completed", { blockId: `b${n}`, text: "w1 " }], [`t${n}`, "turn.completed", {}]]);
+      await tick(2_000);
+    }
+    // The turn that runs, the 50 before it, and the one whose ask is open.
+    expect(dm.kept()).toEqual(["t0", ...Array.from({ length: 51 }, (_, i) => `t${i + 10}`)]);
+    await dm.wake();
+    slack.calls = [];
+    await dm.event("t0", "ask.closed", { ask: { ...question("ak_1").ask, status: "answered", answer: { answers: [{ questionId: "q", choices: ["A"] }] }, closedBy: { name: "Ann" } } });
+    await tick(5_000);
+    const ask = slack.messages.find((m) => /ask\./.test(JSON.stringify(m.metadata ?? "")))!;
+    expect(ask.root).toBe("1.1");
+    expect(slack.calls.map((c) => [c.method, c.args.ts])).toEqual([["chat.delete", ask.ts]]);
+    await dm.open("t61", [{ turn: "t61" }]);
+    await dm.answer("t61", "and", 1, 2);
+    expect(dm.kept()).not.toContain("t0");
+    expect(dm.kept()).toHaveLength(51);
+  }, 30_000);
+
+  it("the note that a message waits behind a running step goes where that message was sent, also from an object that woke", async () => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("t1", [{ turn: "t1", root: "1.1" }]);
+    await dm.event("t1", "message.received", { input: "one" });
+    await dm.event("t1", "tool.started", { callId: "c1", toolName: "Bash", input: { command: "sleep 100" } });
+    await dm.open("t2", [{ turn: "t2", root: "2.2" }]);
+    await dm.event("t2", "message.received", { input: "two" });
+    await dm.wake();
+    await dm.open("t3", [{ turn: "t3", root: "3.3" }]);
+    await tick(20_000);
+    expect(places().map(([name, root]) => [name!.split(".")[0], root])).toEqual([["note", "2.2"]]);
+  });
+
+  it("a turn nobody asked for answers where the one before it was asked, also when another is waiting", async () => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("t1", [{ turn: "t1", root: "1.1" }]);
+    await dm.answer("t1", "one", 1, 3);
+    await dm.wake();
+    await dm.event("s1", "message.completed", { blockId: "b", text: "w7 w8 " });
+    await dm.event("s1", "turn.completed", {});
+    await tick(5_000);
+    expect(slack.shown.map((m) => [m.root, m.words])).toEqual([["1.1", "w1 w2 w3"], ["1.1", "w7 w8"]]);
+  });
+
+  it("the main app's writer keeps nothing of it", async () => {
+    const main = await new Writer("cs_main", channel()).wake();
+    for (const t of ["t1", "t2"]) {
+      await main.open(t);
+      await main.answer(t, "hello", 1, 5);
+    }
+    expect(main.kept()).toEqual([]);
+    const { fold } = (await main.state())! as { fold: { saved: object } };
+    expect(Object.keys(fold.saved)).not.toContain("turns");
+  });
+});
+
+describe("an `open` overtaken on its way", () => {
+  const said = (dm: Writer, turn: string, text: string): Promise<void> => dm.together([[turn, "message.received", { input: turn }], [turn, "message.completed", { blockId: `b-${turn}`, text }], [turn, "turn.completed", {}]]);
+  const shown = () => slack.shown.map((m) => [m.root, m.words]);
+
+  it("B's before A's: A's words wait for A's place, and each goes to its own", async () => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("B", [{ turn: "B", root: "2.2" }], 2);
+    await said(dm, "A", "w1 ");
+    await tick(3_000);
+    expect(slack.calls).toEqual([]);
+    await dm.open("A", [{ turn: "A", root: "1.1" }], 1);
+    await said(dm, "B", "w2 ");
+    await tick(5_000);
+    expect(shown()).toEqual([["1.1", "w1"], ["2.2", "w2"]]);
+    expect([status("1.1"), status("2.2")]).toEqual(["active", "active"]);
+  });
+
+  it("A's late, then C: all three are answered where they were asked, and A's is not taken for the latest", async () => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("B", [{ turn: "B", root: "2.2" }], 2);
+    await dm.open("A", [{ turn: "A", root: "1.1" }], 1);
+    await dm.open("C", [{ turn: "C" }], 3);
+    expect(dm.kept()).toEqual(["A", "B", "C"]);
+    for (const [turn, text] of [["A", "w1 "], ["B", "w2 "], ["C", "w3 "]] as const) await said(dm, turn, text);
+    await tick(8_000);
+    expect(shown().sort()).toEqual([["1.1", "w1"], ["2.2", "w2"], [undefined, "w3"]].sort());
+    expect([status("1.1"), status("2.2")]).toEqual(["active", "active"]);
+  });
+
+  it("B's events before B's open, on a feed that ran A: nothing of B is shown under A", async () => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("A", [{ turn: "A", root: "1.1" }]);
+    await dm.answer("A", "one", 1, 3);
+    await dm.together([["B", "message.received", { input: "two" }], ["B", "message.completed", { blockId: "b", text: "w9 " }]]);
+    await tick(2_000);
+    expect(shown()).toEqual([["1.1", "w1 w2 w3"]]);
+    await dm.open("B", [{ turn: "B", root: "2.2" }]);
+    await dm.event("B", "turn.completed", {});
+    await tick(5_000);
+    expect(shown()).toEqual([["1.1", "w1 w2 w3"], ["2.2", "w9"]]);
+    expect([status("1.1"), status("2.2")]).toEqual(["active", "active"]);
+  });
+
+  it("one that never comes: after 30 s its words are lost, said, and shown nowhere else; the next turn is answered", async () => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("A", [{ turn: "A", root: "1.1" }]);
+    await dm.answer("A", "one", 1, 3);
+    await said(dm, "B", "w9 ");
+    await tick(40_000);
+    expect(shown()).toEqual([["1.1", "w1 w2 w3"]]);
+    expect(lines).toContainEqual(expect.objectContaining({ event: "thread.no_place", public_turn_id: "B" }));
+    await dm.open("C", [{ turn: "C", root: "3.3" }]);
+    await dm.answer("C", "three", 4, 6);
+    expect(shown().at(-1)).toEqual(["3.3", "w4 w5 w6"]);
+  });
+
+  it("each wait ends after 30 s, however many turns are waited for at once", async () => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    await dm.open("A", [{ turn: "A", root: "1.1" }]);
+    const { fed } = (dm as unknown as { object: { fed: { place(whose: { turn: string }): Promise<unknown> } } }).object;
+    const ended: unknown[] = [];
+    for (let n = 0; n < 120; n++) void fed.place({ turn: `lost-${n}` }).then((at) => ended.push(at));
+    await tick(29_000);
+    expect(ended).toEqual([]);
+    await tick(1_500);
+    expect(ended).toEqual(Array(120).fill(undefined));
+  });
+});
+
+describe("a post handed to a writer", () => {
+  const refusals = () => lines.filter((l) => l.event === "thread.post_refused").map((l) => l.code);
+
+  it.each<[string, boolean, { bot?: string }]>([["the main app", false, {}], ["the main app", true, {}], ["another bot", false, { bot: "th_ops" }], ["another bot", true, { bot: "th_ops" }]])("naming %s is refused by a bot's writer (woken: %s), which writes on as its own", async (_who, cold, who) => {
+    const docs = await new Writer("cs_docs", channel("th_docs")).wake();
+    await docs.open("t1", [{ turn: "t1" }]);
+    if (cold) await docs.wake();
+    expect(await docs.post({ team: "T1", channel: "C1", ts: ROOT, ...who }, "k1")).toBe("refused");
+    expect(refusals()).toEqual(["wrong_place"]);
+    expect(docs.db.exec("SELECT * FROM _owed")).toEqual([]);
+    expect(await docs.post(channel("th_docs"), "k2")).toBe("taken");
+    await docs.answer("t1", "hi", 1, 3);
+    expect(new Set(slack.calls.map((c) => c.token))).toEqual(new Set(["token-docs"]));
+    expect(slack.of("chat.postMessage").map((c) => c.args.text)).toEqual(["k2"]);
+  });
+
+  it.each([{ team: "T2" }, { channel: "C2" }, { ts: "9.9" }, { ts: null }])("for another place (%o), organization or channel is refused", async (other) => {
+    const docs = await new Writer("cs_docs", channel("th_docs")).wake();
+    await docs.open("t1", [{ turn: "t1" }]);
+    expect(await docs.post({ ...channel("th_docs"), ...other }, "k1")).toBe("refused");
+    expect(await docs.post(channel("th_docs"), "k1", { org: "org_2" })).toBe("refused");
+    expect(await docs.post(channel("th_docs"), "k1", { args: { channel: "C2", text: "k1" } })).toBe("refused");
+    expect(slack.calls).toEqual([]);
+  });
+
+  it("is compared again when it is sent: one kept for another place before is dropped by the object that wakes", async () => {
+    const docs = await new Writer("cs_docs", channel("th_docs")).wake();
+    await docs.open("t1", [{ turn: "t1" }]);
+    for (const [n, bot] of [undefined, "th_ops"].entries()) {
+      docs.db.exec("INSERT INTO _owed (grp, key, call, body, at) VALUES (?, ?, 'post', ?, 0)", `g${n}`, `g${n}`, JSON.stringify({ org: "org_1", thread: channel(bot), method: "chat.postMessage", args: { text: "x" }, key: `g${n}` }));
+    }
+    docs.db.exec("UPDATE _alarm SET at = 0");
+    docs.db.exec("INSERT INTO _alarm (purpose, at) VALUES ('owed', 0) ON CONFLICT DO UPDATE SET at = 0");
+    await docs.wake();
+    await docs.alarm();
+    await tick(1_000);
+    expect(docs.db.exec("SELECT * FROM _owed")).toEqual([]);
+    expect(refusals()).toEqual(["wrong_place", "wrong_place"]);
+    expect(slack.calls).toEqual([]);
+    await docs.answer("t1", "hi", 1, 3);
+    expect(new Set(slack.calls.map((c) => c.token))).toEqual(new Set(["token-docs"]));
+  });
+
+  it("by the main app for a thread its runner writes is answered as before, and a bot's is not taken there", async () => {
+    const main = await new Writer("cs_main", channel()).wake();
+    await main.open("t1");
+    expect(await main.post(channel(), "k")).toBe("not_holder");
+    expect(await main.post(channel("th_docs"), "k")).toBe("refused");
+    await main.wake();
+    expect(await main.post(channel(), "k")).toBe("not_holder");
+    expect(slack.calls).toEqual([]);
+  });
+});
+
+describe("the bot's app taken out of Slack", () => {
+  const app = (token: string | null) => organization.botAppToken.mockImplementation(async () => (token ? { token, user: "U-new" } : null));
+  afterEach(() => void organization.botAppToken.mockImplementation(async (bot, team) => (team === "T1" && TOKENS[bot] ? { token: TOKENS[bot], user: `U-${TOKENS[bot]}` } : null)));
+
+  it("ends what a warm writer sends at once, though Slack still takes the old token; another app's is used when it comes", async () => {
+    const docs = await new Writer("cs_docs", channel("th_docs")).wake();
+    await docs.open("t1", [{ turn: "t1" }]);
+    await docs.answer("t1", "hi", 1, 3);
+    app(null);
+    await docs.detached();
+    const before = slack.calls.length;
+    await docs.open("t2", [{ turn: "t2" }]);
+    await docs.answer("t2", "hi", 4, 6);
+    await docs.post(channel("th_docs"), "late");
+    await tick(5_000);
+    expect(slack.calls).toHaveLength(before);
+    app("token-new");
+    await docs.open("t3", [{ turn: "t3" }]);
+    await docs.answer("t3", "hi", 7, 9);
+    expect(new Set(slack.calls.slice(before).map((c) => c.token))).toEqual(new Set(["token-new"]));
+  });
+
+  it("is learned at the next open too, when the word of it was lost, and that open does not wait for the answer", async () => {
+    const docs = await new Writer("cs_docs", channel("th_docs")).wake();
+    await docs.open("t1", [{ turn: "t1" }]);
+    await docs.answer("t1", "hi", 1, 3);
+    const answer = Promise.withResolvers<null>();
+    organization.botAppToken.mockImplementation(() => answer.promise);
+    await docs.open("t2", [{ turn: "t2" }]); // resolves with the question still out
+    answer.resolve(null);
+    await tick(0);
+    const before = slack.calls.length;
+    await docs.answer("t2", "hi", 4, 6);
+    expect(slack.calls).toHaveLength(before);
+  });
+
+  it("is not undone by an answer asked for before it", async () => {
+    const docs = await new Writer("cs_docs", channel("th_docs")).wake();
+    const old = Promise.withResolvers<{ token: string; user: string }>();
+    organization.botAppToken.mockImplementationOnce(() => old.promise);
+    await docs.open("t1", [{ turn: "t1" }]);
+    app(null);
+    await docs.detached();
+    old.resolve({ token: "token-docs", user: "U" });
+    await docs.answer("t1", "hi", 1, 3);
+    expect(slack.calls).toEqual([]);
+  });
+
+  it("ends a file that waits for its bytes", async () => {
+    const docs = await new Writer("cs_docs", channel("th_docs")).wake();
+    await docs.open("t1", [{ turn: "t1" }]);
+    await docs.event("t1", "message.received", { input: "hi" });
+    docs.bytes = null;
+    await docs.event("t1", "attachment.shared", { attachment: { id: "at_1", name: "a.txt", bytes: 4 }, caption: null, title: null, alt: null });
+    await tick(500);
+    app(null);
+    await docs.detached();
+    docs.bytes = new Uint8Array(4);
+    await tick(10_000);
+    expect(slack.calls.filter((c) => c.method.startsWith("files."))).toEqual([]);
+  });
+});
+
+/**
+ * What the writer as it was at dbf0a9308 (before a place named its app) left in its database, in the middle of the main
+ * app's turn t1: a stream open, a step running, a lost reply owed to the log and, where the platform writes, a post owed.
+ */
+describe("a writer from before bots had one", () => {
+  const load = (as: keyof typeof before): Sql => {
+    const db = sqlite();
+    for (const statement of before[as]) db.exec(statement);
+    return db;
+  };
+  const rows = (db: Sql) => Object.fromEntries(["thread", "_created", "_owed", "_alarm", "lost_gone", "retired"].map((t) => [t, db.exec<Args>(`SELECT * FROM ${t}`)]));
+
+  it.each(["runner", "platform"] as const)("written by the %s comes through as it was, and its turn goes on", async (holder) => {
+    const db = load(holder);
+    const was = rows(db);
+    expect(was).toMatchObject({ thread: [{ holder, cursor: 3, dispatched: 1, fold: expect.stringContaining("run-1") }], _owed: [{ call: "lost" }, ...(holder === "platform" ? [{ call: "post" }] : [])] });
+    if (holder === "platform") slack.messages.push({ ts: was._created!.find((c) => c.key === "cs_old/t1.1")!.id, token: "token-main", root: ROOT, text: "w1 w2 ", open: true, user: "U-token-main" });
+    vi.setSystemTime(START + 5_000);
+    const main = await new Writer("cs_old", channel(), db).wake();
+    expect(await main.state()).toMatchObject({ holder, thread: channel(), fold: JSON.parse(was.thread![0]!.fold) });
+    expect(rows(db)).toEqual({ ...was, thread: [{ ...was.thread![0], bot: null }] });
+    expect(db.exec("SELECT applied FROM _migrations")).toEqual([{ applied: 8 }]);
+
+    main.seq = 3;
+    const owed = main.alarm(); // sent beside the turn
+    await main.event("t1", "tool.completed", { callId: "c1", output: "" });
+    await main.event("t1", "message.completed", { blockId: "b2", text: "w3 " });
+    await main.event("t1", "turn.completed", {});
+    await tick(200_000);
+    await owed;
+    expect(main.kept()).toEqual([]);
+    expect(organization.botAppToken).not.toHaveBeenCalled();
+    if (holder === "runner") {
+      expect(slack.calls).toEqual([]);
+      expect(lines.filter((l) => l.event === "shadow.call").map((l) => l.method)).toEqual(expect.arrayContaining(["chat.stopStream", "chat.update"]));
+    } else {
+      expect(new Set(slack.calls.map((c) => c.token))).toEqual(new Set(["token-main"]));
+      expect(slack.messages[0]).toMatchObject({ text: expect.stringMatching(/w1 w2.*w3/), open: false });
+      expect(slack.of("chat.postMessage").map((c) => c.args.text)).toEqual(["kept"]);
+    }
+  });
+
+  it("of a deleted session stays retired", async () => {
+    const db = load("retired");
+    const main = await new Writer("cs_old", channel(), db).wake();
+    await main.open("t2");
+    await main.answer("t2", "hi", 1, 3);
+    expect(await main.state()).toBeNull();
+    expect(await main.post(channel(), "k")).toBe("gone");
+    expect(rows(db)).toMatchObject({ thread: [], retired: [{ k: 1 }], _owed: [], _alarm: [] });
+    expect(slack.calls).toEqual([]);
+  });
+
+  it("is still the one its session claims, in the organization's Slack", () => {
+    const db = sqlite();
+    migrate(db, SLACK_STEPS.slice(0, -1));
+    db.exec("INSERT INTO writer (session_id, id) VALUES ('cs_old', 'w_1')");
+    db.exec("INSERT INTO writer (session_id, gone) VALUES ('cs_gone', 1)");
+    migrate(db, SLACK_STEPS);
+    expect([writers.idOf(db, "cs_old"), writers.idOf(db, "cs_gone")]).toEqual(["w_1", undefined]);
+    expect(db.exec("SELECT bot FROM writer")).toEqual([{ bot: null }, { bot: null }]);
   });
 });

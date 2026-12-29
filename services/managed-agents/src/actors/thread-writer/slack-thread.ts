@@ -1,5 +1,7 @@
 // One place in Slack (a thread, or a direct message) as the place `Dispatch` sends to (durable/dispatch.ts):
-// how a call to Slack ended, and whether what a create made is there. It keeps nothing but the bot's token, in memory.
+// how a call to Slack ended, and whether what a create made is there. It keeps nothing but the bot's token, in memory,
+// and only while the app is there: asked again beside each `open` (`refresh`), and dropped when the app is taken out
+// (`detached`), so that nothing is sent as an app that was removed here, also where Slack would still take it.
 
 import { fileCalls, type SlackFile } from "../../../../../computer/contracts/slack/file-calls.js";
 import { fixedLength } from "../../attachments/store.js";
@@ -49,12 +51,36 @@ const EVENT = "opencomputer_message";
 
 export class SlackPlace implements Pick<Outside, "call" | "find"> {
   private bot: Bot | undefined;
+  /** Questions for the bot, numbered; an answer counts when none to a later one was taken. */
+  private asked = 0;
+  private answered = 0;
+  private detaches = 0;
 
   constructor(private readonly o: ThreadAccess) {}
 
   /** Have the token before the first call needs it. */
   async ready(): Promise<void> {
-    this.bot ??= (await this.o.bot()) ?? undefined;
+    while (!this.bot) {
+      const { detaches } = this;
+      await this.refresh();
+      if (detaches === this.detaches) return;
+    }
+  }
+
+  /** Ask whose app is there now. No send waits for it: until it is answered the one kept is used. One that fails changes nothing. */
+  async refresh(): Promise<void> {
+    const n = ++this.asked;
+    const bot = await this.o.bot();
+    if (n <= this.answered) return;
+    this.answered = n;
+    this.bot = bot ?? undefined;
+  }
+
+  /** The app was taken out, or another came: what is still to be sent asks for the bot again, and an answer from before is not taken. */
+  detached(): void {
+    this.bot = undefined;
+    this.answered = this.asked;
+    this.detaches += 1;
   }
 
   call(call: Call, current: () => boolean = () => true): Promise<Reply> {
@@ -69,11 +95,13 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
   upload(file: SlackFile, stored: () => Promise<ReadableStream | null>): () => Promise<Reply> {
     const from = Date.now();
     return () =>
-      this.asBot(async (bot) => {
+      this.asBot(async () => {
         const bytes = await stored().catch(() => null);
         const waited = Date.now() - from;
         if (!bytes) return waited < STORING_MS ? { did: "limited", ms: askAgain(waited), storing: true } : { did: "refused", code: "not_stored" };
-        const reply = await this.put(bot, file, bytes);
+        // The app may have gone while the bytes were waited for.
+        await this.ready().catch(() => undefined);
+        const reply: Reply = this.bot ? await this.put(this.bot, file, bytes) : { did: "refused", code: "not_connected" };
         if (!bytes.locked) await bytes.cancel().catch(() => undefined);
         return reply;
       });
@@ -116,9 +144,9 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
     const reply = await attempt(used);
     if (reply.did !== "refused" || !TOKEN_REFUSED.has(reply.code)) return reply;
     // The workspace may have been connected again since the token was read.
-    this.bot = undefined;
+    if (this.bot === used) this.bot = undefined;
     await this.ready().catch(() => undefined);
-    const fresh = this.bot as Bot | undefined;
+    const fresh = this.bot;
     return fresh && fresh.token !== used.token ? attempt(fresh) : reply;
   }
 

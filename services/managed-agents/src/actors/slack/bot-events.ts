@@ -14,6 +14,7 @@ import { appSecrets, beingMade, type BotAppsAt, forgetNotices, secretContext } f
 import { POST_SCHEDULE } from "./outbox.js";
 import { settings } from "./tables.js";
 import { mayHave } from "./whom.js";
+import { writers } from "./writers.js";
 
 /** One request Slack sent to an app's address: the untouched body and what signs it. */
 export interface BotDelivery {
@@ -256,7 +257,11 @@ export async function checkBotApp(at: BotAppsAt, attempt: string): Promise<void>
 
 /** Its secrets stay: the app is still in Slack's list, and its owner can allow it again. */
 export function gone(at: BotAppsAt, attempt: string, app: { bot: string; sealed: string }): void {
-  const was = at.sql.exec("UPDATE bot_apps SET state = 'failed', failure = 'removed_from_slack', since = ?, bot_token = NULL WHERE attempt = ? AND bot_token = ? RETURNING bot", Date.now(), attempt, app.sealed);
+  const was = at.sql.transaction(() => {
+    const out = at.sql.exec("UPDATE bot_apps SET state = 'failed', failure = 'removed_from_slack', since = ?, bot_token = NULL WHERE attempt = ? AND bot_token = ? RETURNING bot", Date.now(), attempt, app.sealed);
+    if (out.length) writers.detached(at.sql, app.bot);
+    return out;
+  });
   if (!was.length) return;
   forgetNotices(at.sql);
   console.log(JSON.stringify({ level: "info", event: "slack.bot_app_removed", bot: app.bot, attempt }));

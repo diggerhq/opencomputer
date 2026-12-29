@@ -24,7 +24,7 @@ import { loadCatalog } from "./card-catalog.cjs";
 import { Fed } from "./fed.js";
 import type { At, FedDelta, FedEvent, FeedOptions } from "./feed.js";
 import { LOST, lostDue, oweLost, reportLost, sendLost, type LostRecord } from "./lost.js";
-import { owePost, sendPost, took } from "./posts.js";
+import { misplaced, owePost, sendPost, took } from "./posts.js";
 import { SlackPlace } from "./slack-thread.js";
 import { STEPS, bind, erase, holds, read, retired } from "./store.js";
 
@@ -64,7 +64,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       emit: this.emit,
       card: renderCard,
       log: (session, after) => this.log(session, after),
-      place: (state) => this.to(state.org, state.thread),
+      place: (state) => this.to(state),
       stored: async (state, attachment) => (await attachmentsOf(this.env)?.read(attachmentKey(state.org, state.session, attachment))) ?? null,
       // Owed to the session's log through the outbox (lost.ts), and said here, whether or not the machine ever takes it.
       lost: async (state, key, lost) => {
@@ -107,11 +107,11 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       // A late one's turn may still be to answer. Before the feed, which may send for it at once.
       if ((!refused || refused === "late") && input.asked) keepAsked(this.sql, input.asked);
       // A later turn's is here already, and armed what this one would: taken, so that it is owed no more.
-      if (refused === "late") return false;
+      if (refused === "late") return undefined;
       // Not this writer's session, or a deleted one: nothing is folded, armed or read for it.
       if (refused) {
         this.emit("thread.open_refused", { reason: refused }, "warn");
-        return false;
+        return undefined;
       }
       this.org = input.org;
       lost = lostDue(this.sql, input.session);
@@ -120,12 +120,17 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       // What is said from here on may be lost: the log is read again while the turn runs (the outbox's alarm, shared).
       alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
       // An owed `open` of a turn the fold has passed and left: no message of it is still to open, so none is got ahead.
-      if (!live || read(this.sql)?.holder !== "platform") return false;
-      this.to(input.org, input.surface.thread).dispatch.ahead();
-      return true;
+      const now = read(this.sql);
+      if (!live || now?.holder !== "platform") return undefined;
+      const place = this.to(now);
+      place.dispatch.ahead();
+      return place;
     });
-    // The token too is there before the first text needs it.
-    if (platform) this.ctx.waitUntil(this.to(input.org, input.surface.thread).slack.ready().catch(() => undefined));
+    // Calls of this turn that came before it.
+    if (input.asked) this.fed.placed();
+    // The token too is there before the first text needs it, and is the app's that is in Slack now. Beside the turn:
+    // neither this `open` nor a send waits for the answer.
+    if (platform) this.ctx.waitUntil(platform.slack.refresh().catch(() => undefined));
     // Not waited for: the turn does not wait for what an earlier one could not show.
     if (lost) this.ctx.waitUntil(this.sendOwed());
   }
@@ -179,9 +184,14 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     return { reset };
   }
 
-  async post(input: ThreadPost): Promise<"taken" | "not_holder" | "gone"> {
+  async post(input: ThreadPost): ReturnType<ThreadWriterRpc["post"]> {
     this.stored();
     if (retired(this.sql)) return "gone";
+    const wrong = misplaced(read(this.sql), input);
+    if (wrong) {
+      this.emit("thread.post_refused", { method: input.method, code: wrong }, "warn");
+      return "refused";
+    }
     if (!took(this.sql, input)) {
       if (read(this.sql)?.holder !== "platform") return "not_holder";
       owePost(this.sql, input);
@@ -226,6 +236,10 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     reportLost(this.sql, this.emit);
   }
 
+  async detached(): Promise<void> {
+    this.place?.slack.detached();
+  }
+
   async state(): Promise<ThreadState | null> {
     return this.ready ? read(this.sql) : null;
   }
@@ -237,7 +251,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
         async (owes, body) => {
           if (owes === LOST) return sendLost(this.sql, body as LostRecord, (lost) => this.record(lost), this.emit, () => retired(this.sql));
           const post = body as ThreadPost;
-          const refused = await sendPost(this.to(post.org, post.thread).dispatch, post);
+          const state = read(this.sql);
+          const refused = !state || misplaced(state, post) ? "wrong_place" : await sendPost(this.to(state).dispatch, post);
           if (refused !== undefined) this.emit("thread.post_refused", { method: post.method, code: refused }, "warn");
         },
         Date.now(),
@@ -254,8 +269,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     return computerOf(this.env, state.machine).record({ idempotencyKey, params });
   }
 
-  /** The thread in Slack, and the one queue to it. One object is one thread, so they are made once. */
-  private to(org: string, thread: ThreadOpen["surface"]["thread"]): { slack: SlackPlace; dispatch: Dispatch } {
+  /** The thread in Slack, and the one queue to it: the stored one's, never a caller's. A row's place is for good, so they are made once. */
+  private to({ org, thread }: ThreadState): { slack: SlackPlace; dispatch: Dispatch } {
     if (this.place) return this.place;
     this.org = org;
     const slack = new SlackPlace({

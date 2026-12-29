@@ -1448,7 +1448,7 @@ describe("a session's thread writer (design 029, S6)", () => {
 
   const [slackSeam, writerSeam] = [
     <T>(org: string, fn: (o: { sendOwed(call: string, body: unknown): Promise<void>; origin(...a: unknown[]): unknown }) => T) => runInDurableObject(slackOf(org), (o) => fn(o as never)),
-    <T>(id: string, fn: (exec: Exec, o: { to(org: string, thread: object): { slack: { call: unknown } } }) => T | Promise<T>) =>
+    <T>(id: string, fn: (exec: Exec, o: { to(state: { org: string; thread: object }): { slack: { call: unknown } } }) => T | Promise<T>) =>
       runInDurableObject(writerOf(id), (o, state) => fn((q, ...p) => state.storage.sql.exec(q, ...(p as never[])).toArray() as Record<string, unknown>[], o as never)),
   ];
   const opened = (org: string, key: string, session: string) => {
@@ -1463,7 +1463,7 @@ describe("a session's thread writer (design 029, S6)", () => {
     await writerSeam(id, (exec, o) => {
       exec("UPDATE thread SET holder = 'platform', generation = 1");
       const [t, c, ts] = key.split(":");
-      o.to(org, { team: t, channel: c, ts }).slack.call = async (call: { method: string; args: { text?: string } }) => {
+      o.to({ org, thread: { team: t, channel: c, ts } }).slack.call = async (call: { method: string; args: { text?: string } }) => {
         if (call.method === "chat.postMessage") posts.push(call.args.text!);
         return reply(call.args.text ?? "");
       };
@@ -1576,6 +1576,20 @@ describe("a session's thread writer (design 029, S6)", () => {
     });
     expect(await left(id)).toEqual(erased);
     expect(posts).toHaveLength(1);
+  });
+
+  it("refuses a post for another place than its own, and Slack's own object does not send it instead", async () => {
+    const org = "org_misplaced";
+    const calls = await recordSlack(org);
+    const key = await thread(org, "9.5", "cs_a");
+    const { id, posts } = await holding(org, key, "cs_a");
+    const byWriter = (at: string) =>
+      slackSeam(org, (o) => (o as unknown as { byWriter(post: object, writer: object): Promise<boolean> }).byWriter({ method: "chat.postMessage", body: { channel, thread_ts: at.split(":")[2], text: at } }, { id, thread: at, key: at }));
+    expect(await byWriter(`${team}:${channel}:9.6`)).toBe(true);
+    expect(await byWriter(key)).toBe(true);
+    await until(async () => posts.length === 1);
+    expect(posts).toEqual([key]);
+    expect((await calls()).filter(([m]) => m === "chat.postMessage")).toEqual([]);
   });
 
   it("takes the platform's posts where it holds the thread; where the runner does, Slack's own object sends them", async () => {
