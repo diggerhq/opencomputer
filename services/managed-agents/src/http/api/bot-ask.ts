@@ -37,7 +37,7 @@ export async function botAsk(c: { request: Request; env: ActorEnv; p: Principal;
     return raise({ kind, name: id, entry: found === "none" ? null : { ...found, rights: "read" } });
   }
   const found = await computer.connectionToAsk({ member: start.owner, service: id, bot: start.bot, used: start.used });
-  if (found === "no_service") return out.error(400, "invalid_request", "No such service.", { field: "id" });
+  if (found === "no_service") return out.error(400, "invalid_request", "A bot's owner can be asked for a built-in service only.", { field: "id", reason: "not_a_service" });
   const name = serviceName(id);
   if (found === "given") return given(`use ${name}`);
   return raise({ kind: "connection", name, entry: found === "none" ? null : { id: found.id, label: `${name} as ${found.displayName ?? found.label}`, rights: "use" } });

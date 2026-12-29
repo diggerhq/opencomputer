@@ -205,6 +205,15 @@ export function usePlaces(base: Places) {
   return [places, change] as const
 }
 
+export const UNREAD = 'Where it works can’t be read right now.'
+
+/** Where it works as last read: a read that fails does not take an open dialog, and what it says, away. */
+export function useLastRead(grants: Grant[] | null) {
+  const [last, setLast] = useState(grants)
+  if (grants && grants !== last) setLast(grants)
+  return grants ?? last
+}
+
 /** What ticking comes to, said before it is done. */
 export function outcome(places: Places, grants: Grant[], org: string) {
   const bots = count(grants, 'bot')

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight } from 'lucide-react'
 import { ApiError } from '@/api/client'
@@ -24,12 +25,17 @@ import {
   type Connection,
   type Connector,
   type Grant,
+  type Tool,
   type Tools,
 } from './api'
 import { changes, marked, type Input, type Piece } from './describe'
+import { refusal, toolsMoved } from './refusal'
 
 const BOX =
   'rounded-lg border px-3 py-2.5 text-xs text-pretty whitespace-pre-wrap break-words'
+
+/** Longer than a double click: one that began before the words were there does not say yes to them. */
+const UNSEEN_MS = 700
 
 /** Tools whose server describes them differently from what was chosen, one at a time. */
 export function ToolChanged({
@@ -49,20 +55,35 @@ export function ToolChanged({
   const reread = useReread()
   const { name } = connector
   const changed = inventory.tools.filter(isChanged)
-  const tool = changed[0]
+  // The tool as the person was shown it: words that come meanwhile never take its place unasked.
+  const [tool, setTool] = useState<Tool | undefined>(changed[0])
   const answer = useMutation({
-    mutationFn: ({ digest, use }: { digest: string; use: boolean }) =>
+    mutationFn: ({ tool, use }: { tool: Tool; use: boolean }) =>
       use
-        ? chooseTools(connection.id, inventory.revision, [digest])
-        : takeBackTools(connection.id, [digest]),
+        ? chooseTools(connection.id, inventory.revision, [tool.digest])
+        : // By what was chosen, which holds however often the server changes the tool.
+          takeBackTools(connection.id, [tool.previous?.digest ?? tool.digest]),
     onSuccess: async (now) => {
       client.setQueryData(toolsKey(connection.id), now)
-      if (!now.tools.some(isChanged)) onClose()
+      const next = now.tools.find(isChanged)
+      setTool(next)
+      if (!next) onClose()
       await reread()
     },
     onError: () => reread(),
   })
+  // Opened on a read from before the change, there was nothing to show, and so nothing to take the place of.
+  if (!tool && changed[0] && !answer.isPending) setTool(changed[0])
   if (!tool?.previous) return <Nothing name={name} onClose={onClose} />
+
+  const latest = changed.find((t) => t.name === tool.name)
+  const moved =
+    latest?.digest !== tool.digest ||
+    latest.previous?.digest !== tool.previous.digest
+  const lookAgain = () => {
+    setTool(latest ?? changed[0])
+    answer.reset()
+  }
 
   const before = tool.previous.definition.description ?? ''
   const now = tool.definition.description ?? ''
@@ -81,8 +102,6 @@ export function ToolChanged({
     ...(has(grants, 'everyone') ? ['everyone else'] : []),
     ...(has(grants, 'bot') ? ['bots'] : []),
   ]
-  const moved =
-    answer.error instanceof ApiError && answer.error.type === 'revision_moved'
   return (
     <>
       <TaskHead
@@ -194,33 +213,83 @@ export function ToolChanged({
             : undefined
         }
         error={
-          moved
-            ? `${name} changed again while you were reading. This is what it says now.`
-            : answer.error?.message
+          answer.isPending
+            ? undefined
+            : moved
+              ? [
+                  latest
+                    ? `${name} changed this tool again while you were reading.`
+                    : `${name}’s tools changed while you were reading.`,
+                  answer.error ? 'Nothing was saved.' : '',
+                  answer.error && !toolsMoved(answer.error)
+                    ? refusal(answer.error)
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+              : answer.error
+                ? refused(name, answer.error)
+                : undefined
         }
       >
-        <Button
-          size="choice"
-          variant="ghost"
-          disabled={answer.isPending}
-          onClick={() => {
-            answer.mutate({ digest: tool.digest, use: false })
-          }}
-        >
-          {answer.isPending && !answer.variables.use ? <Spinner /> : null}
-          Keep it off
-        </Button>
-        <Button
-          size="choice"
-          disabled={answer.isPending}
-          onClick={() => answer.mutate({ digest: tool.digest, use: true })}
-        >
-          {answer.isPending && answer.variables.use ? <Spinner /> : null}
-          Use the new one
-        </Button>
+        {latest || answer.isPending ? (
+          <Button
+            size="choice"
+            variant="ghost"
+            disabled={answer.isPending}
+            onClick={() => answer.mutate({ tool, use: false })}
+          >
+            {answer.isPending && !answer.variables.use ? <Spinner /> : null}
+            Keep it off
+          </Button>
+        ) : null}
+        {moved && !answer.isPending ? (
+          <Button size="choice" onClick={lookAgain}>
+            See what changed
+          </Button>
+        ) : (
+          <UseNew
+            key={[tool.name, tool.digest, tool.previous.digest].join(' ')}
+            pending={answer.isPending}
+            sending={answer.isPending && answer.variables.use}
+            onUse={() => answer.mutate({ tool, use: true })}
+          />
+        )}
       </TaskFoot>
     </>
   )
+}
+
+/** Yes to the words on the screen. It stands where another button was, so it waits out a click meant for that. */
+function UseNew({
+  pending,
+  sending,
+  onUse,
+}: {
+  pending: boolean
+  sending: boolean
+  onUse: () => void
+}) {
+  const [seen, setSeen] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSeen(true), UNSEEN_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <Button size="choice" disabled={!seen || pending} onClick={onUse}>
+      {sending ? <Spinner /> : null}
+      Use the new one
+    </Button>
+  )
+}
+
+/** Why an answer was not taken, for who has only read one tool. */
+function refused(name: string, error: Error) {
+  if (toolsMoved(error))
+    return `${name}’s tools changed while you were reading. Nothing was saved, so choose again.`
+  if (error instanceof ApiError && [404, 409].includes(error.status))
+    return `This account at ${name} isn’t connected any more. Nothing was saved.`
+  return `Nothing was saved. ${refusal(error)}`
 }
 
 /** A description with the words only it has marked: taken out on the earlier side, new on the later one. */

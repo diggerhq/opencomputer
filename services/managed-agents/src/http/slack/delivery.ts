@@ -4,7 +4,7 @@
 // whose actor call hangs until the isolate or its `waitUntil` ends leaves no event.
 //
 // Invariants: the event is sent from `waitUntil`, never in the way of Slack's answer, and nothing
-// here throws. A request that failed verification (or arrived with no signing secret set) is
+// here throws. A request that failed verification (or could not be verified: no secret to do it with) is
 // untrusted: only the reason is kept, nothing from its body or headers, and at most one such
 // event per isolate every REJECTED_EVERY_MS, carrying how many were not sent in between.
 
@@ -57,6 +57,11 @@ export const REJECTED_EVERY_MS = 10_000;
 export const UNVERIFIED = "invalid_signature";
 /** One sent to an address of a bot's own app that we did not make: as untrusted. */
 export const UNKNOWN_ADDRESS = "unknown_address";
+/** One of ours, whose app is gone here or has no secret that opens: nothing is left to verify it with. */
+export const APP_GONE = "app_gone";
+/** Slack's check of a bot's address while its app is being made, before we have the secret. */
+export const UNSIGNED = "unsigned";
+const UNTRUSTED = new Set<string | undefined>([UNVERIFIED, UNKNOWN_ADDRESS, APP_GONE, UNSIGNED]);
 const ERROR_CHARS = 200;
 
 /** Untrusted results this isolate did not send since the last one it sent. */
@@ -93,7 +98,7 @@ export function slackDelivery(
       try {
         Object.assign(known, fields);
         const at = now();
-        const before = result === "unconfigured" || known.reason === UNVERIFIED || known.reason === UNKNOWN_ADDRESS;
+        const before = result === "unconfigured" || UNTRUSTED.has(known.reason);
         let skipped = 0;
         if (before) {
           if (at - untrusted.sentAt < REJECTED_EVERY_MS) return void untrusted.skipped++;

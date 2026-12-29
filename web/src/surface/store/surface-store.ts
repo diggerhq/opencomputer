@@ -1227,8 +1227,10 @@ export function createSurface(o: SurfaceOptions) {
     async grantConnection(sid: string, service: { id: string; name: string }, grant: { connectionId: string; scope: 'session' | 'user' }) {
       await client.grantConnection(sid, service.id, grant)
       const st = get().rows.session.get(sid)?.status
+      // A connector's name is some member's words: quoted, so the agent does not read it as this person's.
+      const name = service.id.startsWith('cn_') ? `"${service.name}"` : service.name
       settle(
-        client.send(sid, `You can use ${service.name} ${grant.scope === 'user' ? 'in all my threads' : 'here'}. Continue.`, {
+        client.send(sid, `You can use ${name} ${grant.scope === 'user' ? 'in all my threads' : 'here'}. Continue.`, {
           ifBusy: st === 'running' || st === 'starting' ? 'queue' : undefined,
         }),
       )

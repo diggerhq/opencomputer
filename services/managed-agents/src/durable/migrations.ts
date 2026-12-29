@@ -1,6 +1,7 @@
 // Ordered schema steps, each run once per object (spec 36.7, D21), over `Sql`. The kit's own tables
 // (alarms, owed calls, idempotency) come first, so step 0 of an actor may already use them.
 
+import { alarms } from "./alarms.js";
 import type { Sql } from "./sql.js";
 
 const TABLES = `
@@ -33,4 +34,6 @@ export function migrate(sql: Sql, steps: ((sql: Sql) => void)[]): void {
       sql.exec("INSERT INTO _migrations (k, applied) VALUES (1, ?) ON CONFLICT(k) DO UPDATE SET applied = excluded.applied", index + 1);
     });
   }
+  // Every actor calls this once per instance, first: what the last instance left claimed is picked up here.
+  alarms.recover(sql, Date.now());
 }

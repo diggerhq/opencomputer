@@ -1440,7 +1440,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   async hearBotApp(attempt: string, d: Parameters<SlackRpc["hearBotApp"]>[1]): ReturnType<SlackRpc["hearBotApp"]> {
     await this.ready();
-    const heard = await hearBotApp(this.botApps(), attempt, d);
+    const heard = await hearBotApp(this.botApps(), attempt, d, async (bot) => (await orgOf(this.env, this.org()).subjectOf(bot)).kind === "bot");
     if (heard.result === "accepted") this.ctx.waitUntil(this.sendOwedNow());
     return heard;
   }
