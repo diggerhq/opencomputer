@@ -391,10 +391,11 @@ describe("a commit is of one copy, named by its key", () => {
     const shape = await shapeAt(a(log));
     const rev = held.binding.copiedRev;
     const parts = held.probeKey.split("|");
-    const wrong = [undefined, "", "rig", `${held.probeKey}|1`, [...parts.slice(0, -2), rev + 1, parts.at(-1)].join("|"), [...parts.slice(0, 2), 9, ...parts.slice(3)].join("|"), ["x", ...parts.slice(1)].join("|")];
+    const invalidCopies = ["0", "01", "9007199254740992"].map((copy) => [...parts.slice(0, -1), copy].join("|"));
+    const wrong = [undefined, "", "rig", ...invalidCopies, [...parts.slice(0, -2), `0${rev}`, 1].join("|"), `${held.probeKey}|1`, [...parts.slice(0, -2), rev + 1, parts.at(-1)].join("|"), [...parts.slice(0, 2), 9, ...parts.slice(3)].join("|"), ["x", ...parts.slice(1)].join("|")];
     for (const key of wrong) expect([key, await a(log).relocCommit(attempt, rev, shape, key as never)]).toEqual([key, { ok: false, code: "key" }]);
     // Nor is anything given up under a key that is not one.
-    for (const key of ["rig", ["x", ...parts.slice(1)].join("|")]) expect(await a(log).relocDecision(attempt, key)).toEqual({ decision: null, reserved: true });
+    for (const key of ["rig", ...invalidCopies, ["x", ...parts.slice(1)].join("|")]) expect(await a(log).relocDecision(attempt, key)).toEqual({ decision: null, reserved: true });
     expect((await a(log).relocStatus()) as unknown).toMatchObject({ forward: null, decisions: [], reservation: { attempt } });
     expect(await a(log).relocCommit(attempt, rev, shape, held.probeKey)).toMatchObject({ ok: true, decision: { decision: "commit", key: held.probeKey } });
     expect((await b.relocPull()).outcome).toBe("active");
@@ -420,6 +421,7 @@ describe("a target its source cannot explain keeps what it has, and says so", ()
     await between(b, () => ({ relocDecision: async () => ({ decision: other, reserved: false }), relocCommit: async () => ({ ok: true, decision: other }), relocBatch: async () => ({ ok: false, decision: other }) }));
     expect((await b.relocPull()).outcome).toBe("held");
     expect(heldEvents()).toMatchObject([{ why: "unmatched_commit", where: "pull" }]);
+    expect(await alarmIn(b)).toBeGreaterThan(30_000);
     // The watch: it looks again slowly, not every second.
     expect(await runDurableObjectAlarm(b)).toBe(true);
     expect(await alarmIn(b)).toBeGreaterThan(30_000);
@@ -517,6 +519,28 @@ describe("a target its source cannot explain keeps what it has, and says so", ()
 
 describe("a log no move has touched", () => {
   const moves = (stub: DurableObjectStub<SessionLogDurableObject>) => inside(stub, (_i, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = '_reloc' OR name LIKE '_reloc_%'").one().n);
+  it("a first reservation during an in-flight write installs nothing, and a rejection releases the count", async () => {
+    const log = await openLog();
+    const stub = a(log);
+    const want = { attempt: "at_busy", target: pickTarget(ns as never), city: null };
+    await inside(stub, async (instance) => {
+      const reloc = instance.reloc!;
+      let reject!: () => void;
+      const write = new Promise<void>((_, fail) => { reject = () => fail(new Error("write failed")); });
+      reloc.track(write);
+      const refused = await instance.relocReserve(want);
+      const made = reloc.status().made;
+      reject();
+      await write.catch(() => undefined);
+      expect(refused).toMatchObject({ ok: false, code: "busy" });
+      expect(made).toBe(false);
+      expect(reloc.inflight).toBe(0);
+    });
+    expect(await moves(stub)).toBe(0);
+    expect(await stub.relocReserve(want)).toMatchObject({ ok: true });
+    await stub.relocCancel(want.attempt, "operator");
+  });
+
   it("has no table of the move's and no trigger on its own, before and after it is deleted; a reservation makes them", async () => {
     const log = await openLog();
     await log.stub.append(log.identity, 1, [log.ev(1, "x.y", null, {})]);

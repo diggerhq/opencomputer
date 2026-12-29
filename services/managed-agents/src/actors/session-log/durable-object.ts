@@ -463,8 +463,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   async relocDecision(attempt: string, retire?: string) {
     return this.reloc!.decision(attempt, retire);
   }
-  async relocPrepare(from: Reservation, soon = false) {
-    return this.reloc!.prepare(from, Date.now(), soon);
+  async relocPrepare(from: Reservation) {
+    return this.reloc!.prepare(from);
   }
   async relocRewrite(to: string, generation: number) {
     return this.reloc!.rewrite(to, generation);

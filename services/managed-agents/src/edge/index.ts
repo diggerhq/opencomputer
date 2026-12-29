@@ -14259,7 +14259,7 @@ export default {
         }),
       );
       // A log being moved, asked in the moment between its source's commit and its own word of it: the one bounded temporary answer (design 029).
-      if (error instanceof Error && error.message.includes(TEMPORARY)) {
+      if (error instanceof Error && error.message === TEMPORARY) {
         const response = problem(503, "temporarily_unavailable", "Try again in a moment");
         response.headers.set("retry-after", "1");
         return withCors(response);

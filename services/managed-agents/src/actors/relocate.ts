@@ -124,8 +124,6 @@ function carried(sql: SqlStorage): Table[] {
 export class Reloc {
   /** Wrapped calls and tracked promises not yet settled on this instance. */
   inflight = 0;
-  /** Set with the commit: nothing this instance still has in flight may run a method again. */
-  fenced = false;
   private pulling: Promise<PullReport> | null = null;
   reservation: Reservation | null;
   forward: { to: string; generation: number } | null;
@@ -140,8 +138,6 @@ export class Reloc {
       source(id: string): RelocSource;
       /** B became the owner: whatever the instance holds in memory is read again from the rows. */
       reopen(): void;
-      /** A stored its commit: what must stop with it (a Computer's host sockets). */
-      committed?(): void;
       /** Why this object is not at rest (a turn open, an entry waiting), or null. Read at the reservation and again at the commit. */
       busy?(): string | null;
     },
@@ -231,8 +227,8 @@ export class Reloc {
   private fits(reserved: Reservation, key: unknown, copiedRev?: number): key is string {
     const head = `${[this.ctx.id.toString(), reserved.attempt, reserved.generation, reserved.target].join("|")}|`;
     if (typeof key !== "string" || !key.startsWith(head)) return false;
-    const rest = /^(\d+)\|\d+$/.exec(key.slice(head.length));
-    return !!rest && (copiedRev === undefined || Number(rest[1]) === copiedRev);
+    const rest = /^(0|[1-9]\d*)\|([1-9]\d*)$/.exec(key.slice(head.length));
+    return !!rest && Number.isSafeInteger(Number(rest[1])) && Number.isSafeInteger(Number(rest[2])) && (copiedRev === undefined || Number(rest[1]) === copiedRev);
   }
   private probing: { key: string; deadline: number; done: Promise<void> } | null = null;
   /** Asks issued by this instance, and callers that waited on one. */
@@ -252,7 +248,7 @@ export class Reloc {
       this.probes++;
       const bound = this.binding!;
       const done = this.hooks.source(bound.source).relocDecision(bound.attempt).then(
-        (said) => this.heard("door", said),
+        (said) => { if (this.asking() === key) this.heard("door", said); },
         () => undefined,
       );
       this.probing = { key, deadline: Date.now() + PROBE_MS, done };
@@ -295,6 +291,7 @@ export class Reloc {
     const mark = `${why}|${this.asking() ?? "no copy"}`;
     if (this.read<string>("held") === mark) return;
     this.write("held", mark);
+    this.watch();
     console.error(JSON.stringify({ level: "error", event: "move.target_held", why, where, kind: bound.kind, name: bound.name, org: bound.org, attempt: bound.attempt, source: bound.source, target: this.ctx.id.toString(), generation: bound.generation, copiedRev: bound.copiedRev, copy: bound.copy, decision: decision && { decision: decision.decision, generation: decision.generation, target: decision.target, rev: decision.rev ?? null, key: decision.key ?? null } }));
   }
   get held(): string | null {
@@ -325,8 +322,6 @@ export class Reloc {
     if (this.reservation) return this.reservation.attempt === want.attempt && this.reservation.target === want.target ? { ok: true, reservation: this.reservation } : { ok: false, code: "reserved" };
     const identity = this.hooks.identity();
     if (!identity) return { ok: false, code: "no_identity" };
-    // Kept with the rows: the target reaches this object by id, and an instance started that way is not told its name.
-    if (!this.read("name")) this.write("name", identity.name);
     // The earlier owners all name this object before it may be left: no chain grows past the one being repaired.
     if (this.binding?.repair?.length) return { ok: false, code: "busy", why: `repair:${this.binding.repair.length}` };
     // At rest means nothing counted is running either: a call that has answered the host and not yet its caller is work.
@@ -335,8 +330,10 @@ export class Reloc {
     if (busy) return { ok: false, code: "busy", why: busy };
     const generation = (this.binding?.generation ?? 0) + 1;
     // The move's table, and a trigger on every table this object has by now (one made on first use since it started too).
-    this.ensure();
-    this.triggers();
+    if (this.made) this.triggers();
+    else this.ensure();
+    // A target reaches the source by id, so retain its name with the reservation.
+    if (!this.read("name")) this.write("name", identity.name);
     this.reservation = { ...identity, source: this.ctx.id.toString(), generation, attempt: want.attempt, target: want.target, city: want.city, at: now, asked: now, predecessors: [...(this.binding?.predecessors ?? []), this.ctx.id.toString()] };
     this.write("reservation", this.reservation);
     alarms.set(this.db, RELOC_PURPOSE, now + ABANDONED_MS);
@@ -401,9 +398,7 @@ export class Reloc {
     });
     this.forward = { to: reserved.target, generation: reserved.generation };
     this.reservation = null;
-    this.fenced = true;
     void this.ctx.storage.deleteAlarm();
-    this.hooks.committed?.();
     return { ok: true, decision };
   }
   /** With `target`, an attempt this object never reserved is decided too (a tombstone): its reservation arriving late is told so. */
@@ -453,14 +448,13 @@ export class Reloc {
 
   // ---- the target, B ---------------------------------------------------------------------------
 
-  prepare(from: Reservation, now = Date.now(), soon = false): { ok: true } | { ok: false; code: string } {
+  prepare(from: Reservation, now = Date.now()): { ok: true } | { ok: false; code: string } {
     if (this.binding) return this.binding.attempt === from.attempt ? { ok: true } : { ok: false, code: "bound" };
     if (this.ctx.id.name || this.ctx.id.toString() !== from.target) return { ok: false, code: "not_the_target" };
     this.binding = { kind: from.kind, name: from.name, org: from.org, source: from.source, generation: from.generation, attempt: from.attempt, state: "prepared", copiedRev: null, copy: 0, discards: 0, at: now, predecessors: from.predecessors, repair: [...from.predecessors] };
     // The binding, the repair it will owe and the watch are stored before any row is asked for, and long before A is asked to commit.
     this.write("binding", this.binding);
-    if (soon) void this.ctx.storage.setAlarm(Date.now() + 1);
-    else this.watch();
+    this.watch();
     return { ok: true };
   }
   pull(): Promise<PullReport> {
@@ -781,7 +775,7 @@ export function guarded<T extends object>(kind: "computer" | "log", prototype: T
 export interface Movable extends RelocSource {
   relocStatus(): Promise<{ id: string; forward: { to: string; generation: number } | null; [more: string]: unknown }>;
   relocReserve(want: { attempt: string; target: string; city: string | null }): Promise<ReturnType<Reloc["reserve"]>>;
-  relocPrepare(from: Reservation, soon?: boolean): Promise<{ ok: true } | { ok: false; code: string }>;
+  relocPrepare(from: Reservation): Promise<{ ok: true } | { ok: false; code: string }>;
   relocPull(): Promise<PullReport>;
 }
 export interface MoveReport {
