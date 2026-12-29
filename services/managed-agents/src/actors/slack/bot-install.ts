@@ -86,7 +86,7 @@ export async function installBotApp(at: BotAppsAt, attempt: string, returns: num
     await undo();
     return { ok: false, spent: true };
   }
-  // The return of another link may have taken the app out while this one was under way, and Slack said so before this token was here to doubt.
+  // Not the attempt's first return: that of another link may have taken the app out while this one was under way, and Slack said so before this token was here to doubt.
   if (kept[0]!.returns > 1) oweCheck(at.sql, attempt);
   console.log(JSON.stringify({ level: "info", event: "slack.bot_app_installed", bot, attempt, teamId: valid.grant.teamId }));
   return { ok: true };

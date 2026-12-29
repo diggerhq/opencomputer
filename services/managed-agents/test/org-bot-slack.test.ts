@@ -815,8 +815,24 @@ describe("what a bot's own app hears", () => {
     answers["auth.test"] = () => Response.json({ ok: false, error: "account_inactive" });
     await b.hear(removed);
     expect((await b.get()).body).toMatchObject({ state: "failed", failure: { code: "removed_from_slack" }, installUrl: expect.any(String) });
+    delete answers["auth.test"];
     expect(await b.again()).toContain("slack=connected");
     expect((await b.get()).body).toMatchObject({ state: "active" });
+  });
+
+  it("keeps the install that came while its owner was removing the one before", async () => {
+    const b = await installed();
+    answers["apps.uninstall"] = async () => {
+      delete answers["apps.uninstall"];
+      answers["auth.test"] = () => Response.json({ ok: false, error: "account_inactive" });
+      await b.hear(mention({ event: { type: "app_uninstalled" } }));
+      delete answers["auth.test"];
+      expect(await b.again()).toContain("slack=connected");
+      return Response.json({ ok: true });
+    };
+    expect(await b.remove()).toMatchObject({ status: 409, body: { error: { reason: "slack_unavailable" } } });
+    expect((await b.get()).body).toMatchObject({ state: "active" });
+    expect((await b.remove()).status).toBe(204);
   });
 
   it("takes an interaction only signed by its own app, and has nothing to do for it yet", async () => {
