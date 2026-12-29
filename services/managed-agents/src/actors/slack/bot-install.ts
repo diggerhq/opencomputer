@@ -6,6 +6,7 @@ import { exchangeSlackOAuthCode, SlackApiError, uninstallSlackApp } from "../../
 import { validateSlackOAuthGrant } from "../../channels/slack-setup.js";
 import { seal } from "../../crypto/seal.js";
 import { appSecrets, type BotAppsAt, OPEN, redirectOf, secretContext } from "./bot-apps.js";
+import { oweCheck } from "./bot-events.js";
 import { BOT_SCOPES } from "./bot-manifest.js";
 import { settings } from "./tables.js";
 
@@ -69,8 +70,8 @@ export async function installBotApp(at: BotAppsAt, attempt: string, returns: num
     return not(valid.failure.result === "scope_missing" ? "permissions_missing" : "not_completed");
   }
   const token = await seal(valid.grant.accessToken, at.sealKey, "bot-slack-app", secretContext(at.org, bot, attempt));
-  const kept = at.sql.exec<{ bot: string }>(
-    `UPDATE bot_apps SET state = 'active', failure = NULL, since = ?, team_id = ?, team_name = ?, bot_user = ?, bot_token = ?, installed_by = ? WHERE attempt = ? AND ${OPEN} RETURNING bot`,
+  const kept = at.sql.exec<{ returns: number }>(
+    `UPDATE bot_apps SET state = 'active', failure = NULL, since = ?, team_id = ?, team_name = ?, bot_user = ?, bot_token = ?, installed_by = ? WHERE attempt = ? AND ${OPEN} RETURNING returns`,
     Date.now(),
     valid.grant.teamId,
     valid.grant.teamName ?? null,
@@ -85,6 +86,8 @@ export async function installBotApp(at: BotAppsAt, attempt: string, returns: num
     await undo();
     return { ok: false, spent: true };
   }
+  // The return of another link may have taken the app out while this one was under way, and Slack said so before this token was here to doubt.
+  if (kept[0]!.returns > 1) oweCheck(at.sql, attempt);
   console.log(JSON.stringify({ level: "info", event: "slack.bot_app_installed", bot, attempt, teamId: valid.grant.teamId }));
   return { ok: true };
 }

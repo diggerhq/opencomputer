@@ -5,6 +5,7 @@
 import { verifySlackSignature } from "../../channels/slack-events.js";
 import { unseal } from "../../crypto/seal.js";
 import { owed, RetryAfter } from "../../durable/outbox.js";
+import type { Sql } from "../../durable/sql.js";
 import { parseInteraction, parseSlackEnvelope, type ParsedSlackEvent, slackApi, slackRateLimited, slackTokenDead } from "../../slack-api/web-api.js";
 import { appSecrets, type BotAppsAt, secretContext } from "./bot-apps.js";
 import { POST_SCHEDULE } from "./outbox.js";
@@ -80,7 +81,7 @@ export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery)
 
   const { parsed } = said;
   if (parsed?.kind === "revoked") {
-    owed.add(at.sql, { group: `bot-gone:${attempt}`, key: `bot-gone:${attempt}`, call: "botAppGone", body: { attempt }, schedule: POST_SCHEDULE });
+    oweCheck(at.sql, attempt);
     return { result: "accepted", ...about };
   }
   if (parsed?.kind !== "message") return { result: "ignored", reason: "nothing_to_do", ...about };
@@ -147,7 +148,10 @@ export async function tellNotYet(at: BotAppsAt, { attempt, channel, thread, unti
   if (!answer.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.bot_app_notice_dropped", bot: app.bot, attempt, error: answer.error ?? "unknown_error" }));
 }
 
-/** Owed: Slack said the app was removed. Asked with its token, as the event may be older than another install. */
+/** The app may be out of Slack: owed the question whether it is. */
+export const oweCheck = (sql: Sql, attempt: string): void => owed.add(sql, { group: `bot-gone:${attempt}`, key: `bot-gone:${attempt}`, call: "botAppGone", body: { attempt }, schedule: POST_SCHEDULE });
+
+/** Owed. Asked with its token, as what Slack said may be older than another install. */
 export async function checkBotApp(at: BotAppsAt, attempt: string): Promise<void> {
   const app = await tokenOf(at, attempt);
   if (!app) return;
