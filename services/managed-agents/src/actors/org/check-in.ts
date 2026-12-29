@@ -25,7 +25,9 @@ const quietSince = (s: SessionRec): number => Date.parse(summaryOf(s).lastTurn?.
 
 /** When it is next checked in on, if nothing else wakes it; null for a thread that is not. */
 export function nextCheckIn(sql: Sql, s: SessionRec): number | null {
-  if (s.bot !== 1 || s.done_at !== null || ownerLeft(sql, s.id)) return null;
+  // One still being published takes no message.
+  const closed = s.bot_audience !== null && s.opened_at === null;
+  if (s.bot !== 1 || closed || s.done_at !== null || ownerLeft(sql, s.id)) return null;
   return Math.max(quietSince(s), s.checked_at ?? 0) + Math.min(CHECK_IN_AFTER_MS * 2 ** s.checks, CHECK_IN_AFTER_MAX_MS);
 }
 

@@ -32,7 +32,7 @@ import type { Tx } from "./tx.js";
 const notPublished = (): Refusal => refusal("refused", 409, "Only a published bot has a list of what it can use: a private one uses what its owner does.", { reason: "not_published" });
 export const ownerCannotGive = (): Refusal => refusal("forbidden", 403, "Only an organization admin can let a bot for everyone use a connection.", { reason: "owner_cannot_give" });
 
-const REFUSED: Record<GiveRefusal, () => Refusal> = {
+export const REFUSED: Record<GiveRefusal, () => Refusal> = {
   not_found: () => refusal("not_found", 404, "You have no such connection, or the organization's GitHub App does not reach the repository."),
   not_connected: () => refusal("refused", 409, "The connection is not connected, or not one a bot can use.", { reason: "not_connected" }),
   no_approved_tools: () => refusal("refused", 409, "None of the connection's tools is approved now. Approve some first.", { reason: "no_approved_tools" }),
@@ -84,6 +84,8 @@ export function changed(tx: Tx, bot: SessionRec, changes: BotGrantChange[]): num
 
 const moved = (tx: Tx, bot: SessionRec): number => tx.sql.exec<{ rev: number }>("UPDATE session SET grants_rev = grants_rev + 1 WHERE id = ? RETURNING grants_rev AS rev", bot.id)[0]!.rev;
 
+export const BAD_AUDIENCE = (): Refusal => refusal("invalid_request", 400, `audience is "org", or {people} with at most ${ACCESS_PEOPLE_MAX} member ids.`, { field: "audience" });
+
 /** An audience a client sent, each member once; null when it is none. */
 export function audienceIn(raw: unknown): BotAudience | null {
   if (raw === "org") return "org";
@@ -101,7 +103,7 @@ export function audienceIn(raw: unknown): BotAudience | null {
 export function changeAudience(tx: Tx, bot: SessionRec, raw: unknown, connected: boolean): Refusal | null {
   if (!isPublished(bot)) return refusal("refused", 409, "A private bot is its owner's alone. Publish it for others to talk to it.", { reason: "not_published" });
   const audience = audienceIn(raw);
-  if (!audience) return refusal("invalid_request", 400, `audience is "org", or {people} with at most ${ACCESS_PEOPLE_MAX} member ids.`, { field: "audience" });
+  if (!audience) return BAD_AUDIENCE();
   const next = { ...bot, bot_audience: JSON.stringify(audience) };
   if (next.bot_audience === JSON.stringify(audienceOfBot(bot))) return null;
   if (connected && needsAdmin(tx.sql, next)) return ownerCannotGive();

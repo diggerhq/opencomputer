@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: `client.bots.publish` makes a published bot
+  from a private one, with the Doc's text, who can talk to it and what it can
+  use (`PublishBotBody`, `BotGrantEntry`). The private bot's feed has a new
+  event, `bot.published`. `BotState` has `publishing`: a bot whose publish
+  has not finished, which takes no messages yet.
 - `@opencomputer/sdk/computer`: a proposed change to a Doc is on the thread
   whose Doc it is, and `ProposalRow.what` says that it changes the Doc or the
   bot's instructions. Its author's own words are `args.said`, as plain text.

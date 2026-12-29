@@ -164,7 +164,11 @@ export type BotWrite =
   | { op: "message"; bot: string; key: string; text: string }
   | { op: "answer"; bot: string; need: string; option?: number; text?: string }
   | { op: "doc"; bot: string; baseRev: number; text: string }
-  | { op: "tell"; bot: string; text: string };
+  | { op: "tell"; bot: string; text: string }
+  | { op: "publish"; bot: string; doc: string; docRev: number; audience: BotAudience; grants: BotGrantAsked[]; name?: string };
+
+/** What a bot is to be able to use, as its owner names it. `tools`: of a connector, those it may call; absent, every approved one. */
+export type BotGrantAsked = { kind: GrantKind; id: string; tools?: { name: string; digest: string }[] };
 
 /** One change to what a published bot can use. `rev`: the list it was made from. */
 export type GrantWrite = { bot: string; kind: GrantKind; id: string } & ({ op: "put"; tools?: { name: string; digest: string }[]; rev: number } | { op: "delete"; rev?: number });

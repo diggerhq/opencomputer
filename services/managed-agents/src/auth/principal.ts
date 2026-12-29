@@ -35,7 +35,7 @@ export const isNobody = (p: Principal): boolean => p.kind === "key" && p.subject
 /** Why a published bot takes no message: still being published, ended, its owner has left the organization, or whose conversation it is may not use it any more. */
 export type Closed = "bot_closed" | "bot_ended" | "bot_suspended" | "not_in_audience";
 export const CLOSED_WORDS: Record<Closed, string> = {
-  bot_closed: "The bot is still being published. Try again in a moment.",
+  bot_closed: "The bot is still being published. If that was refused, publish it again to finish it.",
   bot_ended: "The bot has ended.",
   bot_suspended: "The bot is suspended: its owner has left the organization.",
   not_in_audience: "You can no longer write to this bot. What was said here stays yours to read.",

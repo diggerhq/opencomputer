@@ -927,6 +927,8 @@ it("a published bot that is marked Done is taken out of Slack, also when Slack d
   const org = bindings.ORGS.getByName(w.org);
   expect(await runInDurableObject(org, async (o) => o.mutate(w.person(await memberId(OWNER)), { name: "thread.done", args: { sid: w.bot }, idem: "d1" }))).not.toHaveProperty("error");
   await vi.waitFor(() => expect(calls("apps.uninstall")).toHaveLength(1));
+  // The failure is noted, with the time of the next try, after the call: made due before that, it would be put off again.
+  await vi.waitFor(async () => expect(await w.inOrg((sql) => sql.exec("SELECT tries FROM _owed WHERE key = ?", `bot-app:${w.bot}`))).toEqual([{ tries: 1 }]));
   // Its token is all that can take it out: kept until Slack has.
   expect(await w.row()).toMatchObject({ state: "active", bot_token: expect.any(String) });
 

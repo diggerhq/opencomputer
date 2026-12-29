@@ -200,6 +200,13 @@ export function grantsChanged(tx: Tx, bot: SessionRec, rev: number, changes: Bot
   );
 }
 
+/** A bot was published (publish.ts): one event, of the bot it is of, so its owner's alone. */
+export function botPublished(tx: Tx, bot: SessionRec, name: string | null): void {
+  const source = bot.published_from;
+  if (source === null) return;
+  write(tx, source, { key: `${bot.id}:published`, type: "bot.published", sessionId: source, by: `user:${bot.owner}`, data: { bot: bot.id, name }, at: tx.now });
+}
+
 /** A need as the bots API states it, as it stands in its row now. */
 export function needOf(sql: Sql, need: NeedRec): BotNeed {
   const s = readSession(sql, need.session_id);
@@ -271,7 +278,9 @@ function placeOf(sql: Sql, bot: string, text: string, sees: Sees): number | null
     if (typeof n !== "string") return null;
     const row = sql.exec<{ n: number }>("SELECT n FROM bot_event WHERE key = ? AND bot = ?", n, bot)[0];
     if (row) return feedRows(sql, bot, { before: row.n, limit: 1, sees }).rows[0]?.n === row.n ? row.n : null;
-    // Its event went with its thread: the place is still one, so what came after it is read, not passed over.
+    // Its event went with its thread: the place is still one, so what came after it is read, not passed over. Whether it
+    // was this reader's cannot be asked any more, and need not be: what they read from it is theirs alone, and so is the
+    // cursor they get. One who makes a key up learns at most that a deleted thread, whose id they know, had that event.
     return sql.exec<{ n: number }>("SELECT n FROM bot_event_gone WHERE key = ? AND bot = ?", n, bot)[0]?.n ?? null;
   }
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= given(sql) ? n : null;
