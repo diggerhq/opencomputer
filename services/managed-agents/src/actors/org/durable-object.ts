@@ -25,7 +25,7 @@ import { cursor } from "../../durable/cursor.js";
 import type { GrantKind } from "../../api-objects/bot.js";
 import { macOf } from "../../crypto/seal.js";
 import { askStart, gave, GIVE_CALL, toGive } from "./asks.js";
-import { audienceOfBot, closedTo, subjectOf } from "./bot-state.js";
+import { audienceOfBot, closedOf, closedTo, subjectOf } from "./bot-state.js";
 import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as grants from "./bot-grants.js";
 import * as bots from "./bots.js";
@@ -937,7 +937,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     const may = new Set<string>();
     for (const id of work.pullOnBots(this.sql, pub.url)) {
       try {
-        if ((await this.reachOf(id, `${owner}/${repo}`, "read")) !== null) may.add(id);
+        const reach = await this.reachOf(id, `${owner}/${repo}`, "read");
+        if (typeof reach === "object" && "repositoryId" in reach) may.add(id);
       } catch (error) {
         console.error(JSON.stringify({ level: "error", event: "org.pull_reach_failed", session: id, message: error instanceof Error ? error.message : String(error) }));
       }
@@ -961,8 +962,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async reachOf(sessionId: string, fullName: string, rights: RepositoryRights): ReturnType<OrgRpc["reachOf"]> {
     const subject = subjectOf(this.sql, sessionId);
-    if (subject.kind !== "bot") return subject.kind === "owner" ? "org" : null;
-    return this.out.computer(readSession(this.sql, subject.bot)!.machine!).repositoryForBot(subject.bot, fullName, rights);
+    if (subject.kind === "owner") return "org";
+    if (subject.kind === "none") {
+      const s = readSession(this.sql, sessionId);
+      return { none: (s && closedOf(this.sql, s)) ?? "not_given" };
+    }
+    const given = await this.out.computer(readSession(this.sql, subject.bot)!.machine!).repositoryForBot(subject.bot, fullName, rights);
+    return given ?? { none: "not_given" };
   }
 
   async dead(): Promise<Dead[]> {

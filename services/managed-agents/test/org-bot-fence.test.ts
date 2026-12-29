@@ -216,13 +216,15 @@ describe("a repository a thread names", () => {
       fakes.canUse = { ...noGrants, repositoryForBot: async (...q) => (asked.push(q), q[2] === "read" ? given : null) };
       await org.createSession(member("usr_a", "fence-reach"), { id: OWN });
       publish(sql, PUB, "fence-reach", OWN);
-      expect(await org.reachOf(PUB, "acme/web", "read")).toBeNull();
+      expect(await org.reachOf(PUB, "acme/web", "read")).toEqual({ none: "bot_closed" });
       expect(asked).toEqual([]);
       open(sql, PUB);
       expect(await org.createSession(agentOf(member("usr_a", "fence-reach"), PUB), { id: WORK, input: "Look" })).toMatchObject({ ok: true });
-      for (const id of [PUB, WORK]) expect([await org.reachOf(id, "acme/web", "read"), await org.reachOf(id, "acme/web", "write")]).toEqual([given, null]);
+      for (const id of [PUB, WORK]) expect([await org.reachOf(id, "acme/web", "read"), await org.reachOf(id, "acme/web", "write")]).toEqual([given, { none: "not_given" }]);
       expect(asked).toEqual([PUB, PUB].flatMap((bot) => [[bot, "acme/web", "read"], [bot, "acme/web", "write"]]));
-      expect([await org.reachOf(OWN, "acme/web", "write"), await org.reachOf(NEW, "acme/web", "read")]).toEqual(["org", null]);
+      expect([await org.reachOf(OWN, "acme/web", "write"), await org.reachOf(NEW, "acme/web", "read")]).toEqual(["org", { none: "not_given" }]);
+      sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", PUB);
+      for (const id of [PUB, WORK]) expect(await org.reachOf(id, "acme/web", "read")).toEqual({ none: "bot_ended" });
       expect(asked).toHaveLength(4);
     }));
 

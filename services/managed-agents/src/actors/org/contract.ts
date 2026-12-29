@@ -560,9 +560,9 @@ export interface OrgRpc {
   subjectOf(sessionId: string): Promise<Subject>;
   /**
    * With whose reach the platform acts on a repository a session names: the organization's (`org`) for a person's thread,
-   * and for a published bot's or one beneath it only what that bot was given, or null.
+   * and for a published bot's or one beneath it only what that bot was given; else why there is none.
    */
-  reachOf(sessionId: string, fullName: string, rights: RepositoryRights): Promise<"org" | GivenRepository | null>;
+  reachOf(sessionId: string, fullName: string, rights: RepositoryRights): Promise<"org" | GivenRepository | { none: Closed | "not_given" }>;
   /** Computer only. */
   forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
   /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */

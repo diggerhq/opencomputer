@@ -376,13 +376,20 @@ describe("merging a result's pull request (work 118)", () => {
   it("on a published bot's thread, a repository it was not given is neither merged in, reverted in nor read: nothing is minted, asked of GitHub or begun", async () => {
     const mock = github({});
     for (const [method, path, rights, state] of [["POST", "merge", "write", "open"], ["POST", "revert", "write", "merged"], ["GET", "diff", "read", "open"]] as const) {
-      const org = { ...orgOf(row({ state }), null), result: async () => row({ state }) };
+      const org = { ...orgOf(row({ state }), { none: "not_given" }), result: async () => row({ state }) };
       const acc = accounts();
       expect(await setup({ ORGS: ns(org), ACCOUNTS: ns(acc) })(method, `/work/results/${RID}/${path}`, method === "POST" ? { body: {} } : {}), path).toMatchObject({ status: 403, body: { error: { code: "forbidden", reason: "not_given" } } });
       expect(org.reachOf, path).toHaveBeenCalledWith(SID, "o/r", rights);
       expect([acc.mintGitHubInstallationToken.mock.calls, org.mergeIntent.mock.calls, org.mutate.mock.calls], path).toEqual([[], [], []]);
     }
     expect(mock).not.toHaveBeenCalled();
+  });
+
+  it("on the thread of a bot that takes no message, the same is refused with why, and not as a repository to give", async () => {
+    for (const [none, said] of [["bot_ended", "has ended"], ["bot_suspended", "is suspended"], ["not_in_audience", "The person this conversation is with"]]) {
+      const r = await setup({ ORGS: ns(orgOf(row(), { none })), ACCOUNTS: ns(accounts()) })("POST", `/work/results/${RID}/merge`, { body: {} });
+      expect(r).toMatchObject({ status: 403, body: { error: { code: "forbidden", reason: none, message: expect.stringContaining(said!) } } });
+    }
   });
 
   it("in one it was given, with a token for that repository alone, by its id", async () => {
