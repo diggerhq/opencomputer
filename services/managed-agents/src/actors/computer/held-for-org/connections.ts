@@ -325,7 +325,7 @@ export class ComputerConnections {
       return { errors: { conn: error instanceof Error ? error.message : "Could not grant it." } };
     }
     console.log("computer_connection_granted", { service: meta.s, scope, by: userId, session: session.key });
-    return { after: () => this.finish(session, { channelId: meta.ch, requestTs: meta.rq }, name, userId, scope, connection.label) };
+    return { after: () => this.finish(session, { channelId: meta.ch, requestTs: meta.rq, service: meta.s }, name, userId, scope, connection.label) };
   }
 
   /** The Connect page opened a link: what to show, and the link is now this dashboard user's. */
@@ -551,7 +551,7 @@ export class ComputerConnections {
   /** After a grant: the request message says so, and the session that asked continues. */
   private async finish(
     session: Session,
-    request: { channelId?: string; requestTs?: string },
+    request: { channelId?: string; requestTs?: string; service: string },
     name: string,
     userId: string,
     scope: GrantScope,
@@ -564,7 +564,9 @@ export class ComputerConnections {
     // The session asked and is waiting: tell it, when the grant reaches it.
     const applies = scope === "session" || session.ownerId === userId;
     if (request.requestTs && applies) {
-      await this.deps.wake(session, userId, `${plainName(name) || "The connector"} is granted to this session (connection "${plainName(label)}"). Continue.`, request.requestTs);
+      // A connector's name is some member's words: quoted, so the agent does not read it as ours.
+      const what = isConnectorId(request.service) ? `"${plainName(name) || "connector"}"` : name;
+      await this.deps.wake(session, userId, `${what} is granted to this session (connection "${plainName(label)}"). Continue.`, request.requestTs);
     }
   }
 

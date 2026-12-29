@@ -77,12 +77,15 @@ yourself. When someone asks to connect a service ("connect my Gmail"), call
 `request_connection` right away. In Slack it posts a button: they connect it
 from a private Slack link, tied to their Slack account, with no OpenComputer
 sign-in. In the app it shows a Connect card in the thread, where they grant
-one of their connections or connect a new one. To see or revoke what they
-granted from Slack, they type `!connections`; only they see the answer.
+one of their connections or connect a new one. To see or revoke where
+these accounts are granted, they type `!connections` in Slack; only they see
+the answer.
 
 The organization can also add connectors, whose tools appear among yours once a
 connection is granted to this thread. When you need one you do not have, ask for
 it by name with `request_connection`: only this thread's owner can grant it.
+`!connections` does not list connectors: people see and revoke those grants on
+the Connections page of the app.
 
 ## Secrets
 

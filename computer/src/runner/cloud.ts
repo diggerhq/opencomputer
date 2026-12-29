@@ -28,7 +28,7 @@ import { Agent, fetch as poolFetch } from 'undici';
 
 /** The public API's prefix on the key's `apiUrl`, the edge's `COMPUTER_API_PREFIX` (spec 34.2). */
 const API_PREFIX = '/api/managed-agents/computer';
-/** Where the organization's connectors are served (design 032). */
+/** Where the organization's connectors are served (design 032): the edge's general mount, which reads a key from `x-api-key` alone. */
 export const V1_PREFIX = '/api/managed-agents/v1';
 
 export interface CloudKey {
@@ -157,7 +157,7 @@ export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetc
       method,
       headers: {
         ...c.headers,
-        authorization: `Bearer ${k.token}`,
+        ...(c.prefix === V1_PREFIX ? { 'x-api-key': k.token } : { authorization: `Bearer ${k.token}` }),
         ...(c.body !== undefined ? { 'content-type': 'application/json' } : {}),
         ...(c.key ? { 'idempotency-key': c.key } : {}),
       },

@@ -45,7 +45,7 @@ import { admits } from './peer.js';
 
 /** The server's name in both harnesses: a tool is `mcp__connectors__<alias>`. No hyphen: Codex would turn it into an underscore. */
 export const CONNECTORS = 'connectors';
-/** The platform's MCP route: not of the public API but of the edge's general mount, which reads a key from `x-api-key` alone. */
+/** The platform's MCP route, below `V1_PREFIX`. */
 const ROUTE = '/mcp';
 /** The MCP request headers passed on; every other is the harness's own. */
 const FORWARDED = ['content-type', 'accept', 'mcp-protocol-version', 'mcp-method', 'mcp-name'];

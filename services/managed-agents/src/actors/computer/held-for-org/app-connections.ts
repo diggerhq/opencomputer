@@ -19,6 +19,7 @@ import type { ApiReply, ApiRequest, ConnectionsApiOp, ConnectionToAsk } from "..
 
 export type { ConnectionsApiOp };
 import { CONNECTION_SERVICES, type GrantableConnection, type GrantScope, isService } from "./connections.js";
+import { plainName } from "../../../connections/plain-name.js";
 import { isConnectorId, serviceName } from "../../../connections/service-name.js";
 import { slackOwner } from "./connection-links.js";
 
@@ -83,7 +84,8 @@ export class AppConnections {
     if (op.op === "connections.session.get") {
       return {
         status: 200,
-        body: { service: op.service, name, scopes, connections: connections.map(({ ownerUserId: _, ...c }) => c) },
+        // The app puts the name in a message to the agent, and any member chose a connector's.
+        body: { service: op.service, name: connector ? plainName(name) || "connector" : name, scopes, connections: connections.map(({ ownerUserId: _, ...c }) => c) },
       };
     }
     const body = op.body as { connectionId?: unknown; scope?: unknown } | null;

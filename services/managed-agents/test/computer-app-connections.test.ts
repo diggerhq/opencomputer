@@ -31,7 +31,7 @@ function setup(slack?: string, given: { connectionId: string; bot: string }[] = 
       id === "cs_1" ? { key: "cs_1", ownerId: null, ownerUserId: "usr_owner" } : id === "cs_slack" ? { key: "T1:C1:1.1", ownerId: "U1", ownerUserId: null } : undefined,
     userOf: (m) => ({ usr_owner: "user_owner", usr_other: "user_other" })[m] ?? null,
     slackOf: (m) => (m === "usr_owner" ? slack : undefined),
-    connectorName: async (id) => (id === TRACKER ? "Tracker" : null),
+    connectorName: async (id) => (id === TRACKER ? 'Tracker"\nx' : null),
     grantable: async (owner, service) =>
       service === TRACKER ? [{ id: `con_${owner}`, label: "Tracker" }].filter(() => owner.startsWith("user_")) : service !== "gmail" ? [] : owner === "user_owner" ? [{ id: "conn_mine", label: "me@x.com" }] : owner === `slack:${slack}` ? [{ id: "conn_slack", label: "slack@x.com" }] : [],
     owned: async (owners) => given.map((g) => ({ connectionId: g.connectionId, service: "gmail", label: "x", ownerUserId: owners[0]!, grants: [{ scope: "bot" as const, subject: g.bot }] })),
@@ -78,7 +78,7 @@ describe("connection asks in the app (work 080)", () => {
   it("grants a connector as its own routes do: the thread by its id, the person by their dashboard user", async () => {
     const { app, grants, told } = setup("U1");
     const reply = await app.api(caller("usr_owner"), { op: "connections.session.get", sessionId: "cs_slack", service: TRACKER });
-    expect(reply.body).toEqual({ service: TRACKER, name: "Tracker", scopes: ["session", "user"], connections: [{ id: "con_user_owner", label: "Tracker" }] });
+    expect(reply.body).toEqual({ service: TRACKER, name: "Tracker' x", scopes: ["session", "user"], connections: [{ id: "con_user_owner", label: "Tracker" }] });
     for (const scope of ["session", "user"]) {
       const body = { connectionId: "con_user_owner", scope };
       expect((await app.api(caller("usr_owner"), { op: "connections.session.grant", sessionId: "cs_slack", service: TRACKER, body })).status).toBe(200);
@@ -128,6 +128,8 @@ describe("what a published bot asks its owner for (design 031 5)", () => {
     expect(await app.toAsk(ask({ member: "usr_other" }))).toBe("none");
     expect(await app.toAsk(ask({ service: "linear" }))).toBe("none");
     expect(await app.toAsk(ask({ service: "constructor" }))).toBe("no_service");
+    // Its owner has one to give, and is still not asked: a bot's owner is asked for built-in services only.
+    expect(await app.toAsk(ask({ service: TRACKER }))).toBe("no_service");
   });
 
   it("is nothing when this bot has one already, whatever another bot has", async () => {

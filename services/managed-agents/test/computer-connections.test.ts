@@ -190,7 +190,7 @@ describe("granting a connection from Slack (work 080)", () => {
     for (const scope of ["session", "user"]) await (await c.submit(submission("con_1", scope, JSON.parse(private_metadata)), "U_OWNER")).after?.();
     const by = { connectionId: "con_1", ownerUserId: "dash_owner", grantedBy: "dash_owner" };
     expect(grants).toEqual([{ ...by, scope: "session", subject: SESSION_ID }, { ...by, scope: "user", subject: "dash_owner" }]);
-    expect(woken[0]!.text).toBe(`<Tracker> 'x is granted to this session (connection "Tracker"). Continue.`);
+    expect(woken[0]!.text).toBe(`"<Tracker> 'x" is granted to this session (connection "Tracker"). Continue.`);
   });
 
   it("lets only the session's owner give it a connector, and sends an owner with none to the app", async () => {

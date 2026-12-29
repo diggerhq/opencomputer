@@ -2,33 +2,46 @@
 // connector than the one the agent meant.
 
 import { describe, expect, it, vi } from 'vitest';
-import { CloudError } from './cloud.js';
+import { cloudApi } from './cloud.js';
 import { requestConnectionTool } from './request-connection.js';
 import type { Work } from './work.js';
 
-const [A, B, C] = ['a', 'b', 'c'].map((x) => `cn_${x.repeat(32)}`) as [string, string, string];
+const [A, B, C, D, E] = ['a', 'b', 'c', 'd', 'e'].map((x) => `cn_${x.repeat(32)}`) as [string, string, string, string, string];
 const PAGES: Record<string, object> = {
   '': { connectors: [{ id: A, name: 'Tracker' }, { id: B, name: 'Wiki' }], nextCursor: 'next' },
-  next: { connectors: [{ id: C, name: 'wiki' }], nextCursor: null },
+  // One named as a built-in service is, and one named with another's id.
+  next: { connectors: [{ id: C, name: 'wiki' }, { id: D, name: 'gmail' }, { id: E, name: A }], nextCursor: null },
 };
 
-function setup() {
+/** The edge: its general mount reads a key from `x-api-key` alone, the public API's from the authorization. */
+function setup(beneathBot = false) {
   const ask = vi.fn(async () => {});
-  const call = async (method: string, _path: string, o: { query?: { cursor?: string } }) => {
-    if (method !== 'GET') throw new CloudError(409, 'refused', 'not a bot', 'not_published');
-    return PAGES[o.query?.cursor ?? ''];
+  const owner = vi.fn();
+  const edge = async (url: URL, init: { headers: Record<string, string>; body?: string }) => {
+    if (url.pathname === '/api/managed-agents/v1/connectors') {
+      if (init.headers['x-api-key'] !== 'k') return Response.json({ error: 'missing or invalid API key' }, { status: 401 });
+      return Response.json(PAGES[url.searchParams.get('cursor') ?? '']);
+    }
+    if (init.headers.authorization !== 'Bearer k') return Response.json({ error: { code: 'unauthorized' } }, { status: 401 });
+    if (!beneathBot) return Response.json({ error: { code: 'refused', message: 'not a bot', reason: 'not_published' } }, { status: 409 });
+    owner(JSON.parse(init.body!).id);
+    return Response.json({ value: { label: 'Gmail', owner: 'Dana Okafor' } });
   };
-  const tool = requestConnectionTool(ask, { api: { call }, session: () => ({ id: 'cs_0000000000000001' }), role: () => null } as unknown as Work);
+  const api = cloudApi({ key: async () => ({ token: 'k', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), apiUrl: 'https://api.test' }), fetch: edge as never });
+  const tool = requestConnectionTool(ask, { api, session: () => ({ id: 'cs_0000000000000001' }), role: () => null } as unknown as Work);
   const run = async (service: string) => {
     const r = await tool.handler({ service, reason: 'to file the bug' }, { id: 'toolu_1' } as never);
     return { isError: !!r.isError, text: JSON.stringify(r.content) };
   };
-  return { ask, run };
+  return { ask, owner, run };
 }
 
 describe('request_connection', () => {
   it.each([
     ['linear', 'linear'],
+    ['Gmail', 'gmail'],
+    [D, D],
+    [A, A],
     ['tracker', A],
     [C, C],
   ])('asks for %s', async (wanted, service) => {
@@ -46,6 +59,13 @@ describe('request_connection', () => {
       expect(r.text).toContain(B);
       expect(r.text).toContain(C);
     }
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("asks a published bot's owner for a service however it is capitalized", async () => {
+    const { ask, owner, run } = setup(true);
+    expect((await run('Gmail')).isError).toBe(false);
+    expect(owner).toHaveBeenCalledWith('gmail');
     expect(ask).not.toHaveBeenCalled();
   });
 });

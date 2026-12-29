@@ -32,10 +32,13 @@ async function connectorsOf(w: Work): Promise<Connector[]> {
   return all;
 }
 
+/** The built-in service of that name, however it is capitalized. */
+const serviceOf = (wanted: string) => CONNECTION_SERVICES.find((s) => s === wanted.toLowerCase());
+
 /** What to ask for: a built-in service, or the one connector with that id or name. Throws with what there is to choose from. */
 async function resolve(w: Work | undefined, wanted: string): Promise<{ service: string; name: string }> {
   const same = (a: string) => a.trim().toLowerCase() === wanted.toLowerCase();
-  const service = CONNECTION_SERVICES.find(same);
+  const service = serviceOf(wanted);
   if (service) return { service, name: service };
   const connectors = w ? await connectorsOf(w) : [];
   const byId = connectors.filter((c) => c.id === wanted);
@@ -67,7 +70,7 @@ export function requestConnectionTool(ask: (req: ConnectionRequest) => Promise<v
     },
     async ({ service: wanted, reason: said }, call) => {
       const reason = said.replace(/\s+/g, ' ').trim();
-      const owner = w && (await askOwner(w, { kind: 'connection', id: wanted, reason }, call));
+      const owner = w && (await askOwner(w, { kind: 'connection', id: serviceOf(wanted) ?? wanted, reason }, call));
       if (owner) return owner;
       let what: { service: string; name: string };
       try {
