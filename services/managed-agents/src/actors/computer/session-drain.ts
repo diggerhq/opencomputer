@@ -373,7 +373,8 @@ export class ComputerSessionsApi {
       this.watching(sessionId);
     },
   });
-  private readonly chains = new Map<string, Promise<void>>();
+  /** A session's journal batches that are out: the log's stub they went by, and the last one's answer taken. */
+  private readonly chains = new Map<string, { log: SessionLogRpc; last: Promise<void> }>();
   private readonly tickets = new Map<string, number[]>();
   private gapClosedAt = 0;
   /** People (their `dir`) who typed while no host was there, and until when it is worth telling it. In memory: a hint, like `watches`. */
@@ -1219,27 +1220,40 @@ export class ComputerSessionsApi {
   /** One journal batch, after the session's previous ones: stored, mirrored to the row, acked. */
   journal(sessionId: string, epoch: number, events: Extract<CalvinHostToGatewayV4, { t: "journal" }>["events"]): Promise<void> {
     const received = performance.now();
+    // A frame naming a session with no runner row here is dropped (spec 36.3).
+    if (!this.hasRow(sessionId)) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.journal_unknown_session", sessionId }));
+      return Promise.resolve();
+    }
+    if (!Number.isInteger(epoch) || !Array.isArray(events)) return Promise.resolve();
+    const ahead = this.chains.get(sessionId);
+    // One stub while batches are out: its calls reach the log in the order they are made.
+    const log = ahead?.log ?? this.log(sessionId);
+    // Said beside the append, not after it: what extends a reply that exists is shown without waiting for the log.
+    if (events.length) this.threads.events(sessionId, epoch, events);
+    // Sent as the frame comes, not when the batches before it are answered: the log takes them one at a time in
+    // the order they were sent and refuses one whose predecessor it does not hold (`gap`), so a burst of batches is
+    // held after one answer's time, not one for each. A writer of an older epoch is fenced by the log itself
+    // (`stale_epoch`, in `appended`).
+    // An empty batch is the host asking for the epoch it is missing (a held frame past its deadline,
+    // review r3 P1-1): answered as a stale batch is, rate-limited. At the log's epoch it is nothing.
+    // The epoch is the SessionLog's (spec 40.10): read there, never kept here.
+    const out = new Promise<AppendResult | Awaited<ReturnType<SessionLogRpc["epochTail"]>>>((resolve) =>
+      resolve(events.length ? log.append(this.identity(sessionId), epoch, events) : log.epochTail(this.identity(sessionId))),
+    ).then(
+      (value) => ({ value, at: performance.now() }),
+      (error: unknown) => ({ error, at: performance.now() }),
+    );
+    // Answers are taken in the order of their batches: the row, the ack and the writer never hear a later one first.
     const run = async () => {
+      const answer = await out;
       const ran = performance.now();
-      // A frame naming a session with no runner row here is dropped (spec 36.3).
-      if (!this.hasRow(sessionId)) {
-        console.warn(JSON.stringify({ level: "warn", event: "computer.journal_unknown_session", sessionId }));
-        return;
-      }
-      if (!Number.isInteger(epoch) || !Array.isArray(events)) return;
-      // An empty batch is the host asking for the epoch it is missing (a held frame past its deadline,
-      // review r3 P1-1): answered as a stale batch is, rate-limited. At the log's epoch it is nothing.
-      // The epoch is the SessionLog's (spec 40.10): read there, never kept here.
-      if (events.length === 0) {
-        const at = await this.log(sessionId).epochTail(this.identity(sessionId));
+      if ("error" in answer) throw answer.error;
+      if (!events.length) {
+        const at = answer.value as Awaited<ReturnType<SessionLogRpc["epochTail"]>>;
         return at && epoch < at.epoch ? this.staleEpoch(sessionId) : undefined;
       }
-      // A writer of an older epoch is fenced by the log itself (`stale_epoch`, in `appended`).
-      const began = performance.now();
-      // Said beside the append, not after it: what extends a reply that exists is shown without waiting for the log.
-      this.threads.events(sessionId, epoch, events);
-      const result = await this.log(sessionId).append({ sessionId, organizationId: this.deps.organizationId() }, epoch, events);
-      const answered = performance.now();
+      const result = answer.value as AppendResult;
       if (result.ok) this.threads.committed(sessionId, epoch, result.ack);
       this.appended(sessionId, epoch, result);
       const acked = performance.now();
@@ -1247,20 +1261,20 @@ export class ComputerSessionsApi {
         sessionId,
         epoch,
         events,
-        appendMs: answered - began,
-        chainWaitMs: ran - received,
-        preMs: began - received,
-        postMs: acked - answered,
+        appendMs: answer.at - received,
+        chainWaitMs: ran - answer.at,
+        preMs: 0,
+        postMs: acked - ran,
         ...(result.ok ? { ackMs: acked - received } : {}),
         result,
       });
     };
-    const next = (this.chains.get(sessionId) ?? Promise.resolve()).then(run).catch((error: unknown) => {
+    const next = (ahead?.last ?? Promise.resolve()).then(run).catch((error: unknown) => {
       console.error(JSON.stringify({ level: "error", event: "computer.journal_append_failed", sessionId, message: String(error) }));
     });
-    this.chains.set(sessionId, next);
+    this.chains.set(sessionId, { log, last: next });
     void next.finally(() => {
-      if (this.chains.get(sessionId) === next) this.chains.delete(sessionId);
+      if (this.chains.get(sessionId)?.last === next) this.chains.delete(sessionId);
     });
     return next;
   }

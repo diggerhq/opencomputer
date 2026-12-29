@@ -62,11 +62,11 @@ export interface JournaledBatch {
   sessionId: string;
   epoch: number;
   events: readonly JournaledEvent[];
-  /** The DO → SessionLog `append` round trip, ms. */
+  /** The DO → SessionLog `append` round trip, ms: sent as the frame came, so it holds the log's time for the batches ahead. */
   appendMs: number;
-  /** Frame received → this batch's turn on the session's chain (earlier batches still appending), ms. */
+  /** The append answered → its answer taken (the answers of earlier batches are taken first), ms. */
   chainWaitMs?: number;
-  /** Frame received → the append RPC sent (chain wait and the epoch read), ms. */
+  /** Frame received → the append RPC sent, ms: nothing is waited for. */
   preMs?: number;
   /** The append answered → the row updated and the ack sent, ms. */
   postMs?: number;
