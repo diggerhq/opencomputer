@@ -40,13 +40,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { log } from '../log.js';
-import { apiUrl, type CloudKey, keptFetch } from './cloud.js';
+import { apiUrl, type CloudKey, keptFetch, V1_PREFIX } from './cloud.js';
 import { admits } from './peer.js';
 
 /** The server's name in both harnesses: a tool is `mcp__connectors__<alias>`. No hyphen: Codex would turn it into an underscore. */
 export const CONNECTORS = 'connectors';
-/** The platform's MCP route: not of the public API but of the edge's general mount, which reads a key from `x-api-key` alone. */
-const MOUNT = '/api/managed-agents/v1';
+/** The platform's MCP route, below `V1_PREFIX`. */
 const ROUTE = '/mcp';
 /** The MCP request headers passed on; every other is the harness's own. */
 const FORWARDED = ['content-type', 'accept', 'mcp-protocol-version', 'mcp-method', 'mcp-name'];
@@ -138,7 +137,7 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
   const ask = async (body: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response | undefined> => {
     const k = await o.key();
     if (!k) return undefined;
-    const send = (key: CloudKey) => doFetch(apiUrl(key, ROUTE, MOUNT), { method: 'POST', headers: { ...headers, 'x-api-key': key.token }, body, signal });
+    const send = (key: CloudKey) => doFetch(apiUrl(key, ROUTE, V1_PREFIX), { method: 'POST', headers: { ...headers, 'x-api-key': key.token }, body, signal });
     const res = await send(k);
     if (res.status !== 401) return res;
     await res.body?.cancel();

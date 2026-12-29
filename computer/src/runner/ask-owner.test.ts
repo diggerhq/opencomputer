@@ -24,6 +24,7 @@ describe('askOwner', () => {
 
   it.each([
     ['declined', 'do not ask again'],
+    ['not_a_service', 'only for linear'],
     ['no_secrets', 'never ask for a secret in the chat'],
   ])('refused with %s, says what to do instead', async (reason, words) => {
     const r = await ask(refuses(reason));

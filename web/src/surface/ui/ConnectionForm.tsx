@@ -9,7 +9,8 @@ import { ACTS } from './pane-classes'
 // A service the agent asked to use (work 080): the person lets it use an
 // account of theirs, in this thread only or in all their threads, and the
 // agent is told to continue. With no account yet, they connect one in a new
-// tab and come back.
+// tab and come back. A connector (design 032) is the thread's owner's alone to
+// give: anyone else is told so.
 
 type Scope = 'session' | 'user'
 
@@ -33,6 +34,8 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
   const name = options.data?.name ?? service ?? 'a service'
   const connections = options.data?.connections ?? []
   const scopes = options.data?.scopes ?? ['session']
+  const connector = !!service?.startsWith('cn_')
+  const ownersOnly = options.isSuccess && scopes.length === 0
   const [picked, setPicked] = useState<string | null>(null)
   // The first account is picked until the person picks another.
   const chosen = connections.some((c) => c.id === picked)
@@ -63,7 +66,7 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
       </>
     )
   // In a new tab: what it adds is picked up on return.
-  const connect = surface.host.platform === 'web' && (
+  const connect = surface.host.platform === 'web' && !ownersOnly && (
     <Button
       asChild
       size="sm"
@@ -87,9 +90,15 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
         <p role="alert" className="text-destructive text-meta mt-2">
           Your accounts can’t be read right now.
         </p>
+      ) : ownersOnly ? (
+        <p className="text-muted-foreground text-meta mt-2">
+          Only this thread’s owner can let it use {name}.
+        </p>
       ) : !account ? (
         <p className="text-muted-foreground text-meta mt-2">
-          You haven’t connected {name} yet. Connect it, then come back here.
+          {connector
+            ? `You have no connection to ${name} with an approved tool. Set one up, then come back here.`
+            : `You haven’t connected ${name} yet. Connect it, then come back here.`}
         </p>
       ) : connections.length === 1 ? (
         <p className="text-muted-foreground text-meta mt-1 [overflow-wrap:anywhere]">

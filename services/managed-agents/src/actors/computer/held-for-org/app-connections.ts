@@ -8,6 +8,10 @@
  * A grant for all their threads names the person as Slack grants do: their
  * Slack user once `!link`ed, so their Slack threads see it too, else their
  * dashboard user. A session's owner is matched under both (grantOwnerIds).
+ *
+ * A connector's id (design 032) stands where a service's name does. Two things differ, since its grants are also made and
+ * listed at `/v1/connections/{id}/grants`: they name the thread by its public id and the person by their dashboard user,
+ * and only the thread's owner makes one, for a connection of somebody else's does not reach a thread.
  */
 
 import type { OwnComputerConnection } from "../../../protocol.js";
@@ -15,7 +19,8 @@ import type { ApiReply, ApiRequest, ConnectionsApiOp, ConnectionToAsk } from "..
 
 export type { ConnectionsApiOp };
 import { CONNECTION_SERVICES, type GrantableConnection, type GrantScope, isService } from "./connections.js";
-import { serviceName } from "../../../connections/service-name.js";
+import { plainName } from "../../../connections/plain-name.js";
+import { isConnectorId, serviceName } from "../../../connections/service-name.js";
 import { slackOwner } from "./connection-links.js";
 
 export const isConnectionsApiOp = (op: { op: string }): op is ConnectionsApiOp => op.op.startsWith("connections.session.");
@@ -33,11 +38,13 @@ export interface AppConnectionDeps {
   userOf(member: string): string | null;
   /** The Slack user a member `!link`ed, if any. */
   slackOf(member: string): string | undefined;
+  /** A connector's name; null when there is no such connector. */
+  connectorName(id: string): Promise<string | null>;
   grantable(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
   /** The owners' connections, each with where it is granted. */
   owned(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
   grant(input: { connectionId: string; ownerUserId: string; scope: GrantScope; subject: string; grantedBy: string }): Promise<void>;
-  /** Tell the session's runner (if one runs) that `service` was granted. */
+  /** Tell the session's runner (if one runs) that `service`, or a connector's id, was granted. */
   granted(sessionKey: string, service: string): void;
 }
 
@@ -61,19 +68,24 @@ export class AppConnections {
   constructor(private readonly deps: AppConnectionDeps) {}
 
   async api(caller: ApiRequest, op: ConnectionsApiOp): Promise<ApiReply> {
-    if (!isService(op.service)) return error(404, "not_found", `No such service; use one of ${CONNECTION_SERVICES.join(", ")}.`);
+    const connector = isConnectorId(op.service);
+    const name = connector ? await this.deps.connectorName(op.service) : isService(op.service) ? serviceName(op.service) : null;
+    if (name === null) {
+      return error(404, "not_found", connector ? "No such connector." : `No such service; use a connector's id or one of ${CONNECTION_SERVICES.join(", ")}.`);
+    }
     const row = this.deps.row(op.sessionId);
     if (!row) return error(404, "session_not_found", "No such session.");
     const member = caller.principal.subject;
     const user = this.deps.userOf(member);
     if (!user) return error(403, "forbidden", "Only a signed-in person grants connections.", { reason: "no_dashboard_user" });
-    const owner = row.ownerUserId === member;
-    const scopes: GrantScope[] = owner ? ["session", "user"] : ["session"];
-    const connections = await this.own(member, op.service);
+    const owner = row.ownerUserId === member || (connector && row.ownerId !== null && this.deps.slackOf(member) === row.ownerId);
+    const scopes: GrantScope[] = owner ? ["session", "user"] : connector ? [] : ["session"];
+    const connections = connector && !owner ? [] : await this.own(member, op.service);
     if (op.op === "connections.session.get") {
       return {
         status: 200,
-        body: { service: op.service, name: serviceName(op.service), scopes, connections: connections.map(({ ownerUserId: _, ...c }) => c) },
+        // The app puts the name in a message to the agent, and any member chose a connector's.
+        body: { service: op.service, name: connector ? plainName(name) || "connector" : name, scopes, connections: connections.map(({ ownerUserId: _, ...c }) => c) },
       };
     }
     const body = op.body as { connectionId?: unknown; scope?: unknown } | null;
@@ -82,13 +94,14 @@ export class AppConnections {
     const scope = body.scope ?? "session";
     if (scope !== "session" && scope !== "user") return error(400, "invalid_request", "scope is session or user.", { field: "scope" });
     if (!scopes.includes(scope)) {
-      return error(403, "forbidden", "Only the thread's owner can grant it to all their threads; grant it to this thread.", { reason: "not_owner" });
+      const why = connector ? "Only the thread's owner can give it a connector." : "Only the thread's owner can grant it to all their threads; grant it to this thread.";
+      return error(403, "forbidden", why, { reason: "not_owner" });
     }
     const connection = connections.find((c) => c.id === body.connectionId);
     if (!connection) return error(404, "connection_not_found", "That connection is not yours, or can no longer be granted.");
-    const subject = scope === "session" ? row.key : (this.deps.slackOf(member) ?? user);
+    const [thread, person, grantedBy] = connector ? [op.sessionId, user, user] : [row.key, this.deps.slackOf(member) ?? user, member];
     try {
-      await this.deps.grant({ connectionId: connection.id, ownerUserId: connection.ownerUserId, scope, subject, grantedBy: member });
+      await this.deps.grant({ connectionId: connection.id, ownerUserId: connection.ownerUserId, scope, subject: scope === "session" ? thread : person, grantedBy });
     } catch (e) {
       return error(409, "grant_failed", e instanceof Error ? e.message : "Could not grant it.");
     }
