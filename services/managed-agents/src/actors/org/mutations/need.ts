@@ -3,6 +3,7 @@
 import { crockfordId } from "../../../ids/crockford.js";
 import { byOf } from "../../../auth/principal.js";
 import { parse } from "../parse-json.js";
+import { closedOf } from "../bot-state.js";
 import { answerCause } from "../contract.js";
 import { answerNotice, answeredInConversation, closeNeed, needOfThread, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { nameOfMember, readSession, type SessionRec } from "../records.js";
@@ -52,6 +53,9 @@ const needAnswer: MutationFn = (tx, p, args) => {
   if ("ok" in found) return found;
   const { need, s } = found;
   if (p.kind === "agent" || !writesSession(tx.sql, p, s)) return refuse("not_found");
+  // The answer is a message, and a published bot's log would refuse it with the need already closed.
+  const closed = closedOf(tx.sql, s);
+  if (closed) return refuse("refused", closed);
   // What a person answers at a bot's own thread goes to their conversation with it (`say`): never to a thread a client gave its id.
   if (p.kind !== "platform" && isSelf(s) && !conversationFree(tx.sql, s, personKey(p.subject))) return refuse("refused", "conversation_taken");
   const ofThread = need.id === needOfThread(s.id);

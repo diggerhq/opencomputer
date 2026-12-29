@@ -2,6 +2,9 @@
 
 import type { Sql } from "./sql.js";
 
+/** A purpose that failed is due again after a second, then twice as long each time it fails again, up to this. */
+const RETRY_MAX_MS = 5 * 60_000;
+
 const rearm = (sql: Sql) => sql.arm(sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM _alarm")[0]?.at ?? null);
 
 export const alarms = {
@@ -21,6 +24,7 @@ export const alarms = {
   },
   clear(sql: Sql, purpose: string): void {
     sql.exec("DELETE FROM _alarm WHERE purpose = ?", purpose);
+    sql.exec("DELETE FROM _alarm_failed WHERE purpose = ?", purpose);
     rearm(sql);
   },
   /**
@@ -33,15 +37,17 @@ export const alarms = {
     rearm(sql);
     return due;
   },
-  /** A due purpose's handler returned. Failed: due again in a second, unless it set itself sooner. */
+  /** A due purpose's handler returned. Failed: due again (`RETRY_MAX_MS`), unless it is set sooner. */
   done(sql: Sql, purpose: string, ok: boolean, now: number): void {
     if (ok) {
       sql.exec("UPDATE _alarm SET firing = NULL WHERE purpose = ?", purpose);
       sql.exec("DELETE FROM _alarm WHERE purpose = ? AND at IS NULL", purpose);
+      sql.exec("DELETE FROM _alarm_failed WHERE purpose = ?", purpose);
       rearm(sql);
     } else {
       sql.exec("UPDATE _alarm SET firing = NULL WHERE purpose = ?", purpose);
-      alarms.set(sql, purpose, now + 1_000);
+      const { tries } = sql.exec<{ tries: number }>("INSERT INTO _alarm_failed (purpose, tries) VALUES (?, 1) ON CONFLICT(purpose) DO UPDATE SET tries = tries + 1 RETURNING tries", purpose)[0]!;
+      alarms.set(sql, purpose, now + Math.min(1_000 * 2 ** (tries - 1), RETRY_MAX_MS));
     }
   },
   /**
