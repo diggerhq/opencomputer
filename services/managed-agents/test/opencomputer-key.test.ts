@@ -1,3 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 import { hmacSha256Hex } from "../src/edge/runtime-usage.js";
 import { COMPUTER_KEYS_PATH, mintOpenComputerKey } from "../src/actors/computer/held-for-org/keys/opencomputer-key.js";
@@ -37,4 +41,28 @@ describe("mintOpenComputerKey", () => {
     const refused = (async () => new Response("org not found", { status: 404 })) as unknown as typeof fetch;
     await expect(mintOpenComputerKey(env, "org-1", SESSION, refused)).rejects.toThrow(/404/);
   });
+});
+
+/**
+ * A session's key says "person" when its Computer's row has no `bot`, and both doors believe it without asking
+ * (edge/session-key-door.ts, api-edge session_door.ts; design 031 guarantee 2). The Computer copies `bot` from Org's
+ * `subject` at each start and at no other time. So the word is true only while a subject is given in the transaction
+ * that makes the session: given later, to a session that has started, its key would say "person" for up to its hour.
+ *
+ * If this fails because you write `subject` somewhere else: before that write lands, the session's Computer must
+ * forget its key and start again, and the doors must stop believing a key minted before it.
+ */
+it("is believed because a session is given its subject in one place, where the session is made", () => {
+  const org = fileURLToPath(new URL("../src/actors/org", import.meta.url).href);
+  const write = /\bSET\b[^"`]*\bsubject\s*=|INSERT[^"`]*\bINTO session\b[^"`]*\bsubject\b/g;
+  const writes: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith(".ts")) for (const _ of readFileSync(path, "utf8").match(write) ?? []) writes.push(path.slice(org.length + 1));
+    }
+  };
+  walk(org);
+  expect(writes).toEqual(["tx.ts"]);
 });
