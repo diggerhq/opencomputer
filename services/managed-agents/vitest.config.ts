@@ -487,6 +487,7 @@ export default defineConfig({
         test: {
           name: "org",
           include: ["test/org*.test.ts"],
+          setupFiles: ["./test/fixtures/delete-objects-after.ts"],
         },
       },
       {
