@@ -27,7 +27,9 @@
 //
 // Invariant: the helpers' token socket gives GitHub tokens for the
 // definition's repositories only, for no session (tokens.ts `serveHelper`),
-// and the organization memory's credential when the definition has one.
+// and the organization memory's credential when the definition has one. A
+// published bot's helpers have their own (helper-runs.ts): for the bot's
+// repositories, in the name of a session of the bot.
 
 import type net from 'node:net';
 import path from 'node:path';
@@ -37,7 +39,7 @@ import { type RunRoot, sandboxRunFor, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
 import { runnerVars } from '../../runner-env.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
-import { definitionText, forkDir, isMemory, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
+import { definitionOf, definitionText, forkDir, isMemory, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
 import { launch } from '../launch.js';
 import { legacyMigration } from '../legacy-migration/migrate.js'; // ONE-TIME systemd->podman migration (work 103): delete in step 11
 import { dialSocket } from '../runner-sockets.js';
@@ -46,11 +48,12 @@ import { sandboxArtifacts } from './artifacts.js';
 import { sandboxBots } from './bots.js';
 import { HISTORY_OBJECT, sandboxSnapshots } from './snapshots.js';
 import { containers } from './containers.js';
+import { helperRuns, sharedHelperRun } from './helper-runs.js';
 import { mounts } from './mounts.js';
 import { asRunner } from './podman.js';
 import { terminalHangUpArgs, volumeName } from './podman-args.js';
 import { previewPorts } from './preview-ports.js';
-import { type SandboxRecord, sandboxRecords, sessionOf } from './records.js';
+import { type SandboxRecord, sandboxRecords, sessionIn, sessionOf } from './records.js';
 import { type SandboxPlace, sandboxScripts } from './scripts.js';
 import { type SpareDeps, sandboxSpares } from './spares.js';
 import { sandboxPrune } from './prune.js';
@@ -86,6 +89,8 @@ export interface SandboxHostDeps {
   serveTokens(run: RunRoot, id: string, session: () => string | undefined): { close(): void; offload?: string };
   /** `tokens.serveHelper`. */
   serveHelper(socket: string, allowed: () => string[], memory: () => boolean): net.Server;
+  /** `tokens.serveBotHelper`. */
+  serveBotHelper(socket: string, allowed: () => string[], session: () => string | undefined): net.Server;
   /** `tokens.request` of kind 'thread-history' (work 183): presigned URLs of `<person>/<thread>/<object>` in the organization's bucket. */
   historyUrls?(object: string): Promise<{ putUrl?: string; getUrl?: string }>;
   /** True while the runner with this id is connected. */
@@ -133,10 +138,18 @@ export function sandboxHost(d: SandboxHostDeps) {
       ports.releaseAll(id);
     },
   });
-  const helperRun = path.join(d.run, 'helper');
+  const helpers = helperRuns({
+    run: d.run,
+    serve: (socket) => d.serveHelper(
+      socket,
+      () => (workspacesEnabled() ? loadDefinition().repos.map((r) => repoSlug(r.remote)) : []),
+      () => workspacesEnabled() && loadDefinition().repos.some(isMemory),
+    ),
+    serveBot: (socket, dir) => d.serveBotHelper(socket, () => definitionOf({ dir }).repos.map((r) => repoSlug(r.remote)), () => sessionIn(records.all(), dir, d.running)),
+  });
   const mnt = mounts({ as, root: d.root, dataDir: d.data });
   const uses = sandboxUses({ as, records, workspace: mnt.workspace, unitActive: all.unitActive });
-  const scripts = sandboxScripts({ as, sudo: user.sudo, tm: d.tm, root: d.root, dataDir: d.data, helperRun, image, execIn: all.execIn, enter: uses.enter, running: all.unitActive });
+  const scripts = sandboxScripts({ as, sudo: user.sudo, tm: d.tm, root: d.root, dataDir: d.data, helperRun: helpers.of, image, execIn: all.execIn, enter: uses.enter, running: all.unitActive });
   const workspace = sandboxWorkspaces({ as, records, mounts: mnt, scripts: scripts.sessionScripts, pid: all.pid, restore: (id, r, names) => snapshots.restore(id, r, names) });
   const artifacts = sandboxArtifacts({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, quiet: startGate.quiet,
     prunedFile: path.join(d.data, 'state', 'artifacts-pruned.json') });
@@ -174,7 +187,7 @@ export function sandboxHost(d: SandboxHostDeps) {
     spares,
     starts: sandboxStarts({ tm: d.tm, during: startGate.during, records, locks, containers: all, runRoot, image, abi, version: d.version, mint: d.mint, pullHistory: (r) => snapshots.pullHistory(r),
       toolchain: (id, r) => void toolchains.ensure(id, r), workspace, workspaces: workspacesEnabled, dial,
-      legacy: legacyMigration({ as, records, mounts: mnt, root: d.root, image, helperRun, runRoot, agentHome: user.env.HOME, there: workspace.there }) }), // ONE-TIME systemd->podman migration (work 103): delete in step 11
+      legacy: legacyMigration({ as, records, mounts: mnt, root: d.root, image, helperRun: sharedHelperRun(d.run), runRoot, agentHome: user.env.HOME, there: workspace.there }) }), // ONE-TIME systemd->podman migration (work 103): delete in step 11
     /** Host restart: the running containers taken back, by id (sweep.ts). */
     reconcile: sweep.reconcile,
     /** One sweep of what belongs to no thread; never rejects. */
@@ -211,12 +224,7 @@ export function sandboxHost(d: SandboxHostDeps) {
     /** A delivery to a sandboxed session: its record is used now. */
     touch: workspace.touch,
     definitionChanged,
-    /** Open the helpers' token socket; the caller closes it when the host stops. */
-    serveHelpers: () =>
-      d.serveHelper(
-        path.join(helperRun, 'token.sock'),
-        () => (workspacesEnabled() ? loadDefinition().repos.map((r) => repoSlug(r.remote)) : []),
-        () => workspacesEnabled() && loadDefinition().repos.some(isMemory),
-      ),
+    /** Open the helpers' token socket; `close`, when the host stops, ends the bots' too. */
+    serveHelpers: helpers.serve,
   };
 }

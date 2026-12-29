@@ -204,6 +204,22 @@ describe('thread snapshots (work 183)', () => {
     expect(JSON.parse(bucket.turns)).toEqual({ turn: 2 });
   });
 
+  it("keeps a published bot's conversation and sends nothing of its worktrees to the mirror, so unpushed work there keeps its thread", async () => {
+    const urls = async () => ({ putUrl: 'https://t3/put', getUrl: 'https://t3/get' });
+    const { s, calls } = setup(async () => 'history\tok\t1\nturn\tok\t1\tbQ==\n', urls);
+    const own = { ...record, person: 'bot-b1' };
+    record.person = own.person; // the one `records` answers with
+    try {
+      await s.turnEnded('r1');
+      expect(calls.map((c) => c.script)).toEqual(['ws-history.sh']);
+      expect(await s.verify(own, 0)).toBe('alpha has no snapshot, beta has no snapshot');
+      expect(await s.restore('r2', { ...own, id: 'r2' }, ['alpha', 'beta'])).toEqual(new Map());
+      expect(calls.map((c) => c.script)).toEqual(['ws-history.sh']);
+    } finally {
+      record.person = 'p';
+    }
+  });
+
   it('does not verify a thread whose history was not saved', async () => {
     const urls = async () => ({ putUrl: 'https://t3/put', getUrl: 'https://t3/get' });
     const { s } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tabd\tdef\tsp/k\t0\tbbb\n' : script === 'ws-history.sh' ? 'history\tfailed\tupload: HTTP 500\n' : 'alpha\tok\nbeta\tok\n'), urls);
