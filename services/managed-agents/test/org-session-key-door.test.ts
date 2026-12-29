@@ -101,6 +101,22 @@ describe("a session's key at the platform's door", () => {
     });
   });
 
+  // The door leaves this read open; the route behind it is for people only, whoever's thread asks.
+  it("shows a session none of the organization's grants, on either surface", async () => {
+    await seeded("door-grants", async () => {
+      const account = env.ACCOUNTS.getByName("door-grants");
+      await account.upsertManagedToolConnection({ id: "door-linear", provider: "linear", label: "default", ownerUserId: "someone", externalAccountId: "ca_door", scopes: ["read"] });
+      await account.grantComputerServiceConnection({ connectionId: "door-linear", scope: "everyone", subject: "", grantedBy: "someone" });
+      for (const api of [false, true]) {
+        const response = await SELF.fetch("https://managedagents.test/v1/computer/service-connections", {
+          headers: { "x-opencomputer-agent-token": await keyed("door-grants", THREAD), ...(api ? { "x-opencomputer-surface": "api" } : {}) },
+        });
+        expect(response.status).toBe(403);
+        expect(await response.text()).not.toMatch(/door-linear|attachments/);
+      }
+    });
+  });
+
   // A request per route of the table, so more time than most.
   it("opens of the session API what a bot's runner calls beneath a published bot, and all of it as before for a person's thread", { timeout: 20_000 }, async () => {
     expect(RUNNER.filter((route) => !SESSION_API.includes(route))).toEqual([]);

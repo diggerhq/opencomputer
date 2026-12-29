@@ -185,16 +185,24 @@ export interface ConnectorStoreDeps {
 }
 
 export type ApprovalOutcome = { inventory: ToolInventory } | { refused: "not_found" | "revision_moved" | "unknown_digest" };
-export type GrantOutcome = { grant: ConnectorGrant } | { refused: "not_found" | "not_connected" | "tool_not_approved" };
+export type UnapprovalOutcome = { inventory: ToolInventory } | { refused: "not_found" | "unknown_digest" };
+export type GrantOutcome = { grant: ConnectorGrant } | { refused: "not_found" | "not_connected" | "no_approved_tools" | "tool_not_approved" };
 
 export type DeleteOutcome = { deleted: true } | { refused: "not_found" } | { refused: "in_use"; connections: number };
 /** A connection, its connector, and whether a tool somebody approved has changed since. */
 export interface ConnectionView {
   connection: ConnectorConnection;
   connector: Connector;
-  changed: boolean;
+  tools: ToolCounts;
   /** Disconnected because the service no longer took its sign-in. */
   lost: boolean;
+}
+/** From what is stored, so that a list of connections asks no server. `changed`: held, and another definition of it is approved. */
+export interface ToolCounts {
+  total: number;
+  approved: number;
+  held: number;
+  changed: number;
 }
 export interface Page<T> {
   items: T[];
@@ -354,12 +362,20 @@ export class ConnectorStore extends RpcTarget {
   view(id: string): ConnectionView | null {
     const connection = this.connection(id);
     if (!connection) return null;
-    const changed = this.#rows(
-      "SELECT 1 FROM connector_tools WHERE connection_id = ? AND approved_digest IS NOT NULL AND approved_digest != digest LIMIT 1",
+    const counted = this.#rows(
+      `SELECT count(*) AS total, count(CASE WHEN approved_digest = digest THEN 1 END) AS approved,
+              count(CASE WHEN approved_digest != digest THEN 1 END) AS changed
+       FROM connector_tools WHERE connection_id = ?`,
       id,
-    ).length > 0;
+    )[0]!;
+    const [total, approved, changed] = [Number(counted.total), Number(counted.approved), Number(counted.changed)];
     const lost = this.#rows("SELECT 1 FROM connector_lost_sign_ins WHERE connection_id = ?", id).length > 0;
-    return { connection, connector: this.connector(connection.connectorId)!, changed, lost };
+    return {
+      connection,
+      connector: this.connector(connection.connectorId)!,
+      tools: { total, approved, held: total - approved, changed },
+      lost,
+    };
   }
 
   /** The connections at a connector, one person's or, without an owner, everybody's. */
@@ -576,6 +592,36 @@ export class ConnectorStore extends RpcTarget {
     });
   }
 
+  /**
+   * Takes approval back, by the digest a tool has now or the one that was approved: naming either, a changed tool is
+   * refused its change too. A definition the tool had before is as good while nothing of the tool is approved, so
+   * asking again answers the same. It leaves the grants to others as well, so approving the tool again gives it to
+   * nobody else until it is granted again.
+   */
+  unapprove(connectionId: string, digests: string[]): UnapprovalOutcome {
+    return this.#deps.storage().transactionSync((): UnapprovalOutcome => {
+      if (!this.inventory(connectionId) || this.connection(connectionId)?.state === "disconnected") return { refused: "not_found" };
+      const named = digests.map((digest) =>
+        this.#rows(
+          `SELECT a.tool AS name FROM connector_tool_aliases a
+           LEFT JOIN connector_tools t ON t.connection_id = a.connection_id AND t.name = a.tool
+           WHERE a.connection_id = ? AND a.digest = ? AND (t.approved_digest IS NULL OR a.digest IN (t.digest, t.approved_digest))`,
+          connectionId, digest,
+        ));
+      if (named.some((tools) => tools.length === 0)) return { refused: "unknown_digest" };
+      const ended = new Set(named.flat().map((tool) => String(tool.name)));
+      for (const name of ended) {
+        this.#sql.exec("UPDATE connector_tools SET approved_digest = NULL, approved_definition_json = NULL WHERE connection_id = ? AND name = ?", connectionId, name);
+      }
+      for (const row of this.#rows("SELECT rowid AS at, tools_json FROM connector_grants WHERE connection_id = ? AND tools_json IS NOT NULL", connectionId)) {
+        const pins = JSON.parse(String(row.tools_json)) as ToolPin[];
+        const left = pins.filter((pin) => !ended.has(pin.name));
+        if (left.length < pins.length) this.#sql.exec("UPDATE connector_grants SET tools_json = ? WHERE rowid = ?", JSON.stringify(left), row.at!);
+      }
+      return { inventory: this.inventory(connectionId)! };
+    });
+  }
+
   // ── Grants ─────────────────────────────────────────────────────────────────
 
   grants(connectionId?: string): ConnectorGrant[] {
@@ -616,6 +662,7 @@ export class ConnectorStore extends RpcTarget {
     const subject = input.scope === "everyone" ? "" : input.subject;
     if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     const approved = this.inventory(input.connectionId)!.tools.filter((tool) => tool.state === "approved");
+    if (toOthers && approved.length === 0) return { refused: "no_approved_tools" };
     const pins = (input.tools ?? approved).map(({ name, digest }) => ({ name, digest }));
     if (toOthers && !pins.every((pin) => approved.some((tool) => tool.name === pin.name && tool.digest === pin.digest))) {
       return { refused: "tool_not_approved" };
@@ -696,7 +743,9 @@ export class ConnectorStore extends RpcTarget {
     const connector = this.connector(connection.connectorId)!;
     if (!this.#listedLately(connectionId)) return { stale: connectionId, connectorName: connector.name };
     const tool = this.inventory(connectionId)!.tools.find((candidate) => candidate.name === pin.name);
-    if (tool?.digest !== pin.digest || tool.state !== "approved") {
+    // Nothing of it is approved: it was taken back or is gone, which is not a change somebody is to approve.
+    if (!tool || (tool.state === "held" && !tool.previous)) return { refused: "tool_not_available" };
+    if (tool.digest !== pin.digest || tool.state !== "approved") {
       return { refused: "tool_changed", connectorName: connector.name };
     }
     const now = Date.now();

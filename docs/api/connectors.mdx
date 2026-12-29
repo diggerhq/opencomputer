@@ -78,8 +78,16 @@ If a server that signs people in also takes a key, add it with `"auth": "header"
 | --- | --- |
 | `sign_in` | Open `next.url` in a browser, before `next.expiresAt`, and sign in there. Read the connection again for a new address. The service may first want an OAuth app of your own: the page then asks for its client ID and secret, and shows the redirect address to give it, which is the connector's own. Everyone who connects then signs in with that app, so only the person who added the connector or an admin can set it |
 | `enter_header` | Open `next.url` in a browser and enter the key there, before `next.expiresAt`. Read the connection again for a new address. The key is kept once the server has accepted it, and no route returns it |
-| `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool has changed or is new |
+| `review_tools` | Read the tools and approve those you want. A `connected` connection has this when a tool you approved has changed, or when none is approved any more |
 | `connect_again` | The service ended your sign-in, and the connection is `disconnected`. Connect again, and approve and grant the new connection's tools |
+
+`tools` counts its tools as they were last read:
+
+```json
+{"total": 12, "approved": 9, "held": 3, "changed": 1}
+```
+
+`changed` is how many of the held ones you had approved with another definition.
 
 `next.url` is for the connection's owner, who has to be signed in to the dashboard in that browser. Nobody else can finish the connection with it, and an admin who reads the connection gets `null`. Sign-ins are renewed for you. When a call needs more access than you gave, the session is told so: connect again, and the service asks you for it.
 
@@ -100,6 +108,14 @@ If a server that signs people in also takes a key, add it with `"auth": "header"
 
 What you leave out stays as it was: a new tool stays held. When the list has changed since you read it, the answer is `409 revision_moved`: read it again.
 
+`POST /connections/{connection}/tools/unapprove` takes approval back. It needs no `revision`:
+
+```json
+{"digests": ["sha256:..."]}
+```
+
+The tool is held from the next call on. For a tool that has changed, send its `digest` or the one in `previous`: the change is refused. Sending the same again answers the same. The tool also leaves the grants that reach other people. Approving it again does not give it back to them: grant again.
+
 ## Grants
 
 `PUT /connections/{connection}/grants/{scope}/{subject}` grants, `DELETE` removes, and `GET /connections/{connection}/grants` lists.
@@ -118,6 +134,15 @@ What your own sessions can use follows your approvals. A grant that reaches othe
 
 A session can be reached by several grants. `DELETE` answers with those that are left in `stillReachedBy`: for a session, the ones that still reach it.
 
+### Built-in services
+
+The same routes grant an account at a built-in service, such as Gmail or Linear: use its connection's id, which is a UUID. They also list and remove the grants made in a session or in Slack. These differ:
+
+- `tools` and `scopes` are `null`: a grant gives the whole account.
+- Each scope and subject has one account per service and label. Granting another replaces it, so a grant to `everyone` can take the place of a teammate's.
+- A grant to a session that no longer exists may be listed under another name than a session id. `DELETE` takes that name too.
+- `409 connection_not_connected` means the account must be connected again first.
+
 ## In a session
 
 `/mcp` is an MCP server over Streamable HTTP. With a session's key it lists and calls the tools granted to that session, under their aliases. A removed grant, a disconnected connection or a held tool takes effect on the next call.
@@ -135,10 +160,12 @@ People and their API keys use these routes. An API key acts as the person who cr
 | `400 invalid_request` | `field` names it |
 | `403 forbidden` | You may not do this |
 | `404 not_found` | No such thing, or one you cannot see |
-| `409 connection_not_connected` | None of its tools is approved, or it is disconnected |
+| `409 connection_disconnected` | It has ended, and its tools can no longer be approved or taken back |
+| `409 connection_not_connected` | None of its tools has been approved yet, or it is disconnected |
+| `409 no_approved_tools` | A grant that reaches other people has nothing to give: every approval was taken back |
 | `409 sign_in_refused` | The server no longer accepts the key or sign-in |
 | `409 tool_not_approved` | A grant names a definition that is not approved |
 | `422 server_not_supported` | The address does not answer as an MCP server, or its sign-in cannot be used: it must support PKCE. The message says which |
 | `502 server_unreachable` | The server did not answer. Try again |
 
-{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,connect-page,header-form,sign-in,oauth,known-names,probe,network,mcp-route}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}
+{/* Sources: services/managed-agents/src/edge/connectors/{routes,store,contract,connect-page,header-form,sign-in,oauth,known-names,probe,network,mcp-route,service-grants}.ts; cloudflare-workers/api-edge/src/managed_agents.ts */}
