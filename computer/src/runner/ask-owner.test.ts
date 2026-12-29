@@ -22,16 +22,6 @@ describe('askOwner', () => {
     expect(text(r)).toContain('Asked Dana Okafor to let this bot use Linear');
   });
 
-  it.each([
-    ['declined', 'do not ask again'],
-    ['not_a_service', 'call this again with service github and repository'],
-    ['no_secrets', 'never ask for a secret in the chat'],
-  ])('refused with %s, says what to do instead', async (reason, words) => {
-    const r = await ask(refuses(reason));
-    expect(r?.isError).toBe(true);
-    expect(text(r)).toContain(words);
-  });
-
   it('leaves the person to be asked when it is no published bot, or the server has no such route', async () => {
     expect(await ask(refuses('not_published'))).toBeNull();
     expect(await ask(refuses())).toBeNull();

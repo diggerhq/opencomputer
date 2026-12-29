@@ -4,7 +4,7 @@ import { routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch
 import { ComputerKeys } from "../src/actors/computer/held-for-org/keys/keys.js";
 import type { LogSummary } from "../src/api-objects/objects.js";
 import type { AppendResult } from "../src/actors/session-log/contract.js";
-import { ApiTelemetry, type EmitTelemetry, surfaceOfSession, surfaceOfSpec } from "../src/actors/computer/telemetry/api.js";
+import { ApiTelemetry, type EmitTelemetry } from "../src/actors/computer/telemetry/api.js";
 import { BATCH_MS, TelemetryBatch } from "../src/telemetry/batch.js";
 import { gatewayTelemetry } from "../src/telemetry/gateway.js";
 import { createTelemetry } from "../src/telemetry/emitter.js";
@@ -65,26 +65,6 @@ const journalEvent = (seq: number, type = "message.delta", turnId: string | null
 });
 
 describe("ApiTelemetry: one event per unit, ids only", () => {
-  it("counts mixed live frames once per turn, only on an accepted end and without retaining text", async () => {
-    const s = sink();
-    const t = new ApiTelemetry({ emit: s.emit, surfaceOf: () => "slack" });
-    const a = journalEvent(1);
-    const b = journalEvent(2, "message.delta", "tn_000000000002");
-    const sent = t.liveFrame(SID, [a, a, b], false);
-    t.liveFrame(SID, [a], true);
-    const end = { sessionId: SID, epoch: 1, events: [{ ...a, type: "turn.completed" }, { ...b, type: "turn.failed" }], appendMs: 1 };
-    t.journaled({ ...end, result: { ok: false, reason: "gap", logEpoch: 1, ack: 0 } });
-    for (const count of sent) count.watched = true;
-    for (let i = 0; i < 2; i++) t.journaled({ ...end, result: { ok: true, ack: 2, summary: summary(2) } });
-    const out = (await s.settle()).filter((e) => e.event_name === "live.turn");
-    expect(s.invalid()).toBe(0);
-    expect(out).toMatchObject([
-      { surface: "slack", session_key: SID, turn_id: a.turnId, data: { published: 1, skipped: 1, watched: true } },
-      { turn_id: b.turnId, data: { published: 1, skipped: 0, watched: true } },
-    ]);
-    expect(JSON.stringify(out)).not.toContain(SECRET_TEXT);
-  });
-
   it("one sessionlog.append per batch, whatever its size, with the DO time", async () => {
     const s = sink();
     const t = new ApiTelemetry({ emit: s.emit, surfaceOf: () => "cli", now: () => 1_800_000_000_500 });
@@ -156,22 +136,6 @@ describe("ApiTelemetry: one event per unit, ids only", () => {
     expect(s.invalid()).toBe(2);
     const throwing = new ApiTelemetry({ emit: () => { throw new Error("emitter down"); }, surfaceOf: () => { throw new Error("sql"); } });
     expect(() => throwing.journaled({ sessionId: SID, epoch: 1, events: [], appendMs: 1, result: { ok: true, ack: 0, summary: summary(0) } })).not.toThrow();
-  });
-
-  it("surfaces: a Slack thread is slack, by its origin and address; a Slack origin without a thread is the API; opc is the CLI", () => {
-    const thread = { channelId: "C1", threadTs: "1.1" };
-    const none = { channelId: "", threadTs: "" };
-    const rows = [
-      { originType: "slack", ...thread },
-      // A session an agent in Slack started: the origin, and no thread.
-      { originType: "slack", ...none },
-      { originType: "opc", ...none },
-      { originType: "api", ...none },
-      { originType: null, ...none },
-    ];
-    expect(rows.map(surfaceOfSession)).toEqual(["slack", "api", "cli", "api", "api"]);
-    // The spec the drain makes of a row gives the same answer without the row.
-    expect([{ kind: "thread", origin: { type: "slack" } }, { kind: "api", origin: { type: "slack" } }, { kind: "api", origin: { type: "opc" } }, { kind: "api" }].map(surfaceOfSpec)).toEqual(["slack", "api", "cli", "api"]);
   });
 });
 

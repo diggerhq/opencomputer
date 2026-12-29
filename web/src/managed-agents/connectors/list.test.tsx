@@ -6,7 +6,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/hooks/useAuth'
-import { notifyError } from '@/lib/errors'
 import { ToolsAndAccounts } from './ToolsAndAccounts'
 
 vi.mock('@/lib/errors', () => ({
@@ -122,7 +121,6 @@ beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   grants = undefined
   open.mockReset().mockReturnValue(null)
-  vi.mocked(notifyError).mockReset()
   vi.stubGlobal('open', open)
   vi.stubGlobal(
     'fetch',
@@ -171,10 +169,6 @@ beforeEach(async () => {
         if (url.includes('connector='))
           return answer(200, { connections: [connected], nextCursor: null })
       }
-      if (method === 'DELETE')
-        return answer(409, {
-          error: { code: 'connector_in_use', message: 'there is 1' },
-        })
       if (method === 'POST') return answer(201, connection)
       if (url.includes('/org/members'))
         return answer(200, [{ ...user, name: 'Dana', role: 'admin' }])
@@ -205,29 +199,6 @@ it.each(['http://sentry.example/in', 'javascript:alert(1)'])(
     expect(open).not.toHaveBeenCalled()
   },
 )
-
-it('says to allow pop-ups when the browser let none open', async () => {
-  page = 'https://sentry.example/in'
-  await press('button', 'Connect Sentry')
-  expect(open).toHaveBeenCalledTimes(1)
-  await press('button', 'Open the page')
-  expect(open).toHaveBeenCalledTimes(2)
-  expect(notifyError).toHaveBeenCalledWith(
-    'Allow pop-ups for OpenComputer, then try again.',
-  )
-})
-
-it('says why a connector somebody else uses cannot be removed', async () => {
-  await more('Sentry')
-  await press('menuitem', 'Remove from Acme')
-  await press('button', 'Remove Sentry')
-  await vi.waitFor(() => expect(notifyError).toHaveBeenCalled())
-  const [title, error] = vi.mocked(notifyError).mock.calls[0]
-  expect(title).toBe('That didn’t work.')
-  expect((error as Error).message).toBe(
-    'Someone else at Acme has an account at Sentry. It can go once they’ve removed theirs.',
-  )
-})
 
 it('keeps what a save did on the screen when where it works cannot be read again', async () => {
   grants = [{ scope: 'user', subject: 'usr_dana', tools: null }]

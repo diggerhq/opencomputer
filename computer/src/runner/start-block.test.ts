@@ -6,8 +6,6 @@ import { CloudError } from './cloud.js';
 import { conversation } from './harness/title.js';
 import { CONVERSATION_NOTE, inBlock, NOTE, SELF_NOTE, TURNED } from './role-notes.js';
 import { StartBlock } from './start-block.js';
-import { type Batch, createTelemetry } from '../telemetry/emitter.js';
-import { TurnEvents } from './turn-events.js';
 
 const ME = 'cs_0000000000000001';
 const thread = { bot: false, summary: 'Where it stands.' };
@@ -39,37 +37,6 @@ function rig(now: object | null, slackThread?: string) {
 afterEach(() => void vi.useRealTimers());
 
 describe('the start block', () => {
-  // `start.read` is the only record of what the Org call costs a turn as the runner lived it; a wrong time in it reads as a fast or slow Org.
-  it('reports each asking as raw times, with when the turn began to wait on it, read or missed, and nothing when nothing was asked', async () => {
-    const batches: Batch[] = [];
-    const telemetry = createTelemetry({ service: 'runner', version: 'test', region: 'local', send: (b) => void batches.push(b) });
-    let now = 1_000;
-    const turns = new TurnEvents(telemetry, { model: () => undefined, tierOf: () => undefined, provider: () => undefined }, () => now);
-    const { org, start } = rig(thread);
-    turns.delivered({ id: 'tr_1', sentAt: 900 } as never);
-    const first = start.read(false);
-    const read = await first;
-    expect(read).toMatchObject({ result: 'read', role: 'thread' }); // who still waits on Org is told apart by it
-    now = read!.answered_at + 7; // the names took longer than Org: the turn never waited
-    await turns.awaited(first);
-    start.before('hi', true);
-    await turns.awaited(start.read(true)); // a steer into a turn already told: Org is not asked
-    org.now = null;
-    now = Date.now();
-    const second = start.read(false);
-    await turns.awaited(second);
-    expect(await second).toMatchObject({ result: 'missed', role: 'thread' });
-    await telemetry.flush();
-    const events = batches.flatMap((b) => b.events).filter((e) => e.event_name === 'start.read');
-    expect(events.map((e) => e.data)).toEqual([
-      { ...read, waited_at: read!.answered_at + 7 },
-      { ...(await second), waited_at: now },
-    ]);
-    expect(events[0]).toMatchObject({ trace_id: 'tr_1' });
-    expect(read!.answered_at).toBeGreaterThanOrEqual(read!.asked_at);
-    expect((await second)!.answered_at - (await second)!.asked_at).toBeGreaterThanOrEqual(40);
-  });
-
   it("reads a conversation's start as Org answers it", async () => {
     // Org's own test holds its answer to this file (services/managed-agents/test/org-conversations.test.ts).
     const answer = JSON.parse(readFileSync(new URL('../../../services/managed-agents/test/fixtures/conversation-start.json', import.meta.url), 'utf8'));

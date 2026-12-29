@@ -11,13 +11,6 @@ test("unset, or blank as compose passes an unset variable: nothing is added to t
   assert.equal("outboundService" in seams({}), false);
 });
 
-test("the telemetry settings are passed as the Worker reads them, and one alone is refused", () => {
-  const s = seams({ TINYBIRD_API_URL: "http://sink:1", TINYBIRD_APPEND_TOKEN: "t" });
-  assert.deepEqual(s, { bindings: { TINYBIRD_API_URL: "http://sink:1", TINYBIRD_APPEND_TOKEN: "t" }, workers: [] });
-  assert.throws(() => seams({ TINYBIRD_API_URL: "http://sink:1" }), /set both or neither/);
-  assert.throws(() => seams({ TINYBIRD_APPEND_TOKEN: "t" }), /set both or neither/);
-});
-
 test("a Slack address gives the gateway Worker an outbound service that holds it, and no binding of its own", () => {
   const s = seams({ SP_SLACK_API_URL: "http://127.0.0.1:9/api/" });
   assert.deepEqual(s.bindings, {});

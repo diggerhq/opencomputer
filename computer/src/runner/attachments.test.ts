@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, wri
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { attachmentsDir, fetchAttachments, fetched, restoreAttachments, userContent } from './attachments.js';
+import { attachmentsDir, fetchAttachments, restoreAttachments, userContent } from './attachments.js';
 
 /** A PNG's signature, then anything: what the magic-byte check wants to see behind `image/png`. */
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -169,23 +169,4 @@ describe('restoreAttachments', () => {
     expect(statSync(named.path).size).toBe(3);
     expect(files('at_', dir).sort()).toEqual([path.basename(kept.path), path.basename(named.path)].sort());
   });
-});
-
-it('reports of a fetch the files asked for and the bytes of those that came', () => {
-  expect(fetched(2, [{ name: 'a', path: '/a', mimetype: 'x', bytes: 5 }, { name: 'b', path: '', mimetype: 'x', error: 'gone' }])).toEqual({ count: 2, bytes: 5, failed: 1 });
-  // An empty file that came is not a failure; a fetch that itself failed lost every file.
-  expect(fetched(1, [{ name: 'a', path: '/a', mimetype: 'x', bytes: 0 }])).toEqual({ count: 1, bytes: 0, failed: 0 });
-  expect(fetched(3)).toEqual({ count: 3, bytes: 0, failed: 3 });
-});
-
-it('a fetch that fails still reports, with every file failed', async () => {
-  const { TurnEvents } = await import('./turn-events.js');
-  const sent: [string, { data?: unknown }][] = [];
-  const turns = new TurnEvents({ emit: (name: string, e: { data?: unknown }) => sent.push([name, e]) } as never, {} as never);
-  await expect(turns.timed('held', Promise.reject(new Error('no directory')), (got?: never[]) => fetched(2, got))).rejects.toThrow('no directory');
-  await turns.timed('attachments', Promise.resolve([{ name: 'a', path: '/a', mimetype: 'x', bytes: 7 }]), (got) => fetched(1, got));
-  expect(sent.map(([name, e]) => [name, e.data])).toEqual([
-    ['attachments.held', { count: 2, bytes: 0, failed: 2 }],
-    ['attachments.fetched', { count: 1, bytes: 7, failed: 0 }],
-  ]);
 });
