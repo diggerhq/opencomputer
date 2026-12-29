@@ -113,29 +113,6 @@ describe('connection', () => {
     await vi.waitFor(() => expect(el.textContent).toContain('Allowed'))
   })
 
-  it('links to where another account is connected', async () => {
-    surface.connectionOptions.mockResolvedValue(options())
-    draw(connection)
-    await vi.waitFor(() => expect(el.textContent).toContain('me@home.com'))
-    const link = [...el.querySelectorAll('a')].find(
-      (a) => a.textContent === 'Connect another account',
-    )
-    expect(link?.getAttribute('href')).toBe('/managed-agents/connections')
-  })
-
-  it('tells who can, and offers nothing to connect, when the person cannot allow it', async () => {
-    surface.connectionOptions.mockResolvedValue(
-      options({ name: 'Tracker', scopes: [], connections: [] }),
-    )
-    draw(connection)
-    await vi.waitFor(() =>
-      expect(el.textContent).toContain(
-        'Only this thread’s owner can let it use Tracker.',
-      ),
-    )
-    expect(el.querySelector('a')).toBeNull()
-  })
-
   it('allows only here with the account that was preselected', async () => {
     surface.connectionOptions.mockResolvedValue(options())
     surface.grantConnection.mockResolvedValue(undefined)

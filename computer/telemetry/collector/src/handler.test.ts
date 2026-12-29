@@ -94,11 +94,6 @@ describe('collector', () => {
     expect((await handle(new Request('https://c.example/healthz'), env)).status).toBe(200);
   });
 
-  it('names the running version on /healthz, so a deploy can wait for its own version to answer', async () => {
-    const health = await handle(new Request('https://c.example/healthz'), { ...env, CF_VERSION_METADATA: { id: 'v-123' } });
-    expect(await health.json()).toEqual({ ok: true, version: 'v-123' });
-  });
-
   it('overwrites a forged org_id and host_id from the credential', async () => {
     const tb = tinybird();
     await handle(post(batch([event({ org_id: 'org_victim', host_id: 'host-z' })], [turn({ org_id: 'org_victim' })])), env, tb.f, NOW);

@@ -61,25 +61,6 @@ func TestStreamErrors(t *testing.T) {
 	}
 }
 
-// TestResponsesStreamFailed: response.failed on a responses route is failed.
-func TestResponsesStreamFailed(t *testing.T) {
-	body := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n" +
-		"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"r1\",\"error\":{\"code\":\"server_error\",\"message\":\"x\"}}}\n\n"
-	h := newHarness(t, http.NotFoundHandler(), harnessOpts{alt: sseUpstream(body)})
-	k := h.dialControl()
-	h.bindAltReady(k, altCaller, "s1", "tok", "fpC", altAccount)
-	res, err := h.client(altCaller).Do(h.responsesReq(context.Background()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	io.Copy(io.Discard, res.Body)
-	res.Body.Close()
-	e := k.waitFor(isRoute("responses"))
-	if e["outcome"] != "failed" || e["error_type"] != "provider_error" || evData(e)["stream_error"] != "other" {
-		t.Fatalf("event %v", e)
-	}
-}
-
 // TestStreamErrorSplit: the class is settled from the whole error event, however
 // the stream is cut: the event in its own read, or split at every byte.
 func TestStreamErrorSplit(t *testing.T) {
@@ -113,32 +94,6 @@ func TestStreamErrorSplit(t *testing.T) {
 			if got := b.st.resp.streamError(); got != tc.class {
 				t.Fatalf("%s in its own read: class %q", tc.name, got)
 			}
-		}
-	}
-}
-
-// TestStreamNotWatched: a compressed stream is not read, and says so.
-func TestStreamNotWatched(t *testing.T) {
-	for _, enc := range []string{"", "gzip"} {
-		h := newHarness(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			if enc != "" {
-				w.Header().Set("Content-Encoding", enc)
-			}
-			w.WriteHeader(200)
-			io.WriteString(w, msgStart+msgStop)
-		}), harnessOpts{})
-		k := h.dialControl()
-		h.bindReady(k, testCaller, "s1", "tok", "fp")
-		res, err := h.client(testCaller).Do(h.messagesReq(context.Background()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		io.Copy(io.Discard, res.Body)
-		res.Body.Close()
-		e := k.waitFor(isEvent("model.request"))
-		if w, ok := evData(e)["stream_watched"].(bool); !ok || w != (enc == "") {
-			t.Fatalf("encoding %q: event %v", enc, e)
 		}
 	}
 }

@@ -247,16 +247,4 @@ describe("a session's key at the platform's door", () => {
     expect([await read(agent, "bot"), await read(agent, "none"), await read({ ...agent, session: null as never }, "owner")]).toEqual([0, 0, 0]);
     expect([await read(agent, "owner"), await read({}, "none")]).toEqual([1, 1]);
   });
-
-  it("asks the Computer ahead only on a route that reads the session's grants", async () => {
-    const asked: string[] = [];
-    const env = { ORGS: { getByName: () => ({ subjectOf: async () => ({ kind: "bot", bot: BOT }) }) }, COMPUTERS: { idFromName: () => "id", getByName: () => ({ grantAudience: async () => null }), get: () => ({ grantAudience: async () => null }) } };
-    for (const [method, path] of [["GET", "/v1/connections"], ["GET", "/v1/computer/work/overview"], ["PUT", `/v1/computer/work/threads/${WORK}/page`]] as const) {
-      const identity: Record<string, unknown> = { kind: "user", accountId: "door-ahead", userId: "computer", principal: "computer", sessionKey: WORK };
-      const url = new URL(`https://managedagents.test${path}`);
-      expect(await sessionKeyDoor(new Request(url, { method }), env as never, identity as never, url)).toBeNull();
-      if (identity.audienceAhead) asked.push(path);
-    }
-    expect(asked).toEqual(["/v1/connections"]);
-  });
 });

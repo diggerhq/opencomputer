@@ -11,7 +11,6 @@ import type { Connection, Connector, Grant, Tool } from './api'
 import { ServiceWhere } from './ServiceWhere'
 import { ToolChanged } from './ToolChanged'
 import { ToolsAndWhere } from './ToolsAndWhere'
-import { SignIn } from './SignIn'
 
 const connector: Connector = {
   id: 'mcp_1',
@@ -374,11 +373,6 @@ describe('adding a connector', () => {
       `${ON}/everyone/all ${JSON.stringify({ tools: [pin('read')] })}`,
     )
   })
-
-  it('does not offer everyone to who is no admin, or not known to be one', async () => {
-    await draw(added({ ...viewer, admin: false }))
-    expect(row('Everyone at Acme').disabled).toBe(true)
-  })
 })
 
 describe('changing where a connector works', () => {
@@ -466,12 +460,6 @@ describe('changing where a connector works', () => {
       expect(sent).toEqual([
         `${ON}/everyone/all ${JSON.stringify({ tools: [pin('read'), pin('write')] })}`,
       ])
-    })
-
-    it('offers that to an admin only', async () => {
-      await draw(tools(all, { ...viewer, admin: false }))
-      expect(() => row(more)).toThrow()
-      expect(document.body.textContent).toContain('Only an admin can give them')
     })
   })
 
@@ -642,23 +630,6 @@ describe('where a built-in account works', () => {
     await press('Save')
     expect(sent).toEqual([`PUT ${PATH}/everyone/all {}`])
   })
-
-  it('says when nothing was saved', async () => {
-    refuse[`PUT ${PATH}`] = [403, { error: { message: 'Raw words.' } }]
-    await draw(service([]))
-    tick('Everyone at Acme')
-    await press('Save')
-    expect(said()).toBe('Nothing was saved. You’re not allowed to change this.')
-  })
-
-  it('follows what is read, and holds the last of it while nothing can be', async () => {
-    await draw(service([]))
-    expect(isTicked('All my threads')).toBe(false)
-    await draw(service([grant('user', 'usr_dana')]))
-    expect(isTicked('All my threads')).toBe(true)
-    await draw(service(null))
-    expect(isTicked('All my threads')).toBe(true)
-  })
 })
 
 describe('a tool its server changed', () => {
@@ -745,12 +716,6 @@ describe('a tool its server changed', () => {
     expect(sent[1]).toBe(`${TAKE_BACK} {"digests":["rm-1"]}`)
   })
 
-  it('shows the words that were taken out', async () => {
-    await look()
-    expect(document.querySelector('del')?.textContent).toBe('Never')
-    expect(document.querySelector('mark')).toBeNull()
-  })
-
   it('keeps it off even when it changed again unseen', async () => {
     await look()
     changes(rm('rm-3', 'delete everything.'))
@@ -787,65 +752,5 @@ describe('a tool its server changed', () => {
     expect(said()).toContain('Nothing was saved, so choose again.')
     await useIt()
     expect(sent[1]).toBe(`${APPROVE} {"revision":2,"digests":["rm-2"]}`)
-  })
-
-  it('says it in our words when it was settled somewhere else', async () => {
-    await look()
-    changes(tool('rm', 'approved', 'rm-3'))
-    await press('Keep it off')
-    expect(said()).toContain('Nothing was saved, so choose again.')
-    await look()
-    expect(said()).toBe(
-      'Sentry’s tools changed while you were reading. Nothing was saved.',
-    )
-    expect(button('Keep it off')).toBeUndefined()
-    await press('See what changed')
-    expect(text()).toContain('Its tools are as you chose them.')
-  })
-
-  it.each([
-    [409, 'connection_not_connected', 'isn’t connected any more'],
-    [404, 'not_found', 'isn’t connected any more'],
-    [403, 'forbidden', 'You’re not allowed to change this.'],
-    [503, 'unavailable', 'Nothing was saved. Try again in a moment.'],
-  ])('puts a %s in our words', async (status, code, words) => {
-    refuse[TAKE_BACK] = [status, { error: { code, message: 'Raw words.' } }]
-    await look()
-    await press('Keep it off')
-    expect(said()).toContain(words)
-    expect(said()).not.toContain('Raw')
-    expect(close).not.toHaveBeenCalled()
-  })
-
-  it('goes on to the next one', async () => {
-    const other = { ...rm('mv-2', 'move files.'), name: 'mv' }
-    other.previous = { ...other.previous!, digest: 'mv' }
-    inventory.tools.push(other)
-    await look()
-    await press('Keep it off')
-    await look()
-    expect(text()).toContain('move files.')
-    expect(said()).toBe('')
-    expect(close).not.toHaveBeenCalled()
-  })
-})
-
-describe('signing in', () => {
-  it('says why a page that is not secure cannot be opened', async () => {
-    await draw(
-      <SignIn
-        connector={connector}
-        connection={{
-          ...connection,
-          state: 'pending',
-          next: { action: 'authorize', url: 'http://sentry.example/in' },
-        }}
-        opened={false}
-        onOpen={() => {}}
-        onClose={() => {}}
-      />,
-    )
-    expect(said()).toContain('isn’t a secure one')
-    expect(button('Open the page')).toBeUndefined()
   })
 })

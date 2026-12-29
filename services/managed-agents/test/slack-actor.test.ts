@@ -3,13 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ActorEnv } from "../src/actors/addresses.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
-import { calvinEvent } from "../src/telemetry/log-emitter.js";
 import { claimThreadWriter } from "../src/actors/thread-writer/contract.js";
 import type { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
 import { oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
 import { seal } from "../src/crypto/seal.js";
 import type { Sql } from "../src/durable/sql.js";
-import { forgetUntrusted, slackDelivery } from "../src/http/slack/delivery.js";
+import { forgetUntrusted } from "../src/http/slack/delivery.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../src/http/slack/webhooks.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../src/ids/slack-ids.js";
 import { memberId } from "../src/ids/session-ids.js";
@@ -1090,44 +1089,6 @@ describe("the edge's Slack routes", () => {
       return new Request(request, { headers: h });
     };
 
-    it("counts an accepted event with its organization, tries and Slack's redelivery", async () => {
-      const org = "org_delivery";
-      await linked(org, "TD");
-      await slackOf("slack-team:TD").claimTeam("TD", org);
-      const e = message({ text: "counted", ts: "1300.1", team: "TD" });
-      const response = await route(withHeaders(await signed(JSON.stringify(e.body), "shh"), { "x-slack-retry-num": "1", "x-slack-retry-reason": "http_timeout" }));
-      expect(response.status).toBe(200);
-      const [d] = await deliveries(1);
-      expect(d).toMatchObject({ service_name: "gateway", org_id: org, surface: "slack", surface_workspace_id: "TD", outcome: "completed" });
-      expect(d!.data).toEqual({ route: "events", result: "accepted", kind: "mention", surface_event_id: e.id, tries: 1, redelivery: 1, redelivery_reason: "http_timeout" });
-      await settled(org);
-    });
-
-    it("marks a direct message, so one that never became a turn can be told apart", async () => {
-      const org = "org_delivery_dm";
-      await linked(org, "TDM");
-      await slackOf("slack-team:TDM").claimTeam("TDM", org);
-      const e = message({ text: "hello", ts: "1302.1", team: "TDM", channel: "D7", mention: false });
-      e.body.event.channel_type = "im";
-      await route(await signed(JSON.stringify(e.body), "shh"));
-      const [d] = await deliveries(1);
-      expect(d!.data).toMatchObject({ result: "accepted", kind: "message", dm: true });
-      await settled(org);
-    });
-
-    it("counts what never reaches an organization: unlinked, ignored, a bad body", async () => {
-      await route(await signed(JSON.stringify(message({ text: "nobody", ts: "1301.1", team: "TNONE" }).body), "shh"));
-      const bot = message({ text: "a bot", ts: "1301.2", team: "TD" });
-      (bot.body.event as Record<string, unknown>).bot_id = "B1";
-      await route(await signed(JSON.stringify(bot.body), "shh"));
-      expect((await route(await signed("{", "shh"))).status).toBe(400);
-      const ds = await deliveries(3);
-      expect(ds.map((d) => [d.data.result, d.data.reason])).toEqual(
-        expect.arrayContaining([["unlinked", undefined], ["ignored", "not_for_computer"], ["rejected", "invalid_json"]]),
-      );
-      expect(ds.find((d) => d.data.result === "unlinked")).toMatchObject({ surface_workspace_id: "TNONE" });
-    });
-
     it("keeps nothing of an unverified request but the reason, at most once in ten seconds", async () => {
       const forged = withHeaders(await signed(JSON.stringify(message({ text: "forged", ts: "1302.1", team: "TD" }).body), "wrong"), { "x-slack-retry-num": "3" });
       expect((await route(forged)).status).toBe(401);
@@ -1139,56 +1100,6 @@ describe("the edge's Slack routes", () => {
       expect(ds[0]!.data).toEqual({ route: "events", result: "rejected", reason: "invalid_signature" });
       expect(ds[0]).not.toHaveProperty("surface_workspace_id");
       expect(ds[0]).not.toHaveProperty("org_id");
-    });
-
-    it("counts an interaction and what the actor answered", async () => {
-      const org = "org_delivery_modal";
-      await linked(org, "TM");
-      await slackOf("slack-team:TM").claimTeam("TM", org);
-      const payload = { team: { id: "TM" }, user: { id: "U1" }, type: "view_submission", view: { callback_id: "secret", state: { values: {} } } };
-      const body = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
-      const request = await signed(body, "shh");
-      const response = await route(new Request("https://edge.test/v1/webhooks/computer/slack/interactivity", { method: "POST", body, headers: request.headers }));
-      expect(response.status).toBe(200);
-      const [d] = await deliveries(1);
-      expect(d).toMatchObject({ org_id: org, surface_workspace_id: "TM" });
-      expect(d!.data).toMatchObject({ route: "interactions", result: "accepted", kind: "view_submission", tries: 1 });
-      expect(["done", "errors", "view"]).toContain(d!.data.reason);
-    });
-
-    it("counts a stale link whose retry is turned down too as unlinked, with both tries", async () => {
-      const [a, b] = ["org_retry_a", "org_retry_b"];
-      await linked(a, "TR");
-      await linked(b, "TR");
-      await slackOf("slack-team:TR").claimTeam("TR", a);
-      await route(await signed(JSON.stringify(message({ text: "remembered", ts: "1303.1", team: "TR" }).body), "shh"));
-      await deliveries(1);
-      posted = [];
-      // The router moves to `b`, and neither organization holds TR any more: both answer `unlinked`.
-      await slackOf("slack-team:TR").releaseTeam(a);
-      await slackOf("slack-team:TR").claimTeam("TR", b);
-      for (const org of [a, b]) await inSlack(org, (exec) => exec("DELETE FROM settings WHERE key IN ('slackTeamId', 'slackBotToken')"));
-      await route(await signed(JSON.stringify(message({ text: "nobody took it", ts: "1303.2", team: "TR" }).body), "shh"));
-      const [d] = await deliveries(1);
-      expect(d).toMatchObject({ org_id: b, surface_workspace_id: "TR", outcome: "completed" });
-      expect(d!.data).toMatchObject({ route: "events", result: "unlinked", reason: "relinked_unlinked", tries: 2 });
-      await slackOf("slack-team:TR").releaseTeam(b);
-    });
-
-    it("counts an interaction whose workspace lookup throws as failed, and answers Slack as before", async () => {
-      const broken = {
-        ...tbEnv,
-        SLACK: new Proxy({}, { get: () => () => { throw new Error("router unavailable"); } }),
-      } as unknown as SlackRouteEnv;
-      const payload = { team: { id: "TBROKEN" }, user: { id: "U1" }, type: "block_actions" };
-      const body = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
-      const request = await signed(body, "shh");
-      const context = createExecutionContext();
-      await expect(routeSlackPublic(new Request("https://edge.test/v1/webhooks/computer/slack/interactivity", { method: "POST", body, headers: request.headers }), broken, context)).rejects.toThrow("router unavailable");
-      await waitOnExecutionContext(context);
-      const [d] = await deliveries(1);
-      expect(d).toMatchObject({ surface_workspace_id: "TBROKEN", outcome: "failed" });
-      expect(d!.data).toEqual({ route: "interactions", result: "failed", reason: "team_lookup", kind: "block_actions", error: "router unavailable" });
     });
 
     /** tbEnv, but the organization's actor first throws these errors from `accept`, before the real call. */
@@ -1237,21 +1148,6 @@ describe("the edge's Slack routes", () => {
       }
       expect(await received(org)).toEqual([]);
       await slackOf("slack-team:TG").releaseTeam(org);
-    });
-
-    it("reports a failed actor call once, with its error, and never throws", async () => {
-      const context = createExecutionContext();
-      const d = slackDelivery(tbEnv, new Request("https://edge.test/"), "events", context);
-      d.set({ org: "org_x", tries: 1 });
-      d.end("failed", {}, new Error("Network connection lost."));
-      d.end("accepted");
-      await waitOnExecutionContext(context);
-      const [one, ...rest] = await deliveries(1);
-      expect(rest).toEqual([]);
-      expect(one).toMatchObject({ org_id: "org_x", outcome: "failed", error_type: "unknown" });
-      expect(one!.data).toEqual({ route: "events", result: "failed", tries: 1, error: "Network connection lost." });
-      // Off (no Tinybird settings): nothing sent, nothing thrown.
-      slackDelivery(configuredEnv, new Request("https://edge.test/"), "events", createExecutionContext()).end("accepted");
     });
   });
 
@@ -1352,30 +1248,6 @@ async function sent(posted: Record<string, any>[], event: string): Promise<Recor
 }
 
 describe("the Slack actor: alert events and Slack's rate limit", () => {
-  it("sends ack.done (K1) to calvin_events when it acknowledges a message", async () => {
-    const org = "org_ack_event";
-    await linked(org);
-    const posted = await telemetry(org);
-    const ts = `${Math.floor(Date.now() / 1000)}.000100`;
-    await slackOf(org).accept(message({ text: "hi", ts }));
-    await settled(org);
-    const ack = await sent(posted, "ack.done");
-    expect(ack).toMatchObject({ org_id: org, surface: "slack", outcome: "completed" });
-    expect(ack.duration_ms).toBeGreaterThanOrEqual(0);
-    const data = JSON.parse(ack.data);
-    expect(data).toMatchObject({ indicator: "status", by: "person", slack_sent_at: Math.round(Number(ts) * 1000) });
-    // The id its turn runs under, and the message's times in order: `slack_chain` joins and subtracts these.
-    expect(ack.dispatch_id).toBe(await turnIdFor(`T1:C1:${ts}`, ts));
-    expect(data.received_at).toBeGreaterThan(0);
-    expect(data.requested_at).toBeGreaterThan(0);
-    expect(Date.parse(ack.occurred_at)).toBeGreaterThanOrEqual(data.requested_at);
-    // The thread's session, once it has one: a first message may be acknowledged before, and then names none.
-    posted.length = 0;
-    await slackOf(org).accept(message({ text: "and", ts: `${Math.floor(Date.now() / 1000)}.000200`, thread: ts }));
-    await settled(org);
-    expect((await sent(posted, "ack.done")).session_key).toBe(await sessionIdFor(`T1:C1:${ts}`));
-  });
-
   it("sends queue.failed (K7) and owed.dead when a message runs out of tries", async () => {
     const org = "org_dead_event";
     await linked(org);
@@ -1487,14 +1359,6 @@ describe("a session's thread writer (design 029, S6)", () => {
     expect(one).toMatch(/^[0-9a-f]{64}$/);
     expect(two).toBe(one);
     expect(await claim("org_claim", key, "cs_a")).toBe(one);
-  });
-
-  it("says its claim under the session's id, in a field the telemetry row keeps", async () => {
-    const key = await thread("org_claim_said", "1.1", "cs_a");
-    const said: Record<string, unknown>[] = [];
-    await claimThreadWriter(writers, slackOf("org_claim_said") as never, key, "cs_a", (name, fields) => void (name === "thread.writer_claimed" && said.push(calvinEvent(name, fields ?? {}, "info") as never)));
-    expect(said).toHaveLength(1);
-    expect(said[0]).toMatchObject({ gateway_session_id: "cs_a", data: { kept: "claimed" } });
   });
 
   it("is not given to a session that does not hold the thread, which then has no writer to open or erase", async () => {

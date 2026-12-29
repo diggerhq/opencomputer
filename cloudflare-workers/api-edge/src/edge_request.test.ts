@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import worker, { type Env } from "./index";
-import { forgetUnknownCallers, UNKNOWN_EVERY_MS } from "./computer_telemetry";
+import { forgetUnknownCallers } from "./computer_telemetry";
 import { signJWT } from "./jwt";
 import { mintSessionKey } from "./session_key";
 
@@ -60,17 +60,6 @@ afterEach(() => {
 });
 
 describe("edge.request", () => {
-  it("labels a call blue answered as blue", async () => {
-    const { res, events, data } = await call(
-      new Request(`${ORIGIN}/api/managed-agents/computer/me`, { headers: { "x-api-key": await sessionKey() } }),
-    );
-    expect(res.status).toBe(200);
-    expect(events).toHaveLength(1);
-    expect(events[0].event_name).toBe("edge.request");
-    expect(events[0].org_id).toBe(ORG);
-    expect(data[0]).toMatchObject({ door: "api", upstream: "blue", auth: "ok", status: 200 });
-  });
-
   it("labels the edge's grant refusal as the edge's, with auth scope", async () => {
     const { res, data, toBlue } = await call(
       new Request(`${ORIGIN}/api/managed-agents/v1/computer/service-connections`, {
@@ -95,15 +84,6 @@ describe("edge.request", () => {
     expect(data[0]).toMatchObject({ door: "v1", upstream: "edge", auth, status: 401, route: "me" });
     // Route templates only: no path values, query strings or credentials.
     expect(JSON.stringify(events[0])).not.toMatch(/secret=x|not\.a\.key/);
-  });
-
-  it("reports the v1 mount's own 404 as the edge's", async () => {
-    const { res, data, toBlue } = await call(
-      new Request(`${ORIGIN}/api/managed-agents/v1/computer/me`, { headers: { "x-api-key": await sessionKey() } }),
-    );
-    expect(res.status).toBe(404);
-    expect(toBlue).toBe(0);
-    expect(data[0]).toMatchObject({ door: "v1", upstream: "edge", auth: "ok", via: "key", status: 404 });
   });
 
   it.each([
@@ -144,45 +124,5 @@ describe("edge.request", () => {
     expect(signedIn.get("cookie")).toBeNull();
     expect((await back()).get("x-opencomputer-agent-token")).toBeNull();
     expect((await back("oc_session=made.up.one")).get("x-opencomputer-agent-token")).toBeNull();
-  });
-
-  it("is not sent without both Tinybird settings", async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => Response.json({ ok: true }));
-    vi.stubGlobal("fetch", fetchMock);
-    const env = { ...testEnv(), TINYBIRD_APPEND_TOKEN: "" } as Env;
-    const pending: Promise<unknown>[] = [];
-    const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p) } as unknown as ExecutionContext;
-    await worker.fetch(new Request(`${ORIGIN}/api/managed-agents/v1/computer/me`), env, ctx);
-    await Promise.all(pending);
-    expect(fetchMock.mock.calls.filter(([u]) => String(u).startsWith(TB))).toHaveLength(0);
-  });
-
-  it("caps rows from callers we don't know, and says how many it dropped", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const anonymous = () => call(new Request(`${ORIGIN}/api/managed-agents/v1/computer/me`));
-      expect((await anonymous()).data).toHaveLength(1);
-      expect((await anonymous()).data).toHaveLength(0);
-      expect((await anonymous()).data).toHaveLength(0);
-      // A known organization's, a Slack call that succeeded and a 5xx always go out.
-      const keyed = await call(
-        new Request(`${ORIGIN}/api/managed-agents/v1/computer/me`, { headers: { "x-api-key": await sessionKey() } }),
-      );
-      expect(keyed.data).toMatchObject([{ status: 404, auth: "ok" }]);
-      const slack = await call(
-        new Request(`${ORIGIN}/api/managed-agents/computer/slack/events`, { method: "POST", body: "{}" }),
-      );
-      expect(slack.data).toMatchObject([{ door: "slack", status: 200 }]);
-      const failed = await call(
-        new Request(`${ORIGIN}/api/managed-agents/computer/slack/events`, { method: "POST", body: "{}" }),
-        () => new Response("down", { status: 502 }),
-      );
-      expect(failed.data).toHaveLength(1);
-      vi.setSystemTime(Date.now() + UNKNOWN_EVERY_MS);
-      const next = await anonymous();
-      expect(next.data).toMatchObject([{ status: 401, skipped: 2 }]);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

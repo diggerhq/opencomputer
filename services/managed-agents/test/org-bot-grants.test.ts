@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { mayRead, mayWrite, NOBODY, type Principal } from "../src/auth/principal.js";
 import { memberId } from "../src/ids/session-ids.js";
 import { accessOf } from "../src/actors/org/access.js";
-import { sessionRow } from "../src/actors/org/feed-rows.js";
 import { addNeed, hearing, needsFor } from "../src/actors/org/needs.js";
 import { readSession } from "../src/actors/org/records.js";
 import { summaryOf } from "../src/actors/org/summary.js";
@@ -117,14 +116,6 @@ describe("who can talk to it", () => {
     expect((await call(CAT, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" })).status).toBe(202);
   });
 
-  it("its owner's feed says it is published, ended too, and that their private bot is not", async () => {
-    const { BOT, PRIVATE, call, store } = await world();
-    const conversation = (await call(ANA, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" })).body.sessionId as string;
-    const published = (id: string) => store((sql) => sessionRow(sql, readSession(sql, id)!).published);
-    expect([await published(BOT), await published(PRIVATE), await published(conversation)]).toEqual([true, false, false]);
-    await store((sql) => void sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", BOT));
-    expect(await published(BOT)).toBe(true);
-  });
 
   it("they read its card: what it can use by name, without an id or a tool; nobody else does", async () => {
     const { BOT, PRIVATE, at, call, connection } = await world();

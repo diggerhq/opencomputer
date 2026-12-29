@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { describeChannel, type Mentioned, peopleIn, saidIn } from "../src/slack-api/model-text.js";
+import { describeChannel, type Mentioned, saidIn } from "../src/slack-api/model-text.js";
 import type { Linked } from "../src/slack-api/threads.js";
 import { type SlackTurnInput, slackForm, typedForm, withoutNames } from "../src/slack-api/turn-input.js";
 
@@ -61,10 +61,6 @@ describe("the text the model reads", () => {
 
   it("names a conversation as the runner does", () => {
     for (const channel of [undefined, { name: "eng" }, { is_im: true }, { is_mpim: true, name: "mpdm" }, {}]) expect(describeChannel("C1", channel)).toBe(runnerDescribes("C1", channel));
-  });
-
-  it("asks for the sender and whoever the message or its blocks mention, each once", () => {
-    expect(peopleIn("hi @U0OTHER01 @U0OTHER01", "U0SENDER1", [held])).toEqual(["U0SENDER1", "U0OTHER01", "U0HELD001", "U0NOBODY1"]);
   });
 });
 

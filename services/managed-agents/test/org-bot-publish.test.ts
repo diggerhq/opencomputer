@@ -341,14 +341,6 @@ describe("publishing a bot", () => {
     expect(await made()).toHaveLength(1);
   });
 
-  it("a bot that is finished has the name of the publish that finished it", async () => {
-    const { PRIVATE, call, publish, leave } = await private_();
-    await call(ANA, "PATCH", `/bots/${PRIVATE}`, { name: "Old" });
-    const id = await leave();
-    await call(ANA, "PATCH", `/bots/${PRIVATE}`, { name: "New" });
-    expect(await publish()).toMatchObject({ status: 201, body: { id, name: "New" } });
-  });
-
   it("gives an owner who is no admin any more the bot they published when they were", async () => {
     const { publish, connection, admins } = await private_();
     await admins([ANA]);

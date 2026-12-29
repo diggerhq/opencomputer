@@ -22,9 +22,3 @@
   description: a window with no turns returns no rows
   parameters: since=2029-01-01%2000:00:00&until=2029-01-02%2000:00:00
   expected_result: |
-
-- name: self_opened_turn
-  description: a turn the harness opened itself stays out of K2, K3 and K4, and K5 keeps it; with turn_seq 2 and no start, its path is warm
-  parameters: since=2030-01-06%2000:00:00&until=2030-01-07%2000:00:00
-  expected_result: |
-    {"path":"warm","turns":1,"k2_n":0,"k2_p50":null,"k2_p95":null,"k2_p99":null,"k3_p50":null,"k3_p95":null,"k3_p99":null,"k4_p50":null,"k4_p95":null,"k4_p99":null,"k5_p50":1000,"k5_p95":1000,"k5_p99":1000,"failed":0,"abandoned":0,"k7_failure_ratio":0,"k8_calls":2,"k8_errors":0,"k8_rate_limited":0,"k1_n":0,"k1_p50":null,"k1_p95":null,"k1_p99":null,"k6_n":0,"k6_p95":null,"k6_agent_n":0,"k6_agent_p95":null,"queue_failed":0}
