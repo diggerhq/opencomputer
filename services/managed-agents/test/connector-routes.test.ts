@@ -38,7 +38,6 @@ async function api(who: RequestIdentity, method: string, path: string, body?: un
     disconnect: (id) => env.ACCOUNTS.getByName(who.accountId).disconnectConnection(id) as Promise<unknown>,
     threadAudience: async (id) => (THREADS[id] ? { sessionKey: id, sessionId: id, ownerId: THREADS[id]! } : null),
     threadNames: async (id) => [id],
-    noteGrantor: async () => {},
   });
   if (!response) throw new Error(`${method} ${path} is not a connector's`);
   const text = await response.text();

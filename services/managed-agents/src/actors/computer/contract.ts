@@ -107,8 +107,8 @@ export interface ComputerRpc {
    * A name of no session here is only itself.
    */
   grantSubjects(subject: string): Promise<string[]>;
-  /** Told who grants, before the grant is made: else it reaches no session of a person who only ever used an API key. */
-  noteGrantor(accountId: string, userId: string): Promise<void>;
+  /** Told who a person of the session API is, before what they ask for: their sessions name them by the member id alone. */
+  notePerson(accountId: string, userId: string): Promise<void>;
 
   // ---------------------------------------------------------------- the CI queue (work 168)
   /**

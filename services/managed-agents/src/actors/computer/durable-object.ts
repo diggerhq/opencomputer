@@ -777,7 +777,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     );
   }
 
-  /** The dashboard user id behind a member id: a WorkOS member's own, else the one a dashboard call recorded. */
+  /** The same from the session API (http/api/dispatch.ts): who only ever used an API key is in no dashboard call. */
+  async notePerson(accountId: string, userId: string): Promise<void> {
+    this.bind(accountId);
+    await this.noteDashboardUser(userId);
+  }
+
+  /** The dashboard user id behind a member id: a WorkOS member's own, else the one a call of theirs recorded. */
   private readonly userOf = (member: string): string | null =>
     workOsUserOf(member) ??
     [...this.ctx.storage.sql.exec<{ userId: string }>("SELECT user_id AS userId FROM dashboard_members WHERE member = ?", member)][0]?.userId ??
@@ -1858,15 +1864,6 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // An app thread (work 080): its owner is a dashboard member, and their Slack user once `!link`ed.
     const row = runner ? this.apiGrantOwner(runner) : undefined;
     return row ? { sessionKey: row.key, ...names, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
-  }
-
-  /**
-   * A person grants a connection by their user id, and their sessions name them by the member id made from it. Who only
-   * ever used an API key is in no dashboard call, so the grant itself says who they are.
-   */
-  async noteGrantor(accountId: string, userId: string): Promise<void> {
-    this.bind(accountId);
-    await this.noteDashboardUser(userId);
   }
 
   async grantSubjects(subject: string): Promise<string[]> {

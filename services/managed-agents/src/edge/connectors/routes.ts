@@ -49,8 +49,6 @@ export interface ConnectorRoutesDeps {
   threadAudience: (sessionId: string) => Promise<ComputerGrantAudience | null>;
   /** The names a thread's grants may be stored under. */
   threadNames: (sessionId: string) => Promise<string[]>;
-  /** Has the computer know this person as the owner of their sessions, whether or not they ever opened the dashboard. */
-  noteGrantor: (userId: string) => Promise<void>;
 }
 
 interface Caller {
@@ -337,7 +335,6 @@ class ConnectorRoutes {
     if (connection.ownerUserId !== person.userId) return this.#ownersOnly("grants it");
     if (scope === "everyone" && !person.admin) return this.#reply.error(403, "forbidden", "Only an admin grants a connection to everyone.");
     if (scope === "user" && subject !== person.userId) return this.#reply.error(403, "forbidden", "People grant a connection to themselves only.");
-    await this.deps.noteGrantor(person.userId);
     if (scope === "session") {
       const thread = await this.deps.threadAudience(subject);
       if (!thread || ![thread.ownerId, ...(thread.ownerIds ?? [])].includes(person.userId)) return this.#notFound("Running session");
