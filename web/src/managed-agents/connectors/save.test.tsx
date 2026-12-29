@@ -56,8 +56,82 @@ let client: QueryClient
 /** Every request that changes something, in order. */
 let sent: string[]
 let inventory: { revision: number; tools: Tool[] }
+/** Where the account works, and whether who asks is an admin, as the platform has it. */
+let places: Grant[]
+let admin: boolean
 /** Requests the platform refuses, with its answer. */
 let refuse: Record<string, [number, object]>
+
+const no = (status: number, code: string, message: string) =>
+  json(status, { error: { code, message } })
+const NOT_AMONG = 'digests names a definition that is not among the tools.'
+
+/** What the platform answers to tools chosen or taken back: services/managed-agents/src/edge/connectors. */
+function answerTools(
+  back: boolean,
+  sent: { revision?: number; digests: string[] },
+) {
+  const { digests } = sent
+  if (!back && sent.revision !== inventory.revision)
+    return no(
+      409,
+      'revision_moved',
+      'The tools have changed since they were read. Read them again.',
+    )
+  const names = (t: Tool) => [
+    t.digest,
+    ...(back && t.previous ? [t.previous.digest] : []),
+  ]
+  if (!digests.every((d) => inventory.tools.some((t) => names(t).includes(d))))
+    return no(400, 'invalid_request', NOT_AMONG)
+  inventory = {
+    ...inventory,
+    tools: inventory.tools.map((t) =>
+      names(t).some((d) => digests.includes(d))
+        ? { ...t, state: back ? 'held' : 'approved', previous: null }
+        : t,
+    ),
+  }
+  return json(200, inventory)
+}
+
+/** The same for a place turned on or off. */
+function answerPlace(method: string, path: string, body: string) {
+  const [, connection, scope, named] =
+    /^\/connections\/([^/]+)\/grants\/([^/]+)\/([^/]+)$/.exec(path) ?? []
+  const at = (g: Grant) =>
+    g.scope === scope &&
+    (scope === 'everyone' ||
+      g.subject === (named === 'me' ? 'usr_dana' : named))
+  if (method === 'DELETE') {
+    if (!places.some(at)) return no(404, 'not_found', 'Grant not found.')
+    places = places.filter((g) => !at(g))
+    return json(200, { stillReachedBy: places })
+  }
+  if (scope === 'everyone' && !admin)
+    return no(
+      403,
+      'forbidden',
+      'Only an admin grants a connection to everyone.',
+    )
+  const { tools = null } = JSON.parse(body) as { tools?: Grant['tools'] }
+  const chosen = inventory.tools.filter((t) => t.state === 'approved')
+  if (connection === 'con_1' && !chosen.length)
+    return no(
+      409,
+      'connection_not_connected',
+      'The connection has no approved tools yet, or is disconnected.',
+    )
+  if (tools?.some((pin) => !chosen.some((t) => t.digest === pin.digest)))
+    return no(
+      409,
+      'tool_not_approved',
+      'Only definitions that are approved now can be granted.',
+    )
+  const made = grant(scope ?? '', scope === 'everyone' ? '' : 'usr_dana', tools)
+  places = [...places.filter((g) => !at(g)), made]
+  return json(200, made)
+}
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -69,6 +143,8 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   sent = []
   refuse = {}
+  places = []
+  admin = true
   inventory = { revision: 1, tools: [] }
   vi.stubGlobal(
     'fetch',
@@ -83,25 +159,15 @@ beforeEach(() => {
       const body = typeof init?.body === 'string' ? init.body : ''
       const request = [method, path, body].filter(Boolean).join(' ')
       sent.push(request)
-      const no = Object.entries(refuse).find(([start]) =>
+      const refused = Object.entries(refuse).find(([start]) =>
         request.startsWith(start),
       )
-      if (no) return Promise.resolve(json(...no[1]))
-      if (/\/tools\/(un)?approve$/.test(path)) {
-        const { digests } = JSON.parse(body) as { digests: string[] }
-        const state = path.endsWith('/unapprove') ? 'held' : 'approved'
-        inventory = {
-          ...inventory,
-          tools: inventory.tools.map((t) =>
-            digests.includes(t.digest) ? { ...t, state, previous: null } : t,
-          ),
-        }
-        return Promise.resolve(json(200, inventory))
-      }
+      if (refused) return Promise.resolve(json(...refused[1]))
+      const tools = /\/tools\/(un)?approve$/.exec(path)
       return Promise.resolve(
-        method === 'DELETE'
-          ? new Response(null, { status: 204 })
-          : json(200, {}),
+        tools
+          ? answerTools(!!tools[1], JSON.parse(body) as { digests: string[] })
+          : answerPlace(method, path, body),
       )
     }),
   )
@@ -164,30 +230,43 @@ const press = async (text: string) => {
 }
 const said = () => document.querySelector('[role=alert]')?.textContent ?? ''
 
+/** As the page has it: `read` is null when where it works could not be read. */
 const tools = (
-  grants: Grant[],
+  read: Grant[] | null,
   who = viewer,
   state: Connection['state'] = 'connected',
-) => (
-  <ToolsAndWhere
-    connector={connector}
-    connection={{ ...connection, state }}
-    grants={grants}
-    viewer={who}
-    onLook={() => {}}
-    onClose={() => {}}
-  />
-)
-const service = (grants: Grant[], who = viewer) => (
-  <ServiceWhere
-    name="Linear"
-    account="Dana"
-    connectionId="con_lin"
-    grants={grants}
-    viewer={who}
-    onClose={() => {}}
-  />
-)
+) => {
+  if (read) places = read
+  admin = who.admin
+  return (
+    <ToolsAndWhere
+      connector={connector}
+      connection={{ ...connection, state }}
+      grants={read ?? places}
+      unread={!read}
+      viewer={who}
+      onLook={() => {}}
+      onReread={reread}
+      onClose={() => {}}
+    />
+  )
+}
+const service = (read: Grant[] | null, who = viewer) => {
+  if (read) places = read
+  admin = who.admin
+  return (
+    <ServiceWhere
+      name="Linear"
+      account="Dana"
+      connectionId="con_lin"
+      grants={read}
+      viewer={who}
+      onReread={reread}
+      onClose={() => {}}
+    />
+  )
+}
+const reread = vi.fn()
 
 const ON = 'PUT /connections/con_1/grants'
 const OFF = 'DELETE /connections/con_1/grants'
@@ -435,6 +514,32 @@ describe('taking a tool back', () => {
     ])
   })
 
+  it('adds nothing when taking one back failed', async () => {
+    refuse[TAKE_BACK] = [503, { error: { message: 'Try again shortly.' } }]
+    await draw(tools([grant('user', 'usr_dana')]))
+    tick('write')
+    tick('list')
+    tick('All my threads')
+    await press('Save')
+    expect(sent).toEqual([
+      `${OFF}/user/usr_dana`,
+      `${TAKE_BACK} {"digests":["write"]}`,
+    ])
+    expect(said()).toBe(
+      'Saved: all your threads, off. Not saved: the tool you unticked; the tool you ticked. Try again shortly.',
+    )
+    // What was done is so on the screen, and only the rest is sent again.
+    refuse = {}
+    sent = []
+    await draw(tools(places))
+    expect(isTicked('All my threads')).toBe(false)
+    await press('Save')
+    expect(sent).toEqual([
+      `${TAKE_BACK} {"digests":["write"]}`,
+      `${APPROVE} {"revision":1,"digests":["list"]}`,
+    ])
+  })
+
   it('ticks nothing by itself when every tool was taken back', async () => {
     inventory.tools = [tool('read', 'held'), tool('write', 'held')]
     await draw(tools([]))
@@ -517,6 +622,27 @@ describe('where a built-in account works', () => {
     expect(sent).toEqual([`DELETE ${PATH}/${path}`])
   })
 
+  it('keeps what was saved on the screen when it cannot be read again', async () => {
+    refuse[`PUT ${PATH}`] = [503, { error: { message: 'Try again shortly.' } }]
+    await draw(service([grant('user', 'usr_dana')]))
+    tick('All my threads')
+    tick('Everyone at Acme')
+    await press('Save')
+    const line =
+      'Saved: all your threads, off. Not saved: everyone at Acme, on. Try again shortly.'
+    await draw(service(null))
+    expect(said()).toBe(`${line} Where it works can’t be read right now.`)
+    expect(button('Save')).toBeUndefined()
+    await press('Try again')
+    expect(reread).toHaveBeenCalled()
+    await draw(service(places))
+    expect(said()).toBe(line)
+    refuse = {}
+    sent = []
+    await press('Save')
+    expect(sent).toEqual([`PUT ${PATH}/everyone/all {}`])
+  })
+
   it('says when nothing was saved', async () => {
     refuse[`PUT ${PATH}`] = [403, { error: { message: 'Only an admin.' } }]
     await draw(service([]))
@@ -527,26 +653,115 @@ describe('where a built-in account works', () => {
 })
 
 describe('a tool its server changed', () => {
-  it('shows the words that were taken out', async () => {
-    const now = tool('rm', 'held', 'rm-2')
-    now.definition.description = 'delete files.'
-    now.previous = {
+  /** Chosen as “Never delete files.”, and described differently since. */
+  const rm = (digest: string, description: string): Tool => ({
+    ...tool('rm', 'held', digest),
+    definition: { name: 'rm', description },
+    previous: {
       digest: 'rm',
       definition: { name: 'rm', description: 'Never delete files.' },
-    }
-    await draw(
+    },
+  })
+  const close = vi.fn()
+  const look = () =>
+    draw(
       <ToolChanged
         connector={connector}
         connection={connection}
         grants={[]}
-        inventory={{ revision: 1, tools: [now] }}
-        onClose={() => {}}
+        inventory={inventory}
+        onClose={close}
       />,
     )
+  beforeEach(() => {
+    close.mockReset()
+    inventory = { revision: 1, tools: [rm('rm-2', 'delete files.')] }
+  })
+  /** The server changes its tools, and the page has not read that yet. */
+  const changes = (...tools: Tool[]) => {
+    inventory = { revision: inventory.revision + 1, tools }
+  }
+  const text = () => document.body.textContent
+
+  it('shows the words that were taken out', async () => {
+    await look()
     expect(document.querySelector('del')?.textContent).toBe('Never')
     expect(document.querySelector('mark')).toBeNull()
+  })
+
+  it('keeps it off even when it changed again unseen', async () => {
+    await look()
+    changes(rm('rm-3', 'delete everything.'))
     await press('Keep it off')
-    expect(sent).toEqual([`${TAKE_BACK} {"digests":["rm-2"]}`])
+    expect(sent).toEqual([`${TAKE_BACK} {"digests":["rm"]}`])
+    expect(inventory.tools[0]).toMatchObject({ state: 'held', previous: null })
+    expect(close).toHaveBeenCalled()
+  })
+
+  it('never uses, or shows unasked, words that came while the person read', async () => {
+    await look()
+    changes(rm('rm-3', 'delete everything.'))
+    await press('Use the new one')
+    expect(sent).toEqual([`${APPROVE} {"revision":1,"digests":["rm-2"]}`])
+    await look()
+    expect(said()).toBe(
+      'Sentry changed this tool again while you were reading.',
+    )
+    expect(text()).not.toContain('delete everything.')
+    expect(button('Use the new one')).toBeUndefined()
+    await press('See what changed')
+    expect(text()).toContain('delete everything.')
+    expect(said()).toBe('')
+    await press('Use the new one')
+    expect(sent[1]).toBe(`${APPROVE} {"revision":2,"digests":["rm-3"]}`)
+    expect(close).toHaveBeenCalled()
+  })
+
+  it('asks to choose again when only another tool changed', async () => {
+    await look()
+    changes(...inventory.tools, tool('list', 'held'))
+    await press('Use the new one')
+    await look()
+    expect(said()).toContain('Nothing was saved, so choose again.')
+    await press('Use the new one')
+    expect(sent[1]).toBe(`${APPROVE} {"revision":2,"digests":["rm-2"]}`)
+  })
+
+  it('says it in our words when it was settled somewhere else', async () => {
+    await look()
+    changes(tool('rm', 'approved', 'rm-3'))
+    await press('Keep it off')
+    expect(said()).toContain('Nothing was saved, so choose again.')
+    await look()
+    expect(said()).toBe('Sentry’s tools changed while you were reading.')
+    expect(button('Keep it off')).toBeUndefined()
+    await press('See what changed')
+    expect(text()).toContain('Its tools are as you chose them.')
+  })
+
+  it.each([
+    [409, 'connection_not_connected', 'isn’t connected any more'],
+    [404, 'not_found', 'isn’t connected any more'],
+    [503, 'unavailable', 'That wasn’t saved'],
+  ])('puts a %s in our words', async (status, code, words) => {
+    refuse[TAKE_BACK] = [status, { error: { code, message: 'Raw words.' } }]
+    await look()
+    await press('Keep it off')
+    expect(said()).toContain(words)
+    expect(said()).not.toContain('Raw')
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('goes on to the next one', async () => {
+    const other = { ...rm('mv-2', 'move files.'), name: 'mv' }
+    other.previous = { ...other.previous!, digest: 'mv' }
+    inventory.tools.push(other)
+    await look()
+    await press('Keep it off')
+    await look()
+    expect(text()).toContain('move files.')
+    expect(said()).toBe('')
+    expect(close).not.toHaveBeenCalled()
   })
 })
 

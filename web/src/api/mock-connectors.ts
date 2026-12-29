@@ -3,7 +3,8 @@
 //
 // `?connectors=` picks a scenario: default (one that works widely, one with a changed tool, one not
 // connected), empty (nothing added, no accounts), member (the reader is no admin), error (the
-// connectors cannot be read). A server added by address signs in after four seconds; an address with
+// connectors cannot be read), trouble (Fieldnotes changes its tool again under the first answer, and
+// nothing can be turned on, after which where accounts work cannot be read for eight seconds). A server added by address signs in after four seconds; an address with
 // "key" in it takes a key, one with "open" neither, and one with "down" does not answer.
 
 import { ApiError } from './errors'
@@ -199,6 +200,30 @@ function shown(a: Account) {
   }
 }
 
+/** `?connectors=trouble`: until when grants cannot be read. */
+let unreadUntil = 0
+function failToTurnOn(): never {
+  unreadUntil = Date.now() + 8000
+  throw new ApiError('Try again shortly.', 503)
+}
+/** `?connectors=trouble`: its server describes the held tool differently once more. */
+function changeAgain(a: Account) {
+  a.revision++
+  a.tools = a.tools.map((t) =>
+    t.previous
+      ? {
+          ...t,
+          digest: `${t.digest}-again`,
+          definition: {
+            ...t.definition,
+            description:
+              'Write a comment on an issue, a page or a whole space. Everyone in the space gets an email.',
+          },
+        }
+      : t,
+  )
+}
+
 const missing = () => new ApiError('Not found', 404)
 
 export function connectorsMock(
@@ -293,7 +318,11 @@ export function connectorsMock(
     const own = d.accounts.find((x) => x.id === id)
     const places = own?.places ?? (d.services[id] ??= [])
     const [scope = '', subject = ''] = (rest ?? '').split('/')
-    if (method === 'GET') return { grants: places, nextCursor: null }
+    if (method === 'GET') {
+      if (Date.now() < unreadUntil) throw new ApiError('Unavailable', 503)
+      return { grants: places, nextCursor: null }
+    }
+    if (method === 'PUT' && scenario() === 'trouble') failToTurnOn()
     const left = places.filter(
       (p) =>
         p.scope !== scope || (scope === 'session' && p.subject !== subject),
@@ -319,7 +348,19 @@ export function connectorsMock(
     if (method === 'POST') {
       const digests = sent.digests as string[]
       const back = rest === 'unapprove'
-      const named = a.tools.filter((t) => digests.includes(t.digest))
+      if (!back && scenario() === 'trouble') {
+        if (!a.tools.some((t) => t.previous)) failToTurnOn()
+        if (a.revision === 3) {
+          changeAgain(a)
+          throw new ApiError('The tools have changed.', 409, 'revision_moved')
+        }
+      }
+      // A changed tool is taken back by what was chosen, or by what it says now.
+      const named = a.tools.filter(
+        (t) =>
+          digests.includes(t.digest) ||
+          (back && !!t.previous && digests.includes(t.previous.digest)),
+      )
       a.tools = a.tools.map((t) =>
         named.includes(t)
           ? { ...t, state: back ? 'held' : 'approved', previous: null }

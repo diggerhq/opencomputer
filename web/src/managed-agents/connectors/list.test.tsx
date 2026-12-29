@@ -31,6 +31,8 @@ let root: Root
 let client: QueryClient
 /** Where the server says to sign in. */
 let page: string
+/** Where a connected account works, or null while that cannot be read; undefined when there is no account. */
+let grants: { scope: string; subject: string; tools: null }[] | null | undefined
 const open = vi.fn<() => Window | null>()
 
 const answer = (status: number, body: unknown) =>
@@ -67,6 +69,7 @@ const press = async (role: string, text: string) => {
 
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  grants = undefined
   open.mockReset().mockReturnValue(null)
   vi.mocked(notifyError).mockReset()
   vi.stubGlobal('open', open)
@@ -85,12 +88,43 @@ beforeEach(async () => {
         tools: { total: 0, approved: 0, changed: 0 },
         next: { action: 'authorize', url: page },
       }
+      if (grants !== undefined && url.includes('/connections')) {
+        const connected = { ...connection, state: 'connected', next: null }
+        if (url.includes('/grants/')) {
+          if (method === 'PUT')
+            return answer(503, { error: { message: 'Try again shortly.' } })
+          // Taken away, and then the platform stops answering what is left.
+          grants = null
+          return answer(200, { stillReachedBy: [] })
+        }
+        if (url.includes('/grants'))
+          return grants
+            ? answer(200, { grants, nextCursor: null })
+            : answer(503, { error: { message: 'Unavailable.' } })
+        if (url.includes('/tools'))
+          return answer(200, {
+            revision: 1,
+            tools: [
+              {
+                name: 'read',
+                digest: 'read',
+                definition: { name: 'read' },
+                state: 'approved',
+                previous: null,
+              },
+            ],
+          })
+        if (url.includes('/con_1')) return answer(200, connected)
+        if (url.includes('connector='))
+          return answer(200, { connections: [connected], nextCursor: null })
+      }
       if (method === 'DELETE')
         return answer(409, {
           error: { code: 'connector_in_use', message: 'there is 1' },
         })
       if (method === 'POST') return answer(201, connection)
-      if (url.includes('/org/members')) return answer(200, [])
+      if (url.includes('/org/members'))
+        return answer(200, [{ ...user, name: 'Dana', role: 'admin' }])
       if (url.includes('/connections/con_1')) return answer(200, connection)
       if (url.includes('/connectors'))
         return answer(200, { connectors: [connector], nextCursor: null })
@@ -154,4 +188,39 @@ it('says why a connector somebody else uses cannot be removed', async () => {
   expect((error as Error).message).toBe(
     'Someone else at Acme has an account at Sentry. It can go once they’ve removed theirs.',
   )
+})
+
+it('keeps what a save did on the screen when where it works cannot be read again', async () => {
+  grants = [{ scope: 'user', subject: 'usr_dana', tools: null }]
+  await act(() => client.invalidateQueries())
+  await settle()
+  act(() => {
+    find('button', 'More for Sentry').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    )
+  })
+  await settle()
+  await press('menuitem', 'Tools and where')
+  const place = (text: string) => {
+    const label = [...document.querySelectorAll('label')].find((l) =>
+      l.textContent?.includes(text),
+    )
+    return document.getElementById(label!.htmlFor)!
+  }
+  act(() => place('All my threads').click())
+  act(() => place('Everyone at Acme').click())
+  await press('button', 'Save')
+  find(
+    'alert',
+    'Saved: all your threads, off. Not saved: everyone at Acme, on.',
+  )
+  find('alert', 'Where it works can’t be read right now.')
+  // Saving on top of places that could not be read would say, and do, the wrong thing.
+  expect(() => find('button', 'Save')).toThrow()
+  grants = []
+  await press('button', 'Try again')
+  const line = find('alert', 'Saved: all your threads, off.').textContent
+  expect(line).not.toContain('can’t be read')
+  expect(place('All my threads').getAttribute('aria-checked')).toBe('false')
+  find('button', 'Save')
 })
