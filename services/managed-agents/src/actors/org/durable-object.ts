@@ -15,7 +15,7 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import type { Subject } from "../../auth/subject.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
-import { type GrantsAfter, type StartSpec } from "../computer/contract.js";
+import { type GrantsAfter, type RepositoryRights, type StartSpec } from "../computer/contract.js";
 import type { BotAudience } from "../../api-objects/bot.js";
 import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type GrantWrite, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Refusal, type Reply } from "../../durable/rpc-reply.js";
@@ -923,6 +923,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async subjectOf(sessionId: string): Promise<Subject> {
     return subjectOf(this.sql, sessionId);
+  }
+
+  async reachOf(sessionId: string, fullName: string, rights: RepositoryRights): ReturnType<OrgRpc["reachOf"]> {
+    const subject = subjectOf(this.sql, sessionId);
+    if (subject.kind !== "bot") return subject.kind === "owner" ? "org" : null;
+    return this.out.computer(readSession(this.sql, subject.bot)!.machine!).repositoryForBot(subject.bot, fullName, rights);
   }
 
   async dead(): Promise<Dead[]> {

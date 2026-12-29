@@ -52,6 +52,8 @@ export interface BotRepository {
 
 /** What a published bot may do with a repository. `write` is also to read. */
 export type RepositoryRights = "read" | "write";
+/** By id, and never by its name, which may be another repository's by the time GitHub is asked. */
+export type GivenRepository = { installationId: string; repositoryId: number };
 
 /** One thing a published bot can use (design 031 3.1), as the store that holds it says it. */
 export interface BotGrant {
@@ -126,6 +128,9 @@ export interface ComputerRpc {
   putBotRepository(bot: string, id: number, rights?: RepositoryRights): Promise<(BotRepository & TokenOut) | null>;
   /** Taken back, with the tokens for it; without `id`, all the bot has. */
   removeBotRepository(bot: string, id?: number): Promise<TokenOut>;
+
+  /** The repository of this name (`owner/name`) as a token for it is asked for, when the bot has it with at least these rights; else null. */
+  repositoryForBot(bot: string, fullName: string, rights: RepositoryRights): Promise<GivenRepository | null>;
 
   // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
   // The Org decides who may call, and sends one change to a bot at a time.
