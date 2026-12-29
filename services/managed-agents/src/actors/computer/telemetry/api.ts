@@ -75,7 +75,7 @@ export interface JournaledBatch {
   result: AppendResult;
 }
 
-export type RecoveryKind = "gap_4010" | "stale_epoch" | "recover_alarm" | "session_recovered" | "epoch_sent" | "tail_retry";
+export type RecoveryKind = "journal_retired" | "gap_4010" | "stale_epoch" | "recover_alarm" | "session_recovered" | "epoch_sent" | "tail_retry";
 
 export interface ApiTelemetryOptions {
   emit: EmitTelemetry;

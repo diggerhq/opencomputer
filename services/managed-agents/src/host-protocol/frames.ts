@@ -241,6 +241,8 @@ export type CalvinGatewayToHostV4 =
   | { t: "block"; sessionId: string; blockId: string }
   /** The SessionLog stored every event of `epoch` up to `seq`. */
   | { t: "journal-ack"; sessionId: string; epoch: number; seq: number }
+  /** A proven successor owns the thread. Stop this replay without advancing the ACK. */
+  | { t: "journal-retired"; sessionId: string; epoch: number; lastSeq: number; unstoredTail: number }
   /**
    * The only frame that moves a session's epoch on a host (recovery-fix.md): the log is at `epoch`,
    * begun at `startSeq`; `tail` is every stored event `startSeq..lastSeq`, verbatim (≤ 1000). Sent

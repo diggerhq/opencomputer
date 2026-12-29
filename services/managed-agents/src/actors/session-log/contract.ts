@@ -249,6 +249,8 @@ export interface SessionLogRpc {
   recover(input: RecoverInput): Promise<RecoverResult>;
   /** The current epoch's tail (the `epoch` frame's body); null for another organization's or session's log. */
   epochTail(identity: SessionLogIdentity): Promise<EpochTail | null>;
+  /** Stored evidence for a replaced Slack journal. Never supplied by the connecting host. */
+  slackJournal(identity: SessionLogIdentity): Promise<{ teamId: string; channelId: string; threadTs: string; createdAt: number; epoch: number; ack: number } | null>;
   /**
    * The latest `subagent.progress` values (never journaled): kept per running subagent, not
    * persisted past an eviction (a read then shows the started/ended values), ignored for an epoch

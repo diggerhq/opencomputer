@@ -28,6 +28,8 @@ export const FEATURES_9 = [
    * the organization's, its Slack token included. Without it the gateway sends no such session.
    */
   'published-bots',
+  /** Host only: can stop replaying an idle journal superseded by a new session on its thread. */
+  'journal-retired',
 ] as const;
 
 // ---------------------------------------------------------------- people, secrets, tokens
@@ -311,6 +313,8 @@ export type UnchangedToHost =
   | { t: 'block'; sessionId: string; blockId: string }
   /** Every event of `epoch` up to `seq` is stored. */
   | { t: 'journal-ack'; sessionId: string; epoch: number; seq: number }
+  /** A proven successor owns the thread. Stop this replay without advancing the ACK. */
+  | { t: 'journal-retired'; sessionId: string; epoch: number; lastSeq: number; unstoredTail: number }
   /** The only frame that moves a session's epoch on a host: `tail` is every stored event `startSeq..lastSeq`. Before any other frame carrying that epoch. */
   | { t: 'epoch'; sessionId: string; epoch: number; startSeq: number; lastSeq: number; tail: JournalEvent9[] }
   | { t: 'access'; access: SessionAccess9 }
@@ -324,7 +328,7 @@ export type UnchangedToHost =
 
 export const UNCHANGED_TO_HOST = [
   'previews', 'previewed', 'assign', 'refresh-clones', 'token', 'secret-asked', 'connection-asked', 'model-request',
-  'watch', 'block', 'journal-ack', 'epoch', 'access', 'revoked', 'ci-assign', 'ci-status', 'ci-drain', 'ci-marker',
+  'watch', 'block', 'journal-ack', 'journal-retired', 'epoch', 'access', 'revoked', 'ci-assign', 'ci-status', 'ci-drain', 'ci-marker',
 ] as const satisfies ReadonlyArray<UnchangedToHost['t']>;
 
 export type GatewayToHost9 =

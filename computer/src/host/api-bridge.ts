@@ -126,6 +126,17 @@ export function apiBridge(d: BridgeDeps) {
   const progress = new Map<string, Progress>();
   /** The mirror's subscription per session; `gen` makes an older follow's late result moot. */
   const follows = new Map<string, { gen: number; sub?: PortSubscription; seen: number; following?: boolean }>();
+  // Only idle journals, at the exact tail refused. Full cache: further refusals retry.
+  // Neither a restart nor a new writer inherits the refusal. No cursor or file is changed.
+  const retired = new Map<string, { epoch: number; lastSeq: number }>();
+  function skipped({ sessionId, epoch, lastSeq }: { sessionId: string; epoch: number; lastSeq: number }) {
+    const r = retired.get(sessionId);
+    if (!r) return false;
+    if (r.epoch === epoch && r.lastSeq === lastSeq) return true;
+    retired.delete(sessionId);
+    return false;
+  }
+
   const waiters = new Map<string, { seq: number; done: () => void }[]>();
   const chains = new Map<string, Promise<unknown>>();
   let timer: NodeJS.Timeout | undefined;
@@ -133,6 +144,7 @@ export function apiBridge(d: BridgeDeps) {
 
   /** Start the session's mirror under `epoch` with the DO holding up to `acked`, unless it already runs at that epoch. */
   function open(sessionId: string, epoch: number, acked: number) {
+    retired.delete(sessionId);
     const stored = d.acks?.get(sessionId);
     const from = stored?.epoch === epoch ? Math.max(stored.seq, acked) : acked;
     if (!spool.open(sessionId, epoch, from)) return;
@@ -373,6 +385,7 @@ export function apiBridge(d: BridgeDeps) {
 
   /** Mirror what the journal on disk holds up to `lastSeq` (a session no writer holds: the boot scan's). */
   function backlog(sessionId: string, epoch: number, lastSeq: number) {
+    if (skipped({ sessionId, epoch, lastSeq })) return;
     open(sessionId, epoch, 0);
     spool.extend(sessionId, lastSeq);
     schedule();
@@ -381,6 +394,15 @@ export function apiBridge(d: BridgeDeps) {
   return {
     open,
     backlog,
+    skipped,
+    retire({ sessionId, epoch, lastSeq }: Extract<GatewayToHost, { t: 'journal-retired' }>) {
+      const s = spool.get(sessionId);
+      if (!s || s.epoch !== epoch || s.received !== lastSeq || follows.has(sessionId) || retired.size >= 256) return false;
+      retired.set(sessionId, { epoch, lastSeq });
+      spool.drop(sessionId);
+      d.meter?.forget(sessionId);
+      return true;
+    },
     follow,
     api,
     ack,

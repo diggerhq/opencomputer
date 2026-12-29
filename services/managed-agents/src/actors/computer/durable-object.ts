@@ -3114,7 +3114,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // Work 084: the wire's key records name the tunnel, so they follow it.
     if (this.previews.config()) this.ctx.waitUntil(this.previews.ensureTunnel().then(() => this.keys.rewriteAll()));
     // Work 084: the relay's access lists, and a look for writers lost while the host was away.
-    this.api.onHello(event.journals);
+    this.api.onHello(event.journals, hostFeatures(ws).includes("journal-retired") ? (frame) =>
+      this.socket() === ws && this.sendOn(ws, frame) : undefined);
     // Tracks and threads: Org's access lists and knowledge repository, the Slack actor's people and credentials.
     this.ctx.waitUntil(this.readOrg());
     this.ctx.waitUntil(this.readSlack());

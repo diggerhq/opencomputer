@@ -1371,18 +1371,44 @@ export class ComputerSessionsApi {
    * After the welcome: the epoch of every journal the log is ahead of (before anything else for it),
    * the relay's access lists, and a look at writers lost while the host was away.
    */
-  onHello(journals: CalvinJournalReport[] = []): void {
+  onHello(journals: CalvinJournalReport[] = [], refuse?: (frame: Extract<CalvinGatewayToHost, { t: "journal-retired" }>) => boolean): void {
+    const missing = new Set<string>();
     this.deps.telemetry?.hostBack();
     if (!this.v4Host()) return;
     for (const j of Array.isArray(journals) ? journals : []) {
       if (!j || typeof j.sessionId !== "string" || !Number.isInteger(j.epoch)) continue;
       // A recovery in flight sends `epoch` itself once it commits (the host is connected by then).
       if (this.epochSends.has(j.sessionId)) continue;
-      if (!this.hasRow(j.sessionId)) continue;
+      if (!this.hasRow(j.sessionId)) {
+        // Only unknown journals pay for proof, off the welcome and dispatch paths.
+        if (refuse && missing.size < 32 && !missing.has(j.sessionId) && isSessionId(j.sessionId) && j.epoch > 0 && Number.isSafeInteger(j.lastSeq) && j.lastSeq > 0) {
+          missing.add(j.sessionId);
+          this.deps.waitUntil(this.checkRetirement(j, refuse).catch(() => {})); // inconclusive: retry normally
+        }
+        continue;
+      }
       this.helloEpoch(j.sessionId, j.epoch, Number.isInteger(j.lastSeq) ? j.lastSeq : 0);
     }
     this.helloOwed();
     if (this.activeCount() > 0) this.deps.waitUntil(this.deps.scheduleRecover(this.now() + RECOVER_AFTER_MS));
+  }
+
+  /** Before tracks a Slack thread could have a different session id. Its row now belongs to
+   * the canonical id. Require both stored origins, and recheck ownership after the last RPC. */
+  private async checkRetirement({ sessionId, epoch, lastSeq }: CalvinJournalReport, refuse: (frame: Extract<CalvinGatewayToHost, { t: "journal-retired" }>) => boolean) {
+    const old = await this.log(sessionId).slackJournal(this.identity(sessionId));
+    if (!old || old.epoch !== epoch || old.ack > lastSeq) return;
+    const key = sessionKey(old.teamId, old.channelId, old.threadTs);
+    const successor = slackSessionIdNow(key);
+    if (successor === sessionId || this.rowByKey(key)?.sessionId !== successor) return;
+    const next = await this.log(successor).slackJournal(this.identity(successor));
+    if (!next || next.createdAt <= old.createdAt || sessionKey(next.teamId, next.channelId, next.threadTs) !== key) return;
+    const row = this.rowByKey(key);
+    if (!row || row.sessionId !== successor || row.bot || row.originType !== "slack" || this.hasRow(sessionId)) return;
+    const unstoredTail = lastSeq - old.ack;
+    if (refuse({ t: "journal-retired", sessionId, epoch, lastSeq, unstoredTail })) {
+      this.deps.telemetry?.recovery("journal_retired", { sessionId, data: { epoch, unstored_tail: unstoredTail } });
+    }
   }
 
   /**

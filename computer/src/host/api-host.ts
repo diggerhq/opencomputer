@@ -1,12 +1,6 @@
-// The host's side of the Computer's session API (work 084): which process is
-// each session's writer (its runner, or the host's session-writer when none
-// runs), the gateway's API frames (`start`, `api`, `watch`, `block`,
-// `journal-ack`, `access`, `revoked`, `welcome.wire`), the mirror
-// (api-bridge.ts), what the relay is told (api-relay.ts), and the RunnerApi of
-// every runner: made for a start (`mint`), made again for a runner found
-// running after a restart (`up`), from nothing but its id, its session and
-// the host's key (runner-api.ts).
-// host/main.ts calls it at a few points and keeps everything else.
+// The host's side of the Computer's session API (work 084). Owns writer selection,
+// gateway frames, the mirror (api-bridge.ts) and relay (api-relay.ts). Rebuilds
+// each RunnerApi on start or rediscovery from the runner id, session and host key.
 //
 // Invariants:
 // - Only `cs_` sessions have a writer. One protocol (9): main closes the link
@@ -481,6 +475,11 @@ export function apiHost(d: ApiHostDeps) {
           return bridge.block(m.sessionId, m.blockId), true;
         case 'open-blocks': // from what the mirror holds, asking no runner
           return void d.send({ t: 'open-blocks-result', id: m.id, sessionId: m.sessionId, result: bridge.openBlocks(m.sessionId) }), true;
+        case 'journal-retired':
+          if (bridge.retire(m)) d.telemetry?.emit('mirror.retired', {
+            session_key: m.sessionId, data: { epoch: m.epoch, last_seq: m.lastSeq, unstored_tail: m.unstoredTail },
+          });
+          return true;
         case 'journal-ack':
           return bridge.ack(m), true;
         case 'epoch':
@@ -566,8 +565,8 @@ export function apiHost(d: ApiHostDeps) {
       settle(sessionId);
     },
 
-    /** For the gateway hello: every journal on disk, its epoch and last seq (so the gateway sends `epoch` where it is ahead). */
-    journals: (): JournalReport[] => reports(),
+    /** For the gateway hello: every journal except exact versions the gateway already refused. */
+    journals: (): JournalReport[] => reports().filter((r) => !bridge.skipped(r)),
 
     /** A terminal is open in the session: it is not suspended for idleness. */
     terminalsOpen: (sessionId: string | undefined) => !!sessionId && (terminals.get(sessionId) ?? 0) > 0,
