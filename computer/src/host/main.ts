@@ -477,6 +477,7 @@ async function onGateway(m: GatewayToHost) {
 
 /** Work 084: start the session's runner for the API (`start`, an `api` call that needs the agent), or find it running; tell it the credentials, secrets and preview ports; its status. */
 async function startSession(spec: SessionSpec, o: StartOptions) {
+  if (o.bot) await sandbox!.bots.follow(spec.owner.dir, o.bot.repos); // only a `podman` host names `published-bots`
   const f = traceFields(spec);
   const credentials = await subs.delivered(spec, o.model, spec.harness);
   for (let attempt = 0; ; attempt++) {
@@ -505,9 +506,8 @@ async function startSession(spec: SessionSpec, o: StartOptions) {
     r.lastDelivery = Date.now();
     r.owner = spec.owner;
     // Retention counts from the latest use; never awaited, so the start doesn't wait on the disk.
-    const { forkPath } = r.report ?? {};
     if (r.sandbox) sandbox!.touch(r.id); // its record is its fork record
-    else if (forkPath && workspacesEnabled()) void touchFork(forkPath);
+    else if (r.report?.forkPath && workspacesEnabled()) void touchFork(r.report.forkPath);
     r.exiting = false;
     return runners.find(spec)?.report?.status; // its turns come through the session's writer (`api`)
   }

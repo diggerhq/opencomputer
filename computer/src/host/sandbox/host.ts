@@ -37,12 +37,13 @@ import { type RunRoot, sandboxRunFor, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
 import { runnerVars } from '../../runner-env.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
-import { definitionFile, forkDir, isMemory, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
+import { definitionText, forkDir, isMemory, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
 import { launch } from '../launch.js';
 import { legacyMigration } from '../legacy-migration/migrate.js'; // ONE-TIME systemd->podman migration (work 103): delete in step 11
 import { dialSocket } from '../runner-sockets.js';
 import { runnerUser } from '../runner-user.js';
 import { sandboxArtifacts } from './artifacts.js';
+import { sandboxBots } from './bots.js';
 import { HISTORY_OBJECT, sandboxSnapshots } from './snapshots.js';
 import { containers } from './containers.js';
 import { mounts } from './mounts.js';
@@ -125,7 +126,7 @@ export function sandboxHost(d: SandboxHostDeps) {
   const all = containers({
     as, runRoot, dataDir: d.data, root: d.root, image, abi, modelSocket: d.modelSocket, nixStore: toolchains.available(),
     start: (id, ms) => launch({ id, socket: socketFor(runRoot(id), id), version: d.version }, 'podman', env, d.root, d.systemdRun, ms),
-    vars: () => runnerVars(env), definition: definitionFile,
+    vars: () => runnerVars(env), definition: (id) => definitionText(records.get(id)?.person),
     serveTokens,
     removed: (id) => {
       for (const e of ports.all()) if (e.id === id && e.name) d.unpreview(e.name, records.get(id)?.key ?? '');
@@ -156,8 +157,19 @@ export function sandboxHost(d: SandboxHostDeps) {
   const prune = sandboxPrune({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, lastUsed: artifacts.lastUsed,
     remove: all.remove, deleteRun: sweep.deleteRun, captured: async (r, since) => (await snapshots.verify(r, since)) ?? toolchains.verify(r), quiet: startGate.quiet });
   useForkKeeper(async (person) => (await artifacts.pruneIdle(person.dir), prune.pruneIdle(person.dir)));
+  /** The definition in effect changed: every running container reads the new one. `ids`: the runners connected. */
+  const definitionChanged = (ids: string[]) => {
+    for (const id of ids)
+      try {
+        all.rewriteDefinition(id);
+      } catch (e) {
+        log.warn(`sandbox ${id}: definition not rewritten: ${(e as Error)?.message ?? e}`);
+      }
+  };
   return {
     stop: all.stop,
+    /** Published bots' folders (bots.ts). */
+    bots: sandboxBots({ as, records, mounts: mnt, definitionChanged, running: d.running }),
     spares,
     starts: sandboxStarts({ tm: d.tm, during: startGate.during, records, locks, containers: all, runRoot, image, abi, version: d.version, mint: d.mint, pullHistory: (r) => snapshots.pullHistory(r),
       toolchain: (id, r) => void toolchains.ensure(id, r), workspace, workspaces: workspacesEnabled, dial,
@@ -197,15 +209,7 @@ export function sandboxHost(d: SandboxHostDeps) {
     turnEnded: (id: string) => void snapshots.turnEnded(id),
     /** A delivery to a sandboxed session: its record is used now. */
     touch: workspace.touch,
-    /** The definition in effect changed: every running container reads the new one. `ids`: the runners connected. */
-    definitionChanged(ids: string[]) {
-      for (const id of ids)
-        try {
-          all.rewriteDefinition(id);
-        } catch (e) {
-          log.warn(`sandbox ${id}: definition not rewritten: ${(e as Error)?.message ?? e}`);
-        }
-    },
+    definitionChanged,
     /** Open the helpers' token socket; the caller closes it when the host stops. */
     serveHelpers: () =>
       d.serveHelper(

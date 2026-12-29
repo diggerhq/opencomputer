@@ -38,7 +38,7 @@
 //   leaves an existing home as it is.
 
 import path from 'node:path';
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { RunnerSpec } from '../../protocol.js';
 import { type RunRoot, runnersDir, secretsFor, tokenSocketFor } from '../../ipc.js';
 import { log } from '../../log.js';
@@ -91,8 +91,8 @@ export interface ContainersDeps {
   nixStore?: boolean;
   /** `runnerVars(env)`, read at every start. */
   vars(): Record<string, string>;
-  /** The definition file in effect, if any (`definitionFile`). */
-  definition(): string | undefined;
+  /** The text of the definition the container's session follows, if any: its folder's own (`definitionText`). */
+  definition(id: string): string | undefined;
   /** `tokens.serveRunner`, and the runner's offload socket when offload is served (`offload`: its path, for boot.env; work 136). */
   serveTokens(run: RunRoot, id: string, session: () => string | undefined): { close(): void; offload?: string };
   /** A sandbox's container was removed: what else the host keeps by its id goes too (its preview ports, C9). Not called while Podman still has the container. */
@@ -148,11 +148,11 @@ export function containers(d: ContainersDeps) {
   const unitActive = (id: string) =>
     as.run([SYSTEMCTL, '--user', 'is-active', '--quiet', unitName(id)], { timeoutMs: TIMEOUTS.unit }).then(() => true, () => false);
 
-  /** The definition in effect, into the run directory (its root is the host's alone to write). The runner reads it at every use. */
+  /** Its definition, into the run directory (its root is the host's alone to write). The runner reads it at every use. */
   function rewriteDefinition(id: string) {
     const file = path.join(d.runRoot(id), 'definition.json');
-    const def = d.definition();
-    if (def) writeWhole(file, readFileSync(def, 'utf8'), 0o640);
+    const def = d.definition(id);
+    if (def) writeWhole(file, def, 0o640);
     else rmSync(file, { force: true });
   }
 

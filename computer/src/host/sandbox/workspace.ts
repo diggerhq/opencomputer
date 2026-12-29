@@ -28,7 +28,8 @@ import type { CheckoutResult } from '../../protocol.js';
 import {
   cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, serial, storageNames, workspacePrepared,
 } from '../../workspaces/clones.js';
-import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
+import { definitionOf } from '../../workspaces/bot-definition.js';
+import { type Definition, isLazy, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
 import { FORK_FILE } from '../../workspaces/idle.js';
 import { memorySection } from '../../workspaces/memory.js';
@@ -113,7 +114,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
 
   /** The repositories a start mounts: the record's once it has any, else the definition's; only those whose clone is there. */
   function repos(r: SandboxRecord): string[] {
-    const names = r.repos ? Object.keys(r.repos) : workspacesEnabled() ? loadDefinition().repos.filter((x) => !x.unpublished).map((x) => x.name) : [];
+    const names = r.repos ? Object.keys(r.repos) : workspacesEnabled() ? definitionOf({ dir: r.person }).repos.filter((x) => !x.unpublished).map((x) => x.name) : [];
     return names.filter((name) => cloned(r.person, name));
   }
 
@@ -194,7 +195,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
   async function prepare(id: string, names: string[], o: { failOnTimeout?: boolean } = {}): Promise<{ record: SandboxRecord; times: AddTimes }> {
     return serial(`sandbox:${id}`, async () => {
       const r = need(id);
-      const def = loadDefinition();
+      const def = definitionOf({ dir: r.person });
       const person = { dir: r.person };
       // Nothing here waits on a clone (work 056): eager repositories still missing are cloned in the background.
       if (!workspacePrepared(person) || def.repos.some((x) => !x.unpublished && !isLazy(x) && !cloned(r.person, x.name))) prepareInBackground(person);
@@ -229,7 +230,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
   async function checkout(id: string, wanted: string[]): Promise<CheckoutResult[]> {
     if (!workspacesEnabled()) throw new Error(NO_DEFINITION);
     const r = need(id);
-    const def = loadDefinition();
+    const def = definitionOf({ dir: r.person });
     const branch = branchOf(r);
     const results = new Map<string, CheckoutResult>();
     const fail = (name: string, error: string) => void results.set(name, { name, dir: name, branch, from: '', base: '', error });
