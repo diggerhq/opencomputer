@@ -54,8 +54,9 @@ export const CATALOG = {
   'command.handled': gateway('command'),
   // Raw times, epoch ms: Slack's own of the message, the event received, the status asked for; `occurred_at`: confirmed. `dispatch_id`: the message's `tn_` id.
   // `by`: `person`, or `agent` for a post into the thread from another one, which no person waits on.
-  // The way in, for a message acknowledged as it is accepted (raw, epoch ms): `received_at` is the edge's clock when the edge sent
-  // `looked_up_at` (the workspace's organization known; `lookup`: memory | colo | router, the layer that answered), else the actor's.
+  // `received_at` is the edge's clock for a person's message (the actor's for an agent's post, or under an edge from before the stamps).
+  // The way in, only for a message acknowledged as it is accepted (raw, epoch ms): `looked_up_at`, the edge's clock when the workspace's
+  // organization was known (`lookup`: memory | colo | router, the layer that answered; after a stale link, the second lookup's).
   // Then the actor's clock: `constructed_at` (the object loaded: after `received_at` means it was asleep for this message),
   // `entered_at` (`accept` began), `ready_at` (its `ready()` done). A Durable Object's clock stands still between I/O.
   'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'looked_up_at', 'lookup', 'constructed_at', 'entered_at', 'ready_at', 'requested_at'),

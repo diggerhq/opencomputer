@@ -1016,6 +1016,8 @@ describe("the edge's Slack routes", () => {
     expect((await routeSlackPublic(await signed(JSON.stringify(e.body), "shh"), configuredEnv, context))?.status).toBe(200);
     await waitOnExecutionContext(context);
   }
+  /** The message that finds its link stale. Slack's time for it is now: a message years old is no wait the telemetry takes. */
+  const third = `${Math.floor(Date.now() / 1000)}.300000`;
   const received = (org: string) => inSlack(org, (exec) => exec("SELECT message_key FROM slack_messages ORDER BY message_key").map((r) => r.message_key));
 
   it("remembers a workspace's organization (no router call for the next event) and recovers from a stale link at once", async () => {
@@ -1035,9 +1037,19 @@ describe("the edge's Slack routes", () => {
 
     // `a` is no longer linked to TC: it answers `unlinked`, and the edge asks the router again.
     await inSlack(a, (exec) => exec("DELETE FROM settings WHERE key IN ('slackTeamId', 'slackBotToken')"));
-    await deliver("1200.3");
+    const posted = await telemetry(b);
+    await deliver(third);
     expect(await received(a)).toEqual(["C1:1200.1", "C1:1200.2"]);
-    expect(await received(b)).toEqual(["C1:1200.3"]);
+    expect(await received(b)).toEqual([`C1:${third}`]);
+    // The acknowledgement says the lookup that found `b`, the router's, not the remembered one that led to `a`.
+    let way: Record<string, any> | undefined;
+    for (let i = 0; i < 300 && !way; i++) {
+      const found = posted.find((p) => p.event_name === "ack.done" && p.dispatch_id && JSON.parse(p.data).slack_sent_at === Math.round(Number(third) * 1000));
+      if (found) way = JSON.parse(found.data);
+      else await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(way!.lookup).toBe("router");
+    expect(way!.looked_up_at).toBeGreaterThanOrEqual(way!.received_at);
   });
 
   it("carries the edge's times and the lookup's layer to the acknowledgement", async () => {
@@ -1075,7 +1087,7 @@ describe("the edge's Slack routes", () => {
     expect(await unlinkFromDashboard(b)).toBe(204);
     expect(await slackOf("slack-team:TC").teamOrg()).toBeNull();
     await deliver("1210.1");
-    expect(await received(b)).toEqual(["C1:1200.3"]);
+    expect(await received(b)).toEqual([`C1:${third}`]);
 
     // Linked again elsewhere: the very next event goes there (no answer for TC was remembered).
     await linked(c, "TC");
