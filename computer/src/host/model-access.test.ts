@@ -88,7 +88,8 @@ async function seed(binds: { caller: string; sessionKey: string; route: ModelRou
     s.on('error', reject);
     lines(s, (m) => {
       if (m.t === 'refused') reject(new Error(m.code));
-      if (m.t === 'bound' && ++bound === binds.length) resolve();
+      // Its own only: a host stopped just before may have left binds in its connection, and their answers come here too.
+      if (m.t === 'bound' && binds.some((b) => b.caller === m.id) && ++bound === binds.length) resolve();
       if (m.t !== 'hello') return;
       for (const caller of release) s.write(`${JSON.stringify({ t: 'release', caller })}\n`);
       for (const { caller, sessionKey, route: { mode: _, ...r } } of binds as { caller: string; sessionKey: string; route: Extract<ModelRoute, { mode: 'profile' }> }[])
@@ -396,7 +397,8 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await seed([{ caller: 'rb2', sessionKey: 'b2', route: route('claude-a', 'sk-bot', 'bot-key') }]);
     const t = setup();
     const named = (sessionId: string) => ({ sessionId, owner: { dir: 'bot-b' } });
-    for (const [s, id] of [['b2', 'rb2'], ['b3', 'rb3']] as const) t.runners.set(s, fakeRunner(id, 'claude')), t.a.registered(named(s), id, 'claude', true);
+    // A found runner says whose it is by its record alone: it has no owner until a spec names one.
+    for (const [s, id] of [['b2', 'rb2'], ['b3', 'rb3']] as const) t.runners.set(s, fakeRunner(id, 'claude')), t.a.registered({ sessionId: s, sandbox: { record: { person: 'bot-b' } } }, id, 'claude', true);
     await t.up();
     t.a.onGateway(welcome({ claude: route('claude-a') }));
     await t.a.called(named('b2')); // a call of the session API with no delivery
