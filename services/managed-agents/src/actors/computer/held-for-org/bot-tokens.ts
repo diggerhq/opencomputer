@@ -4,7 +4,8 @@
 // - a token here covers only repositories its bot has now, with no more rights than it has to each: what takes a
 //   repository away, or lowers it to reading, takes its tokens out of here in the same step (`takeBack`), and none is
 //   put here after that (`keep` looks again);
-// - one taken out is revoked at GitHub. When GitHub does not answer, it still works until it expires, within an hour;
+// - one taken out is revoked at GitHub. When GitHub does not say it is, it may work until it expires, within an hour, and
+//   the owner is told so (`takeBack` says whether all ended);
 // - the host is told a token expires so soon that it keeps none (computer/src/host/tokens.ts), so what a bot may do
 //   next is decided here, each time;
 // - they are stored sealed, and never logged.
@@ -13,11 +14,21 @@ import type { GitHubTokenMint } from "../../../protocol.js";
 import type { RepositoryRights } from "../contract.js";
 import type { BotRepositories } from "./bot-repositories.js";
 
-/** `write`: push, and open and merge pull requests. Never `workflows` or `actions`: it changes no CI and starts none by hand. */
-export const BOT_PERMISSIONS: Record<RepositoryRights, Record<string, "read" | "write">> = {
+/**
+ * `write`: push, and open, approve and merge pull requests. `contents` is also branches and their deletion, tags,
+ * releases and `repository_dispatch`. Never `workflows`, so it changes no workflow file; but what it pushes, and an
+ * event it sends, runs the ones that are there.
+ */
+const BOT_PERMISSIONS: Record<RepositoryRights, Record<string, "read" | "write">> = {
   read: { contents: "read", metadata: "read" },
   write: { contents: "write", pull_requests: "write", metadata: "read" },
 };
+
+/** Throws for rights it does not know: a mint that names no permission is given all the installation has. */
+export function botPermissions(rights: RepositoryRights): Record<string, "read" | "write"> {
+  if (!Object.hasOwn(BOT_PERMISSIONS, rights)) throw new Error("This bot's rights to the repository are not known.");
+  return { ...BOT_PERMISSIONS[rights] };
+}
 
 type Minted = Extract<GitHubTokenMint, { outcome: "minted" }>;
 
@@ -79,16 +90,20 @@ export class BotTokens {
     return true;
   }
 
-  /** The bot has this repository no more, or (`writes`) only to read. Call it in the step that changed the row. */
-  async takeBack(bot: string, id: number | undefined, only?: "writes"): Promise<void> {
-    const rows = [...this.deps.sql.exec<Row>(
-      `DELETE FROM bot_tokens WHERE bot = ? ${id === undefined ? "" : "AND EXISTS (SELECT 1 FROM json_each(repo_ids) WHERE value = ?)"} ${only ? "AND rights = 'write'" : ""} RETURNING id, bot, sealed`,
+  /**
+   * The bot has this repository no more, or (`writes`) only to read. Call it in the step that changed the row.
+   * False when one of them may still work.
+   */
+  async takeBack(bot: string, id: number | undefined, only?: "writes"): Promise<boolean> {
+    const rows = [...this.deps.sql.exec<Row & { expires_at: number }>(
+      `DELETE FROM bot_tokens WHERE bot = ? ${id === undefined ? "" : "AND EXISTS (SELECT 1 FROM json_each(repo_ids) WHERE value = ?)"} ${only ? "AND rights = 'write'" : ""} RETURNING id, bot, sealed, expires_at`,
       ...[bot, ...(id === undefined ? [] : [id])],
     )];
-    await Promise.all(rows.map(async (row) => {
+    const ended = await Promise.all(rows.filter((row) => row.expires_at > Date.now()).map(async (row) => {
       const token = await this.open(row);
-      if (token) await this.revoke(bot, token);
+      return token === null ? this.notRevoked(bot, "sealed") : this.revoke(bot, token);
     }));
+    return ended.every(Boolean);
   }
 
   /** As the host is told it. */
@@ -101,8 +116,13 @@ export class BotTokens {
     return this.deps.unseal(row.sealed, row.bot).catch(() => null);
   }
 
-  private async revoke(bot: string, token: string): Promise<void> {
-    if (await this.deps.revoke(token)) return;
-    console.warn(JSON.stringify({ level: "warn", event: "bot.token_not_revoked", bot }));
+  private async revoke(bot: string, token: string): Promise<boolean> {
+    return (await this.deps.revoke(token)) || this.notRevoked(bot, "github");
+  }
+
+  /** `sealed`: it could not be opened, so GitHub was not asked. */
+  private notRevoked(bot: string, reason: "sealed" | "github"): false {
+    console.warn(JSON.stringify({ level: "warn", event: "bot.token_not_revoked", bot, reason }));
+    return false;
   }
 }

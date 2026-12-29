@@ -112,7 +112,7 @@ import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.
 import { type ComputerInstallation, type ComputerRepository, botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { BotGrants } from "./held-for-org/bot-grants.js";
 import { BotRepositories } from "./held-for-org/bot-repositories.js";
-import { BOT_PERMISSIONS, BotTokens } from "./held-for-org/bot-tokens.js";
+import { botPermissions, BotTokens } from "./held-for-org/bot-tokens.js";
 import { PublishedBots } from "./held-for-org/published-bots.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
@@ -3995,7 +3995,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       if (kept) return BotTokens.forHost(kept);
       const minted = await this.account().mintGitHubInstallationToken({
         installationId: target.installationId,
-        permissionsUpTo: BOT_PERMISSIONS[target.rights],
+        permissionsUpTo: botPermissions(target.rights),
         repositoryIds: target.repositoryIds,
       });
       if (minted.outcome === "minted") {
@@ -4018,18 +4018,24 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.botRepos.of(bot).map(({ id, fullName }) => ({ id, fullName: now.get(id) ?? fullName })).sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
-  async putBotRepository(bot: string, id: number, rights: RepositoryRights = "read"): Promise<BotRepository | null> {
+  async putBotRepository(bot: string, id: number, rights: RepositoryRights = "read"): ReturnType<ComputerRpc["putBotRepository"]> {
+    const has = this.botRepos.of(bot).find((row) => row.id === id);
+    // Nothing is added to what it may do, so nothing is asked of GitHub: a repository out of reach now may come back.
+    if (has && rights === "read") {
+      this.botRepos.put(bot, has, rights);
+      const ended = await this.botTokens.takeBack(bot, id, "writes");
+      return { id, fullName: has.fullName, ...(ended ? {} : { tokenOut: true as const }) };
+    }
     const listed = (await this.refreshRepositories(await this.installations())).find((repository) => repository.id === id);
     if (!listed) return null;
     const row = { id, fullName: listed.fullName };
     this.botRepos.put(bot, row, rights);
-    if (rights === "read") await this.botTokens.takeBack(bot, id, "writes");
     return row;
   }
 
-  async removeBotRepository(bot: string, id?: number): Promise<void> {
+  async removeBotRepository(bot: string, id?: number): ReturnType<ComputerRpc["removeBotRepository"]> {
     this.botRepos.remove(bot, id);
-    await this.botTokens.takeBack(bot, id);
+    return (await this.botTokens.takeBack(bot, id)) ? {} : { tokenOut: true };
   }
 
   /**

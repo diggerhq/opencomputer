@@ -42,6 +42,7 @@ export const REFUSED: Record<EntryRefused["refused"], () => Refusal> = {
 };
 
 export const COMMITS_LOST = "Commits the bot has not pushed to this repository will be lost.";
+export const TOKEN_OUT = "GitHub did not confirm that the bot's token for this repository has ended. It may work until it expires, within an hour.";
 
 /** What `bot`'s owner reads and what a write answers. */
 export const grantsView = (bot: SessionRec, grants: BotGrant[], rev = bot.grants_rev): BotGrants => ({ grants: grants.map((g) => ({ ...g, addedBy: bot.owner })), rev });
@@ -69,7 +70,8 @@ export function afterWrite(tx: Tx, p: Principal, w: GrantWrite, out: GrantsAfter
   const bot = readSession(tx.sql, w.bot)!;
   const rev = changed(tx, bot, out.changes);
   ownerChanged(tx, p, bot, w, out.changes.length > 0);
-  const answer = { ok: true as const, ...grantsView(bot, out.grants, rev), ...(w.op === "delete" && w.kind === "repository" ? { notice: COMMITS_LOST } : {}) };
+  const notice = [...(w.op === "delete" && w.kind === "repository" ? [COMMITS_LOST] : []), ...(out.tokenOut ? [TOKEN_OUT] : [])].join(" ");
+  const answer = { ok: true as const, ...grantsView(bot, out.grants, rev), ...(notice ? { notice } : {}) };
   const stored = storedAs(p, key);
   if (stored !== null) idem.put(tx.sql, stored, hash, answer, IDEM_TTL_MS);
   return { ...answer, replayed: false };

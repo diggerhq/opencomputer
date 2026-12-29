@@ -301,9 +301,9 @@ export interface BotsClient {
   /** What a published bot can use. For its owner, with a key they made. */
   grants: {
     list(bot: string): Promise<BotGrants>;
-    /** `rev`: the list's when it was read. `Refused` with `conflict` when it has moved. `tools`: of a connector, those it may call; absent, every approved one. `rights`: of a repository; absent, `read`. */
+    /** `rev`: the list's when it was read. `Refused` with `conflict` when it has moved. `tools`: of a connector, those it may call; absent, every approved one. `rights`: of a repository; absent, `read`. `notice` says when a token to write may still work. */
     put(bot: string, entry: Pick<BotGrant, "kind" | "id">, body: { rev: number; tools?: { name: string; digest: string }[]; rights?: BotGrant["rights"] }, o?: WriteOptions): Promise<BotGrants>;
-    /** Taken away at once. `notice` says what is lost with a repository. */
+    /** Taken away at once. `notice` says what is lost with a repository, and when a token for it may still work. */
     remove(bot: string, entry: Pick<BotGrant, "kind" | "id">, q?: { rev?: number }, o?: WriteOptions): Promise<BotGrants>;
   };
   /** A published bot, for whoever it talks to: who made it, and what it can use by name. */

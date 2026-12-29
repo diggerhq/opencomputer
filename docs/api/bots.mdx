@@ -250,7 +250,7 @@ A message to a bot that is still `publishing` is `409 refused` with `reason: "bo
 | --- | --- |
 | `GET /bots/{bot}/grants` | What it can use, with the list's `rev`. An entry whose connection is disconnected, or whose repository can no longer be reached, has `available: false` |
 | `PUT /bots/{bot}/grants/{kind}/{id}` | Gives it one more, or changes a connector's `tools` or a repository's `rights`, which without the field are `read`. Send the `rev` you read. `409 conflict` when it has moved |
-| `DELETE /bots/{bot}/grants/{kind}/{id}` | Takes one away. A `notice` says what is lost with it. The GitHub tokens the bot has for a repository are revoked |
+| `DELETE /bots/{bot}/grants/{kind}/{id}` | Takes one away. A `notice` says what is lost with it, and whether a token may still work. The GitHub tokens the bot has for a repository are revoked |
 | `PATCH /bots/{bot}` with `audience` | Changes who can talk to it |
 | `GET /bots/{bot}/card` | The bot as those it talks to see it: who made it, what it can use by name, and who reads what they say |
 
@@ -265,11 +265,15 @@ The private bot's feed has `bot.published`, with the new bot's id in `bot`. The 
 
 ### Writing to a repository
 
-With `"rights": "write"` the bot can push to the repository, and open, approve and merge pull requests in it. It cannot change files under `.github/workflows`. Without it, it can only read.
+With `"rights": "write"` the bot can push to the repository, and open, approve and merge pull requests in it. It can also make and delete branches, tags and releases. Without it, it can only read.
 
-**Anyone who can talk to the bot can ask it to write there.** What it pushes runs that repository's CI, with the secrets CI has, and may later be checked out and run by a person's session with that person's access. Protect the branches that matter in GitHub.
+**Anyone who can talk to the bot can ask it to write there.** So before you give it, consider what that lets them do:
 
-Giving `read` again, or taking the repository away, stops writing at once: the tokens the bot has for it are revoked. If GitHub cannot be reached at that moment, they end by themselves within an hour. What the bot has already pushed stays.
+- **Merge their own work.** The bot's approval counts as a review. Where one approval is the rule, someone can have the bot approve and merge a pull request they wrote themselves. Ask for two, or for one from a code owner, on the branches that matter.
+- **Run your CI.** The bot cannot change files under `.github/workflows`, but what it pushes runs the workflows that are there, with the secrets they have. It can also start those that listen for `repository_dispatch`.
+- **Reach other people's sessions.** What it pushes may later be checked out and run by a person's session, with that person's access.
+
+Giving `read` again, or taking the repository away, stops writing at once: the tokens the bot has for it are revoked. This also works while the GitHub App does not reach the repository. If GitHub does not confirm that a token has ended, the answer's `notice` says so: it may work until it expires, within an hour. What the bot has already pushed stays.
 
 In a bot that can write to some of its repositories, `git` works with all of them, and `gh` only with those it can write to.
 
