@@ -24,6 +24,7 @@ import type { Location, Pane } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
 import { readAbove } from './above'
+import { botCalls } from './bot-calls'
 import { blockedIn, botsSpoke, runNotes } from './blocked'
 import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
@@ -89,6 +90,7 @@ export function createSurface(o: SurfaceOptions) {
     attachments: [],
     canAttach: true,
     counts: NO_COUNTS,
+    bots: {},
     convos: {},
     toasts: [],
     unmerged: {},
@@ -1236,8 +1238,8 @@ export function createSurface(o: SurfaceOptions) {
 
     // -- threads --
     // Marks it Done, and with it every open thread under it (026 5.4: the page says so first).
-    // `stay`: the page stays where it is. Undo opens them all again.
-    done(sid: string, opt?: { stay?: boolean }) {
+    // `stay`: the page stays where it is. Undo opens them all again, but for what is closed for good (`final`).
+    done(sid: string, opt?: { stay?: boolean; final?: boolean }) {
       const ix = ixOf(get().rows)
       const t = ix.threads.get(sid)
       if (!t || derive.isDone(t)) return
@@ -1246,8 +1248,8 @@ export function createSurface(o: SurfaceOptions) {
       const sent = mutate('thread.done', { sid })
       if (!opt?.stay) leave(sid, new Set(closed.map((c) => c.id)))
       toast({
-        text: closed.length > 1 ? `Marked done, with ${closed.length - 1} under it` : 'Marked done',
-        undo: () => undoOf(sent),
+        text: opt?.final ? `Closed ${titleOf(sid)}` : closed.length > 1 ? `Marked done, with ${closed.length - 1} under it` : 'Marked done',
+        undo: opt?.final ? undefined : () => undoOf(sent),
       })
     },
     reopen(sid: string) {
@@ -1415,6 +1417,7 @@ export function createSurface(o: SurfaceOptions) {
 
     // -- reads that are not streams --
     ...serverReads({ client, fetch: (path, init) => host.api.fetch(path, init), store, addUnder, toast }),
+    ...botCalls({ client, store, addUnder }),
     openExternal(url: string) {
       host.openExternal(url)
     },

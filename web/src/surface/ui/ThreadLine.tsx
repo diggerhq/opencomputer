@@ -31,6 +31,7 @@ export function ThreadLine({
   menu,
   onDone,
   onStop,
+  fixed = false,
 }: {
   thread: ThreadView
   working: boolean
@@ -38,16 +39,18 @@ export function ThreadLine({
   onDone: () => void
   // Stops the agent the page talks to: on a bot's page that is the reader's conversation, never the bot itself.
   onStop: () => void
+  // Neither done nor brought back here: another person's chat, or a bot closed for good.
+  fixed?: boolean
 }) {
   const surface = useSurface()
   // Read here so the button follows a pin made elsewhere, on another device too.
   const sid = thread.id
   const pinned = useS((s) => pinsOf(s.rows, s.me).includes(sid))
-  const keep = keepItem(surface, thread)
+  const keep = fixed ? null : keepItem(surface, thread)
   const proposed = thread.proposals.some((p) => p.type === 'done')
   return (
     <div role="group" aria-label="This thread" className={cn(UNDER, TALL, IN_FOOT)} data-thread-line>
-      {thread.done ? (
+      {fixed && !working ? null : thread.done ? (
         <Button key="back" variant="ghost" size="meta" onClick={() => surface.reopen(sid)}>
           {I.reopen}Bring back
         </Button>
@@ -64,7 +67,7 @@ export function ThreadLine({
         </>
       ) : (
         <>
-          <Button key="done" variant="ghost" size="meta" tone={proposed ? 'strong' : undefined} onClick={onDone}>
+          <Button key="done" data-done variant="ghost" size="meta" tone={proposed ? 'strong' : undefined} onClick={onDone}>
             {I.check}Done
             <Kbd className="phone:hidden pointer-coarse:hidden @max-[25rem]:hidden">⌘E</Kbd>
           </Button>

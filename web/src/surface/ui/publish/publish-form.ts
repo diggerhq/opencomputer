@@ -1,0 +1,84 @@
+import { Refused } from '@opencomputer/sdk/computer'
+import type {
+  BotAudience,
+  BotGrant,
+  GrantKind,
+} from '@opencomputer/sdk/computer'
+import { listed, plural } from '@/managed-agents/connectors/accounts'
+import { sayFailure } from '../../store/failure-text'
+import type { Used } from '../bot-uses'
+
+// What the Publish dialog works out from what the bot has used and what was ticked (design 031 7).
+
+export type Entry = Pick<BotGrant, 'kind' | 'id' | 'label'>
+export const keyOf = (e: Pick<Entry, 'kind' | 'id'>) => `${e.kind}:${e.id}`
+
+/** `everyone` is not null once chosen; `named`: the ids ticked, kept while everyone is chosen. */
+export type Who = { everyone: boolean; named: ReadonlySet<string> }
+
+export const audienceOf = (who: Who): BotAudience =>
+  who.everyone ? 'org' : { people: [...who.named] }
+
+/** What it has used, in the groups the dialog shows; `tokenOnly` was never seen to be read. */
+export const groupsOf = (used: readonly Used[]) => ({
+  checkedOut: used.filter((u) => u.kind === 'repository' && u.checkedOut),
+  accounts: used.filter((u) => u.kind === 'connection'),
+  tokenOnly: used.filter((u) => u.kind === 'repository' && !u.checkedOut),
+})
+
+/** Ticked from the start: only what it was seen to read. An account acts as a person, so it is theirs to tick. */
+export const suggested = (e: Pick<Used, 'kind' | 'checkedOut'>) =>
+  e.kind === 'repository' && e.checkedOut
+
+/** What a publish gives: a connection to use, a repository to read. */
+export const grantsOf = (entries: readonly Entry[]) =>
+  entries.map(({ kind, id }) => ({
+    kind,
+    id,
+    rights: kind === 'repository' ? ('read' as const) : ('use' as const),
+  }))
+
+const NAMED = 2
+
+/** "It can read acme/api and act through Linear as Dana." Many are counted. */
+export function canUseLine(entries: readonly Entry[]): string {
+  const names = (kind: GrantKind, one: string, many: string) => {
+    const of = entries.filter((e) => e.kind === kind).map((e) => e.label)
+    return of.length > NAMED ? plural(of.length, one, many) : listed(of)
+  }
+  const repositories = names('repository', 'repository', 'repositories')
+  const accounts = names('connection', 'account', 'accounts')
+  const parts = [
+    repositories && `read ${repositories}`,
+    accounts && `act through ${accounts}`,
+  ].filter(Boolean)
+  return parts.length
+    ? `It can ${parts.join(' and ')}.`
+    : 'It starts with nothing to use.'
+}
+
+/** The entry a refused publish was about, where the platform names it. */
+export function refusedEntry(e: unknown): string | null {
+  if (!(e instanceof Refused)) return null
+  const { grant } = (e.detail ?? {}) as { grant?: Partial<Entry> }
+  return grant?.kind && grant.id
+    ? keyOf({ kind: grant.kind, id: grant.id })
+    : null
+}
+
+/** A reason as a sentence of its own. */
+export const sentence = (s: string) =>
+  `${s.charAt(0).toUpperCase()}${s.slice(1).replace(/\.$/, '')}.`
+
+/** Said on the entry that was refused. */
+export const whyNotGiven = (entry: Entry, e: unknown): string =>
+  entry.kind === 'repository'
+    ? `You can no longer reach ${entry.label}, so you can’t give it. Untick it, or ask an admin for it.`
+    : `${e instanceof Refused ? sentence(sayFailure(e)) : ''} Untick it to publish without it.`.trim()
+
+/** Said beside the button. */
+export function whyNotPublished(e: unknown, onEntry: boolean): string {
+  if (!(e instanceof Refused))
+    return 'We couldn’t reach the service, so we don’t know whether it was published. Press Publish again: it won’t make a second bot.'
+  return `Not published. Nothing was made. ${onEntry ? 'One thing above needs you.' : sentence(sayFailure(e))}`
+}

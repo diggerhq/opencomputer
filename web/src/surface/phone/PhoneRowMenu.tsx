@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useSurface, useThread } from '../hooks'
 import { MenuItems, type MenuItem } from '../ui/MenuButton'
-import { botItem, deleteAsk, keepItem, markDone, mayBeBot } from '../ui/thread-acts'
+import { botItem, deleteAsk, forLife, keepItem, markDone, mayBeBot } from '../ui/thread-acts'
 import { useConfirm } from '../ui/use-confirm'
 import { useHold } from './hold'
 
@@ -28,16 +28,15 @@ export function PhoneRowMenu() {
 
   const items = (): MenuItem[] => {
     if (!thread) return []
-    const list: MenuItem[] = [
-      thread.done || thread.earlier
-        ? { label: 'Bring back', onSelect: () => surface.reopen(thread.id) }
-        : { label: 'Mark done', onSelect: () => markDone(surface, thread, confirm) },
-    ]
+    const final = forLife(surface, thread)
+    const list: MenuItem[] = []
+    if (!thread.done && !thread.earlier) list.push({ label: final ? 'Close for good' : 'Mark done', onSelect: () => markDone(surface, thread, confirm) })
+    else if (!final) list.push({ label: 'Bring back', onSelect: () => surface.reopen(thread.id) })
     if (mayBeBot(surface, thread)) list.push(botItem(surface, thread))
     const keep = keepItem(surface, thread)
     if (keep) list.push(keep)
     if (surface.canLink) list.push({ label: 'Copy link', onSelect: () => surface.copyLink({ thread: thread.id }) })
-    list.push('sep', { label: 'Delete', danger: true, onSelect: () => confirm(deleteAsk(surface, thread)) })
+    if (!final) list.push('sep', { label: 'Delete', danger: true, onSelect: () => confirm(deleteAsk(surface, thread)) })
     return list
   }
 

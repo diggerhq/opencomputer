@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useSyncExternalStore } from 'react'
 import { BillingWarningBanner, HaltModal } from '@/components/billing-surfaces'
 import { WorkSkeleton } from '@/components/work-skeleton'
 import { Button } from '@/components/ui/button'
+import { getOrgMembers } from '@/api/client'
 import { useAuth, type AuthUser } from '@/hooks/useAuth'
 import { appStarted } from '@/from-device/page'
 import { sendPageLoad } from '@/lib/page-load'
@@ -33,6 +34,19 @@ const inInspect = () => isInspect(BASE, location.pathname)
 
 const FAKE_ALLOWED = import.meta.env.DEV || import.meta.env.VITE_PREVIEW === '1'
 
+// Members by the id the platform knows them by; one who has not signed in yet has none, and cannot be named.
+async function people(user: AuthUser) {
+  try {
+    const members = await getOrgMembers()
+    return {
+      org: user.orgs?.find((o) => o.isActive)?.name ?? 'your organization',
+      members: members.flatMap((m) => (m.id ? [{ id: m.id, name: m.name || m.email }] : [])),
+    }
+  } catch {
+    return null
+  }
+}
+
 async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
   if (FAKE_ALLOWED && (fake !== null || import.meta.env.VITE_PREVIEW === '1')) {
     const { demoHost } = await import('./host-demo')
@@ -40,7 +54,7 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
       base: BASE,
       empty: fake === 'empty',
       schedules: fake === 'schedules',
-      bots: fake === 'bot',
+      bots: fake === 'bot' || fake === 'published' ? fake : undefined,
       long: fake === 'long' || fake === 'tools' ? fake : undefined,
     })
   }
@@ -56,6 +70,7 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
     signedOut: () => void login(),
     billing: '/billing',
     connections: '/managed-agents/connections',
+    people: () => people(user),
   })
   sendPageLoad((path, init) => host.api.fetch(path, init))
   return host

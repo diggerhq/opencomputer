@@ -1,0 +1,145 @@
+import { useState } from 'react'
+import { TriangleAlert } from 'lucide-react'
+import { Refused } from '@opencomputer/sdk/computer'
+import { Button } from '@/components/ui/button'
+import { useS, useSurface } from '../../hooks'
+import { sayFailure } from '../../store/failure-text'
+import type { ThreadView } from '../../store/views'
+import { agoInWords } from '../bot-uses'
+import { usePeople, type People } from './people'
+import { sentence } from './publish-form'
+import { useAsks, useGrants, type BotAsk } from './use-grants'
+
+/** What a published bot asks its owner to let it use, above their box (design 031 7). */
+export function BotAsks({ bot }: { bot: ThreadView }) {
+  const asks = useAsks(bot.id)
+  const people = usePeople()
+  const { again } = useGrants(bot.id)
+  // Answered here, until the feed says so; and what a refused answer said, whose need may be gone.
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
+  const [refused, setRefused] = useState<{ ask: BotAsk; why: string } | null>(
+    null,
+  )
+  const open = asks.filter((a) => !answered.has(a.id))
+  const shown =
+    refused && !open.some((a) => a.id === refused.ask.id)
+      ? [refused.ask, ...open]
+      : open
+  return shown.map((ask) => (
+    <AskCard
+      key={ask.id}
+      ask={ask}
+      name={bot.title}
+      people={people}
+      why={refused?.ask.id === ask.id ? refused.why : null}
+      onAnswered={() => {
+        setRefused(null)
+        setAnswered((was) => new Set(was).add(ask.id))
+        void again()
+      }}
+      onRefused={(why) => setRefused({ ask, why })}
+      onDismiss={() => {
+        setRefused(null)
+        setAnswered((was) => new Set(was).add(ask.id))
+      }}
+    />
+  ))
+}
+
+function AskCard({
+  ask,
+  name,
+  people,
+  why,
+  onAnswered,
+  onRefused,
+  onDismiss,
+}: {
+  ask: BotAsk
+  name: string
+  people: People | null
+  why: string | null
+  onAnswered: () => void
+  onRefused: (why: string) => void
+  onDismiss: () => void
+}) {
+  const surface = useSurface()
+  const [sending, setSending] = useState(false)
+  // Refused as it stood: no second press gives it.
+  const [over, setOver] = useState(false)
+  const { kind, label, asked, audience } = ask.proposal
+  const from = useS((s) => s.rows.session.get(asked.sessionId)?.conversation)
+  const who = people?.members.find((m) => `user:${m.id}` === from)?.name
+  const answer = async (option: number) => {
+    setSending(true)
+    try {
+      await surface.bots.needs.answer(ask.sessionId, ask.id, { option })
+      onAnswered()
+    } catch (e) {
+      setSending(false)
+      if (!(e instanceof Refused))
+        return onRefused(
+          'We couldn’t reach the service, so your answer may not have been taken. Press it again.',
+        )
+      setOver(e.reason === 'stale' || e.reason === 'not_open')
+      onRefused(
+        e.reason === 'stale'
+          ? `Not added. Who can talk to ${name} changed after it asked, so this no longer says what you’d be agreeing to. It will ask again if it still needs it.`
+          : `Not added. ${sentence(sayFailure(e))}`,
+      )
+    }
+  }
+  return (
+    <section
+      aria-label={ask.what}
+      className="phone:mx-0 phone:rounded-2xl mx-[max(1rem,calc(50%-22.5rem))] mb-2 rounded-lg border px-4 py-3"
+    >
+      <p className="text-reading">
+        Let {name} {kind === 'repository' ? 'read' : 'act through'}{' '}
+        {kind === 'repository' ? (
+          <code className="bg-muted rounded px-1 py-0.5 text-sm">{label}</code>
+        ) : (
+          label
+        )}
+        ?
+      </p>
+      <p className="text-muted-foreground text-meta mt-1 text-pretty">
+        It asked {who ? `while talking with ${who}, ` : ''}
+        {agoInWords(asked.at)}: “{asked.reason}”.{' '}
+        {kind === 'repository' ? 'Read only. ' : ''}
+        {audience === 'org'
+          ? `Everyone who can talk to ${name} gets`
+          : `The ${audience.people.length === 1 ? 'person' : `${audience.people.length} people`} who can talk to ${name} ${audience.people.length === 1 ? 'gets' : 'get'}`}{' '}
+        answers drawn from it.
+      </p>
+      {why ? (
+        <p
+          role="alert"
+          className="text-destructive text-meta mt-2.5 flex gap-2 text-pretty"
+        >
+          <TriangleAlert className="mt-0.5 size-3.5 flex-none" />
+          {why}
+        </p>
+      ) : null}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {over ? (
+          <Button size="choice" variant="outline" onClick={onDismiss}>
+            OK
+          </Button>
+        ) : (
+          (ask.options ?? []).map((o, i) => (
+            <Button
+              key={o.label}
+              size="choice"
+              variant={i === 0 ? 'secondary' : 'outline'}
+              disabled={sending}
+              onClick={() => void answer(i)}
+            >
+              {o.label}
+            </Button>
+          ))
+        )}
+      </div>
+    </section>
+  )
+}

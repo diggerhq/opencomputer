@@ -1,4 +1,5 @@
 import { derive } from '@opencomputer/sdk/computer'
+import { isPublished } from '../store/bot-calls'
 import type { Surface } from '../store/surface-store'
 import { whenInWords } from '../store/schedule-words'
 import { ixOf, nameOf, pinsOf, schedulesOf, type ThreadView } from '../store/views'
@@ -44,6 +45,17 @@ const listed = (titles: string[]) =>
     ? titles.join(', ')
     : `${titles.slice(0, 3).join(', ')} and ${titles.length - 3} more`
 
+/** A published bot is one for life (design 031 7): Done closes it for good, and it is neither deleted nor made a thread again. */
+export const forLife = (surface: Surface, t: ThreadView): boolean => t.bot && isPublished(surface.get().bots[t.id])
+
+const closeAsk = (surface: Surface, t: ThreadView): Ask => ({
+  title: `Close ${t.title} for good?`,
+  description: 'Nobody can talk to it any more, and it can’t be opened again. Everyone keeps their chats to read.',
+  confirmLabel: 'Close it',
+  destructive: true,
+  onConfirm: () => surface.done(t.id, { final: true }),
+})
+
 // Done, said first when it closes more than this thread (design 026 5.4), ends a schedule (027 5.6), or
 // it waits on the person. Returns the question to ask, or null when it can be done at once.
 export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
@@ -84,7 +96,7 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
  * Not one that runs on a Slack thread: people write to a bot in their own conversations with it, and that thread's are Slack's.
  */
 export const mayBeBot = (surface: Surface, t: ThreadView): boolean =>
-  !t.done && !t.parent && !t.standIn && t.session.owner.id === surface.get().me && (t.bot || !t.session.origin.slack)
+  !forLife(surface, t) && !t.done && !t.parent && !t.standIn && t.session.owner.id === surface.get().me && (t.bot || !t.session.origin.slack)
 
 /** The switch, both ways. */
 export const botItem = (surface: Surface, t: ThreadView) => ({
@@ -94,6 +106,7 @@ export const botItem = (surface: Surface, t: ThreadView) => ({
 
 // Done, asked first where it must be. On a proposed Done this accepts it, as ⌘E does.
 export function markDone(surface: Surface, thread: ThreadView, confirm: (a: Ask) => void) {
+  if (forLife(surface, thread)) return confirm(closeAsk(surface, thread))
   const proposed = thread.proposals.find((p) => p.type === 'done')
   if (proposed) return surface.accept(proposed.id)
   const ask = doneAsk(surface, thread)

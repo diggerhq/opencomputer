@@ -21,10 +21,15 @@ export function usedOf(uses: readonly BotUse[]): Used[] {
   return [...by.values()]
 }
 
+/** "2h ago", "12 Dec". */
+export function agoInWords(at: string | null, now = Date.now()): string {
+  const a = ago(at, now)
+  return a === 'now' ? 'just now' : /^\d+[mhd]$/.test(a) ? `${a} ago` : a
+}
+
 /** What is known of it: a repository it was only given a token for was not seen to be read. */
 export function usedLine(u: Used, now = Date.now()): string {
-  const a = ago(u.last, now)
-  const last = /^\d+[mhd]$/.test(a) ? `${a} ago` : a
+  const last = agoInWords(u.last, now)
   if (u.kind === 'connection') return `Last used ${last}`
   return u.checkedOut ? `Checked out · last used ${last}` : `Given a token ${last}`
 }
@@ -47,6 +52,10 @@ export function useBotUses(bot: string, own: boolean) {
   })
   return {
     used: usedOf(q.data?.pages.flatMap((p) => p.uses) ?? []),
+    /** When it began to be kept. */
+    since: q.data?.pages[0]?.observedSince ?? null,
+    reading: q.isLoading,
+    failed: q.isError,
     more: q.hasNextPage,
     loading: q.isFetchingNextPage,
     showMore: () => void q.fetchNextPage(),

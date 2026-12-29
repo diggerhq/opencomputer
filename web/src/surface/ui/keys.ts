@@ -4,6 +4,7 @@ import { tinykeys } from 'tinykeys'
 import { nextStep } from '../store/next-step'
 import { talkOf } from '../store/views'
 import type { Surface } from '../store/surface-store'
+import { forLife } from './thread-acts'
 
 // Spec section 12: one key per frequent action. Actions that change something
 // take ⌘ (Ctrl off Mac), so a stray letter typed outside the box does nothing;
@@ -150,6 +151,8 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         const s = surface.get()
         const t = openThread()
         if (!t || t.done) return
+        // Asked first, by its page.
+        if (forLife(surface, t)) return document.querySelector<HTMLElement>('[data-thread-line] [data-done]')?.click()
         const p = t.proposals.find((x) => x.type === 'done')
         const opt = s.loc.result ? { stay: true } : undefined
         if (p) surface.accept(p.id, opt)
