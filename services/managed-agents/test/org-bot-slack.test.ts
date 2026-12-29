@@ -38,7 +38,7 @@ const messageRead = ({ channel, ts }: Record<string, string>) => {
   const message = inChannels.get(`${channel}:${ts}`);
   return Response.json(message ? { ok: true, messages: [message] } : { ok: false, error: "thread_not_found" });
 };
-const PUBLIC = { is_channel: true, is_group: false, is_im: false, is_mpim: false, is_private: false, is_member: true, is_ext_shared: false };
+const PUBLIC = { is_channel: true, is_group: false, is_im: false, is_mpim: false, is_private: false, is_member: true, is_ext_shared: false, is_org_shared: false };
 const channelRead = ({ channel }: Record<string, string>) => Response.json({ ok: true, channel: channel!.startsWith("D") ? { id: channel, is_im: true, user: "UASKS" } : { id: channel, ...PUBLIC } });
 const logged: string[] = [];
 
@@ -823,6 +823,7 @@ describe("what a bot's own app hears", () => {
   it.each<[string, object | null]>([
     ["private", { is_private: true }],
     ["shared with another organization", { is_ext_shared: true }],
+    ["shared with another workspace of its enterprise", { is_org_shared: true }],
     ["one the bot is not in", { is_member: false }],
     ["a group", { is_channel: false, is_mpim: true }],
     ["one Slack does not say is public", { is_private: undefined }],
@@ -847,6 +848,7 @@ describe("what a bot's own app hears", () => {
   it.each<[string, string, () => Response | Promise<Response>]>([
     ["the message", "conversations.replies", () => Response.json({ ok: false, error: "ratelimited" }, { status: 429 })],
     ["the message", "conversations.replies", () => Promise.reject(new Error("Network connection lost."))],
+    ["the message", "conversations.replies", () => Promise.reject(new Error("terminated"))],
     ["the channel", "conversations.info", () => Response.json({ ok: false, error: "internal_error" })],
   ])("waits while Slack does not answer about %s (%s), and asks again", async (_what, method, no) => {
     const b = await installed();
@@ -922,14 +924,43 @@ describe("what a bot's own app hears", () => {
     expect(decided()).toHaveLength(2);
   });
 
-  it("ignores an edit, also one that adds its name, and takes a message as Slack has it when it is first read", async () => {
+  it("ignores an edit, also when the request does not say that it is one, and takes a message edited after we were told of it", async () => {
     const b = await installed();
-    const edited = { user: "UASKS", ts: at("150.1") };
-    await b.hear(mention({ event: { edited } }));
+    const edited = (t: string) => ({ user: "UASKS", ts: at(t) });
+    await b.hear(mention({ event: { edited: edited("150.1") } }));
     expect(deliveries()).toMatchObject([{ result: "ignored", reason: "edited" }]);
     expect(calls("conversations.replies")).toHaveLength(0);
-    await b.hear(mention({ copy: { edited, text: "<@UBOT> what shipped today?" } }));
-    expect(posts()).toHaveLength(1);
+    // The same message, in a request that leaves the edit out; and one whose edit has no time.
+    await b.hear(mention({ copy: { edited: edited("150.1") } }));
+    await b.hear(mention({ ts: "101.1", copy: { edited: {} } }));
+    expect(decided()).toEqual(["edited", "edited"]);
+    // Edited while it waited to be read: taken with the words it has now.
+    await b.hear(mention({ ts: "102.1", copy: { edited: edited("1999.0"), text: "<@UBOT> what shipped today?" } }));
+    // Told of it as it was written, and Slack was slower than who wrote it.
+    const now = `${Math.floor(Date.now() / 1000) - 2}.000100`;
+    await b.hear(mention({ event: { ts: now }, copy: { edited: { user: "UASKS", ts: now } } }));
+    expect(decided().slice(2)).toEqual(["taken", "taken"]);
+  });
+
+  it("takes no message of a time to come", async () => {
+    const b = await installed();
+    const ts = (s: number) => `${Math.floor(Date.now() / 1000) + s}.000100`;
+    await b.hear(mention({ event: { ts: ts(120) } }));
+    expect(deliveries()).toMatchObject([{ result: "ignored", reason: "not_yet" }]);
+    expect(calls("conversations.replies")).toHaveLength(0);
+    await b.hear(mention({ event: { ts: ts(20) } }));
+    expect(decided()).toEqual(["taken"]);
+  });
+
+  it("asks again for a message Slack does not find yet, as it was only just written", async () => {
+    const b = await installed();
+    answers["conversations.replies"] = (body) => {
+      answers["conversations.replies"] = messageRead;
+      return messageRead({ ...body, ts: "0" });
+    };
+    await b.hear(mention({ event: { ts: `${Math.floor(Date.now() / 1000)}.000100` } }));
+    expect(calls("conversations.replies")).toHaveLength(2);
+    expect(decided()).toEqual(["taken"]);
   });
 
   it("takes a reply that was also sent to the channel, in its thread", async () => {
@@ -941,7 +972,10 @@ describe("what a bot's own app hears", () => {
   it("asks Slack about no more than fifty messages of an app at a time", async () => {
     const b = await installed();
     answers["conversations.replies"] = () => Response.json({ ok: false, error: "ratelimited" }, { status: 429, headers: { "retry-after": "60" } });
-    for (let n = 1; n <= 52; n++) await b.send(JSON.stringify(mention({ ts: `100.${n}` })));
+    const sent: number[] = [];
+    for (let n = 1; n <= 52; n++) sent.push((await b.send(JSON.stringify(mention({ ts: `100.${n}` })))).status);
+    // Slack sends the last two again.
+    expect(sent).toEqual([...Array(50).fill(200), 429, 429]);
     expect(deliveries().filter((d) => d.reason === "too_many_waiting")).toHaveLength(2);
     // One at a time in a channel: the first that is told to wait holds the others.
     expect(calls("conversations.replies")).toHaveLength(1);

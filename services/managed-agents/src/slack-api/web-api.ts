@@ -303,6 +303,8 @@ export interface SlackResult {
   error?: string;
   /** Rate limited (HTTP 429): Slack's `Retry-After`, ms, when it sent one. */
   retryAfterMs?: number;
+  /** Ours, not Slack's: the request failed, and `error` is the network's words. */
+  failed?: true;
   ts?: string;
   permalink?: string;
   channel?: { id?: string };
@@ -337,9 +339,9 @@ export function slackRateLimited(result: SlackResult): boolean {
 /** Slack's own codes for a call it did not get to. */
 const NOT_NOW_ERRORS = new Set(["internal_error", "fatal_error", "service_unavailable", "request_timeout", "request_failed"]);
 
-/** No answer to what was asked, or that it is too soon to: the network's words, an HTTP status, or Slack's own trouble. Any other code of Slack's is an answer. */
+/** No answer to what was asked, or that it is too soon to: the request failed, an HTTP status, or Slack's own trouble. Any other code of Slack's is an answer. */
 export function slackUnanswered(result: SlackResult): boolean {
-  return !result.ok && (slackRateLimited(result) || NOT_NOW_ERRORS.has(result.error ?? "") || !/^(?!http_)[a-z][a-z0-9_]*$/.test(result.error ?? ""));
+  return !result.ok && (result.failed === true || !result.error || result.error.startsWith("http_") || slackRateLimited(result) || NOT_NOW_ERRORS.has(result.error));
 }
 
 export async function slackApi(
@@ -367,7 +369,7 @@ export async function slackApi(
     if (!response.ok) return { ok: false, error: `http_${response.status}` };
     return (await response.json()) as SlackResult;
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "request_failed" };
+    return { ok: false, error: error instanceof Error ? error.message : "request_failed", failed: true };
   }
 }
 

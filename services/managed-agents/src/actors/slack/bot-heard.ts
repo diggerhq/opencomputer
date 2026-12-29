@@ -1,5 +1,5 @@
-// Who spoke to a published bot, and what they said (design 031, 6.5): read back from Slack with the bot's token, which
-// only the platform holds. The request that said so is a hint anyone with the app's secret can sign.
+// Who spoke to a published bot, and what they said (design 031, 6.5): read back from Slack with the bot's token. The
+// request that said so is a hint anyone with the app's secret can sign: the bot's owner can read it.
 //
 // Invariants:
 // - nothing but the channel and the time comes from the request: the author, the text and the thread are Slack's, the
@@ -7,6 +7,7 @@
 // - a message is taken only where Slack says all that is asked of it. What is missing from its answer, or not as we
 //   know it, is a no; only an author's team may be missing, as Slack leaves it out of some: nobody of another one is
 //   linked, or in a channel that is not shared;
+// - a message is taken as it was first said: one edited before we were told of it is not, whatever the request says of that;
 // - without an answer the message waits, until it is too old to answer;
 // - each message is settled once for an app (`bot_heard`), in the transaction that owes what follows from it.
 
@@ -20,7 +21,12 @@ import { POST_SCHEDULE } from "./outbox.js";
 import { links } from "./tables.js";
 
 /** A message as Slack has it. Every field is what Slack sent, whatever that is. */
-type Copy = Partial<Record<"type" | "subtype" | "ts" | "thread_ts" | "user" | "text" | "bot_id" | "app_id" | "bot_profile" | "team" | "user_team" | "source_team", unknown>>;
+type Copy = Partial<Record<"type" | "subtype" | "ts" | "thread_ts" | "user" | "text" | "bot_id" | "app_id" | "bot_profile" | "team" | "user_team" | "source_team" | "edited", unknown>>;
+
+/** So soon after a message was written Slack may have told us of it and not find it yet: asked again, by the owed call's schedule. */
+const LAG_MS = 15_000;
+/** Told of it this soon after it was written, we were told when it was written. */
+const AT_ONCE_MS = 10_000;
 
 /** What a person said to the bot, all of it Slack's. */
 interface Spoken {
@@ -51,12 +57,15 @@ export async function readHeard(at: BotAppsAt, hint: Hint, closedTo: (bot: strin
   // By the message's own time, which finds a reply too: what the request says of its thread is not needed.
   const read = await ask<{ messages?: unknown }>("conversations.replies", { channel, ts, oldest: ts, latest: ts, inclusive: true, limit: 2 });
   if (!read) return;
-  if (!read.ok || !Array.isArray(read.messages)) return settle("not_readable");
-  const copy = (read.messages as (Copy | null)[]).find((m) => m?.ts === ts);
+  const found = read.ok && Array.isArray(read.messages);
+  const copy = found ? (read.messages as (Copy | null)[]).find((m) => m?.ts === ts) : undefined;
+  if (!copy && Date.now() < Number(ts) * 1_000 + LAG_MS) throw new RetryAfter(`conversations.replies: ${read.error ?? "not there"}`, 0);
+  if (!found) return settle("not_readable");
   const said = copy ? spoken(copy, app) : "not_found";
   if (typeof said === "string") return settle(said);
   const direct = channel.startsWith("D");
   if (!direct && !names(copy!, app.user)) return settle("not_spoken_to");
+  if (editedBefore(copy!, hint)) return settle("edited");
 
   const info = await ask<{ channel?: Record<string, unknown> }>("conversations.info", { channel });
   if (!info) return;
@@ -88,9 +97,20 @@ function spoken(m: Copy, app: InSlack): Spoken | "not_a_person" | "other_team" {
 
 const names = (m: Copy, user: string): boolean => typeof m.text === "string" && new RegExp(`<@${user}(\\|[^>]*)?>`).test(m.text);
 
+/**
+ * Whether it was edited, and we were told of it only then. Slack's copy says when it was last edited, not what it said
+ * before: the edit may have added the bot's name, and an edit makes no message one to the bot.
+ */
+const editedBefore = ({ edited }: Copy, { ts, told }: Hint): boolean => {
+  if (!edited || told < Number(ts) * 1_000 + AT_ONCE_MS) return false;
+  // Slack gives the edit's time in whole seconds. One of no time is before.
+  const at = Number((edited as { ts?: unknown }).ts);
+  return !(told < (at + 1) * 1_000);
+};
+
 /** Public, not shared with another organization, and one the bot was invited to, which is the workspace's consent (6.3). */
 const isPublic = (c: Record<string, unknown> | undefined, id: string): boolean =>
-  c?.id === id && c.is_channel === true && c.is_member === true && c.is_private === false && c.is_ext_shared === false && !c.is_im && !c.is_mpim && !c.is_group;
+  c?.id === id && c.is_channel === true && c.is_member === true && c.is_private === false && c.is_ext_shared === false && c.is_org_shared === false && !c.is_im && !c.is_mpim && !c.is_group;
 
 const isDirect = (c: Record<string, unknown> | undefined, id: string, user: string): boolean => c?.id === id && c.is_im === true && c.user === user;
 

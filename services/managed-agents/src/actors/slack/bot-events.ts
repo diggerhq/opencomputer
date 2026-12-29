@@ -24,7 +24,8 @@ export interface BotDelivery {
 /**
  * - challenge: Slack checks that the address is ours; `reason` is `unsigned` when it asks before we can know that it is Slack
  * - accepted: it was for this app, and what it asks for is owed; of a message, to ask Slack what it is
- * - ignored: signed, and nothing to do: not for this app's install, nobody spoke to the bot, or it is being asked for already
+ * - ignored: signed, and nothing to do: not for this app's install, nobody spoke to the bot, or it is being asked for already;
+ *   `reason` is `too_many_waiting` when Slack is to send it again
  * - unverified: the signature is not this app's
  * - unknown: the attempt is gone, its app was never made, or its secrets do not open. Nothing was verified
  */
@@ -72,17 +73,23 @@ export const HEARD_MS = 60 * 60_000;
 /** Messages of one app that wait for Slack's answer. Who holds its secret can name as many as they like. */
 const WAITING_MAX = 50;
 
+/** How far Slack's clock may be ahead of ours. */
+const CLOCKS_MS = 60_000;
+
 /** A message Slack is asked about. */
 export interface Hint {
   attempt: string;
   channel: string;
   ts: string;
+  /** When we were first told of it (ms). */
+  told: number;
 }
 
-/** Why a message is not of a time the app answers for: nobody spoke to it before it was in Slack. Null: it is. */
-export const outOfTime = (ts: string, installedAt: number): "too_old" | "before_install" | null => {
+/** Why a message is not of a time the app answers for: nobody spoke to it before it was in Slack, nor later than now. Null: it is. */
+export const outOfTime = (ts: string, installedAt: number): "not_yet" | "too_old" | "before_install" | null => {
   const said = Number(ts) * 1_000;
-  return said + HEARD_MS < Date.now() ? "too_old" : said < installedAt ? "before_install" : null;
+  const now = Date.now();
+  return said > now + CLOCKS_MS ? "not_yet" : said + HEARD_MS < now ? "too_old" : said < installedAt ? "before_install" : null;
 };
 
 export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery): Promise<BotDelivered> {
@@ -117,11 +124,12 @@ export async function hearBotApp(at: BotAppsAt, attempt: string, d: BotDelivery)
     return { result: "accepted", ...about };
   }
   if (parsed?.kind !== "message") return { result: "ignored", reason: "nothing_to_do", ...about };
-  // An edit that adds the bot's name is sent as a mention of its own. A message is judged once, when it is first said.
+  // An edit that adds the bot's name is sent as a mention of its own. A message is judged once, when it is first said;
+  // what a request leaves out of that, Slack's copy says (bot-heard.ts).
   if (said.edited) return { result: "ignored", reason: "edited", ...about };
   const { job } = parsed;
   if (!job.mentioned && job.channelType !== "im" && !job.text.includes(`<@${row.bot_user}>`)) return { result: "ignored", reason: "not_spoken_to", ...about };
-  const not = oweHeard(at.sql, { attempt, channel: job.channelId, ts: job.messageTs }, row.since);
+  const not = oweHeard(at.sql, { attempt, channel: job.channelId, ts: job.messageTs, told: Date.now() }, row.since);
   return not ? { result: "ignored", reason: not, ...about } : { result: "accepted", ...about };
 }
 

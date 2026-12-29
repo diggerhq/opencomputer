@@ -63,6 +63,8 @@ export const APP_GONE = "app_gone";
 export const UNSIGNED = "unsigned";
 /** More than a bot's app may be sent in a minute (app-requests.ts): refused before anyone verified it. */
 export const TOO_MANY = "too_many_requests";
+/** Verified, and one more than may wait for a bot's app: Slack is to send it again. */
+export const TOO_MANY_WAITING = "too_many_waiting";
 const UNTRUSTED = new Set<string | undefined>([UNVERIFIED, UNKNOWN_ADDRESS, APP_GONE, UNSIGNED, TOO_MANY]);
 const ERROR_CHARS = 200;
 
