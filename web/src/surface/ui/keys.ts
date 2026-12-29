@@ -152,7 +152,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         const t = openThread()
         if (!t || t.done) return
         // Asked first, by its page.
-        if (forLife(surface, t)) return document.querySelector<HTMLElement>('[data-thread-line] [data-done]')?.click()
+        if (forLife(t)) return document.querySelector<HTMLElement>('[data-thread-line] [data-done]')?.click()
         const p = t.proposals.find((x) => x.type === 'done')
         const opt = s.loc.result ? { stay: true } : undefined
         if (p) surface.accept(p.id, opt)

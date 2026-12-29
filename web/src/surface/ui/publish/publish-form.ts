@@ -66,19 +66,30 @@ export function refusedEntry(e: unknown): string | null {
     : null
 }
 
+/** The Doc's revision now, where a publish was refused because the text was made from an earlier one. */
+export function docMoved(e: unknown): number | null {
+  if (!(e instanceof Refused) || e.reason !== 'rev_moved') return null
+  const { rev } = (e.detail ?? {}) as { rev?: unknown }
+  return typeof rev === 'number' ? rev : null
+}
+
 /** A reason as a sentence of its own. */
 export const sentence = (s: string) =>
   `${s.charAt(0).toUpperCase()}${s.slice(1).replace(/\.$/, '')}.`
 
 /** Said on the entry that was refused. */
 export const whyNotGiven = (entry: Entry, e: unknown): string =>
-  entry.kind === 'repository'
-    ? `You can no longer reach ${entry.label}, so you can’t give it. Untick it, or ask an admin for it.`
+  e instanceof Refused && e.code === 'not_found' && entry.kind === 'repository'
+    ? `OpenComputer can’t reach ${entry.label} on GitHub any more. Untick it, or ask an admin to add it again.`
     : `${e instanceof Refused ? sentence(sayFailure(e)) : ''} Untick it to publish without it.`.trim()
 
 /** Said beside the button. */
 export function whyNotPublished(e: unknown, onEntry: boolean): string {
   if (!(e instanceof Refused))
     return 'We couldn’t reach the service, so we don’t know whether it was published. Press Publish again: it won’t make a second bot.'
-  return `Not published. Nothing was made. ${onEntry ? 'One thing above needs you.' : sentence(sayFailure(e))}`
+  if (docMoved(e) !== null)
+    return 'Not published yet: its Doc changed meanwhile. Look at what it will know, above, then press Publish again.'
+  if (e.reason === 'already_published')
+    return 'It’s published already. Close this to find the published one, and change that.'
+  return `Not published yet. ${onEntry ? 'One thing above needs you.' : sentence(sayFailure(e))}`
 }

@@ -399,6 +399,30 @@
       "scope": "sessions:read"
     },
     {
+      "name": "bots.card",
+      "method": "GET",
+      "path": "/bots/{bot}/card",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.grants.list",
+      "method": "GET",
+      "path": "/bots/{bot}/grants",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.grants.put",
+      "method": "PUT",
+      "path": "/bots/{bot}/grants/{kind}/{id}",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.grants.delete",
+      "method": "DELETE",
+      "path": "/bots/{bot}/grants/{kind}/{id}",
+      "scope": "sessions:write"
+    },
+    {
       "name": "bots.tell",
       "method": "POST",
       "path": "/bots/{bot}/tell",
@@ -6251,6 +6275,7 @@
                   "type": "string",
                   "enum": [
                     "connection",
+                    "repository",
                     "secret"
                   ]
                 },
@@ -6267,7 +6292,7 @@
                 "id",
                 "reason"
               ],
-              "description": "Ask a published bot's owner to let the bot use something, for a session beneath it, by that session's own agent. `id`: a connection's service (`linear`), or a secret's name. Refused `not_published` for every other thread, which asks its person instead, and `no_secrets` for a secret, which a published bot cannot be given yet."
+              "description": "Ask a published bot's owner to let the bot use something, for a session beneath it, by that session's own agent. `id`: a connection's service (`linear`), a repository's `owner/name`, or a secret's name. Refused `not_published` for every other thread, which asks its person instead, and `no_secrets` for a secret, which a published bot cannot be given yet."
             },
             "result": {
               "type": "object",

@@ -131,4 +131,6 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
   (sql) => addColumn(sql, "access", "bot", "INTEGER"),
   // Design 031 1: why a thread that acts as a published bot takes no message now; null where it does.
   (sql) => addColumn(sql, "access", "closed", "TEXT"),
+  // Design 031 2: whether it acts as a published bot, which says who may read and stop it. Null in a row from before there were any.
+  (sql) => addColumn(sql, "access", "published", "INTEGER"),
 ];

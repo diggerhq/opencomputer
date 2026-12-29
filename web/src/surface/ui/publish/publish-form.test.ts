@@ -5,6 +5,7 @@ import {
   grantsOf,
   refusedEntry,
   suggested,
+  whyNotGiven,
   whyNotPublished,
 } from './publish-form'
 
@@ -37,14 +38,27 @@ describe('what Publish sends', () => {
 })
 
 describe('a publish that did not go through', () => {
-  it('says nothing was made only when the platform refused it', () => {
-    const refused = new Refused('not_available', 'not_available', {
+  it('names the entry it was about, and knows an answer from none', () => {
+    const refused = new Refused('not_found', 'You have no such connection.', {
       grant: { kind: 'repository', id: '101' },
     })
     expect(refusedEntry(refused)).toBe('repository:101')
-    expect(whyNotPublished(refused, true)).toContain('Nothing was made')
+    expect(whyNotPublished(refused, true)).toBe(
+      'Not published yet. One thing above needs you.',
+    )
     const lost = new TypeError('fetch failed')
     expect(refusedEntry(lost)).toBeNull()
     expect(whyNotPublished(lost, false)).toContain('we don’t know')
+  })
+
+  it('never shows a person the code of a reason', () => {
+    const entry = { kind: 'connection', id: 'conn_1', label: 'Linear' } as const
+    const refused = new Refused('refused', 'no_approved_tools', {
+      reason: 'no_approved_tools',
+      message: 'None of its tools is approved now. Approve some first.',
+    })
+    expect(whyNotGiven(entry, refused)).toBe(
+      'None of its tools is approved now. Approve some first. Untick it to publish without it.',
+    )
   })
 })

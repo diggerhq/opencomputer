@@ -51,7 +51,16 @@ export function PublishBox({ bot }: { bot: ThreadView }) {
       >
         <Users /> Publish…
       </Button>
-      {open ? <PublishDialog bot={bot} onClose={() => setOpen(false)} /> : null}
+      {open ? (
+        <PublishDialog
+          bot={bot}
+          onClose={() => {
+            setOpen(false)
+            // It may have been published from somewhere else meanwhile: then this says so.
+            void surface.readBots()
+          }}
+        />
+      ) : null}
     </div>
   )
 }

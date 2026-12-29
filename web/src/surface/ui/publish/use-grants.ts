@@ -6,7 +6,10 @@ import {
 } from '@opencomputer/sdk/computer'
 import { useS, useSurface } from '../../hooks'
 import { sayFailure } from '../../store/failure-text'
-import { sentence, type Entry } from './publish-form'
+import { keyOf, sentence, type Entry } from './publish-form'
+
+// A yes to an ask is answered before what it gives is on the list.
+const UNTIL_GIVEN_MS = [0, 1_000, 2_000, 4_000, 8_000]
 
 const keyFor = (bot: string) => ['surface', 'bot-grants', bot]
 
@@ -20,6 +23,14 @@ export function useGrants(bot: string) {
     retry: false,
   })
   const again = () => client.invalidateQueries({ queryKey: keyFor(bot) })
+  const until = async (e: Pick<Entry, 'kind' | 'id'>) => {
+    for (const wait of UNTIL_GIVEN_MS) {
+      await new Promise((done) => setTimeout(done, wait))
+      await again()
+      const now = client.getQueryData<BotGrants>(keyFor(bot))
+      if (now?.grants.some((g) => keyOf(g) === keyOf(e))) return
+    }
+  }
   const change = async (
     write: (rev: number) => Promise<BotGrants>,
   ): Promise<string | null> => {
@@ -40,6 +51,8 @@ export function useGrants(bot: string) {
     grants: q.data?.grants ?? null,
     failed: q.isError,
     again,
+    /** Reads the list until `e` is on it, for some seconds. */
+    until,
     add: (e: Entry) => change((rev) => bots.grants.put(bot, e, { rev })),
     remove: (e: Entry) => change((rev) => bots.grants.remove(bot, e, { rev })),
   }

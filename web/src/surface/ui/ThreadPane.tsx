@@ -353,7 +353,7 @@ export function ThreadPane({ sid, sheet = false }: {
   const side = sideInfo
   const proposed = !thread.done && !working && thread.proposals.some((p) => p.type === 'done')
 
-  const final = forLife(surface, thread)
+  const final = forLife(thread)
   const closed = final && thread.done
   const fixed = closed || !!visitor
 

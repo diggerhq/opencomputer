@@ -21,7 +21,6 @@ import { ResultIcon } from './ResultIcon'
 import { Section } from './SideSection'
 import { SidePane } from './SidePane'
 import { Tip } from './Tip'
-import { isPublished } from '../store/bot-calls'
 import { PublishBox } from './publish/PublishBox'
 import { PublishedSections } from './publish/PublishedSections'
 import { Summary } from './Tray'
@@ -82,9 +81,9 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const surface = useSurface()
   const phone = useIsPhone()
   const under = useUnder(thread.id)
-  const published = useS((s) => isPublished(s.bots[thread.id]) && thread.session.owner.id === s.me)
   const chat = useChat(thread.id)
   const me = useS((s) => s.me)
+  const published = thread.session.published === true && thread.session.owner.id === me
   // The tray under the chat is the conversation's; what the bot says of itself stands here (design 028 8.3).
   const about = chat !== thread.id ? thread.session.page?.summary : null
   const [doneOpen, setDoneOpen] = useState(false)
