@@ -463,6 +463,21 @@ export const Bot = Schema.Struct({
   endedAt: Schema.NullOr(Time),
 }).annotate({ identifier: 'Bot' });
 
+export const BotUse = Schema.Struct({
+  kind: Schema.Literals(['connection', 'repository']),
+  /** The connection's id, or the repository's id at GitHub: the same when its name changes. */
+  id: Schema.String,
+  /** Its name when it was last used. */
+  label: Schema.String,
+  /** `call`: a request through the connection. `checkout`: a session checked the repository out. `mint`: it was given a GitHub token for it. */
+  operation: Schema.Literals(['call', 'checkout', 'mint']),
+  first: Time,
+  /** May be a few minutes behind. */
+  last: Time,
+  /** Whether this alone is reason to propose the bot be given it. */
+  suggested: Schema.Boolean,
+}).annotate({ identifier: 'BotUse' });
+
 export const BotDoc = Schema.Struct({ text: Schema.String, rev: Count, by: NullString, at: Schema.NullOr(Time) }).annotate({ identifier: 'BotDoc' });
 
 export const Conversation = Schema.Struct({

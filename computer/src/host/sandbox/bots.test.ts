@@ -51,9 +51,11 @@ describe("a published bot's folder", () => {
   it('has its own list as its definition, and never the organization\'s: not before the first list either', async () => {
     expect(definitionOf({ dir: BOT })).toMatchObject({ repos: [], rootFiles: {} });
     expect(definitionText(BOT)).not.toContain('secret');
-    await rig().bots.follow(BOT, [{ ...repo('alpha'), role: 'memory' }]);
-    expect(definitionOf({ dir: BOT }).repos).toEqual([repo('alpha')]);
-    expect(JSON.parse(definitionText(BOT)!)).toEqual({ repos: [repo('alpha')] });
+    // Whatever else a frame says of a repository is not kept, and the host alone says when it is cloned.
+    await rig().bots.follow(BOT, [{ ...repo('alpha'), branch: 'dev', role: 'memory', clone: 'eager', setup: ['make'], description: 'x' }]);
+    const kept = [{ ...repo('alpha'), branch: 'dev', clone: 'lazy' }];
+    expect(definitionOf({ dir: BOT }).repos).toEqual(kept);
+    expect(JSON.parse(definitionText(BOT)!)).toEqual({ repos: kept });
     expect(definitionOf({ dir: 'slack-U1' }).repos).toEqual([repo('secret')]);
     expect(definitionText('slack-U1')).toContain('secret');
   });
@@ -89,8 +91,13 @@ describe("a published bot's folder", () => {
     expect([existsSync(at(BOT, 'ws', 'alpha')), existsSync(at(BOT, 'ws', 'beta'))]).toEqual([false, false]);
   });
 
-  it('refuses a list with a remote no gateway may send, before it touches anything', async () => {
-    await expect(rig().bots.follow(BOT, [{ name: 'alpha', remote: 'file:///data/people/slack-U1/ws/alpha' }])).rejects.toThrow('plain HTTPS');
+  it('refuses a list no gateway may send, before it touches anything', async () => {
+    const { bots } = rig();
+    await expect(bots.follow(BOT, [{ name: 'alpha', remote: 'file:///data/people/slack-U1/ws/alpha' }])).rejects.toThrow('plain HTTPS');
+    await expect(bots.follow(BOT, [{ ...repo('alpha'), name: '../slack-U1' }])).rejects.toThrow('bad name');
+    await expect(bots.follow(BOT, [repo('alpha'), repo('alpha', 'other')])).rejects.toThrow('duplicate name');
+    await expect(bots.follow(BOT, Array.from({ length: 501 }, (_, i) => repo(`r${i}`)))).rejects.toThrow('at most 500');
+    await expect(bots.follow(BOT, undefined)).rejects.toThrow('not an array');
     expect(existsSync(at(BOT, 'ws', 'beta', '.git'))).toBe(true);
   });
 });
