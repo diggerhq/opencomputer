@@ -56,6 +56,8 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=OpenComputer GIT_AUTHOR_EMAIL=computer@opencomputer.dev
 export GIT_COMMITTER_NAME=OpenComputer GIT_COMMITTER_EMAIL=computer@opencomputer.dev
 
+# Reading a large worktree takes long; the helper has ten minutes.
+ws_quick=240
 n=0
 for arg in "$@"; do
   n=$((n + 1))
@@ -74,7 +76,7 @@ for arg in "$@"; do
   git init --quiet --bare "$bare"
   printf '%s\n' "$ws_common/objects" >"$bare/objects/info/alternates"
   # What the clone excludes is data, not configuration: kept, so it stays on the VM too.
-  [ ! -f "$ws_common/info/exclude" ] || cp "$ws_common/info/exclude" "$bare/info/exclude"
+  [ ! -f "$ws_common/info/exclude" ] || timeout 10 cp -- "$ws_common/info/exclude" "$bare/info/exclude"
   g="git --git-dir=$bare --work-tree=$wt -c core.hooksPath=/dev/null -c core.fsmonitor=false"
   export GIT_INDEX_FILE=$bare/snap-index
 
@@ -86,12 +88,13 @@ for arg in "$@"; do
       sed -z -n "s/^160000 [^$ws_tab]*$ws_tab//p" "$ws_tmp/stage" >"$ws_tmp/subs" &&
       { printf '.\0' && sed -z 's/^/:(top,exclude,literal)/' "$ws_tmp/subs"; } >"$ws_tmp/paths" &&
       ws_q "$wt" $g add --update --pathspec-from-file="$ws_tmp/paths" --pathspec-file-nul &&
-      (cd "$wt" && exec $g update-index -z --remove --stdin) <"$ws_tmp/subs" 2>"$ws_tmp/err"
+      (cd "$wt" && exec timeout "$ws_quick" $g update-index -z --remove --stdin) <"$ws_tmp/subs" 2>"$ws_tmp/err"
   }; then
     ws_failed "$n" "$(ws_why 'could not read the worktree')"; unset GIT_INDEX_FILE; continue
   fi
   # New files git does not ignore, under the size limit; symbolic links are kept as links.
-  ws_q "$wt" $g ls-files -z --others --exclude-standard >"$ws_tmp/new" || :
+  ws_q "$wt" $g ls-files -z --others --exclude-standard >"$ws_tmp/new" ||
+    { ws_failed "$n" "$(ws_why 'could not list new files')"; unset GIT_INDEX_FILE; continue; }
   : >"$ws_tmp/keep"
   left=0
   if [ -s "$ws_tmp/new" ]; then

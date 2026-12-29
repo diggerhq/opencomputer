@@ -11,15 +11,21 @@ set -eu
 [ $# -ge 2 ] || { echo "usage: ws-forget.sh <clones> <branch> <repo>…" >&2; exit 2; }
 clones=$1 branch=$2
 shift 2
+ws_quick=10 # of the 30 s the helper has
 for repo in "$@"; do
-  clone=$clones/$repo
-  if ! ws_view "$clone"; then
+  clone=$clones/$repo rc=0
+  if ! ws_clone "$clone"; then
     ws_failed "$repo" "$(ws_why "no clone at $repo")"
-  elif ! ws_q "$clone" git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
+    continue
+  fi
+  ws_q "$clone" git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null || rc=$?
+  if [ "$rc" = 124 ]; then
+    ws_failed "$repo" "$(ws_why 'git gave no answer')"
+  elif [ "$rc" != 0 ]; then
     ws_ok "$repo"
   elif ws_q "$clone" git branch -D -- "$branch" >/dev/null; then
     # What a session's `git push -u` wrote about it.
-    git config --file "$ws_common/config" --remove-section "branch.$branch" 2>/dev/null || :
+    GIT_DIR=$ws_tmp/none timeout 10 git config --file "$ws_common/config" --remove-section "branch.$branch" 2>/dev/null </dev/null || :
     ws_ok "$repo"
   else
     ws_failed "$repo" "$(ws_why "Command failed: git branch -D $branch")"
