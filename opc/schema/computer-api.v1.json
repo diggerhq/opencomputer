@@ -651,6 +651,12 @@
       "scope": "sessions:read"
     },
     {
+      "name": "attachments.slack",
+      "method": "POST",
+      "path": "/sessions/{sessionId}/slack-file",
+      "scope": "sessions:read"
+    },
+    {
       "name": "connections.session.get",
       "method": "GET",
       "path": "/sessions/{sessionId}/connections/{service}",

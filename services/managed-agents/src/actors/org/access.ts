@@ -44,5 +44,6 @@ export function accessOf(sql: Sql, sessionId: string): Access | null {
     // Its log refuses a person's turn from when it holds this (design 028 4.1).
     ...(isSelf(s) ? { bot: true } : {}),
     ...(closed !== null ? { closed } : {}),
+    ...(s.subject !== null ? { published: true } : {}),
   };
 }

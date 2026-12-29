@@ -433,7 +433,7 @@ export class ConnectorStore extends RpcTarget {
   }
 
   /**
-   * Gives a connection to a thread, a person or everyone; again replaces. One that reaches anybody
+   * Gives a connection to a thread, a person, everyone or a published bot; again replaces. One that reaches anybody
    * but the connection's owner pins what it gives (all that is approved now, unless `tools` says
    * less), so a later approval by the owner widens nobody else's reach. A thread's grant only ever
    * counts for the owner's own threads (./reach.ts), so it follows their approvals.
