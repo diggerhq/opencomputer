@@ -656,7 +656,7 @@ describe("what a bot's own app hears", () => {
       return Response.json({ ok: false, error });
     };
     await b.hear(mention());
-    expect(await b.inSlack((sql) => sql.exec("SELECT name FROM _dead"))).toEqual([]);
+    expect(await b.inSlack((sql) => sql.exec("SELECT * FROM _dead"))).toEqual([]);
     expect(logged.filter((l) => l.includes('"level":"error"'))).toEqual([]);
     expect(logged.join()).toContain("slack.bot_app_notice_dropped");
   });
@@ -698,6 +698,7 @@ describe("what a bot's own app hears", () => {
     const b = await installed();
     expect((await b.hear(mention(), { secret: "guessed" })).status).toBe(401);
     expect((await b.hear(mention(), { age: 600 })).status).toBe(401);
+    forgetUntrusted();
     expect((await b.hear(mention(), { to: b.address.replace(/apps\/[^/]+/, "apps/made.up") })).status).toBe(404);
     const app = (await b.get()).body.attempt;
     expect(deliveries()).toMatchObject([{ result: "rejected", reason: "invalid_signature", app }, { result: "rejected", reason: "unknown_address" }]);

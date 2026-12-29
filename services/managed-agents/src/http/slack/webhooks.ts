@@ -11,7 +11,7 @@ import { randomToken, sha256Hex } from "../../crypto/seal.js";
 import type { Principal } from "../../auth/principal.js";
 import { authenticateRequest, type ManagedAgentAuthEnv, NO_USER } from "../../edge/auth.js";
 import { memberId } from "../../ids/session-ids.js";
-import { openInstallLink } from "../../slack-api/bot-address.js";
+import { openAddress, openInstallLink } from "../../slack-api/bot-address.js";
 import { orgOf, slackOf, type ActorEnv } from "../../actors/addresses.js";
 import { besideHosts } from "../../deployment-region.js";
 import { type Delivery, slackDelivery, UNKNOWN_ADDRESS, UNVERIFIED } from "./delivery.js";
