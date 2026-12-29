@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: a published bot can write to a repository.
+  `BotGrant.rights` and `BotGrantEntry.rights` can be `write`, and so can
+  what `client.bots.grants` puts; `grant.ask` takes `rights`. A proposal for a
+  connector names its tools (`BotProposal.tools`).
 - `@opencomputer/sdk/computer`: `client.bots.publish` makes a published bot
   from a private one, with the Doc's text, who can talk to it and what it can
   use (`PublishBotBody`, `BotGrantEntry`). The private bot's feed has a new

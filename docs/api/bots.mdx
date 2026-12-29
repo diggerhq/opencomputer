@@ -218,7 +218,7 @@ When nothing has run in a bot for a day, OpenComputer starts a turn in it, and t
 | `doc` | The text its Doc starts with |
 | `docRev` | The `rev` of the private bot's Doc you made `doc` from. If it has changed since, the answer is `409 conflict` with the present `rev` |
 | `audience` | Who can talk to it: `"org"`, everyone in the organization, or `{"people"}`, at most 50 member ids |
-| `grants` | What it can use, at most 50: your own connections, and repositories the OpenComputer GitHub App reaches. For a connector, `tools` names those it may call, each `{"name", "digest"}`. Without it, all you have approved |
+| `grants` | What it can use, at most 50: your own connections, and repositories the OpenComputer GitHub App reaches. For a connector, `tools` names those it may call, each `{"name", "digest"}`. Without it, all you have approved. For a repository, `rights` is `read` or [`write`](#writing-to-a-repository) |
 | `name` | Optional. Without it, the private bot's |
 
 The answer is `201` with the bot, and its address in `Location`, relative to the request's. **Everyone who can talk to it gets answers drawn from what you gave it**, whether or not they could reach that themselves. You can read every conversation with it, and it may use what one person tells it with anyone it talks to.
@@ -245,12 +245,22 @@ A message to a bot that is still `publishing` is `409 refused` with `reason: "bo
 | Route | What it does |
 | --- | --- |
 | `GET /bots/{bot}/grants` | What it can use, with the list's `rev`. An entry whose connection is disconnected, or whose repository can no longer be reached, has `available: false` |
-| `PUT /bots/{bot}/grants/{kind}/{id}` | Gives it one more, or changes a connector's `tools`. Send the `rev` you read. `409 conflict` when it has moved |
-| `DELETE /bots/{bot}/grants/{kind}/{id}` | Takes one away. A `notice` says what is lost with it. A GitHub token the bot already has for a repository works until it expires, within an hour |
+| `PUT /bots/{bot}/grants/{kind}/{id}` | Gives it one more, or changes a connector's `tools` or a repository's `rights`, which without the field are `read`. Send the `rev` you read. `409 conflict` when it has moved |
+| `DELETE /bots/{bot}/grants/{kind}/{id}` | Takes one away. A `notice` says what is lost with it. The GitHub tokens the bot has for a repository are revoked |
 | `PATCH /bots/{bot}` with `audience` | Changes who can talk to it |
 | `GET /bots/{bot}/card` | The bot as those it talks to see it: who made it, what it can use by name, and who reads what they say |
 
 These are its owner's alone, with their own API key or signed in, except for the card. No agent can use them. A connection for a bot that everyone can talk to needs an owner who is an admin of the organization: without that it is `403 forbidden` with `reason: "owner_cannot_give"`.
+
+### Writing to a repository
+
+With `"rights": "write"` the bot can push to the repository, and open, approve and merge pull requests in it. It cannot change files under `.github/workflows`. Without it, it can only read.
+
+**Anyone who can talk to the bot can ask it to write there.** What it pushes runs that repository's CI, with the secrets CI has, and may later be checked out and run by a person's session with that person's access. Protect the branches that matter in GitHub.
+
+Giving `read` again, or taking the repository away, stops writing at once: the tokens the bot has for it are revoked. If GitHub cannot be reached at that moment, they end by themselves within an hour. What the bot has already pushed stays.
+
+In a bot that can write to some of its repositories, `git` works with all of them, and `gh` only with those it can write to.
 
 The private bot's feed has `bot.published`, with the new bot's id in `bot`. The published bot's has `bot.grants.changed` for each change of what it can use. Only the owner is sent either.
 

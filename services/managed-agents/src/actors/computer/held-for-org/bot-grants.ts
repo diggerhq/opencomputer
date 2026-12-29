@@ -6,7 +6,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { BotConnection, GiveConnection, GiveRefusal } from "../../../edge/bot-grants.js";
-import type { BotGrant, BotGrantChange, GrantsAfter, PutBotGrant } from "../contract.js";
+import type { BotGrant, BotGrantChange, GrantsAfter, PutBotGrant, RepositoryRights } from "../contract.js";
 
 interface Repository {
   id: number;
@@ -22,9 +22,9 @@ export interface BotGrantDeps {
   /** Every id a member holds connections under. */
   ownersOf(member: string): string[];
   /** The bot's repositories, and when each was added. */
-  rows(bot: string): (Repository & { at: number })[];
-  put(bot: string, id: number): Promise<Repository | null>;
-  remove(bot: string, id: number): void;
+  rows(bot: string): (Repository & { rights: RepositoryRights; at: number })[];
+  put(bot: string, id: number, rights: RepositoryRights): Promise<Repository | null>;
+  remove(bot: string, id: number): Promise<void>;
   /** What the organization's GitHub installations grant: as last listed, and listed again (undefined: it was a moment ago). */
   listed(): { id?: number; fullName: string }[];
   relist(): Promise<{ id?: number; fullName: string }[] | undefined>;
@@ -43,29 +43,32 @@ export class BotGrants {
     ].sort((a, b) => (a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : a.id < b.id ? -1 : 1));
   }
 
-  async put({ bot, owner, kind, id, tools }: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }> {
+  async put({ bot, owner, kind, id, tools, rights = "read", asked }: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }> {
     const before = await this.of(bot);
     if (kind === "connection") {
       const refused = await this.deps.account().giveConnectionToBot({ connectionId: id, owners: this.deps.ownersOf(owner), bot, grantedBy: owner, ...(tools ? { tools } : {}) });
       if (refused) return { refused };
-    } else if (!REPOSITORY_ID.test(id) || !(await this.deps.put(bot, Number(id)))) return { refused: "not_found" };
+    } else {
+      const writes = asked === true && before.some((g) => g.kind === "repository" && g.id === id && g.rights === "write");
+      if (!REPOSITORY_ID.test(id) || !(await this.deps.put(bot, Number(id), writes ? "write" : rights))) return { refused: "not_found" };
+    }
     return this.after(bot, before);
   }
 
   async remove({ bot, kind, id }: Pick<PutBotGrant, "bot" | "kind" | "id">): Promise<GrantsAfter> {
     const before = await this.of(bot);
     if (kind === "connection") await this.deps.account().takeConnectionFromBot(bot, id);
-    else if (REPOSITORY_ID.test(id)) this.deps.remove(bot, Number(id));
+    else if (REPOSITORY_ID.test(id)) await this.deps.remove(bot, Number(id));
     return this.after(bot, before);
   }
 
-  /** The repository a bot's agent named, for it to ask its owner for (design 031 5). `given`: it can read it already. */
-  async repositoryToAsk(bot: string, fullName: string): Promise<{ id: string; label: string } | "given" | "none"> {
+  /** The repository a bot's agent named, for it to ask its owner for (design 031 5). `given`: it has these rights to it already. */
+  async repositoryToAsk(bot: string, fullName: string, rights: RepositoryRights): Promise<{ id: string; label: string } | "given" | "none"> {
     const named = (r: { id?: number; fullName: string }) => r.id !== undefined && r.fullName.toLowerCase() === fullName.toLowerCase();
     // Asked for now: a name in the last list may be another repository's by today.
     const found = ((await this.deps.relist()) ?? this.deps.listed()).find(named);
     if (!found) return "none";
-    return this.deps.rows(bot).some((r) => r.id === found.id) ? "given" : { id: String(found.id), label: found.fullName };
+    return this.deps.rows(bot).some((r) => r.id === found.id && (rights === "read" || r.rights === "write")) ? "given" : { id: String(found.id), label: found.fullName };
   }
 
   private async after(bot: string, before: BotGrant[]): Promise<GrantsAfter> {
@@ -77,7 +80,7 @@ export class BotGrants {
       ...grants.flatMap((g): BotGrantChange[] => {
         const was = at(before, g);
         if (!was) return [{ change: "added", ...entry(g) }];
-        return isDeepStrictEqual(was.tools, g.tools) ? [] : [{ change: "changed", ...entry(g) }];
+        return was.rights === g.rights && isDeepStrictEqual(was.tools, g.tools) ? [] : [{ change: "changed", ...entry(g) }];
       }),
     ];
     return { grants, changes };
@@ -89,10 +92,10 @@ export class BotGrants {
     const find = (id: number) => listed.find((r) => r.id === id);
     // One the last list lacks may have come back since. GitHub not answering is no reason to have no list.
     if (rows.some((r) => !find(r.id))) listed = (await this.deps.relist().catch(() => undefined)) ?? listed;
-    return rows.map(({ id, fullName, at }) => {
+    return rows.map(({ id, fullName, rights, at }) => {
       const now = find(id);
       const name = now?.fullName ?? fullName;
-      return { kind: "repository", id: String(id), name, label: name, rights: "read", available: now !== undefined, addedAt: new Date(at).toISOString() };
+      return { kind: "repository", id: String(id), name, label: name, rights, available: now !== undefined, addedAt: new Date(at).toISOString() };
     });
   }
 }

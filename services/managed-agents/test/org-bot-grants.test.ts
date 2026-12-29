@@ -63,7 +63,8 @@ describe("what a published bot can use", () => {
     expect(await put(`connection/${await connection(ANA, "Asana", null)}`)).toEqual([409, "refused", "no_approved_tools"]);
     expect(await put("repository/78")).toEqual([404, "not_found", undefined]);
     expect(error(await call(ANA, "PUT", `${at}/repository/77`, {}))).toEqual([400, "invalid_request", "rev"]);
-    expect(await put("repository/77", { rights: "write" })).toEqual([400, "invalid_request", "rights"]);
+    expect(await put("repository/77", { rights: "admin" })).toEqual([400, "invalid_request", "rights"]);
+    expect(await put(`connection/${anas}`, { rights: "write" })).toEqual([400, "invalid_request", "rights"]);
     expect(await put("secret/API_KEY")).toEqual([404, "not_found", undefined]);
     expect((await call(ANA, "GET", at)).body).toEqual({ grants: [], rev: 0 });
   });
@@ -459,5 +460,97 @@ describe("a key that does not say who made it", () => {
   it("does not talk to one", async () => {
     const { BOT, call } = await world("org");
     expect((await call(NOBODY, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" })).status).toBeGreaterThanOrEqual(403);
+  });
+});
+
+/** Whoever talks to the bot can bring it to push, so a write is its owner's own word, apart from reading. */
+describe("a published bot writes to a repository", () => {
+  const writing = async () => {
+    const w = await world();
+    const ben = (await w.call(BEN, "POST", `/bots/${w.BOT}/conversations/me/messages`, { text: "Hello" })).body.sessionId as string;
+    const ask = (rights?: string) => w.call(w.agent(ben), "POST", `/work/threads/${ben}/asks`, { kind: "repository", id: "acme/billing", reason: "to fix it", ...(rights ? { rights } : {}) }, `ask-${Math.random()}`);
+    const open = async () => (await w.call(ANA, "GET", `/bots/${w.BOT}/needs`)).body.needs as any[];
+    const answer = async (needId: string, option: 0 | 1) => {
+      await w.stub.mutate({ ...w.person(ANA), kind: "member", via: "app" } as Principal, { name: "need.answer", args: { needId, option }, idem: `a-${needId}` } as never);
+      await runInDurableObject(w.stub, (org) => org.drain());
+    };
+    const put = async (rights?: string) => {
+      const { rev } = (await w.call(ANA, "GET", w.at)).body;
+      return w.call(ANA, "PUT", `${w.at}/repository/77`, { rev, ...(rights ? { rights } : {}) });
+    };
+    const rights = async () => (await w.call(ANA, "GET", w.at)).body.grants.map((g: any) => g.rights);
+    const revoked: string[] = [];
+    /** What Ben's session, already running, is handed to push with; null when nothing. */
+    const token = (): Promise<string | null> => (runInDurableObject as any)(bindings.COMPUTERS.getByName(w.person(ANA).org), async (instance: any, state: DurableObjectState) => {
+      const account = instance.account();
+      state.storage.sql.exec("UPDATE settings SET value = ? WHERE key = 'repositories'", JSON.stringify([{ id: 77, fullName: "acme/billing", installationId: "gh" }]));
+      Object.assign(instance, {
+        installations: async () => [{ id: "gh", accountLogin: "acme" }],
+        account: () => ({ botConnections: (bot: string) => account.botConnections(bot), mintGitHubInstallationToken: async (q: any) => ({ outcome: "minted", token: `ghs_${q.permissionsUpTo.contents}`, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) }),
+      });
+      instance.botTokens.deps.revoke = async (value: string) => revoked.push(value) > 0;
+      return instance.mintBotToken(w.BOT, ["acme/billing"], ben).then((t: { token: string }) => t.token, () => null);
+    });
+    return { ...w, ask, open, answer, put, rights, token, revoked };
+  };
+
+  it("asked for and given, it writes, until its owner takes it off while it runs", async () => {
+    const w = await writing();
+    expect((await w.ask("write")).status).toBe(200);
+    const [need] = await w.open();
+    expect(need).toMatchObject({ what: expect.stringMatching(/push to acme\/billing.*Anyone who can talk to it.*CI with its secrets.*person's thread/), proposal: { id: "77", rights: "write" } });
+    expect(await w.token()).toBeNull();
+    await w.answer(need.id, 0);
+    expect([await w.rights(), await w.token()]).toEqual([["write"], "ghs_write"]);
+    expect(error(await w.ask("write"))).toEqual([409, "refused", "already_given"]);
+    expect((await w.call(BEN, "GET", `/bots/${w.BOT}/card`)).body.canUse).toEqual([{ kind: "repository", label: "acme/billing", rights: "write", available: true }]);
+
+    await w.put("read");
+    expect([w.revoked, await w.token()]).toEqual([["ghs_write"], "ghs_read"]);
+    await w.call(ANA, "DELETE", `${w.at}/repository/77`);
+    expect([w.revoked, await w.token()]).toEqual([["ghs_write", "ghs_read"], null]);
+    expect(await w.events()).toEqual([["added", "acme/billing"], ["changed", "acme/billing"], ["removed", "acme/billing"]]);
+  });
+
+  it("a no to writing leaves reading to ask for, and a no to reading is one to both", async () => {
+    const w = await writing();
+    await w.ask("write");
+    await w.answer((await w.open())[0].id, 1);
+    expect(error(await w.ask("write"))).toEqual([409, "refused", "declined"]);
+    expect((await w.ask()).status).toBe(200);
+    await w.answer((await w.open())[0].id, 1);
+    expect(error(await w.ask())).toEqual([409, "refused", "declined"]);
+    // Its owner giving it for reading is their latest word: writing can be asked for again.
+    await w.put();
+    expect((await w.ask("write")).status).toBe(200);
+    expect(await w.open()).toMatchObject([{ proposal: { rights: "write" } }]);
+  });
+
+  it("a yes to reading does not lower a write, and the owner's own reading leaves the ask to write open", async () => {
+    const w = await writing();
+    await w.ask();
+    await w.ask("write");
+    const need = async (rights: string) => (await w.open()).find((n) => n.proposal.rights === rights);
+    const reads = await need("read");
+    await w.answer((await need("write")).id, 0);
+    await w.answer(reads.id, 0);
+    expect(await w.rights()).toEqual(["write"]);
+    await w.call(ANA, "DELETE", `${w.at}/repository/77`);
+    await w.ask();
+    await w.ask("write");
+    await w.put("read");
+    expect((await w.open()).map((n) => n.proposal.rights)).toEqual(["write"]);
+    await w.put("write");
+    expect([await w.open(), await w.rights()]).toEqual([[], ["write"]]);
+  });
+
+  it("is one thing to publish with, and another content than reading", async () => {
+    const { PRIVATE, call } = await world();
+    const { rev } = (await call(ANA, "GET", `/bots/${PRIVATE}/doc`)).body;
+    const publish = (rights: string) => call(ANA, "POST", `/bots/${PRIVATE}/publish`, { doc: "", docRev: rev, audience: PEOPLE, grants: [{ kind: "repository", id: "77", rights }], name: "Writer" });
+    const made = await publish("write");
+    expect(made.status).toBe(201);
+    expect((await call(ANA, "GET", `/bots/${made.body.id}/grants`)).body.grants).toMatchObject([{ id: "77", rights: "write" }]);
+    expect([(await publish("write")).status, error(await publish("read"))]).toEqual([200, [409, "refused", "already_published"]]);
   });
 });

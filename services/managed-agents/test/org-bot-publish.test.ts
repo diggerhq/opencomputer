@@ -141,7 +141,7 @@ describe("publishing a bot", () => {
     const { connection, publish, made, admins } = await private_();
     expect(error(await publish({ docRev: 0 }))).toEqual([409, "conflict", "rev_moved"]);
     const repository = { kind: "repository", id: "77", rights: "read" };
-    for (const [field, value] of [["doc", 1], ["docRev", "1"], ["audience", "everyone"], ["audience", undefined], ["name", " "], ["grants", undefined], ["grants", [{ ...repository, rights: "write" }]], ["grants", [{ ...repository, extra: 1 }]], ["grants", [repository, repository]]] as const)
+    for (const [field, value] of [["doc", 1], ["docRev", "1"], ["audience", "everyone"], ["audience", undefined], ["name", " "], ["grants", undefined], ["grants", [{ ...repository, rights: "admin" }]], ["grants", [{ ...repository, extra: 1 }]], ["grants", [repository, repository]]] as const)
       expect(error(await publish({ [field]: value })), field).toEqual([400, "invalid_request", field]);
     const grants = [{ kind: "connection", id: await connection(ANA, "Linear"), rights: "use" }];
     const everyone = await publish({ audience: "org", grants });

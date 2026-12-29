@@ -51,7 +51,7 @@ interface PublishedWith {
 export const contentOf = (w: Publish): object => ({
   doc: w.doc,
   audience: audienceIn(w.audience),
-  grants: [...w.grants].map(({ kind, id, tools }) => ({ kind, id, tools: tools ? [...tools].sort((a, b) => (a.name < b.name ? -1 : 1)) : null })).sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1)),
+  grants: [...w.grants].map(({ kind, id, tools, rights }) => ({ kind, id, ...(rights ? { rights } : {}), tools: tools ? [...tools].sort((a, b) => (a.name < b.name ? -1 : 1)) : null })).sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1)),
 });
 
 const keyOf = (g: Pick<BotGrant, "kind" | "id">): string => `${g.kind}:${g.id}`;

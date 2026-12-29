@@ -63,7 +63,7 @@
 
 import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
-import type { AccessCarry, AccountStub, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, PutBotGrant, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import type { AccessCarry, AccountStub, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, PutBotGrant, RepositoryRights, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
 import { SlackToken } from "./slack-token.js";
 import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode, subjectBlocked } from "./host-bridge.js";
@@ -84,7 +84,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import type { GitHubTokenMint, MintedRepository } from "../../protocol.js";
 import type { ComputerGrantAudience } from "../../edge/computer-grants.js";
-import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories } from "../../edge/github.js";
+import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories, revokeInstallationToken } from "../../edge/github.js";
 import { type BillingWarning, type DeliveryAdmission, admitDelivery, outOfCreditsReason, refusal } from "./admission.js";
 import { ComputerRuntimeBilling } from "./machine/billing.js";
 import { PlatformComputerCloud } from "./machine/cloud.js";
@@ -112,6 +112,7 @@ import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.
 import { type ComputerInstallation, type ComputerRepository, botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { BotGrants } from "./held-for-org/bot-grants.js";
 import { BotRepositories } from "./held-for-org/bot-repositories.js";
+import { BOT_PERMISSIONS, BotTokens } from "./held-for-org/bot-tokens.js";
 import { PublishedBots } from "./held-for-org/published-bots.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
@@ -390,6 +391,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
   private readonly botRepos: BotRepositories;
+  private readonly botTokens: BotTokens;
   private readonly grantsOfBots: BotGrants;
   private readonly publishedBots: PublishedBots;
   /**
@@ -534,6 +536,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       },
     });
     this.botRepos = new BotRepositories(sql);
+    this.botTokens = new BotTokens({
+      sql,
+      repositories: this.botRepos,
+      seal: (token, bot) => seal(token, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "bot-github-token", bot),
+      unseal: (sealed, bot) => unseal(sealed, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "bot-github-token", bot),
+      revoke: revokeInstallationToken,
+    });
     this.publishedBots = new PublishedBots(sql);
     this.secrets = new SecretsStore({
       sql,
@@ -645,8 +654,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       account: () => this.account(),
       ownersOf: (member) => this.appConnections.ownersOf(member),
       rows: (bot) => this.botRepos.rows(bot),
-      put: (bot, id) => this.putBotRepository(bot, id),
-      remove: (bot, id) => this.botRepos.remove(bot, id),
+      put: (bot, id, rights) => this.putBotRepository(bot, id, rights),
+      remove: (bot, id) => this.removeBotRepository(bot, id),
       listed: () => this.cachedRepositories(),
       relist: () => this.relist(),
     });
@@ -2522,8 +2531,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.appConnections.toAsk(q);
   }
 
-  repositoryToAsk(bot: string, fullName: string): ReturnType<ComputerRpc["repositoryToAsk"]> {
-    return this.grantsOfBots.repositoryToAsk(bot, fullName);
+  repositoryToAsk(bot: string, fullName: string, rights: RepositoryRights): ReturnType<ComputerRpc["repositoryToAsk"]> {
+    return this.grantsOfBots.repositoryToAsk(bot, fullName, rights);
   }
 
   botGrants(bot: string): ReturnType<ComputerRpc["botGrants"]> {
@@ -3962,7 +3971,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   /**
-   * A published bot's GitHub token: read, on those of its repositories that were asked for (`selectBotTokenTarget`).
+   * A published bot's GitHub token, on those of its repositories that were asked for (`selectBotTokenTarget`): the one it has, or one minted.
    * A list that has gone stale (a repository renamed, or no longer granted, which fails the whole mint) is read again once.
    */
   private async mintBotToken(bot: string, repos: string[] | undefined, sessionId: string | undefined): Promise<{ token: string; expiresAt: string }> {
@@ -3976,12 +3985,18 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         refused = target.error;
         continue;
       }
+      const wanted = { bot, asker: sessionId ?? "", rights: target.rights, repositoryIds: target.repositoryIds };
+      const kept = await this.botTokens.kept(wanted);
+      if (kept) return BotTokens.forHost(kept);
       const minted = await this.account().mintGitHubInstallationToken({
         installationId: target.installationId,
-        permissionsUpTo: { contents: "read", metadata: "read" },
+        permissionsUpTo: BOT_PERMISSIONS[target.rights],
         repositoryIds: target.repositoryIds,
       });
-      if (minted.outcome === "minted") return this.minted(minted, sessionId);
+      if (minted.outcome === "minted") {
+        if (await this.botTokens.keep(wanted, minted)) return BotTokens.forHost(this.minted(minted, sessionId).token);
+        throw new Error("What this bot can use has just changed. Try again.");
+      }
       refused = mintRefusal(minted);
     }
     throw new Error(refused);
@@ -3998,16 +4013,18 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.botRepos.of(bot).map(({ id, fullName }) => ({ id, fullName: now.get(id) ?? fullName })).sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
-  async putBotRepository(bot: string, id: number): Promise<BotRepository | null> {
+  async putBotRepository(bot: string, id: number, rights: RepositoryRights = "read"): Promise<BotRepository | null> {
     const listed = (await this.refreshRepositories(await this.installations())).find((repository) => repository.id === id);
     if (!listed) return null;
     const row = { id, fullName: listed.fullName };
-    this.botRepos.put(bot, row);
+    this.botRepos.put(bot, row, rights);
+    if (rights === "read") await this.botTokens.takeBack(bot, id, "writes");
     return row;
   }
 
   async removeBotRepository(bot: string, id?: number): Promise<void> {
     this.botRepos.remove(bot, id);
+    await this.botTokens.takeBack(bot, id);
   }
 
   /**

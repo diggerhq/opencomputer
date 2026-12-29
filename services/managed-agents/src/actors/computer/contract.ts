@@ -44,11 +44,14 @@ export interface AccessCarry {
   apiAccessDefault: "owner" | "org" | null;
 }
 
-/** A repository a published bot may read (design 031 3.2), by GitHub's id; `fullName` as last seen. */
+/** A repository a published bot may read, or also write to (design 031 3.2), by GitHub's id; `fullName` as last seen. */
 export interface BotRepository {
   id: number;
   fullName: string;
 }
+
+/** What a published bot may do with a repository. `write` is also to read. */
+export type RepositoryRights = "read" | "write";
 
 /** One thing a published bot can use (design 031 3.1), as the store that holds it says it. */
 export interface BotGrant {
@@ -59,7 +62,7 @@ export interface BotGrant {
   name: string;
   /** "Linear as Dana", "acme/api", for its owner. */
   label: string;
-  rights: "use" | "read";
+  rights: "use" | RepositoryRights;
   /** A connector's: the tools the bot may call, each as it was approved. */
   tools?: { name: string; digest: string }[];
   /** False while the connection is disconnected, or the repository is not one the organization's GitHub App reaches. */
@@ -73,6 +76,10 @@ export interface PutBotGrant {
   kind: BotGrant["kind"];
   id: string;
   tools?: { name: string; digest: string }[];
+  /** A repository's; absent: `read`. */
+  rights?: RepositoryRights;
+  /** The bot asked for it: it is added to what the bot has, and lowers nothing. */
+  asked?: true;
 }
 export type BotGrantChange = { change: "added" | "removed" | "changed" } & Pick<BotGrant, "kind" | "id" | "label">;
 /** A bot's list after a write, and what the write did to it: nothing, for one that was made before. */
@@ -106,9 +113,9 @@ export interface ComputerRpc {
   // ---------------------------------------------------------------- a published bot's repositories
   // Who may call is the caller's to decide; these only keep the rows, which the bot's next token is held to.
   botRepositories(bot: string): Promise<BotRepository[]>;
-  /** Given for reading. Asks GitHub: null, and nothing kept, for a repository the organization's installations do not grant. */
-  putBotRepository(bot: string, id: number): Promise<BotRepository | null>;
-  /** Taken back; without `id`, all the bot has. */
+  /** Given with these rights (absent: to read), also when the bot has it with others. Asks GitHub: null, and nothing kept, for a repository the organization's installations do not grant. */
+  putBotRepository(bot: string, id: number, rights?: RepositoryRights): Promise<BotRepository | null>;
+  /** Taken back, with the tokens for it; without `id`, all the bot has. */
   removeBotRepository(bot: string, id?: number): Promise<void>;
 
   // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
@@ -130,7 +137,7 @@ export interface ComputerRpc {
   /** The connection to `service` that the published bot of `member` would ask them for (app-connections.ts). */
   connectionToAsk(q: { member: string; service: string; bot: string; used: string[] }): Promise<ConnectionToAsk>;
   /** The repository of this name that a published bot would ask its owner to read. */
-  repositoryToAsk(bot: string, fullName: string): Promise<{ id: string; label: string } | "given" | "none">;
+  repositoryToAsk(bot: string, fullName: string, rights: RepositoryRights): Promise<{ id: string; label: string } | "given" | "none">;
 
   // ---------------------------------------------------------------- Live
   watch(sessionId: string, until: number): Promise<void>;

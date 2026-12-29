@@ -117,7 +117,7 @@ describe("a published bot asks its owner", () => {
 
       expect(await w.answer(ana(), id, { option: 0 })).not.toHaveProperty("code");
       expect(await texts(w)).toEqual([expect.stringContaining("can now use Linear:"), expect.stringContaining("can now use Linear:")]);
-      expect(w.gave).toEqual([{ bot: w.BOT, owner: ANA, kind: "connection", id: "conn_1" }]);
+      expect(w.gave).toEqual([{ bot: w.BOT, owner: ANA, kind: "connection", id: "conn_1", asked: true }]);
       expect(w.sql.exec("SELECT grants_rev AS rev FROM session WHERE id = ?", w.BOT)).toEqual([{ rev: 1 }]);
       expect(w.sql.exec("SELECT json_extract(data, '$.change') AS change FROM bot_event WHERE type = 'bot.grants.changed'")).toEqual([{ change: "added" }]);
       expect(await w.answer(ana(), id, { option: 0 })).toMatchObject({ reason: "not_open" });
@@ -146,7 +146,7 @@ describe("a published bot asks its owner", () => {
       expect(await w.answer(ana(), id, { option: 0 })).toMatchObject({ reason: "stale" });
       expect(w.need(id).state).toBe("void");
       const told = await texts(w);
-      expect(told).toEqual([expect.stringMatching(/asked for Linear\..*nothing was added/)]);
+      expect(told).toEqual([expect.stringMatching(/asked to use Linear\..*nothing was added/)]);
       expect(w.gave).toEqual([]);
       const again = await w.raised(w.ben);
       expect(again).not.toBe(id);
@@ -163,7 +163,7 @@ describe("a published bot asks its owner", () => {
     await world(TWO, async (w) => {
       const id = await w.raised(w.ben);
       await w.answer(ana(), id, { option: 1 });
-      expect(await texts(w)).toEqual([expect.stringContaining("said no to Linear,")]);
+      expect(await texts(w)).toEqual([expect.stringContaining("asked to use Linear. This bot's owner said no.")]);
       for (const sid of [w.ben, w.cat]) expect(why(await w.ask(sid))).toEqual([409, "declined"]);
       const four: BotAudience = { people: [ANA!, BEN!, CAT!, "usr_d"] };
       setAudience(w.sql, w.BOT, four);
@@ -348,11 +348,11 @@ describe("a published bot asks its owner", () => {
       for (let i = 0; i < 8; i++) await w.ask(w.ben, { kind: "repository", id: `other/r${i}` });
       const notes = w.sql.exec<{ what: string }>("SELECT what FROM note WHERE session_id = ? ORDER BY created_at, at_seq", w.BOT).map((n) => n.what);
       expect(notes).toHaveLength(5);
-      expect(notes.join()).toContain("asked to read other/secret, and the organization's GitHub App does not reach it");
+      expect(notes.join()).toContain("asked for other/secret, and the organization's GitHub App does not reach it");
       expect(w.sql.exec("SELECT id FROM need")).toHaveLength(1);
       expect((await w.ask(w.ben, { kind: "repository", id: "acme" })).status).toBe(400);
       await w.answer(ana(), id, { option: 0 });
-      expect(w.gave).toEqual([{ bot: w.BOT, owner: ANA, kind: "repository", id: "77" }]);
+      expect(w.gave).toEqual([{ bot: w.BOT, owner: ANA, kind: "repository", id: "77", asked: true }]);
     });
   });
 

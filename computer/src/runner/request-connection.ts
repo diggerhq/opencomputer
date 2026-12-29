@@ -43,7 +43,7 @@ const listed = (of: Connector[]) => of.slice(0, 50).map((c) => `${quoted(c)} (${
 /** Those of that name, also as the agent was shown it. */
 const named = (of: Connector[], wanted: string) => of.filter((c) => plainName(c.name).toLowerCase() === plainName(wanted).toLowerCase());
 
-/** What a published bot also asks its owner for: a repository to read. Every other session reaches what its person does. */
+/** What a published bot also asks its owner for: a repository to read, or to write to. Every other session reaches what its person does. */
 const GITHUB = 'github';
 const NO_GRANT = "this session needs no grant for GitHub: it reaches the repositories the organization's GitHub App does";
 
@@ -78,18 +78,19 @@ export function requestConnectionTool(ask: (req: ConnectionRequest) => Promise<v
       'Drive or Sheets) when a call through it answers connection_not_found, or to a connector the organization added ' +
       'when you need its tools and do not have them. This posts a button (in Slack) or a Connect card ' +
       '(in the app); they pick one of their own connections, for this thread or all their threads. Never ask for their tokens instead. ' +
-      'In a published bot this asks the bot\'s owner instead, also for a GitHub repository it cannot read (service github, with repository). After calling this, end your turn and wait: you get a message when it is granted. `opencomputer connection grants` ' +
+      'In a published bot this asks the bot\'s owner instead, also for a GitHub repository it cannot read or push to (service github, with repository). After calling this, end your turn and wait: you get a message when it is granted. `opencomputer connection grants` ' +
       'shows what is granted.',
     {
       service: z.string().trim().min(1).max(200).describe(`The service to connect (${CONNECTION_SERVICES.join(', ')}), or a connector's name or id (cn_...); github only in a published bot, for a repository`),
       repository: z.string().max(200).optional().describe('With github: the repository to read, as owner/name'),
+      write: z.boolean().optional().describe('With repository: also to push to it, and to open and merge pull requests there. Ask for this only when the work needs it'),
       reason: z.string().min(3).max(200).describe('One line: what you need it for, shown to the person'),
     },
-    async ({ service: wanted, repository, reason: said }, call) => {
+    async ({ service: wanted, repository, write, reason: said }, call) => {
       const reason = said.replace(/\s+/g, ' ').trim();
       // Without a repository, `github` may be a connector of that name.
       const github = wanted.toLowerCase() === GITHUB && repository;
-      const owner = w && (await askOwner(w, github ? { kind: 'repository', id: github, reason } : { kind: 'connection', id: serviceOf(wanted) ?? wanted, reason }, call));
+      const owner = w && (await askOwner(w, github ? { kind: 'repository', id: github, ...(write ? { rights: 'write' as const } : {}), reason } : { kind: 'connection', id: serviceOf(wanted) ?? wanted, reason }, call));
       if (owner) return owner;
       if (github) return fail(NO_GRANT);
       let what: { service: string; name: string };

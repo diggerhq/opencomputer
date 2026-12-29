@@ -1210,6 +1210,7 @@ describe("what a published bot's session is handed", () => {
   const joined = async (org: string, subjectOf: (id: string) => unknown = () => ({ kind: "bot", bot: "bot_a" }), features?: string[]) => {
     const { stub } = await computer(org);
     const mints: any[] = [];
+    const revoked: string[] = [];
     const listed = [{ id: 101, fullName: "acme/api", installationId: 1 }, { id: 102, fullName: "acme/web", installationId: 1 }];
     await inside(stub, (instance) => {
       const had = instance.actors.org();
@@ -1218,6 +1219,7 @@ describe("what a published bot's session is handed", () => {
         listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
         mintGitHubInstallationToken: async (input: unknown) => (mints.push(input), { outcome: "minted", token: "ghs_x", expiresAt: "2027-01-01T00:00:00Z" }),
       });
+      instance.botTokens.deps.revoke = async (value: string) => revoked.push(value) > 0;
       for (const method of ["repositoryPushCredential", "threadMirrorPushCredential", "threadHistoryCredential"]) instance[method] = async () => ({ token: method, expiresAt: "2027-01-01T00:00:00Z" });
       instance.refreshRepositories = async () => {
         instance.put("repositories", JSON.stringify(listed));
@@ -1250,7 +1252,7 @@ describe("what a published bot's session is handed", () => {
       h.socket.send(JSON.stringify({ t: "hello", protocol: 9, hostId: org, version: "test", sessions: [], features }));
       await until(() => h.frames, (all) => all.filter((f) => f.t === "welcome").length > 1, "the second welcome");
     }
-    return { stub, mints, token, ask, frames: h.frames };
+    return { stub, mints, revoked, token, ask, frames: h.frames };
   };
 
   it("is a read token on the bot's own repositories, and nothing for one it was not given", async () => {
@@ -1262,12 +1264,49 @@ describe("what a published bot's session is handed", () => {
     expect(await token(BOTS, { repos: ["acme/web"] })).toMatch(/not given acme\/web/);
     expect(mints).toEqual([]);
     for (const repos of [undefined, ["acme/api"], ["acme/api", "acme/web"]]) expect(await token(BOTS, { repos })).toBe("ghs_x");
-    expect(mints).toEqual(Array(3).fill({ installationId: 1, permissionsUpTo: { contents: "read", metadata: "read" }, repositoryIds: [101] }));
+    expect(mints).toEqual([{ installationId: 1, permissionsUpTo: { contents: "read", metadata: "read" }, repositoryIds: [101] }]);
     await stub.removeBotRepository("bot_a", 101);
     expect(await token(BOTS, { repos: ["acme/api"] })).toMatch(/not given/);
     // A person's thread, on the same computer: as before.
     expect(await token(PERSONS, { repos: ["acme/web"] })).toBe("ghs_x");
     expect(mints.at(-1)).toMatchObject({ repositories: ["web"], permissionsUpTo: { contents: "write" } });
+  });
+
+  // The host keeps none of a bot's tokens, so what its owner changes holds from its next command.
+  it("writes where the bot may, and a token out there ends when its repository is lowered or taken away", async () => {
+    const { stub, mints, revoked, token, frames } = await joined("org_bot_writes");
+    let made = 0;
+    let meanwhile = (_instance: any): void => undefined;
+    await inside(stub, (instance) => {
+      const had = instance.account();
+      instance.account = () => ({ ...had, mintGitHubInstallationToken: async (input: any) => {
+        const value = `ghs_${(made += 1)}`;
+        mints.push(input.permissionsUpTo.contents);
+        meanwhile(instance);
+        return { outcome: "minted", token: value, expiresAt: "2027-01-01T00:00:00Z" };
+      } });
+    });
+    const api = { repos: ["acme/api"] };
+    await stub.putBotRepository("bot_a", 101, "write");
+    await stub.putBotRepository("bot_a", 102);
+    expect([await token(BOTS, api), await token(BOTS, api), await token(BOTS), await token(BOTS, { repos: ["acme/web"] })]).toEqual(["ghs_1", "ghs_1", "ghs_1", "ghs_2"]);
+    expect(mints).toEqual(["write", "read"]);
+    for (const { result } of frames.filter((f) => f.t === "token")) expect(Date.parse(result.expiresAt) - Date.now()).toBeLessThanOrEqual(5 * 60_000);
+    expect(await inside(stub, (_i, state) => JSON.stringify([...state.storage.sql.exec("SELECT * FROM bot_tokens")]))).not.toContain("ghs_");
+
+    await stub.putBotRepository("bot_a", 101, "read");
+    expect(revoked).toEqual(["ghs_1"]);
+    expect([await token(BOTS, api), mints.at(-1)]).toEqual(["ghs_3", "read"]);
+    await stub.removeBotRepository("bot_a", 101);
+    expect(revoked).toEqual(["ghs_1", "ghs_3"]);
+    expect(await token(BOTS, api)).toMatch(/not given/);
+    expect(await token(BOTS, { repos: ["acme/web"] })).toBe("ghs_2");
+
+    // Taken away while GitHub makes one.
+    await stub.putBotRepository("bot_a", 101, "write");
+    meanwhile = (instance) => instance.botRepos.remove("bot_a", 101);
+    expect(await token(BOTS, api)).toMatch(/just changed/);
+    expect(revoked.at(-1)).toBe("ghs_4");
   });
 
   it("is no push to memory, automations or threads, which a person's thread and the host itself still get", async () => {
