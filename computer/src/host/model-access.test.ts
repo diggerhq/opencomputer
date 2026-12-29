@@ -87,9 +87,10 @@ async function seed(binds: { caller: string; sessionKey: string; route: ModelRou
   await new Promise<void>((resolve, reject) => {
     s.on('error', reject);
     lines(s, (m) => {
-      if (m.t === 'refused') reject(new Error(m.code));
-      // Its own only: a host stopped just before may have left binds in its connection, and their answers come here too.
-      if (m.t === 'bound' && binds.some((b) => b.caller === m.id) && ++bound === binds.length) resolve();
+      // Its own answers only: a host stopped just before may have left binds in its connection, and what the proxy says to those comes here too.
+      const own = binds.some((b) => b.caller === m.id);
+      if (own && m.t === 'refused') reject(new Error(m.code));
+      if (own && m.t === 'bound' && ++bound === binds.length) resolve();
       if (m.t !== 'hello') return;
       for (const caller of release) s.write(`${JSON.stringify({ t: 'release', caller })}\n`);
       for (const { caller, sessionKey, route: { mode: _, ...r } } of binds as { caller: string; sessionKey: string; route: Extract<ModelRoute, { mode: 'profile' }> }[])
