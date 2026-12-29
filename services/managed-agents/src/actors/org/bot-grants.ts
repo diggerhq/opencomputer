@@ -35,6 +35,7 @@ export const ownerCannotGive = (): Refusal => refusal("forbidden", 403, "Only an
 const REFUSED: Record<GiveRefusal, () => Refusal> = {
   not_found: () => refusal("not_found", 404, "You have no such connection, or the organization's GitHub App does not reach the repository."),
   not_connected: () => refusal("refused", 409, "The connection is not connected, or not one a bot can use.", { reason: "not_connected" }),
+  no_approved_tools: () => refusal("refused", 409, "None of the connection's tools is approved now. Approve some first.", { reason: "no_approved_tools" }),
   tool_not_approved: () => refusal("refused", 409, "A tool has changed, or is not there any more. Read the connector's tools again and approve them as they are.", { reason: "tool_not_approved" }),
   no_tools: () => refusal("invalid_request", 400, "tools is for a connector: this connection is used as a whole.", { field: "tools" }),
 };

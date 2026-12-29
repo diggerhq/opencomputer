@@ -24,7 +24,7 @@ export interface BotConnection {
   addedAt: string;
 }
 
-export type GiveRefusal = "not_found" | "not_connected" | "tool_not_approved" | "no_tools";
+export type GiveRefusal = "not_found" | "not_connected" | "no_approved_tools" | "tool_not_approved" | "no_tools";
 
 export interface GiveConnection {
   connectionId: string;

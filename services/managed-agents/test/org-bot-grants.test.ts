@@ -58,8 +58,8 @@ async function world(audience: BotAudience = PEOPLE) {
     for (const m of [ANA, BEN]) state.storage.sql.exec("INSERT INTO dashboard_members (member, user_id) VALUES (?, ?)", m, `user_${m}`);
     Object.assign(instance, { refreshRepositories: async () => reached, relist: async () => reached });
   });
-  /** A connected connector of `owner`'s, with two tools of which `read` is approved. */
-  const connection = (owner: string, name: string): Promise<string> =>
+  /** A connected connector of `owner`'s, with two tools of which `approved` is. */
+  const connection = (owner: string, name: string, approved: string | null = "read"): Promise<string> =>
     runInDurableObject(bindings.ACCOUNTS.getByName(org), (instance, state) => {
       const connectors = instance.connectors();
       const { connector } = connectors.createConnector({ name, url: `https://${name.toLowerCase()}.example/mcp`, auth: "none", addedBy: owner });
@@ -67,7 +67,7 @@ async function world(audience: BotAudience = PEOPLE) {
       const { sql } = state.storage;
       sql.exec("UPDATE connections SET status = 'connected' WHERE id = ?", id);
       ["read", "wipe"].forEach((tool, i) => {
-        sql.exec("INSERT INTO connector_tools (connection_id, name, position, digest, definition_json, approved_digest, approved_definition_json) VALUES (?, ?, ?, ?, '{}', ?, '{}')", id, tool, i, `d_${tool}`, tool === "read" ? "d_read" : null);
+        sql.exec("INSERT INTO connector_tools (connection_id, name, position, digest, definition_json, approved_digest, approved_definition_json) VALUES (?, ?, ?, ?, '{}', ?, '{}')", id, tool, i, `d_${tool}`, tool === approved ? `d_${tool}` : null);
         sql.exec("INSERT INTO connector_tool_aliases (alias, connection_id, tool, digest) VALUES (?, ?, ?, ?)", `${id}_${tool}`, id, tool, `d_${tool}`);
       });
       return id;
@@ -120,6 +120,7 @@ describe("what a published bot can use", () => {
     expect(await put(`connection/${bens}`)).toEqual([404, "not_found", undefined]);
     expect(await put("connection/con_none")).toEqual([404, "not_found", undefined]);
     expect(await put(`connection/${anas}`, { tools: [{ name: "wipe", digest: "d_wipe" }] })).toEqual([409, "refused", "tool_not_approved"]);
+    expect(await put(`connection/${await connection(ANA, "Asana", null)}`)).toEqual([409, "refused", "no_approved_tools"]);
     expect(await put("repository/78")).toEqual([404, "not_found", undefined]);
     expect(error(await call(ANA, "PUT", `${at}/repository/77`, {}))).toEqual([400, "invalid_request", "rev"]);
     expect(await put("repository/77", { rights: "write" })).toEqual([400, "invalid_request", "rights"]);
