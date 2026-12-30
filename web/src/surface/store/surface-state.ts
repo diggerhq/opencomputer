@@ -62,6 +62,9 @@ export interface Kept {
   // Threads whose summary above the box the person collapsed to one line, until they open it.
   summaryFolded: Record<string, true>
   drafts: Record<string, string>
+  // Messages by the composer the host says the agent already read (a take-back refused as
+  // too late) while the log has not shown it yet: they leave the dock for the conversation.
+  readByAgent: Record<string, true>
   // The files attached in each composer, by draft key (work 126): ids of the
   // client's pending attachments. After a reload the ones it no longer holds
   // are dropped; the bytes do not survive one, so an unfinished upload is failed.

@@ -121,6 +121,7 @@ export function createSurface(o: SurfaceOptions) {
     doneOpen: false,
     summaryFolded: {},
     drafts: {},
+    readByAgent: {},
     draftAttachments: {},
     startSession: null,
     startSettings: {},
@@ -1181,6 +1182,8 @@ export function createSurface(o: SurfaceOptions) {
         await client.withdraw(sid, item.key)
       } catch (e) {
         const read = e instanceof Refused && e.code === 'turn_not_cancellable'
+        // Read already: the card is stale, so it goes from the dock and stands in the conversation.
+        if (read) set((s) => ({ readByAgent: { ...s.readByAgent, [item.key]: true } }))
         toast({ text: read ? 'The agent already read it' : `Not taken back: ${e instanceof Refused ? sayFailure(e) : 'something went wrong'}`, tone: 'error' })
         return
       }
