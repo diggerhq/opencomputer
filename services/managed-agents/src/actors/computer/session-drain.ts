@@ -1393,31 +1393,39 @@ export class ComputerSessionsApi {
     if (this.activeCount() > 0) this.deps.waitUntil(this.deps.scheduleRecover(this.now() + RECOVER_AFTER_MS));
   }
 
-  /** Before tracks a Slack thread could have a different session id. Its row now belongs to
-   * the canonical id. Require both stored origins, and recheck ownership after the last RPC.
-   * Anything short of that proof keeps the journal (the host retries as before) and says why. */
+  /**
+   * Before tracks a Slack thread could have a different session id. The journal of such an id is retired when no row
+   * here can run it: none has the id, and the thread's row is another session's (`successor`: the id Slack gives the
+   * thread now; `other`: any other, created later for the same thread) or there is none (`no_row`). An id comes back
+   * only by `start`, which the Org owes once, when it makes the session, and it makes no id twice; were it to, the
+   * start's first frame opens the mirror on the host, which forgets the refusal. Stored state decides, read again after
+   * the last RPC. Anything short of that keeps the journal (the host retries as before) and says why.
+   */
   private async checkRetirement({ sessionId, epoch, lastSeq }: CalvinJournalReport, refuse: (frame: Extract<CalvinGatewayToHost, { t: "journal-retired" }>) => boolean) {
-    const kept = await this.retirementKept(sessionId, epoch, lastSeq).catch(() => "error" as const);
-    if (typeof kept === "string") return this.deps.telemetry?.recovery("journal_kept", { sessionId, reason: kept, data: { epoch } });
-    if (refuse({ t: "journal-retired", sessionId, epoch, lastSeq, unstoredTail: kept })) {
-      this.deps.telemetry?.recovery("journal_retired", { sessionId, data: { epoch, unstored_tail: kept } });
+    const r = await this.retirementOf(sessionId, epoch, lastSeq).catch(() => "error" as const);
+    if (typeof r === "string") return this.deps.telemetry?.recovery("journal_kept", { sessionId, reason: r, data: { epoch } });
+    if (refuse({ t: "journal-retired", sessionId, epoch, lastSeq, unstoredTail: r.unstoredTail })) {
+      this.deps.telemetry?.recovery("journal_retired", { sessionId, reason: r.proof, data: { epoch, unstored_tail: r.unstoredTail } });
     }
   }
 
-  /** Why the journal is not proven retired, or (proven) how many of its events the log never stored. */
-  private async retirementKept(sessionId: string, epoch: number, lastSeq: number) {
+  /** Why the journal is not proven retired, or the proof and how many of its events the log never stored. */
+  private async retirementOf(sessionId: string, epoch: number, lastSeq: number) {
     const old = await this.log(sessionId).slackJournal(this.identity(sessionId));
     if (!old) return "no_origin";
     if (old.epoch !== epoch || old.ack > lastSeq) return "log_differs";
     const key = sessionKey(old.teamId, old.channelId, old.threadTs);
     const successor = slackSessionIdNow(key);
     if (successor === sessionId) return "canonical";
-    if (this.rowByKey(key)?.sessionId !== successor) return "no_successor";
-    const next = await this.log(successor).slackJournal(this.identity(successor));
+    const unstoredTail = lastSeq - old.ack;
+    const holder = this.rowByKey(key)?.sessionId;
+    // No await since the log's answer: the rows are as read.
+    if (holder === undefined) return this.hasRow(sessionId) ? "row_changed" : { proof: "no_row", unstoredTail };
+    const next = await this.log(holder).slackJournal(this.identity(holder));
     if (!next || next.createdAt <= old.createdAt || sessionKey(next.teamId, next.channelId, next.threadTs) !== key) return "successor_differs";
     const row = this.rowByKey(key);
-    if (!row || row.sessionId !== successor || row.bot || row.originType !== "slack" || this.hasRow(sessionId)) return "row_changed";
-    return lastSeq - old.ack;
+    if (!row || row.sessionId !== holder || row.bot || row.originType !== "slack" || this.hasRow(sessionId)) return "row_changed";
+    return { proof: holder === successor ? "successor" : "other", unstoredTail };
   }
 
   /**

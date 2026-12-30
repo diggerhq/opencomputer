@@ -361,8 +361,8 @@ export const CATALOG = {
   // Q6, one per occurrence. kind gap_4010 (host closed 4010) | stale_epoch (a stale batch, the epoch resent) |
   // recover_alarm (the recover alarm acted; reason host_gone|runner_stopped) | session_recovered | epoch_sent (reason
   // recover|stale|hello) | tail_retry (an epochTail read failed) | journal_retired (a replaced Slack session's journal refused,
-  // unstored_tail events never stored) | journal_kept (a rowless journal not proven retired; reason no_origin|log_differs|
-  // canonical|no_successor|successor_differs|row_changed|error). duration_ms and outcome where the step has them.
+  // unstored_tail events never stored; reason, the proof: successor|other|no_row) | journal_kept (a rowless journal not proven
+  // retired; reason no_origin|log_differs|canonical|successor_differs|row_changed|error). duration_ms and outcome where the step has them.
   'sessionlog.recovery': gateway('unstored_tail', 'kind', 'reason', 'sessions', 'deferred', 'events', 'epoch', 'attempt', 'final'),
   // One per outage seen by the API: the first 503 computer_unavailable → the host's hello (Q4).
   'computer.unavailable': gateway('wait_ms'),
