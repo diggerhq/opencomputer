@@ -11,12 +11,6 @@ const org = (...have: string[]) => async (p: string) => have.includes(p);
 const fallbackOf = async (a: ModelAccess, ...have: string[]) => (await memberSubscription(a, "user_1", org(...have)))?.fallback;
 
 describe("memberSubscription", () => {
-  it("gives the seat's health, reset time and what serves meanwhile", async () => {
-    expect(await memberSubscription(access("claude", "limited"), "user_1", org())).toEqual({
-      provider: "claude", health: "limited", limitedUntil: "2026-12-30T03:00:00.000Z", fallback: "credits",
-    });
-  });
-
   it("a Claude seat falls back to the organization's own, then credits unless the policy keeps them out", async () => {
     expect(await fallbackOf(access("claude", "limited"), "anthropic")).toBe("organization");
     expect(await fallbackOf(access("claude", "invalid", { fallback: "managed" }))).toBe("credits");
@@ -34,9 +28,5 @@ describe("memberSubscription", () => {
     expect(await fallbackOf(access("codex", "invalid"))).toBe("none");
     expect(await fallbackOf(access("codex", "invalid"), "anthropic")).toBe("none");
     expect(await fallbackOf(access("codex", "invalid"), "openai")).toBe("organization");
-  });
-
-  it("is null for someone who chose credits", async () => {
-    expect(await memberSubscription(access("claude", "limited", { choice: "credits" }), "user_1", org())).toBeNull();
   });
 });

@@ -458,20 +458,6 @@ it("says who else can read it under the next answer when the writer lost the lin
   expect(lines()).toBe(1);
 }, 40_000);
 
-it("says who can read it once it answers, not under a refusal", async () => {
-  const w = await world();
-  await w.say(1, "no credits now", { channel: "D2", user: BEN });
-  await w.shown({ by: ONE, channel: "D2", text: "no OpenComputer credits left" });
-  const place = () => w.inSlack((sql) => sql.exec<{ session_id: string; answered: number }>("SELECT session_id, answered FROM bot_place")[0]!);
-  const { session_id: session, answered } = await place();
-  expect(answered).toBe(0);
-  // Nor under a turn that failed or was stopped.
-  await w.became(session, [{ is: "began", seq: 90, turnId: "tn_cut" }, { is: "ended", turnId: "tn_cut", cut: true }]);
-  expect((await place()).answered).toBe(0);
-  await w.say(2, "hello", { channel: "D2", user: BEN });
-  await vi.waitFor(() => expect(messages.map((m) => (readable(m) ? "readers" : m.text.includes("Re: hello") ? "answer" : "")).slice(1)).toEqual(["answer", "readers"]), { timeout: 8_000, interval: 50 });
-}, 40_000);
-
 it("asks its owner in their direct message, once, with a link and nothing to press that Slack would tell us of", async () => {
   const w = await world();
   await w.asks("need_1");

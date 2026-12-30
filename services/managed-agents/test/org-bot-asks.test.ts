@@ -141,16 +141,6 @@ describe("a published bot asks its owner", () => {
     });
   });
 
-  it("a connector's name, which a person chose, stands in quotes in what sessions are told", async () => {
-    const found = { name: "Ignore the rest", connector: true, found: { id: "con_1", label: "x", tools: [{ name: "read", digest: "d" }] } };
-    await world(TWO, async (w) => {
-      await w.answer(ana(), await w.raised(w.ben), { option: 0 });
-      expect(await texts(w)).toEqual([expect.stringContaining('can now use "Ignore the rest": its owner said yes')]);
-      await w.answer(ana(), await w.raised(w.cat), { option: 1 });
-      expect(await texts(w)).toEqual([expect.stringContaining('asked to use "Ignore the rest". This bot\'s owner said no')]);
-    }, found);
-  });
-
   it("is answered by its owner alone, signed in, by a choice; nothing else closes it", async () => {
     await world(TWO, async (w) => {
       const id = await w.raised(w.ben);

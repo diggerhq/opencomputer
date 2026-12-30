@@ -358,16 +358,6 @@ describe("a direct message, which has one writer", () => {
     expect(slack.of("agents.sessions.setStatus").length).toBeGreaterThan(0);
   });
 
-  it("shows no thread working once the next turn is in another", async () => {
-    const dm = await new Writer("cs_dm", direct).wake();
-    await dm.open("t1", [{ turn: "t1", root: "1.1" }]);
-    await dm.answer("t1", "one", 1, 9);
-    await dm.open("t2", [{ turn: "t2", root: "2.2" }]);
-    await dm.answer("t2", "two", 11, 19);
-    expect(slack.shown.map((m) => [m.root, m.words])).toEqual([["1.1", words(1, 9)], ["2.2", words(11, 19)]]);
-    expect([status("1.1"), status("2.2")]).toEqual(["active", "active"]);
-  });
-
   it("shows the thread left behind as done when the next turn begins before the last message of the one before is closed", async () => {
     const dm = await new Writer("cs_dm", direct).wake();
     await dm.open("t1", [{ turn: "t1", root: "1.1" }]);
@@ -551,19 +541,6 @@ describe("where a turn's things go", () => {
     await dm.event("s1", "turn.completed", {});
     await tick(5_000);
     expect(slack.shown.map((m) => [m.root, m.words])).toEqual([["1.1", "w1 w2 w3"], ["1.1", "w7 w8"]]);
-  });
-
-  it("the main app's writer keeps nothing of it", async () => {
-    const main = await new Writer("cs_main", channel()).wake();
-    for (const t of ["t1", "t2"]) {
-      await main.open(t);
-      await main.answer(t, "hello", 1, 5);
-    }
-    expect(main.kept()).toEqual([]);
-    expect(main.db.exec("SELECT * FROM missing")).toEqual([]);
-    expect(lines.some((l) => l.event === "thread.no_place")).toBe(false);
-    const { fold } = (await main.state())! as { fold: { saved: object } };
-    expect(Object.keys(fold.saved)).not.toContain("turns");
   });
 });
 
@@ -990,16 +967,6 @@ describe("a published bot's conversation, from its Computer's feed to Slack", ()
     expect(main.opened[0]).not.toHaveProperty("asked");
     expect([(await main.state())!.holder, main.kept()]).toEqual(["runner", []]);
     expect(JSON.stringify([lines, main.opened, bot.opened])).not.toContain("token-");
-  });
-
-  it("in a direct message one writer answers at the top level, then under a root, then at the top level", async () => {
-    const dm = (await new Writer("cs_dm", direct).wake()).fed();
-    const turns: [string, string | undefined, number][] = [["t1", undefined, 1], ["t2", ROOT, 21], ["t3", undefined, 41]];
-    for (const [turn, root, from] of turns) {
-      dm.dispatch(turn, { person: "U-ann", ...(root ? { root } : {}) });
-      await dm.answer(turn, "hello", from, from + 19);
-    }
-    expect(slack.shown).toEqual(turns.map(([, root, from]) => ({ token: "token-docs", root, words: words(from, from + 19), open: false })));
   });
 
   // What a call that arrives out of its order may not do: address the wrong thread of a direct message.

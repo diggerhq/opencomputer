@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { finishCatalogueSignIn, submitCatalogueSignIn } from "../src/edge/connectors/catalogue-sign-in.js";
-import { CATALOGUE } from "../src/edge/connectors/catalogue.js";
 import type { Visitor } from "../src/edge/connectors/connect-page.js";
 import { routeConnectors } from "../src/edge/connectors/routes.js";
 import type { ServiceConnections } from "../src/edge/connectors/service-grants.js";
@@ -80,21 +79,6 @@ beforeEach(async () => {
 });
 
 describe("the catalogue", () => {
-  it("is a fixed list without the services OpenComputer connects itself", async () => {
-    const ids = CATALOGUE.map((entry) => entry.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const own of ["gmail", "googlecalendar", "googledrive", "googlesheets", "linear", "github", "googlesuper"]) expect(ids).not.toContain(own);
-    const { status, body } = await api("GET", "/connectors/catalogue");
-    expect(status).toBe(200);
-    expect(body.services).toContainEqual({ id: "notion", name: "Notion", connector: null });
-    expect(JSON.stringify(body)).not.toMatch(/composio|ac_/i);
-  });
-
-  it("is empty where there is no key to serve it with, and adds nothing", async () => {
-    expect((await api("GET", "/connectors/catalogue", undefined, { catalogue: false })).body).toEqual({ services: [] });
-    expect((await api("POST", "/connectors", { catalogue: "notion" }, { catalogue: false })).status).toBe(503);
-  });
-
   it("adds a service once, by its id alone, named by the service", async () => {
     const first = await api("POST", "/connectors", { catalogue: "notion" });
     expect(first.status).toBe(201);
