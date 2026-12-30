@@ -40,7 +40,8 @@ export type NeedState = "open" | "answered" | "withdrawn" | "void";
 
 /**
  * What a published bot asks its owner to let it use: one entry, whole and fixed. A yes gives exactly this, for this
- * audience, and is refused as `stale` when who can talk to the bot has changed since.
+ * audience, and is refused as `stale` when who can talk to the bot has changed since. A secret is given with its value, on
+ * the bot's list: a yes alone is refused as `needs_value`.
  */
 export interface BotProposal {
   kind: GrantKind;
@@ -49,33 +50,37 @@ export interface BotProposal {
   name: string;
   /** "Linear as Dana", for its owner. */
   label: string;
-  /** `use` for a connection, `read` or `write` for a repository. */
+  /** `use` for a connection or a secret, `read` or `write` for a repository. */
   rights: string;
   /** A connector's: the tools the bot could call, each as its owner had approved it when the bot asked. */
   tools?: { name: string; digest: string }[];
   /** How many more its owner had approved, too many to name in one question: a yes gives none of these. */
   toolsLeftOut?: number;
+  /** A secret's: the bot asks for it as a file, and the variable of its name holds the path. */
+  file?: true;
   /** Who could talk to the bot when it asked: they get answers drawn from what it can use. */
   audience: BotAudience;
   /** The session that asked first, and what it said it needs this for. */
   asked: { sessionId: string; reason: string; at: string };
 }
 
-export type GrantKind = "connection" | "repository";
+export type GrantKind = "connection" | "repository" | "secret";
 
-/** One thing a published bot can use. */
+/** One thing a published bot can use. A secret's value is in no answer. */
 export interface BotGrant {
   kind: GrantKind;
-  /** The connection's id, or the repository's id at GitHub. */
+  /** The connection's id, the repository's id at GitHub, or the secret's name. */
   id: string;
-  /** "Linear", "acme/api": all that whoever talks to the bot is told of it. */
+  /** "Linear", "acme/api", "STRIPE_KEY": all that whoever talks to the bot is told of it. */
   name: string;
   /** "Linear as Dana", "acme/api", for its owner. */
   label: string;
-  /** `use` of a connection. Of a repository `read`, or `write`: also to push, and to open and merge pull requests. */
+  /** `use` of a connection or a secret. Of a repository `read`, or `write`: also to push, and to open and merge pull requests. */
   rights: "use" | "read" | "write";
   /** A connector's: the tools the bot may call, each as it was approved. One that changes is not called until approved again. */
   tools?: { name: string; digest: string }[];
+  /** A secret's: the bot has it as a file, and the variable of its name holds the path. */
+  file?: true;
   /** False while the connection is disconnected, or the organization's GitHub App does not reach the repository. */
   available: boolean;
   addedBy: string;
@@ -97,7 +102,7 @@ export interface BotCard {
   summary: string | null;
   state: BotState;
   maker: { id: string; name: string | null };
-  /** One line for each service and repository. `label` is its name alone: "Linear", never whose account it is. */
+  /** One line for each service, repository and secret. `label` is its name alone: "Linear", never whose account it is. */
   canUse: Pick<BotGrant, "kind" | "label" | "rights" | "available">[];
   /** Who reads what they say, and where it may be used: shown where they write. */
   notice: string;

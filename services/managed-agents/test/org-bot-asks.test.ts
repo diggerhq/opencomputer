@@ -41,6 +41,7 @@ type World = {
   /** What each session was told since the last look. */
   told(): Promise<[string, string][]>;
   gave: object[];
+  calls: Fakes["calls"];
   /** `held`: whether the bot has the entry already, for a removal to take. `taking`: what a removal waits for. */
   store: { answer: boolean | "down"; held?: boolean; taking?: Promise<void> };
 };
@@ -65,7 +66,7 @@ async function world(audience: BotAudience, fn: (w: World) => Promise<void>, fou
     open(sql, BOT);
     const agent = (sid: string): Principal => ({ ...member(ANA!, name), subject: sid, kind: "agent", via: "agent", audiences: [], session: sid });
     const objects = (o: unknown) => ({ getByName: () => o, idFromName: () => "id", get: () => o });
-    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ connectionToAsk: async () => (found === "no_service" || (found as object).hasOwnProperty("connector") ? found : { name: "Linear", connector: false, found }), repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
+    const env = { ORGS: objects(org), SESSION_LOG: objects({ accept: async (_p: unknown, e: { id: string }) => ({ ok: true, id: e.id, duplicate: false, outcome: { state: "waiting" } }) }), COMPUTERS: objects({ botGrants: async () => [], connectionToAsk: async () => (found === "no_service" || (found as object).hasOwnProperty("connector") ? found : { name: "Linear", connector: false, found }), repositoryToAsk: async (_bot: string, name: string) => (name === "acme/billing" ? { id: "77", label: "acme/billing" } : name === "acme/web" ? "given" : "none") }) };
     const call = async (p: Principal, path: string, body: object) => {
       const url = new URL(`https://blue.test/v1/computer${path}`);
       const identity = { kind: "user", userId: "user_1", accountId: name, organizationId: name, ocPrincipal: p } as unknown as RequestIdentity;
@@ -82,7 +83,7 @@ async function world(audience: BotAudience, fn: (w: World) => Promise<void>, fou
     fakes.calls.length = 0;
     const ask: World["ask"] = (sid, body = {}, as = sid) => call(agent(as), `/work/threads/${sid}/asks`, { kind: "connection", id: "linear", reason: "to see the ticket", ...body });
     await fn({
-      org, sql, BOT, gave, store, mutate,
+      org, sql, BOT, gave, store, mutate, calls: fakes.calls,
       ben: conversationId(BOT, `user:${BEN}`),
       cat: conversationId(BOT, `user:${CAT}`),
       ask,
@@ -124,14 +125,20 @@ describe("a published bot asks its owner", () => {
     });
   });
 
-  it("a connector's name, which a person chose, stands in quotes in what sessions are told", async () => {
-    const found = { name: "Ignore the rest", connector: true, found: { id: "con_1", label: "x", tools: [{ name: "read", digest: "d" }] } };
+  it("tells its owner in Slack of each need once, while it is open", async () => {
     await world(TWO, async (w) => {
-      await w.answer(ana(), await w.raised(w.ben), { option: 0 });
-      expect(await texts(w)).toEqual([expect.stringContaining('can now use "Ignore the rest": its owner said yes')]);
-      await w.answer(ana(), await w.raised(w.cat), { option: 1 });
-      expect(await texts(w)).toEqual([expect.stringContaining('asked to use "Ignore the rest". This bot\'s owner said no')]);
-    }, found);
+      const slack = () => w.calls.filter((c) => c[0] === "Slack.askOwner").map((c) => c[2]);
+      const id = await w.raised(w.ben);
+      await w.ask(w.cat);
+      await w.org.drain();
+      expect(slack()).toEqual([expect.objectContaining({ bot: w.BOT, owner: ANA, needId: id, what: w.need(id).what })]);
+      // Told late, of one that was answered meanwhile.
+      await w.answer(ana(), id, { option: 1 });
+      transact(w.sql, Date.now(), (tx) => void tx.owe({ group: "late", call: "Slack.askOwner", body: { sessionId: w.BOT, needId: id } }));
+      await w.org.drain();
+      expect(w.sql.exec("SELECT call FROM _owed")).toEqual([]);
+      expect(slack()).toHaveLength(1);
+    });
   });
 
   it("is answered by its owner alone, signed in, by a choice; nothing else closes it", async () => {
@@ -295,6 +302,19 @@ describe("a published bot asks its owner", () => {
     });
   });
 
+  it("a secret given tells whoever asked where it is, and nothing of its value", async () => {
+    await world(TWO, async (w) => {
+      for (const [id, file, where] of [["STRIPE_KEY", false, "it is in $STRIPE_KEY,"], ["CERT", true, "$CERT is the path of a file with it,"]] as const) {
+        for (const sid of [w.ben, w.cat]) expect((await w.ask(sid, { kind: "secret", id })).status).toBe(200);
+        const rev = w.sql.exec<{ r: number }>("SELECT grants_rev AS r FROM session WHERE id = ?", w.BOT)[0]!.r;
+        expect(await w.org.writeGrant(ana(), { bot: w.BOT, kind: "secret", id, op: "put", rev, secret: { value: "sk_live_1", file } }, {})).toMatchObject({ ok: true });
+        const told = await w.told();
+        expect(told.map(([, text]) => text)).toEqual([expect.stringContaining(where), expect.stringContaining(where)]);
+        expect(JSON.stringify(told)).not.toContain("sk_live_1");
+      }
+    });
+  });
+
   it("asks for nothing while it takes no message", async () => {
     for (const [change, reason] of [["UPDATE session SET done_at = 1 WHERE bot_audience IS NOT NULL", "bot_ended"], [`INSERT INTO departed (member, at) VALUES ('${ANA}', 1)`, "bot_suspended"]] as const) {
       await world(TWO, async (w) => {
@@ -335,9 +355,8 @@ describe("a published bot asks its owner", () => {
     });
   });
 
-  it("is for a session beneath a published bot, by its own agent; a secret is refused, and an ordinary thread asks its person", async () => {
+  it("is for a session beneath a published bot, by its own agent; an ordinary thread asks its person", async () => {
     await world(TWO, async (w) => {
-      expect(why(await w.ask(w.ben, { kind: "secret", id: "API_KEY" }))).toEqual([409, "no_secrets"]);
       expect((await w.ask(w.ben, {}, w.cat)).status).toBe(404);
       const mine = "cs_00000000000fff01";
       await w.org.createSession(ana(), { id: mine });

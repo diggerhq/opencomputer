@@ -74,6 +74,15 @@ function busyLog(log: Awaited<ReturnType<typeof open>>) {
 }
 
 describe("SessionLog append", () => {
+  it("proves Slack journal ownership from the stored origin and scopes it to this log", async () => {
+    const log = await open();
+    const slack = { teamId: "T1", channelId: "C1", threadTs: "1.2" };
+    const first = log.ev(1, "session.created", null, { origin: { type: "slack", slack } });
+    await log.stub.append(log.identity, 1, [first]);
+    expect(await log.stub.slackJournal(log.identity)).toEqual({ ...slack, createdAt: Date.parse(first.createdAt), epoch: 1, ack: 1 });
+    expect(await log.stub.slackJournal({ ...log.identity, organizationId: "other" })).toBeNull();
+  });
+
   it("stores a batch, acks it, and serves it back with the summary", async () => {
     const log = await open();
     const events = busyLog(log);
@@ -419,6 +428,9 @@ describe("SessionLog telemetry (work 084): the batch is the unit", () => {
     if (!result.ok) throw new Error("refused");
     expect(result.stats).toMatchObject({ rows: 10, dupes: 0, mismatches: 0, spillsDue: 2, syncSpills: 0 });
     expect(result.stats!.storageBytes).toBeGreaterThan(0);
+    // When the call came in and when its turn at the write lock began, on this object's clock.
+    expect(result.stats!.enteredAt).toBeGreaterThan(0);
+    expect(result.stats!.beganAt).toBeGreaterThanOrEqual(result.stats!.enteredAt!);
     await runInDurableObject(log.object, async (instance) => {
       await (instance as unknown as SessionLogDurableObject).spilling;
     });

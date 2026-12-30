@@ -1,6 +1,7 @@
 import type { StoreApi } from 'zustand/vanilla'
 import type { Attachment, Capabilities, Client, Review, Row, SearchReply, ThreadsPage } from '@opencomputer/sdk/computer'
 import type { State } from './surface-state'
+import type { Subscription } from './subscription'
 
 // The surface's reads that are not streams: Earlier's pages, search, a
 // result's review, diff and file, what a session may be started with, what a bot has used, and the
@@ -68,6 +69,10 @@ export function serverReads({
     },
     // What a bot was seen to use, a page of it: for its owner (design 031 3.4).
     botUses: (bot: string, cursor?: string) => client.bots.uses(bot, { limit: 20, cursor }),
+    // The subscription the person's threads run on: null when they have none, or the server does not say.
+    async subscription(): Promise<Subscription | null> {
+      return (await client.read<{ subscription?: Subscription | null }>('/me')).subscription ?? null
+    },
     async diff(resultId: string) {
       return (await client.read<{ head: string; diff: string }>(`/work/results/${resultId}/diff`)).diff
     },

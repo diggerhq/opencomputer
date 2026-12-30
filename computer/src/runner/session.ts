@@ -518,7 +518,7 @@ export class Session {
     this.shadow.turnEnded(this.ctxTokens, !this.pending); // a held-over message may start the next turn at once
     const { silent, hidden } = this.silence.ended(!!failure);
     const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure); // Claude Code's word for a stop (or a failure)
-    this.hooks.turns?.ended(hidden, failure), this.hooks.api?.ended(failure, silent, detail);
+    this.hooks.turns?.ended(hidden, failure), this.hooks.api?.ended(failure, silent, detail, hidden && !silent);
     clearInterval(this.ticker), this.heldSteer.cancel();
     this.thinking.clear();
     this.timeline.endTurn(reason);

@@ -46,6 +46,17 @@ const agentSubscriptionSchema = z.object({
   // `codex` is a ChatGPT plan running Codex (work 082).
   provider: subscriptionProviderSchema,
   health: agentSubscriptionHealthSchema,
+  plans: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        active: z.boolean(),
+        health: agentSubscriptionHealthSchema,
+        limitedUntil: z.string().optional(),
+      }),
+    )
+    .optional(),
   limitedUntil: z.string().optional(),
   setAt: z.string(),
   /** ChatGPT only: the plan from the login ("plus", "pro"…). */
@@ -260,12 +271,33 @@ export async function unlinkComputerSlack() {
  * (about 9 s at worst) and answers in every branch, so this is never aborted:
  * an abort could cancel the save and make "Saved" untrue.
  */
-export function connectClaudeSubscription(token: string) {
+export function connectClaudeSubscription(
+  token: string,
+  label?: string,
+  replaceId?: string,
+) {
   return apiFetch(
-    '/managed-agents/computer/agent/claude',
-    { method: 'PUT', body: JSON.stringify({ token }) },
+    label !== undefined
+      ? '/managed-agents/computer/agent/claude/plans'
+      : '/managed-agents/computer/agent/claude',
+    { method: 'PUT', body: JSON.stringify({ token, label, replaceId }) },
     computerAgentConnectSchema,
   )
+}
+
+export async function editClaudePlan(input: {
+  id: string
+  action: 'move' | 'rename' | 'remove'
+  over?: string
+  label?: string
+}) {
+  return (
+    await apiFetch(
+      '/managed-agents/computer/agent/claude/plans',
+      { method: 'POST', body: JSON.stringify(input) },
+      computerAgentResultSchema,
+    )
+  ).agent
 }
 
 export async function disconnectClaudeSubscription() {

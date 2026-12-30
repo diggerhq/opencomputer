@@ -107,7 +107,7 @@ describe("computer session secrets (ported from dash-cal)", () => {
   });
 
   it("keeps nothing on a published bot's thread, and asks no one for it (design 031 3.2)", async () => {
-    const said = "A published bot has no secrets or variables.";
+    const said = "Only a published bot's owner gives it secrets, in what the bot can use.";
     await expect(s.request(BOTS.key, { name: "API", reason: "to call it" })).rejects.toThrow(said);
     expect((await submit(submission("API", "bot-value", "session", { k: BOTS.key, ch: "C3", th: "500.1" }), "U_OWNER")).errors).toEqual({ scope: said });
     // `!var`, which stores with no form.

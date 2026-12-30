@@ -69,7 +69,8 @@ export type CalvinGatewayToHost =
   | { t: "people"; people: CalvinPerson[] }
   /** `models` replaces the whole map of the `welcome`. */
   | { t: "credentials"; credentials: CalvinHostCredentials; models?: Partial<Record<CalvinHarness, ModelRoute>> }
-  | { t: "secrets"; sessionKey: string; secrets: SessionSecret[] }
+  /** `secretsRev`: which state of the secrets it is (computer/contracts/host/frames.ts), here and on `start` and `api`. */
+  | { t: "secrets"; sessionKey: string; secrets: SessionSecret[]; secretsRev?: number }
   /** Work 080: a connection was granted to a session from the app; its runner closes the matching connection ask. */
   | { t: "connection-granted"; sessionKey: string; service: string }
   /**
@@ -202,6 +203,7 @@ export type CalvinGatewayToHostV4 =
       lastSeq: number;
       credentials?: CalvinHostCredentials;
       secrets?: SessionSecret[];
+      secretsRev?: number;
       model?: ModelRoute;
     }
   /** An HTTP route's operation, named by its WebSocket method; answered by `api-result` (15 s here). */
@@ -224,6 +226,7 @@ export type CalvinGatewayToHostV4 =
       lastSeq?: number;
       credentials?: CalvinHostCredentials;
       secrets?: SessionSecret[];
+      secretsRev?: number;
       model?: ModelRoute;
       /** Design 022 3.1: the surface the message came from; absent when none did (the runner writes null). */
       surfaceId?: string;
@@ -238,6 +241,8 @@ export type CalvinGatewayToHostV4 =
   | { t: "block"; sessionId: string; blockId: string }
   /** The SessionLog stored every event of `epoch` up to `seq`. */
   | { t: "journal-ack"; sessionId: string; epoch: number; seq: number }
+  /** A proven successor owns the thread. Stop this replay without advancing the ACK. */
+  | { t: "journal-retired"; sessionId: string; epoch: number; lastSeq: number; unstoredTail: number }
   /**
    * The only frame that moves a session's epoch on a host (recovery-fix.md): the log is at `epoch`,
    * begun at `startSeq`; `tail` is every stored event `startSeq..lastSeq`, verbatim (≤ 1000). Sent

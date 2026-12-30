@@ -12,10 +12,11 @@ import type { Principal } from "../../auth/principal.js";
 import { type ManagedAgentAuthEnv, signedInMember } from "../../edge/auth.js";
 import { openAddress, openInstallLink } from "../../slack-api/bot-address.js";
 import { orgOf, slackOf, type ActorEnv } from "../../actors/addresses.js";
+import type { EdgeStamps } from "../../actors/slack/contract.js";
 import { besideHosts } from "../../deployment-region.js";
 import { appRequest } from "./app-requests.js";
 import { APP_GONE, type Delivery, slackDelivery, TOO_MANY, TOO_MANY_WAITING, UNKNOWN_ADDRESS, UNSIGNED, UNVERIFIED } from "./delivery.js";
-import { coloTeamOrgs, TEAM_ORG_TTL_MS, TeamOrgCache } from "./team-orgs.js";
+import { coloTeamOrgs, TEAM_ORG_TTL_MS, TeamOrgCache, type TeamLookup } from "./team-orgs.js";
 import { decodeInstallState, encodeInstallState, parseInteraction, parseSlackEnvelope, slackAuthorizeUrl, slackTeamLinkName } from "../../slack-api/web-api.js";
 
 export type SlackRouteEnv = ComputerEdgeEnv & ActorEnv;
@@ -44,7 +45,12 @@ const teamOrgs = new TeamOrgCache(TEAM_ORG_TTL_MS, Date.now, () =>
 
 /** The organization a workspace is linked to (null: none), through the cache. */
 async function teamOrg(env: SlackRouteEnv, teamId: string): Promise<string | null> {
-  return (await teamOrgs.get(teamId, () => routerOrg(env, teamId))).org;
+  return (await teamLookup(env, teamId)).org;
+}
+
+/** The same, with the layer that answered. */
+function teamLookup(env: SlackRouteEnv, teamId: string): Promise<TeamLookup> {
+  return teamOrgs.get(teamId, () => routerOrg(env, teamId));
 }
 
 /** Frees a workspace in the router, then forgets it in this isolate and colo. */
@@ -115,6 +121,7 @@ async function verified(request: Request, env: SlackRouteEnv, delivery: Delivery
 }
 
 async function events(request: Request, env: SlackRouteEnv, context: ExecutionContext): Promise<Response> {
+  const receivedAt = Date.now();
   const delivery = slackDelivery(env, request, "events", context);
   const raw = await verified(request, env, delivery);
   if (raw instanceof Response) return raw;
@@ -145,23 +152,26 @@ async function events(request: Request, env: SlackRouteEnv, context: ExecutionCo
   // Slack wants an answer within three seconds: the actor accepts after it.
   context.waitUntil(
     (async () => {
-      const org = await teamOrg(env, teamId);
+      const looked = await teamLookup(env, teamId);
+      const org = looked.org;
       if (!org) {
         delivery.end("unlinked");
         return console.warn(JSON.stringify({ level: "warn", event: "slack.team_unlinked", teamId }));
       }
       delivery.set({ org });
       if (parsed.kind === "revoked") return void delivery.end("revoked", { reason: await releaseRevoked(env, teamId, org) });
+      // The edge's times, for `ack.done`: what the wait before the actor has the message is made of.
       const e = { kind: "event" as const, id: eventId!, body: payload };
       let tries = 0;
-      const accept = (to: string) => retried(() => slackOf(env, to).accept(e), () => delivery.set({ tries: ++tries }));
-      if (!(await accept(org)).unlinked) return void delivery.end("accepted");
+      const accept = (to: string, edge: EdgeStamps) => retried(() => slackOf(env, to).accept({ ...e, edge }), () => delivery.set({ tries: ++tries }));
+      if (!(await accept(org, { receivedAt, lookedUpAt: Date.now(), lookup: looked.cached ?? "router" })).unlinked) return void delivery.end("accepted");
       // A remembered link was stale (the workspace was released or relinked): forgotten, and the routers asked again.
       await teamOrgs.forget(teamId);
       const now = await teamOrg(env, teamId);
       if (!now || now === org) return void delivery.end("unlinked", { reason: "stale_link" });
       delivery.set({ org: now });
-      if ((await accept(now)).unlinked) return void delivery.end("unlinked", { reason: "relinked_unlinked" });
+      // Its own lookup's time: the stale link's accept and the router's answer are no part of this one's way to the actor.
+      if ((await accept(now, { receivedAt, lookedUpAt: Date.now(), lookup: "router" })).unlinked) return void delivery.end("unlinked", { reason: "relinked_unlinked" });
       delivery.end("accepted", { reason: "relinked" });
     })().catch((error) => {
       delivery.end("failed", {}, error);

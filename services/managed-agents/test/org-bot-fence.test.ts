@@ -10,7 +10,7 @@ import { emptySummary } from "../src/actors/org/summary.js";
 import { reach, seesSession } from "../src/actors/org/who-may.js";
 import type { Summary } from "../src/actors/session-log/contract.js";
 import type { Sql } from "../src/durable/sql.js";
-import { member, withActor } from "./org.test.js";
+import { member, noGrants, withActor } from "./org.test.js";
 import { open, publish } from "./published-bot.js";
 
 /**
@@ -21,6 +21,7 @@ import { open, publish } from "./published-bot.js";
 
 const [PUB, WORK, DEEP, OWN, UNDER] = ["cs_0000000000000d01", "cs_0000000000000d02", "cs_0000000000000d03", "cs_0000000000000d04", "cs_0000000000000d05"] as const;
 const NEW = "cs_0000000000000d09";
+const OTHER = "cs_0000000000000d06";
 const MINE = conversationId(PUB, personKey("usr_a"));
 const agentOf = (p: Principal, id: string): Principal => ({ ...p, subject: id, kind: "agent", via: "agent", audiences: [], session: id });
 const boundary = { code: "refused", reason: "bot_boundary" };
@@ -206,3 +207,56 @@ it("a schedule's run beneath the bot acts as the bot", () =>
     const run = sql.exec<{ run_session: string }>("SELECT run_session FROM schedule_run WHERE run_session IS NOT NULL")[0]!.run_session;
     expect([at(run), subject(run)]).toEqual([WORK, `bot:${PUB}`]);
   }));
+
+describe("a repository a thread names", () => {
+  it("is reached with the bot's own grant beneath a published bot, with nothing once it takes no message, and with the organization's elsewhere", () =>
+    withActor("fence-reach", async (org, fakes, sql) => {
+      const asked: unknown[] = [];
+      const given = { installationId: "1", repositoryId: 101 };
+      fakes.canUse = { ...noGrants, repositoryForBot: async (...q) => (asked.push(q), q[2] === "read" ? given : null) };
+      await org.createSession(member("usr_a", "fence-reach"), { id: OWN });
+      publish(sql, PUB, "fence-reach", OWN);
+      expect(await org.reachOf(PUB, "acme/web", "read")).toEqual({ none: "bot_closed" });
+      expect(asked).toEqual([]);
+      open(sql, PUB);
+      expect(await org.createSession(agentOf(member("usr_a", "fence-reach"), PUB), { id: WORK, input: "Look" })).toMatchObject({ ok: true });
+      for (const id of [PUB, WORK]) expect([await org.reachOf(id, "acme/web", "read"), await org.reachOf(id, "acme/web", "write")]).toEqual([given, { none: "not_given" }]);
+      expect(asked).toEqual([PUB, PUB].flatMap((bot) => [[bot, "acme/web", "read"], [bot, "acme/web", "write"]]));
+      expect([await org.reachOf(OWN, "acme/web", "write"), await org.reachOf(NEW, "acme/web", "read")]).toEqual(["org", { none: "not_given" }]);
+      sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", PUB);
+      for (const id of [PUB, WORK]) expect(await org.reachOf(id, "acme/web", "read")).toEqual({ none: "bot_ended" });
+      expect(asked).toHaveLength(4);
+    }));
+
+  it("tells a published bot's thread of its pull request only where the bot may read, and a person's thread always", () =>
+    withActor("fence-pulls", async (org, fakes, sql) => {
+      const a = member("usr_a", "fence-pulls");
+      const url = (repo: string) => `https://github.com/acme/${repo}/pull/7`;
+      fakes.canUse = {
+        ...noGrants,
+        repositoryForBot: async (bot, name) => {
+          if (name === "acme/down") throw new Error("no answer");
+          return bot === PUB && name === "acme/web" ? { installationId: "1", repositoryId: 101 } : null;
+        },
+      };
+      await org.createSession(a, { id: OWN });
+      publish(sql, PUB, "fence-pulls", OWN);
+      open(sql, PUB);
+      publish(sql, OTHER, "fence-pulls", OWN);
+      open(sql, OTHER);
+      expect(await org.createSession(agentOf(a, PUB), { id: WORK, input: "Look" })).toMatchObject({ ok: true });
+      const threads = [["OWN", OWN], ["PUB", PUB], ["WORK", WORK], ["OTHER", OTHER]] as const;
+      let n = 0;
+      for (const [, sid] of threads)
+        for (const repo of ["web", "secret", "down"])
+          expect(await org.mutate(agentOf(a, sid), { name: "result.add", args: { resultId: `res_00000000000000${(n += 1) + 10}`, sid, kind: "pr", ref: url(repo), title: "Named" }, idem: `r${n}` })).not.toHaveProperty("error");
+      const scheduled = await org.mutate(a, { name: "schedule.set", args: { scheduleId: "sch_0000000000000001", sid: WORK, when: { type: "event", event: "pull_request.merged", resultId: "res_0000000000000018" }, action: { type: "turn" }, input: "Tell them" }, idem: "s1" });
+      expect(scheduled).not.toHaveProperty("error");
+      for (const repo of ["web", "secret", "down"])
+        await org.acceptPull({ url: url(repo), state: "merged", checks: null, title: "Its title", at: Date.now(), head: "a".repeat(40), draft: false });
+      expect(sql.exec("SELECT 1 FROM schedule_run")).toEqual([]);
+      const told = (sid: string) => sql.exec<{ ref: string; title: string; state: string | null; pull: string | null }>("SELECT ref, title, state, pull FROM result WHERE session_id = ? ORDER BY id", sid).map((r) => [r.title, r.state === "merged", r.pull?.includes("aaaa") ?? false]);
+      const [heard, not] = [["Its title", true, true], ["Named", false, false]];
+      expect(Object.fromEntries(threads.map(([name, sid]) => [name, told(sid)]))).toEqual({ OWN: [heard, heard, heard], PUB: [heard, not, not], WORK: [heard, not, not], OTHER: [not, not, not] });
+    }));
+});

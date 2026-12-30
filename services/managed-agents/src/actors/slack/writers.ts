@@ -4,6 +4,7 @@
 
 import { owed } from "../../durable/outbox.js";
 import { type Sql } from "../../durable/sql.js";
+import { conversationId } from "../org/contract.js";
 import { threads } from "./tables.js";
 
 /** The owed group of the one call that erases a deleted session's writer. */
@@ -14,10 +15,13 @@ export const writers = {
    * The writer of `session`, which is `candidate` when it had none. Null, with nothing stored, when it is deleted or
    * another session has the thread: for good, as neither is ever undone. Throws while nobody has the thread, which the
    * session may yet get, and for a candidate that was once another session's. In a transaction.
+   *
+   * For a published bot's place the session is told from the bot and the key (org/conversations.ts), and nothing of the
+   * main app's is read: two bots in one thread, and the main app beside them, are three sessions, each with its writer.
    */
-  claim(tx: Sql, key: string, session: string, candidate: string): string | null {
+  claim(tx: Sql, key: string, session: string, candidate: string, bot?: string): string | null {
     if (tx.exec("SELECT 1 FROM writer WHERE session_id = ? AND gone = 1", session).length) return null;
-    const holder = threads.sessionOf(tx, key);
+    const holder = bot === undefined ? threads.sessionOf(tx, key) : conversationId(bot, key);
     if (holder === undefined) throw new Error("no session has the thread yet");
     if (holder !== session) return null;
     tx.exec("INSERT INTO writer (session_id, id) VALUES (?, ?) ON CONFLICT DO NOTHING", session, candidate);
@@ -32,6 +36,10 @@ export const writers = {
   gone(tx: Sql, session: string): void {
     const { id } = tx.exec<{ id: string | null }>("INSERT INTO writer (session_id, gone) VALUES (?, 1) ON CONFLICT(session_id) DO UPDATE SET gone = 1 RETURNING id", session)[0]!;
     if (id) owed.add(tx, { group: eraseGroup(session), key: eraseGroup(session), call: "eraseWriter", body: { id }, schedule: { every: 60_000 } });
+  },
+  /** Only an absent row means a notice may go directly. A deletion leaves a row even before the first claim. */
+  forNotice(sql: Sql, session: string): string | null | undefined {
+    return sql.exec<{ id: string | null }>("SELECT CASE WHEN gone = 0 THEN id END AS id FROM writer WHERE session_id = ?", session)[0]?.id;
   },
   /** The writer of a session that is not deleted. */
   idOf(sql: Sql, session: string): string | undefined {

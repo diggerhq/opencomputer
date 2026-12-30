@@ -189,6 +189,12 @@ async function sendGroup(sql: Sql, group: string, send: (call: string, body: unk
       await send(row.call, row.body === null ? undefined : JSON.parse(row.body));
       sql.exec("DELETE FROM _owed WHERE n = ?", row.n);
     } catch (error) {
+      if (error instanceof NotYet) {
+        // Made due during the send: what it waits for may have come meanwhile.
+        if (state.due) continue;
+        sql.exec("UPDATE _owed SET at = ?, last_error = ? WHERE n = ?", Date.now() + error.waitMs, errorText(error), row.n);
+        return;
+      }
       const tries = row.tries + 1;
       const schedule = row.schedule ? (JSON.parse(row.schedule) as NonNullable<Owed["schedule"]>) : null;
       const step = schedule ? (Array.isArray(schedule) ? schedule[tries - 1] : (schedule.first?.[tries - 1] ?? schedule.every)) : tries < BACKOFF_TRIES ? (BACKOFF_MS[tries - 1] ?? BACKOFF_REST_MS) : undefined;
@@ -221,6 +227,19 @@ export class RetryAfter extends Error {
   constructor(
     message: string,
     readonly retryAfterMs: number,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * A call that cannot go before something else has happened: thrown by `send`, it goes again after `waitMs`, or once its
+ * group is made due. Nothing failed, so it costs no try, and nothing here ends it: the sender bounds the wait.
+ */
+export class NotYet extends Error {
+  constructor(
+    message: string,
+    readonly waitMs: number,
   ) {
     super(message);
   }

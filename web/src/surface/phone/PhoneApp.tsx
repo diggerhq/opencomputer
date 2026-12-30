@@ -6,6 +6,7 @@ import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { useHome, useS, useSurface } from '../hooks'
 import { Composer } from '../ui/Composer'
+import { SubscriptionNotice } from '../ui/SubscriptionNotice'
 import { usePath } from '../ui/home-row'
 import { I } from '../ui/icons'
 import { TRAY } from '../ui/pane-classes'
@@ -97,20 +98,23 @@ function NewBox({ focus }: { focus: boolean }) {
   const settings = useS((s) => s.startSettings)
   const bot = useS((s) => s.startBot)
   return (
-    <Composer
-      draftKey="new"
-      placeholder={bot ? BOT_PLACEHOLDER : 'A question or a fix…'}
-      // eslint-disable-next-line jsx-a11y/no-autofocus
-      autoFocus={focus}
-      // Started from New, the thread takes its place: back is where the person was before.
-      onSend={(text) => void (bot ? surface.startBot(text, { settings, replace: focus }) : surface.start(text, { open: true, draftKey: 'new', settings, replace: focus }))}
-      tools={
-        <div data-start-as className="flex min-w-0 items-center gap-1">
-          <StartAs />
-          <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
-        </div>
-      }
-    />
+    <>
+      <SubscriptionNotice />
+      <Composer
+        draftKey="new"
+        placeholder={bot ? BOT_PLACEHOLDER : 'A question or a fix…'}
+        // eslint-disable-next-line jsx-a11y/no-autofocus
+        autoFocus={focus}
+        // Started from New, the thread takes its place: back is where the person was before.
+        onSend={(text) => void (bot ? surface.startBot(text, { settings, replace: focus }) : surface.start(text, { open: true, draftKey: 'new', settings, replace: focus }))}
+        tools={
+          <div data-start-as className="flex min-w-0 items-center gap-1">
+            <StartAs />
+            <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
+          </div>
+        }
+      />
+    </>
   )
 }
 

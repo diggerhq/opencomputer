@@ -38,6 +38,13 @@ export interface AppendStats {
   spillsDue: number;
   /** The log's SQLite size after the commit. */
   storageBytes: number;
+  /**
+   * The log's clock (`Date.now()`, epoch ms) when `append` was called here, and when its turn at the write lock
+   * began. With the caller's own sent and answered stamps they split the round trip in three; two clocks, so the
+   * outer two carry their skew. Stamps only: nothing waits for them.
+   */
+  enteredAt?: number;
+  beganAt?: number;
 }
 
 export type AppendResult =
@@ -249,6 +256,8 @@ export interface SessionLogRpc {
   recover(input: RecoverInput): Promise<RecoverResult>;
   /** The current epoch's tail (the `epoch` frame's body); null for another organization's or session's log. */
   epochTail(identity: SessionLogIdentity): Promise<EpochTail | null>;
+  /** Stored evidence for a replaced Slack journal. Never supplied by the connecting host. */
+  slackJournal(identity: SessionLogIdentity): Promise<{ teamId: string; channelId: string; threadTs: string; createdAt: number; epoch: number; ack: number } | null>;
   /**
    * The latest `subagent.progress` values (never journaled): kept per running subagent, not
    * persisted past an eviction (a read then shows the started/ended values), ignored for an epoch
@@ -324,7 +333,7 @@ export type MessageProgress =
   | { is: "steered"; id: string; messageSeq: number; turnId: string }
   /** The running turn read the steer recorded at this sequence. */
   | { is: "read"; messageSeq: number }
-  /** A turn finished, or was cancelled before it began. Its steers no longer wait on it. */
-  | { is: "ended"; turnId: string }
-  /** Message `id` was taken back, or its answer started no turn. */
-  | { is: "over"; id: string };
+  /** A turn finished, or was cancelled before it began. Its steers no longer wait on it. `refused`: the model's provider refused it before it did anything. `cut`: it failed or was cancelled. */
+  | { is: "ended"; turnId: string; refused?: "insufficient_credits"; cut?: true }
+  /** Message `id` was taken back, its answer started no turn, or it was refused, with that code. */
+  | { is: "over"; id: string; refused?: string };

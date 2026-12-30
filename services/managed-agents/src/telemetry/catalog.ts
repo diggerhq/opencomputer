@@ -54,7 +54,12 @@ export const CATALOG = {
   'command.handled': gateway('command'),
   // Raw times, epoch ms: Slack's own of the message, the event received, the status asked for; `occurred_at`: confirmed. `dispatch_id`: the message's `tn_` id.
   // `by`: `person`, or `agent` for a post into the thread from another one, which no person waits on.
-  'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'requested_at'),
+  // `received_at` is the edge's clock for a person's message (the actor's for an agent's post, or under an edge from before the stamps).
+  // The way in, only for a message acknowledged as it is accepted (raw, epoch ms): `looked_up_at`, the edge's clock when the workspace's
+  // organization was known (`lookup`: memory | colo | router, the layer that answered; after a stale link, the second lookup's).
+  // Then the actor's clock: `constructed_at` (the object loaded: after `received_at` means it was asleep for this message),
+  // `entered_at` (`accept` began), `ready_at` (its `ready()` done). A Durable Object's clock stands still between I/O.
+  'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'looked_up_at', 'lookup', 'constructed_at', 'entered_at', 'ready_at', 'requested_at'),
   'links.resolved': gateway('count', 'timed_out', 'forwarded'),
   'dispatch.created': gateway('attempt'),
   // `wait_ms`: since the dispatch row was created (work 068); on the inbox path, since the entry was accepted.
@@ -98,9 +103,16 @@ export const CATALOG = {
   // A session's writer asked for at a dispatch (`kept` claimed | had_one | none: it holds no thread). `wanted`: the Computer's city;
   // `city`: where the one offered was made, of `made` tries. The share with `same_city` false is what a move of placement would show in.
   'thread.writer_claimed': gateway('kept', 'wanted', 'city', 'same_city', 'made'),
-  // A session's turn was announced to a writer that is not its own: `reason` retired (its session was deleted) | session | thread.
-  'thread.open_refused': gateway('reason'),
+  // A published bot's token lookup failed. The call will be retried.
+  'thread.bot_lookup_failed': gateway(),
+  // An open after its root wait ended (no_place), or a writer that refused the binding (retired, session, thread).
+  'thread.open_refused': gateway('reason', 'public_turn_id'),
+  // A post the writer would not send, for good: `code` Slack's, or wrong_place | not_held (it names a place that is not the writer's, or one it does not write).
+  'thread.post_refused': gateway('method', 'code'),
+  'slack.bot_notice_refused': gateway('method', 'code'),
   'thread.card_refused': gateway('gateway_session_id', 'card_id', 'reason'),
+  // A call of a bot's turn that no `open` told the place of (`PLACE_MS`): not sent, and lost.
+  'thread.no_place': gateway('gateway_session_id', 'public_turn_id', 'waited_ms'),
   // A read of the session's log failed (design 029 S4, catch-up). The feed reads again, slower each time: a writer
   // that never reads its log is this event again and again, and no `thread.caught_up`.
   'thread.log_unread': gateway('epoch', 'seq'),
@@ -119,7 +131,7 @@ export const CATALOG = {
   'slack.delivery': gateway('route', 'result', 'reason', 'app', 'kind', 'dm', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),
   // One per Slack message the actor accepted, once it is settled (work 216; actors/slack/durable-object.ts): `result`
   // turn (SessionLog took it: started or queued; with session_key) | command | ignored | refused | failed (the queue gave
-  // up). `reason`: ignored other_team|not_addressed|empty|duplicate; refused not_member|forbidden|inbox_full|
+  // up). `reason`: ignored other_team|not_addressed|empty|duplicate|for_another_app; refused not_member|forbidden|inbox_full|
   // use_conversation|bot_closed|bot_ended|bot_suspended|not_in_audience|not_found|idempotency_conflict|session_<code>; command the command; failed gave_up. Codes outside
   // [a-z0-9_] are `other`. `addressed` dm|mention|thread (a reply in a thread the app runs)|none. `surface_event_id`
   // joins it to `slack.delivery`. Never text, channel or person.
@@ -219,6 +231,7 @@ export const CATALOG = {
   'mirror.batch': host('events', 'first_seq', 'last_seq', 'oldest_age_ms', 'newest_age_ms', 'resent', 'urgent', 'held_ms'),
   // One per journal-ack covering a sent batch (Q3): the DO commit round trip and end-to-end age at the DO.
   'mirror.ack': host('seq', 'batches', 'events', 'commit_ms', 'age_ms'),
+  'mirror.retired': host('epoch', 'last_seq', 'unstored_tail'),
   // One per frame held for an epoch adoption, when it goes (Q6); duration_ms = held → released.
   'api.held': host('asked'),
   // One per session per stale epoch seen (Q6).
@@ -337,9 +350,13 @@ export const CATALOG = {
   // do_ack_ms received → ack sent (acked batches). Workers clocks stand still during synchronous
   // work, so the do_* spans count awaits (I/O, the chain), not CPU: DO CPU comes from Cloudflare GraphQL
   // (durableObjectsInvocationsAdaptiveGroups sum.cpuTime).
+  // append_ms in three, from the log's two stamps (its clock, so log_in_ms and log_out_ms carry the skew, clamped
+  // at 0): log_in_ms sent → `append` called in the log; log_queue_ms called → its turn at the log's write lock;
+  // log_out_ms its turn → the answer back here. do_sessions_out: other sessions of this Computer with an append
+  // out when this one was sent.
   'sessionlog.append': gateway(
     'epoch', 'events', 'turns', 'ended', 'append_ms', 'commit_lag_ms_max', 'commit_lag_ms_min', 'refused',
-    'do_chain_wait_ms', 'do_pre_ms', 'do_post_ms', 'do_ack_ms',
+    'do_chain_wait_ms', 'do_pre_ms', 'do_post_ms', 'do_ack_ms', 'do_sessions_out', 'log_in_ms', 'log_queue_ms', 'log_out_ms',
     'store_ms', 'rows', 'dupes', 'mismatches', 'bytes', 'spills_sync', 'spill_sync_bytes', 'spill_sync_ms', 'spills_due',
     'refolded', 'refold_ms', 'storage_bytes',
   ),
@@ -347,8 +364,10 @@ export const CATALOG = {
   'sessionlog.spill': gateway('spills', 'spill_bytes', 'spill_ms_max', 'failed'),
   // Q6, one per occurrence. kind gap_4010 (host closed 4010) | stale_epoch (a stale batch, the epoch resent) |
   // recover_alarm (the recover alarm acted; reason host_gone|runner_stopped) | session_recovered | epoch_sent (reason
-  // recover|stale|hello) | tail_retry (an epochTail read failed). duration_ms and outcome where the step has them.
-  'sessionlog.recovery': gateway('kind', 'reason', 'sessions', 'deferred', 'events', 'epoch', 'attempt', 'final'),
+  // recover|stale|hello) | tail_retry (an epochTail read failed) | journal_retired (a replaced Slack session's journal refused,
+  // unstored_tail events never stored; reason, the proof: successor|other|no_row) | journal_kept (a rowless journal not proven
+  // retired; reason no_origin|log_differs|canonical|successor_differs|row_changed|error). duration_ms and outcome where the step has them.
+  'sessionlog.recovery': gateway('unstored_tail', 'kind', 'reason', 'sessions', 'deferred', 'events', 'epoch', 'attempt', 'final'),
   // One per outage seen by the API: the first 503 computer_unavailable → the host's hello (Q4).
   'computer.unavailable': gateway('wait_ms'),
   // One per POST /v1/computer/tickets (Q5): result minted | api_key_required | project_key | not_configured | invalid |

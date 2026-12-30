@@ -15,15 +15,17 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import type { Subject } from "../../auth/subject.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
-import { type GrantsAfter, type StartSpec } from "../computer/contract.js";
+import { type GrantsAfter, type RepositoryRights, type StartSpec } from "../computer/contract.js";
 import type { BotAudience } from "../../api-objects/bot.js";
 import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type GrantWrite, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Refusal, type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
-import { askStart, gave, GIVE_CALL, toGive, type AskKind } from "./asks.js";
-import { audienceOfBot, closedTo, subjectOf } from "./bot-state.js";
+import type { GrantKind } from "../../api-objects/bot.js";
+import { macOf } from "../../crypto/seal.js";
+import { askStart, gave, GIVE_CALL, toGive } from "./asks.js";
+import { audienceOfBot, closedOf, closedTo, subjectOf } from "./bot-state.js";
 import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as grants from "./bot-grants.js";
 import * as bots from "./bots.js";
@@ -40,7 +42,7 @@ import { runSchedules } from "./schedules.js";
 import { completeFolded, START_PURGE, STEPS, turnless } from "./schema.js";
 import * as sessions from "./sessions.js";
 import * as surfaces from "./surfaces.js";
-import { slackSurface, type SurfaceSpec } from "../../ids/surface-ids.js";
+import { slackSurface, surfaceIdForNow, type SurfaceSpec } from "../../ids/surface-ids.js";
 import { ciSettings } from "./ci-settings.js";
 import { accessOf } from "./access.js";
 import { sessionCreatedFact, shareFact } from "./session-analytics.js";
@@ -48,10 +50,11 @@ import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { checkIn } from "./check-in.js";
 import { PRIVATE_DUE, privateBots } from "./bot-state.js";
-import { convertBots } from "./conversations.js";
+import { convertBots, slackPlaceOf } from "./conversations.js";
 import { runMutation } from "./mutations/run.js";
 import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, dismissOf, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
+import { readNeed } from "./needs.js";
 import { readSession, type SessionRec } from "./records.js";
 import { HELD_DUE, releaseHeld } from "./unattended.js";
 import { transact, wokenBy, type PublishOwed, type Tx, type WakeOwed } from "./tx.js";
@@ -63,6 +66,8 @@ import * as work from "./work.js";
 export type { OrgOut } from "./out.js";
 
 export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & MembersEnv & {
+  /** For the digest a repeated write of a bot's secret is known by (writeGrant). */
+  BLUE_CHANNEL_ENCRYPTION_KEY?: string;
   SERVERLESS_AGENTS_DB?: D1Database;
   /** The edge's AccountDurableObject, addressed by the organization's id: GitHub tokens. */
   ACCOUNTS?: DurableObjectNamespace;
@@ -136,6 +141,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const session = sessions.apiSession(sql, s);
         const scheduledBy = scheduledThread(sql, s.run_of);
         const bot = s.subject?.slice("bot:".length);
+        const at = bot === undefined ? null : slackPlaceOf(s);
+        const place = at ? { id: surfaceIdForNow(s.id, "slack", s.conversation_key!), thread: { team: at.team, channel: at.channel, ts: at.thread, bot: bot! } } : null;
         const spec: StartSpec = {
           session,
           settings: session.settings,
@@ -143,6 +150,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
           role: s.role === "actor" ? { name: "actor" } : null,
           ...(scheduledBy ? { scheduledBy } : {}),
           bot: bot ? { id: bot, name: readSession(sql, bot)?.title ?? null } : null,
+          ...(place ? { place } : {}),
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
           ...(body.idle === true ? { idle: true as const } : {}),
@@ -161,6 +169,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         // A stand-in (schema `standIn`) has no machine to tell.
         if (!s || s.machine === "") return;
         return this.out.computer(s.machine).setSurfaces(sessionId, surfaces.surfacesOf(sql, sessionId));
+      }
+      case "Computer.endBot": {
+        const bot = readSession(sql, sessionId);
+        // After a write that was let in just before the end: what it gives is taken back too.
+        return bot?.machine ? this.inTurn(bot.id, () => this.out.computer(bot.machine).endBot(bot.id)) : undefined;
       }
       case "Computer.stop":
         if (body.machine === "") return;
@@ -196,6 +209,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         // minutes at the most (bot-apps.ts, rowOf), then `unknown`, which is forgotten here at the next try.
         if (!gone.ok) throw new Error(gone.code);
         return;
+      }
+      case "Slack.askOwner": {
+        const need = readNeed(sql, body.needId as string);
+        const bot = readSession(sql, sessionId);
+        // Answered in the app meanwhile, or out of date: nothing is asked any more.
+        if (!bot || need?.state !== "open") return;
+        return this.out.slack().askOwner(platformPrincipal(this.org), { bot: bot.id, owner: bot.owner, needId: need.id, what: need.what });
       }
       case "Slack.announce": {
         // A bot is not a thread in Slack (design 028 4.5).
@@ -592,7 +612,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return work.result(this.sql, p, id);
   }
 
-  async askStart(p: Principal, sessionId: string, kind: AskKind): Promise<Reply<AskStart>> {
+  async askStart(p: Principal, sessionId: string, kind: GrantKind): Promise<Reply<AskStart>> {
     this.seen(p);
     return askStart(this.sql, p, sessionId, kind);
   }
@@ -737,6 +757,15 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return bots.forSlack(this.sql, p, bot, act);
   }
 
+  async takeFromSlack(p: Principal, m: Parameters<OrgRpc["takeFromSlack"]>[1]): ReturnType<OrgRpc["takeFromSlack"]> {
+    this.seen(p);
+    const { trace: _trace, ...said } = m;
+    const hash = await hashOf({ by: p.subject, ...said });
+    const taken = bots.takeFromSlack(this.sql, Date.now(), p, m, hash);
+    this.flush();
+    return taken;
+  }
+
   async botGrants(p: Principal, id: string): ReturnType<OrgRpc["botGrants"]> {
     this.seen(p);
     // Its `rev` is of before the list is read: a change made in between makes a write from this list late, never early.
@@ -746,15 +775,17 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async writeGrant(p: Principal, w: GrantWrite, edge: Parameters<OrgRpc["writeGrant"]>[2]): ReturnType<OrgRpc["writeGrant"]> {
     this.seen(p);
-    const hash = await hashOf(w);
+    // Kept with the answer for a repeat to be told from another write, so not a digest that a value can be guessed against.
+    const secret = w.op === "put" ? w.secret : undefined;
+    const hash = await hashOf(secret ? { ...w, secret: { ...secret, value: await macOf(secret.value, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "bot-secret-write") } } : w);
     return this.inTurn(w.bot, async () => {
       const bot = bots.grantable(this.sql, p, w.bot, w.op === "put");
       if ("ok" in bot) return bot;
       const before = grants.beforeWrite(this.sql, p, bot, w, edge.idem, hash);
       if (before) return before;
       const computer = this.out.computer(bot.machine!);
-      const entry = { bot: bot.id, kind: w.kind, id: w.id };
-      const out = w.op === "put" ? await computer.putBotGrant({ ...entry, owner: bot.owner, ...(w.tools ? { tools: w.tools } : {}), ...(w.rights ? { rights: w.rights } : {}) }) : await computer.removeBotGrant(entry);
+      const entry = { bot: bot.id, owner: bot.owner, kind: w.kind, id: w.id, via: p.via };
+      const out = w.op === "put" ? await computer.putBotGrant({ ...entry, ...(w.secret ? { secret: w.secret } : {}), ...(w.tools ? { tools: w.tools } : {}), ...(w.rights ? { rights: w.rights } : {}) }) : await computer.removeBotGrant(entry);
       return this.settle((tx) => grants.afterWrite(tx, p, w, out, edge.idem, hash));
     });
   }
@@ -911,6 +942,21 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async acceptPull(pub: PullPub): Promise<void> {
     work.acceptPull(this.sql, Date.now(), pub);
     this.flush();
+    // Anyone's agent names any URL, so a published bot's thread hears only of a repository the bot may read (design 031 3.2).
+    // After the people's threads, which wait for no computer; one that cannot be asked is told nothing.
+    const [owner, repo] = pub.url.split("/").slice(3);
+    const may = new Set<string>();
+    for (const id of work.pullOnBots(this.sql, pub.url)) {
+      try {
+        const reach = await this.reachOf(id, `${owner}/${repo}`, "read");
+        if (typeof reach === "object" && "repositoryId" in reach) may.add(id);
+      } catch (error) {
+        console.error(JSON.stringify({ level: "error", event: "org.pull_reach_failed", session: id, message: error instanceof Error ? error.message : String(error) }));
+      }
+    }
+    if (may.size === 0) return;
+    work.acceptPull(this.sql, Date.now(), pub, may);
+    this.flush();
   }
 
   async access(sessionId: string): Promise<Access | null> {
@@ -923,6 +969,17 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async subjectOf(sessionId: string): Promise<Subject> {
     return subjectOf(this.sql, sessionId);
+  }
+
+  async reachOf(sessionId: string, fullName: string, rights: RepositoryRights): ReturnType<OrgRpc["reachOf"]> {
+    const subject = subjectOf(this.sql, sessionId);
+    if (subject.kind === "owner") return "org";
+    if (subject.kind === "none") {
+      const s = readSession(this.sql, sessionId);
+      return { none: (s && closedOf(this.sql, s)) ?? "not_given" };
+    }
+    const given = await this.out.computer(readSession(this.sql, subject.bot)!.machine!).repositoryForBot(subject.bot, fullName, rights);
+    return given ?? { none: "not_given" };
   }
 
   async dead(): Promise<Dead[]> {

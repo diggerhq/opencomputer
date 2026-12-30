@@ -285,22 +285,6 @@
    }
   },
   {
-   "at": 541,
-   "out": "call",
-   "n": 5,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.2",
-    "chunks": [
-     {
-      "type": "markdown_text",
-      "text": " word2"
-     }
-    ]
-   }
-  },
-  {
    "at": 580,
    "in": "delta",
    "delta": {
@@ -313,15 +297,6 @@
     },
     "at": 1792972800580,
     "sessionId": "cs#1"
-   }
-  },
-  {
-   "at": 581,
-   "out": "result",
-   "n": 5,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {
@@ -440,19 +415,9 @@
    }
   },
   {
-   "at": 1140,
-   "in": "source",
-   "what": {
-    "t": "block",
-    "phase": "end",
-    "id": "tu_1",
-    "kind": "tool"
-   }
-  },
-  {
-   "at": 1141,
+   "at": 1100,
    "out": "call",
-   "n": 6,
+   "n": 5,
    "method": "chat.appendStream",
    "args": {
     "channel": "C1",
@@ -460,7 +425,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": " word3 word4 word5 "
+      "text": " word2 word3 word4 word5 "
      },
      {
       "type": "task_update",
@@ -472,12 +437,22 @@
    }
   },
   {
-   "at": 1181,
+   "at": 1140,
    "out": "result",
-   "n": 6,
+   "n": 5,
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 1140,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_1",
+    "kind": "tool"
    }
   },
   {
@@ -524,9 +499,9 @@
    }
   },
   {
-   "at": 1741,
+   "at": 1700,
    "out": "call",
-   "n": 7,
+   "n": 6,
    "method": "chat.appendStream",
    "args": {
     "channel": "C1",
@@ -542,9 +517,9 @@
    }
   },
   {
-   "at": 1781,
+   "at": 1740,
    "out": "result",
-   "n": 7,
+   "n": 6,
    "ok": true,
    "value": {
     "ok": true
@@ -562,7 +537,7 @@
   {
    "at": 2880,
    "out": "call",
-   "n": 8,
+   "n": 7,
    "method": "chat.postMessage",
    "args": {
     "channel": "C1",
@@ -601,7 +576,7 @@
   {
    "at": 2880,
    "out": "call",
-   "n": 9,
+   "n": 8,
    "method": "chat.stopStream",
    "args": {
     "channel": "C1",
@@ -620,7 +595,7 @@
   {
    "at": 2920,
    "out": "result",
-   "n": 9,
+   "n": 8,
    "ok": true,
    "value": {
     "ok": true
@@ -716,7 +691,7 @@
   {
    "at": 3380,
    "out": "result",
-   "n": 8,
+   "n": 7,
    "ok": true,
    "value": {
     "ok": true,
@@ -726,7 +701,7 @@
   {
    "at": 3380,
    "out": "call",
-   "n": 10,
+   "n": 9,
    "method": "agents.sessions.setStatus",
    "args": {
     "channel_id": "C1",
@@ -739,7 +714,7 @@
   {
    "at": 3380,
    "out": "call",
-   "n": 11,
+   "n": 10,
    "method": "chat.startStream",
    "args": {
     "channel": "C1",
@@ -760,7 +735,7 @@
   {
    "at": 3420,
    "out": "result",
-   "n": 10,
+   "n": 9,
    "ok": true,
    "value": {
     "ok": true
@@ -769,7 +744,7 @@
   {
    "at": 3420,
    "out": "result",
-   "n": 11,
+   "n": 10,
    "ok": true,
    "value": {
     "ok": true,
@@ -799,6 +774,38 @@
     },
     "at": 1792972803500,
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3500,
+   "out": "call",
+   "n": 11,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.4",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(npm test)",
+      "status": "complete",
+      "output": "12 passed"
+     },
+     {
+      "type": "markdown_text",
+      "text": "more0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 3540,
+   "out": "result",
+   "n": 11,
+   "ok": true,
+   "value": {
+    "ok": true
    }
   },
   {
@@ -878,29 +885,6 @@
   },
   {
    "at": 3980,
-   "out": "call",
-   "n": 12,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.4",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#3",
-      "title": "Bash(npm test)",
-      "status": "complete",
-      "output": "12 passed"
-     },
-     {
-      "type": "markdown_text",
-      "text": "more0 more1 more2 more3 more4 more5"
-     }
-    ]
-   }
-  },
-  {
-   "at": 3980,
    "in": "delta",
    "delta": {
     "type": "message.delta",
@@ -912,15 +896,6 @@
     },
     "at": 1792972803980,
     "sessionId": "cs#1"
-   }
-  },
-  {
-   "at": 4020,
-   "out": "result",
-   "n": 12,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {
@@ -936,6 +911,31 @@
     },
     "at": 1792972804060,
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4100,
+   "out": "call",
+   "n": 12,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.4",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " more1 more2 more3 more4 more5 more6 more7"
+     }
+    ]
+   }
+  },
+  {
+   "at": 4140,
+   "out": "result",
+   "n": 12,
+   "ok": true,
+   "value": {
+    "ok": true
    }
   },
   {
@@ -1080,7 +1080,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": " more6 more7 "
+      "text": " "
      }
     ],
     "blocks": [

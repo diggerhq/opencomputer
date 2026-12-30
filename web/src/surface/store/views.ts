@@ -238,8 +238,16 @@ export function pageOf(rows: Rows, me: string, sid: string): string {
   return t?.parentSession && t.conversation === `user:${me}` && derive.isConversation(ix, sid) ? t.parentSession : sid
 }
 
-/** The teammate's published bot whose conversation with the caller this is, else null: they are never sent a row of the bot. */
+/**
+ * The teammate's published bot whose conversation with the caller this is, else null: they are never sent a row of the
+ * bot. Not a direct message in Slack: the bot's page shows their chat with it here, and that one is read on its own.
+ */
 export function theirBotOf(rows: Rows, me: string, sid: string): string | null {
+  return rows.session.get(sid)?.conversation?.startsWith('slack:') ? null : withTheirs(rows, me, sid)
+}
+
+/** The same, wherever they talk. */
+function withTheirs(rows: Rows, me: string, sid: string): string | null {
   const t = rows.session.get(sid)
   return t?.parentSession && t.owner.id !== me && !rows.session.has(t.parentSession) && derive.holderOf(ixOf(rows), t) === me ? t.parentSession : null
 }
@@ -320,7 +328,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     bot,
     standIn: session.wasTrack != null && session.machine === '',
     under,
-    shared: theirBotOf(rows, me, sid) !== null || visitorOf(rows, me, sid) !== null,
+    shared: withTheirs(rows, me, sid) !== null || visitorOf(rows, me, sid) !== null,
     done,
     outcome: done ? (session.outcome ?? 'done') : null,
     earlier: state === 'earlier',
@@ -384,6 +392,20 @@ export function listView(rows: Rows, me: string, more: { earlier: number; done: 
     needsYou: homeView(rows, me).needsYou.length,
   }
   lists.set(rows, { me, more, view })
+  return view
+}
+
+const teams = new WeakMap<Rows, { me: string; view: ThreadView[] }>()
+
+// Team (work 221): teammates' open top-level threads the person may open, newest activity first. Access, not
+// presence: they never reach Home, the needs or the badge, and only show in the list in Team mode.
+export function teamView(rows: Rows, me: string): ThreadView[] {
+  const hit = teams.get(rows)
+  if (hit && hit.me === me) return hit.view
+  const ix = ixOf(rows)
+  const theirs = ix.top.filter((t) => t.owner.id !== me && !t.bot && !derive.isDone(t) && !derive.isConversation(ix, t.id))
+  const view = views(rows, me, [...theirs].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt)).slice(0, 30))
+  teams.set(rows, { me, view })
   return view
 }
 

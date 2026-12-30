@@ -4,8 +4,9 @@
 import type { Dispatch } from "../../durable/dispatch.js";
 import { owed } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
-import { THREAD_GROUP, type ThreadPost } from "./contract.js";
+import { THREAD_GROUP, type ThreadPost, type ThreadState } from "./contract.js";
 import { named } from "./slack-thread.js";
+import { samePlace } from "./store.js";
 
 /** A post's waits between tries, or Slack's Retry-After when longer: about nine minutes in all, as the Slack actor's. */
 const SCHEDULE = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
@@ -24,10 +25,30 @@ export function owePost(sql: Sql, post: ThreadPost): void {
   owed.add(sql, { group: name === undefined ? THREAD_GROUP : `${THREAD_GROUP}:${name}`, ...(name === undefined ? {} : { key: name }), call: "post", body: post, schedule: SCHEDULE });
 }
 
-/** Whether a post was taken before: still owed, or known to be sent. One with no key can be made twice, so it is not remembered. */
-export function took(sql: Sql, { key }: ThreadPost): boolean {
-  if (key === undefined) return false;
-  return owed.has(sql, `post:${key}`) || sql.exec("SELECT 1 FROM _created WHERE key = ?", `post:${key}`).length > 0;
+/**
+ * Why a post is not this writer's to send, or undefined. What the writer stored says where it writes and as whom; what
+ * the caller says is only compared with it. The main app's posts to a thread its runner writes are answered as they
+ * always were (`not_holder`), before anything is compared.
+ */
+export function misplaced(state: ThreadState | null, { org, thread, args }: ThreadPost): "wrong_place" | "not_held" | undefined {
+  if (thread.bot === undefined && state?.thread.bot === undefined && state?.holder !== "platform") return undefined;
+  const elsewhere = (named: unknown, own: string | null) => typeof named === "string" && named !== own;
+  if (!state || state.org !== org || !samePlace(state.thread, thread) || elsewhere(args.channel, state.thread.channel)) return "wrong_place";
+  if (thread.bot !== undefined && thread.ts !== null && elsewhere(args.thread_ts, thread.ts)) return "wrong_place";
+  return state.holder === "platform" ? undefined : "not_held";
+}
+
+/**
+ * Whether a post was taken before: still owed, or sent. One with no key can be made twice, so it is not remembered.
+ * A bot's that is in Slack is `said`. One whose tries ended with no answer of Slack's is not taken: owed again under its
+ * key, it is looked for before it is posted. The main app's is taken either way, as it always was.
+ */
+export function took(sql: Sql, { key, thread }: ThreadPost): "taken" | "said" | undefined {
+  if (key === undefined) return undefined;
+  if (owed.has(sql, `post:${key}`)) return "taken";
+  const sent = sql.exec<{ id: string | null }>("SELECT id FROM _created WHERE key = ?", `post:${key}`)[0];
+  if (thread.bot === undefined) return sent && "taken";
+  return sent?.id ? "said" : undefined;
 }
 
 /** Send one; the code when Slack refuses it for good. */

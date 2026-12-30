@@ -64,4 +64,28 @@ export const STEPS: ((sql: Sql) => void)[] = [
   (sql) => sql.exec("CREATE TABLE bot_notices (attempt TEXT NOT NULL, place TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (attempt, place))"),
   // The messages a bot's app asked Slack about and got its answer to (bot-heard.ts), taken or not: each once.
   (sql) => sql.exec("CREATE TABLE bot_heard (attempt TEXT NOT NULL, channel TEXT NOT NULL, ts TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (attempt, channel, ts))"),
+  // Whom a message is for where a bot's app is in Slack too (whom.ts): each app a message named and whether it took it, and the answer given for a message.
+  (sql) => {
+    sql.exec("CREATE TABLE named (channel TEXT NOT NULL, ts TEXT NOT NULL, app TEXT NOT NULL, key TEXT NOT NULL, place INTEGER NOT NULL, state TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (channel, ts, app))");
+    sql.exec("CREATE INDEX named_key ON named (key, ts)");
+    sql.exec("CREATE INDEX named_ts ON named (ts)");
+    sql.exec("CREATE TABLE whom (channel TEXT NOT NULL, ts TEXT NOT NULL, key TEXT NOT NULL, apps TEXT NOT NULL, missed INTEGER NOT NULL, PRIMARY KEY (channel, ts))");
+    sql.exec("CREATE INDEX whom_ts ON whom (ts)");
+    sql.exec("CREATE INDEX whom_missed ON whom (key, ts) WHERE missed = 1");
+  },
+  // Where in Slack a published bot's conversation is, as its app last took a message there (bot-heard.ts). `offered`: the message its log was last given, `read_to`: the last one taken.
+  (sql) => sql.exec("CREATE TABLE bot_place (session_id TEXT PRIMARY KEY, attempt TEXT NOT NULL, channel TEXT NOT NULL, offered TEXT NOT NULL, read_to TEXT, at INTEGER NOT NULL)"),
+  // Under which message a published bot answers: a waiting one, and `turn`, the one that runs. Null: at the top level of a direct message. `told`: the machine's states it was told of while it waits.
+  (sql) => {
+    sql.exec("ALTER TABLE marks ADD COLUMN under TEXT");
+    sql.exec("ALTER TABLE marks ADD COLUMN told TEXT NOT NULL DEFAULT ''");
+    sql.exec("ALTER TABLE bot_place ADD COLUMN under TEXT");
+    sql.exec("ALTER TABLE bot_place ADD COLUMN turn TEXT");
+    sql.exec("CREATE INDEX bot_place_at ON bot_place (at)");
+  },
+  // Who can read a published bot's conversation (bot-lines.ts): the line that says so, empty once it is in Slack or there is nobody to tell, and whether the bot answered there yet.
+  (sql) => {
+    sql.exec("ALTER TABLE bot_place ADD COLUMN readers TEXT");
+    sql.exec("ALTER TABLE bot_place ADD COLUMN answered INTEGER NOT NULL DEFAULT 0");
+  },
 ];

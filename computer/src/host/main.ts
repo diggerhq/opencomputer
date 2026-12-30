@@ -375,7 +375,7 @@ const link = gatewayLink({
   url: () => identity.gatewayUrl,
   token: () => identity.token,
   // `published-bots` only with containers: nothing else keeps a bot's session from what is a person's (start-session.ts).
-  hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover', 'typed-input', ...(sandbox ? ['published-bots'] : [])], hostId: identity.hostId, version: VERSION,
+  hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover', 'typed-input', 'journal-retired', ...(sandbox ? ['published-bots'] : [])], hostId: identity.hostId, version: VERSION,
     sessions: [...runners.values()].flatMap((r) => (r.report ? [gatewayReport(r.report)] : [])), profiles: subs.profiles(), journals: api.journals() }),
   message: (m) => void onGateway(m).catch((e) => log.error('gateway message', m.t, e)),
   closed: (code) => (tokens.unlinked(), void updateOnClose(code, HOST_RUN)),
@@ -439,9 +439,9 @@ async function onGateway(m: GatewayToHost) {
     }
     case 'people': return org.peopleChanged(m);
     case 'secrets': {
-      // A session without a runner gets them with its next start.
+      // A session without a runner gets them with its next start, one whose start is under way with that (secret-sets.ts).
       const r = runners.find(m);
-      if (r) send(r.sock, { t: 'secrets', secrets: m.secrets } satisfies HostToRunner);
+      if (r) send(r.sock, { t: 'secrets', secrets: api.secrets(m.sessionId) ?? m.secrets } satisfies HostToRunner);
       return;
     }
     case 'connection-granted': {

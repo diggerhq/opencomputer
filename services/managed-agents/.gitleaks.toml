@@ -11,7 +11,7 @@ paths = ['''test/fixtures/calvin/wire-auth-vectors\.json$''']
 # Matched on the whole line, with no path condition: gitleaks skips a file
 # outright when an allowlist names its path.
 [[allowlists]]
-description = "fake keys, tokens and signing secrets in tests; the sha256 of the Xray release the exit image downloads"
+description = "fake keys, tokens and signing secrets in tests; the sha256 of the Xray release the exit image downloads; ids of Composio sign-in configurations, which open nothing without the project's key"
 regexTarget = "line"
 regexes = [
   '''"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=?"''',
@@ -19,5 +19,6 @@ regexes = [
   '''Bearer sk_fixture''',
   '''"sk_live_abcdefghijkl", `ghp_\$\{"a"\.repeat\(36\)\}`''',
   '''idempotencyKey: "countability-\d"''',
+  '''authConfig: "ac_[A-Za-z0-9_-]{12}" \},$''',
   '''ARG XRAY_SHA256=[0-9a-f]{64}''',
 ]

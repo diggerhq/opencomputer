@@ -109,12 +109,12 @@ export type Fakes = {
   /** The attachments' store (work 126); absent: none is bound. */
   attachments?: Attachments;
   /** What published bots can use, as the Computer keeps it; absent: nothing. */
-  canUse?: Pick<ComputerRpc, "botGrants" | "givableToBot" | "putBotGrant" | "removeBotGrant">;
+  canUse?: Pick<ComputerRpc, "botGrants" | "repositoryForBot" | "givableToBot" | "putBotGrant" | "removeBotGrant" | "endBot">;
   /** A session's events; absent: it has no log. */
   events?: (sessionId: string, query: EventsQuery) => Promise<EventsPage>;
 };
 
-export const noGrants: NonNullable<Fakes["canUse"]> = { botGrants: async () => [], givableToBot: async () => null, putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }) };
+export const noGrants: NonNullable<Fakes["canUse"]> = { botGrants: async () => [], repositoryForBot: async () => null, givableToBot: async () => null, putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }), endBot: async () => undefined };
 
 /** Run `fn` on the Org named `name`, every call out replaced by a recorder. */
 export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fakes: Fakes, sql: Sql) => Promise<T>, fakes: Fakes = { calls: [] }): Promise<T> {
@@ -124,7 +124,7 @@ export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fak
     const out: OrgOut = {
       computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null }, ...(fakes.canUse ?? noGrants) }),
       log: (id) => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
-      slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify"), sessionGone: rec("Slack.sessionGone"), dropBotApp: async () => ({ ok: true }) }),
+      slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify"), sessionGone: rec("Slack.sessionGone"), dropBotApp: async () => ({ ok: true }), askOwner: rec("Slack.askOwner") }),
       live: () => ({ publish: async (stream, frame) => (fakes.calls.push(["Live.publish", stream, frame]), { head: "" }) }),
       created: rec("usage.created"),
       installationIndexed: rec("installation.indexed"),
@@ -1052,6 +1052,15 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       await org.acceptMachine({ machine: "echo", state: "ready", revision: 1, previews: [] });
       await org.drain();
       expect(fakes.calls.filter((c) => c[0] === "Slack.notify")).toEqual([["Slack.notify", { kind: "machine", state: "ready", threadKeys: ["T1:C1:1.2"] }]]);
+      // A published bot's conversation there, by its session: one with a turn, and not one that is idle.
+      const [busy, idle] = ["cs_0000000000000071", "cs_0000000000000072"];
+      for (const id of [busy, idle]) await org.createSession(a, { id, input: "Hello" });
+      sql.exec("UPDATE session SET conversation_key = 'slack:T1:C1:' || id WHERE id IN (?, ?)", busy, idle);
+      await org.acceptSummary(pub(busy!, 1, { status: "running" }));
+      await org.acceptSummary(pub(idle!, 1, { status: "idle", inbox: [] }));
+      await org.acceptMachine({ machine: "echo", state: "waking", revision: 2, previews: [] });
+      await org.drain();
+      expect(fakes.calls.filter((c) => c[0] === "Slack.notify").at(-1)).toEqual(["Slack.notify", { kind: "machine", state: "waking", threadKeys: ["T1:C1:1.2"], conversations: [busy] }]);
     });
   });
 });

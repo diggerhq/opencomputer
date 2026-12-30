@@ -14,7 +14,7 @@ function rig(o: { person?: string; cold?: boolean; container?: boolean; follow?:
   const did: string[] = [];
   const sock = Object.assign(new net.Socket(), { writable: true, write: (d: string) => {
     const m = JSON.parse(d);
-    return did.push(`sent ${m.t}${m.ports ? ` ${JSON.stringify(m.ports)}` : ''}`) > 0;
+    return did.push(`sent ${m.t}${m.ports || m.secrets ? ` ${JSON.stringify(m.ports ?? m.secrets)}` : ''}`) > 0;
   } });
   const r = { id: 'r1', sessionId: 'cs_1', sock, calls: new Map(), cold: o.cold, report: { forkPath: '/fork' }, sandbox: o.person && { record: { person: o.person } } } as unknown as Runner;
   const d: StartSessionDeps = {
@@ -31,6 +31,13 @@ describe("a session's start", () => {
     const t = rig({ person: BOT });
     expect(await t.start(spec(BOT), { bot })).toBe('idle');
     expect(t.did).toEqual([`follow ${BOT} 1`, 'runner', 'sent credentials', 'touch r1']);
+  });
+
+  it('tells the runner the secrets as they are when it is up, not when the start began', async () => {
+    let token = ['old'];
+    const t = rig({ person: BOT, follow: async () => void (token = []) });
+    await t.start(spec(BOT), { bot, secrets: () => token.map((value) => ({ name: 'TOKEN', value, scope: 'bot' })) });
+    expect(t.did).toContain('sent secrets []');
   });
 
   it('starts nothing when the folder could not follow, or outside a container', async () => {

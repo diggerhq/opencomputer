@@ -149,6 +149,8 @@ const SYNC_SPILL_BYTES = 1024 * 1024;
 export const UNAVAILABLE_RETRY_AFTER_MS = 500;
 const EVENTS_DEFAULT_LIMIT = 100;
 const EVENTS_MAX_LIMIT = 500;
+/** The events one push to Live carries when appends join in it: a page of a read. Each is inline (`INLINE_DATA_BYTES` of data at most), which bounds what is kept for the call. */
+export const PUSH_EVENTS_MOST = EVENTS_MAX_LIMIT;
 const LIST_DEFAULT_LIMIT = 20;
 const LIST_MAX_LIMIT = 100;
 const MAX_TAIL_TURNS = 50;
@@ -537,12 +539,13 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     await this.peers.org(org).addSurface(sessionId, surface);
   }
 
-  /** The push of the append that owes the `live:events` call, until its first try takes it. */
+  /** The push of the appends that owe the `live:events` call, until its first try takes it: one range, at most `PUSH_EVENTS_MOST` events. */
   private push: EventPush | null = null;
 
   /**
-   * `Live.publish` on `events:<id>` (spec 40.4): the append's events on the first try, `{ head }` on a
-   * retry (or when a newer append replaced the call), nothing once the lease has passed.
+   * `Live.publish` on `events:<id>` (spec 40.4): the events of the appends since the last call on the first try
+   * (the newest append's alone when they do not join: a reader reads the rest), `{ head }` on a retry, nothing once
+   * the lease has passed.
    */
   private async sendLive(): Promise<void> {
     const frame = this.push ?? { head: this.head() };
@@ -848,7 +851,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           row.n,
         );
       // A refusal, an answer to a prompt or a command starts no turn. Only this entry loses its reaction.
-      if (!ok || (outcome.result as { delivery?: unknown } | null | undefined)?.delivery === "none") this.oweProgress([{ is: "over", id }]);
+      if (!ok || (outcome.result as { delivery?: unknown } | null | undefined)?.delivery === "none") this.oweProgress([{ is: "over", id, ...(outcome.ok ? {} : { refused: outcome.code }) }]);
       alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
       this.bump(this.meta, now);
     });
@@ -953,9 +956,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   // ---- writes ---------------------------------------------------------------------------------
 
   async append(identity: SessionLogIdentity, epoch: number, events: ApiEvent[]): Promise<AppendResult> {
+    const enteredAt = Date.now();
     return this.exclusive(() => {
       this.claim(identity);
-      return this.store(epoch, events);
+      return this.store(epoch, events, { enteredAt, beganAt: Date.now() });
     });
   }
 
@@ -968,6 +972,23 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       if (input.epoch !== m.logEpoch + 1) return { ok: false, reason: "stale_epoch", logEpoch: m.logEpoch, ack: m.ack };
       const result = await this.store(input.epoch, this.recoveryEvents(input));
       return result.ok ? { ...result, tail: await this.tailOf() } : result;
+    });
+  }
+
+  /** Read only the committed creation event. A missing origin or an old/incomplete log proves nothing. */
+  async slackJournal(identity: SessionLogIdentity) {
+    return this.exclusive(async () => {
+      const m = this.meta;
+      if (m.organizationId !== identity.organizationId || m.sessionId !== identity.sessionId || m.ack < 1) return null;
+      const rows = this.sql.exec<EventRow>("SELECT * FROM events WHERE seq = 1 AND type = 'session.created'").toArray();
+      if (!rows.length) return null;
+      const first = (await this.inflate(rows)).events[0]!;
+      const origin = obj(obj(first.data).origin);
+      const { teamId, channelId, threadTs } = obj(origin.slack);
+      const createdAt = Date.parse(first.createdAt);
+      if (origin.type !== "slack" || !Number.isFinite(createdAt) || typeof teamId !== "string" || typeof channelId !== "string" || typeof threadTs !== "string") return null;
+      if (!teamId || !channelId || !threadTs || [teamId, channelId, threadTs].some((s) => s.includes(":"))) return null;
+      return { teamId, channelId, threadTs, createdAt, epoch: m.logEpoch, ack: m.ack };
     });
   }
 
@@ -1068,7 +1089,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   }
 
   /** The append core; runs inside `exclusive`. */
-  private async store(epoch: number, events: ApiEvent[]): Promise<AppendResult> {
+  private async store(epoch: number, events: ApiEvent[], stamps?: { enteredAt: number; beganAt: number }): Promise<AppendResult> {
     const began = performance.now();
     const m = this.meta;
     if (epoch < m.logEpoch) return { ok: false, reason: "stale_epoch", logEpoch: m.logEpoch, ack: m.ack };
@@ -1193,7 +1214,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       if (subagentsTouched) this.pruneProgress();
       this.oweProgress(rows.flatMap((r) => progressOf(r.event) ?? []));
     });
-    if (owes) this.push = push;
+    if (owes) {
+      // A burst (appends sent before the first was answered) is stored faster than Live is told: what the call has
+      // not taken yet is joined by what follows it, so a reader is sent the burst and does not read for it.
+      const waiting = this.push;
+      const next = push as EventPush | null;
+      const joined = waiting && next && !newEpoch && waiting.to === next.from && waiting.events.length + next.events.length <= PUSH_EVENTS_MOST;
+      this.push = joined ? { from: waiting.from, to: next.to, events: [...waiting.events, ...next.events] } : next;
+    }
     this.kick();
     this.spill(epoch, rows);
     let bytes = 0;
@@ -1217,6 +1245,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       refoldMs,
       spillsDue: this.blobs ? rows.filter((r) => r.spill !== null).length : 0,
       storageBytes,
+      ...stamps,
     };
     return { ok: true, ack: this.meta.ack, summary: this.meta.summary, stats };
   }

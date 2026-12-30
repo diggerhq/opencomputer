@@ -5,7 +5,8 @@
 
 import type { ComputerGrantScope } from "../../protocol.js";
 
-export type ConnectorAuth = "none" | "header" | "oauth";
+/** `catalogue`: one of the ready-made services, signed in to through Composio (./catalogue.ts). */
+export type ConnectorAuth = "none" | "header" | "oauth" | "catalogue";
 
 export interface Connector {
   /** `cn_…`. Fixed, like the address, the issuer, the auth kind and the machine name. */

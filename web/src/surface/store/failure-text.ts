@@ -93,6 +93,9 @@ const MERGE: Record<string, string> = {
   checks_running: 'its checks are still running',
   merging: 'someone else is merging it',
   writers_only: 'only people who can write to this thread can merge it',
+  not_given: 'this bot was not given write access to that repository',
+  // The owner reads this too.
+  not_in_audience: 'the person this conversation is with can no longer write to the bot',
   github_not_connected: 'GitHub is not connected',
 }
 export function sayMergeFailure(f: Pick<Failure, 'code' | 'reason' | 'detail'>): string {

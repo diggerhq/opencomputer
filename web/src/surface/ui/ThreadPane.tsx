@@ -21,6 +21,7 @@ import { ResultIcon } from './ResultIcon'
 import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
+import { SubscriptionNotice } from './SubscriptionNotice'
 import { NewThread } from './NewThread'
 import { HighlightBar } from './HighlightBar'
 import { PassageMarks } from './PassageMarks'
@@ -374,6 +375,14 @@ export function ThreadPane({ sid, sheet = false }: {
       { label: 'Find in thread', onSelect: () => (phone ? atOnce(() => surface.openFind()) : surface.openFind()) },
     ]
     if (!visitor) items.push({ label: 'Rename', onSelect: () => setRenaming(sid) })
+    // A top-level thread of one's own started here is the team's or personal (work 221); Slack sets its own in Slack.
+    const s = thread.session
+    if (!visitor && s.owner.id === surface.me && !thread.bot && !thread.parent && s.origin.type !== 'slack' && !thread.shared)
+      items.push(
+        s.access?.mode === 'org'
+          ? { label: 'Make personal', onSelect: () => surface.setAccess(sid, 'owner') }
+          : { label: 'Share with team', onSelect: () => surface.setAccess(sid, 'org') },
+      )
     const targets = thread.bot || visitor ? [] : surface.targets(sid)
     if (targets.length)
       items.push({
@@ -458,55 +467,58 @@ export function ThreadPane({ sid, sheet = false }: {
           </p>
         </div>
       ) : (
-        <Composer
-          draftKey={`t:${cid}`}
-          placeholder={
-            step?.kind === 'need'
-              ? step.need.options?.length
-                ? 'Or answer in your own words…'
-                : 'Answer in your own words…'
-              : working
-                ? phone
-                  ? 'Add to this…'
-                  : 'Reply · the agent reads it at its next step'
-                : thread.bot
-                  ? tellPlaceholder(thread.title)
-                  : phone
-                    ? 'Reply…'
-                    : 'Reply in this thread…'
-          }
-          above={lone && !step ? undefined : <Tray key={cid} thread={above} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
-          noFiles={lone}
-          onSend={reply}
-          onUp={() => {
-            if (!takeBack) return false
-            void surface.withdraw(cid, takeBack, { edit: true })
-            return true
-          }}
-          onElsewhere={
-            lone
-              ? undefined
-              : (text) => {
-                  surface.elsewhere(cid, text)
-                  document.querySelector<HTMLElement>(`[data-draft="t:${cid}"]`)?.focus()
-                }
-          }
-          onStop={working ? () => surface.stop(cid) : undefined}
-          className={phone ? undefined : cn(COMPOSER, 'mb-0')}
-          // A thread from Slack keeps the settings Slack gave it.
-          tools={
-            !slack && !lone && (
-              <SettingsPickers
-                value={{
-                  model: settings.model ?? undefined,
-                  effort: settings.effort ?? undefined,
-                }}
-                // A bot's model and effort are set on the bot, which its conversations take (design 028 4.1).
-                onChange={(p) => surface.setSettings(sid, p)}
-              />
-            )
-          }
-        />
+        <>
+          {ownerId === me && <SubscriptionNotice className={phone ? undefined : cn(COMPOSER, 'mb-0')} />}
+          <Composer
+            draftKey={`t:${cid}`}
+            placeholder={
+              step?.kind === 'need'
+                ? step.need.options?.length
+                  ? 'Or answer in your own words…'
+                  : 'Answer in your own words…'
+                : working
+                  ? phone
+                    ? 'Add to this…'
+                    : 'Reply · the agent reads it at its next step'
+                  : thread.bot
+                    ? tellPlaceholder(thread.title)
+                    : phone
+                      ? 'Reply…'
+                      : 'Reply in this thread…'
+            }
+            above={lone && !step ? undefined : <Tray key={cid} thread={above} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
+            noFiles={lone}
+            onSend={reply}
+            onUp={() => {
+              if (!takeBack) return false
+              void surface.withdraw(cid, takeBack, { edit: true })
+              return true
+            }}
+            onElsewhere={
+              lone
+                ? undefined
+                : (text) => {
+                    surface.elsewhere(cid, text)
+                    document.querySelector<HTMLElement>(`[data-draft="t:${cid}"]`)?.focus()
+                  }
+            }
+            onStop={working ? () => surface.stop(cid) : undefined}
+            className={phone ? undefined : cn(COMPOSER, 'mb-0')}
+            // A thread from Slack keeps the settings Slack gave it.
+            tools={
+              !slack && !lone && (
+                <SettingsPickers
+                  value={{
+                    model: settings.model ?? undefined,
+                    effort: settings.effort ?? undefined,
+                  }}
+                  // A bot's model and effort are set on the bot, which its conversations take (design 028 4.1).
+                  onChange={(p) => surface.setSettings(sid, p)}
+                />
+              )
+            }
+          />
+        </>
       )}
       {/* A phone has these at its head. */}
       {!phone && <ThreadLine thread={thread} working={working} menu={menu} onDone={onDone} onStop={() => surface.stop(cid)} fixed={fixed} />}

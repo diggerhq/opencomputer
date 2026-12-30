@@ -200,6 +200,7 @@ export const CATALOG = {
   'mirror.batch': host('events', 'first_seq', 'last_seq', 'oldest_age_ms', 'newest_age_ms', 'resent', 'urgent', 'held_ms'),
   // One per journal-ack covering sent batches: commit_ms from the oldest covered send, age_ms from the newest createdAt (Q3).
   'mirror.ack': host('seq', 'batches', 'events', 'commit_ms', 'age_ms'),
+  'mirror.retired': host('epoch', 'last_seq', 'unstored_tail'),
   // The relay's events (api/wire-events.ts), sent over wire.sock as they happen and checked here; surface `cli` (Q3, Q5, Q10).
   'wire.connect': host('connection_id'),
   'wire.refused': host('status'),

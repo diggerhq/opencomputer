@@ -168,6 +168,7 @@ export class Segment {
   }
 
   private arm(delay: number) {
+    clearTimeout(this.timer); // a wake brought forward replaces the one armed
     this.timer = setTimeout(() => {
       this.timer = undefined;
       this.feed({ type: 'wake', at: performance.now() });

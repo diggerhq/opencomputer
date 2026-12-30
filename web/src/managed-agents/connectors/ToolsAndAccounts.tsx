@@ -26,7 +26,6 @@ import {
   openAuthorizationWindow,
 } from '../authorization-window'
 import {
-  hostOf,
   isSecurePage,
   listed,
   placesOf,
@@ -37,6 +36,7 @@ import {
   useServiceGrants,
   useTools,
   useViewer,
+  whereOf,
   type Account,
   type ConnectorAccounts,
   type Viewer,
@@ -45,6 +45,7 @@ import {
 } from './accounts'
 import { AccountRow } from './AccountRow'
 import { AddByAddress } from './AddByAddress'
+import { AddService } from './AddService'
 import {
   connect,
   disconnect,
@@ -55,6 +56,7 @@ import {
   type Connector,
   type Grant,
 } from './api'
+import { CatalogueLogo } from './CatalogueLogo'
 import { SERVICES, serviceOf, type Service } from './services'
 import { ServiceWhere } from './ServiceWhere'
 import { SignIn } from './SignIn'
@@ -68,6 +70,7 @@ import { ToolsAndWhere } from './ToolsAndWhere'
 /** What the dialog is on. */
 type Task =
   | { is: 'add' }
+  | { is: 'address' }
   | { is: 'account'; connector: Connector; id: string; opened: boolean }
   | { is: 'changed'; connector: Connector; id: string }
   | { is: 'service'; name: string; account: string; id: string }
@@ -259,7 +262,7 @@ export function ToolsAndAccounts({
           onClick={() => show({ is: 'add' })}
         >
           <Plus aria-hidden />
-          Add by address
+          Add
         </Button>
       </div>
       <Panel>
@@ -267,8 +270,8 @@ export function ToolsAndAccounts({
           <div className="bg-muted/40 border-b px-5 py-3 text-sm">
             <p className="font-medium">Nothing added yet</p>
             <p className="text-muted-foreground mt-0.5 text-pretty">
-              Connect one of these, or add any tool server by its address. An
-              agent that needs one of these will also ask you in its thread.
+              Connect one of these, or add another service with Add. An agent
+              that needs one of these will also ask you in its thread.
             </p>
           </div>
         ) : null}
@@ -342,9 +345,17 @@ export function ToolsAndAccounts({
         onOpenChange={(next) => {
           if (!next) close()
         }}
-        narrow={task.is === 'add' || task.is === 'service'}
+        narrow={task.is === 'address' || task.is === 'service'}
       >
         {task.is === 'add' ? (
+          <AddService
+            org={viewer.org}
+            known={all.map(({ connector }) => connector)}
+            onAdded={(connector) => start.mutateAsync({ connector })}
+            onByAddress={() => setTask({ is: 'address' })}
+            onClose={close}
+          />
+        ) : task.is === 'address' ? (
           <AddByAddress
             org={viewer.org}
             known={all.map(({ connector }) => connector)}
@@ -514,6 +525,14 @@ const PLUG = (
   </span>
 )
 
+/** A catalogue service shows its logo; one added by its address, the plug. */
+const iconOf = (connector: Connector) =>
+  connector.catalogue ? (
+    <CatalogueLogo service={connector.catalogue} className="size-6" />
+  ) : (
+    PLUG
+  )
+
 function ConnectorRows({
   group: { connector, accounts, others },
   viewer,
@@ -535,9 +554,11 @@ function ConnectorRows({
   if (!accounts.length)
     return (
       <AccountRow
-        icon={PLUG}
+        icon={iconOf(connector)}
         title={name}
-        detail={`${hostOf(connector.url)} · Not connected`}
+        detail={[whereOf(connector), 'Not connected']
+          .filter(Boolean)
+          .join(' · ')}
         org={viewer.org}
         action={
           <ConnectButton
@@ -651,9 +672,9 @@ function ConnectorAccountRow({
   )
   return (
     <AccountRow
-      icon={PLUG}
+      icon={iconOf(connector)}
       title={name}
-      detail={[hostOf(connector.url), called, toolsSay]
+      detail={[whereOf(connector), called, toolsSay]
         .filter(Boolean)
         .join(' · ')}
       org={viewer.org}

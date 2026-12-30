@@ -1,5 +1,6 @@
-// One Slack thread as the place `Dispatch` sends to (durable/dispatch.ts): how a call to Slack ended, and
-// whether what a create made is in the thread. It keeps nothing but the bot's token, in memory.
+// One place in Slack (a thread, or a direct message) as the place `Dispatch` sends to (durable/dispatch.ts):
+// how a call to Slack ended, and whether what a create made is there. It keeps nothing but the bot's token, in memory,
+// leased for at most five seconds from lookup start for a published bot. The main app keeps its original cache.
 
 import { fileCalls, type SlackFile } from "../../../../../computer/contracts/slack/file-calls.js";
 import { fixedLength } from "../../attachments/store.js";
@@ -17,6 +18,8 @@ export interface ThreadAccess {
   thread: SlackThread;
   /** The bot's token and user, or null while the workspace is not connected. Asked when none is kept, and when Slack refuses the one kept. */
   bot(): Promise<Bot | null>;
+  background?(work: Promise<void>): void;
+  lookupFailed?(): void;
   /** Whether a message is known to be another create's. */
   taken(ts: string): boolean;
   request?: typeof slackRequest;
@@ -24,6 +27,7 @@ export interface ThreadAccess {
   fetch?: typeof fetch;
 }
 
+export const BOT_LEASE_MS = 5_000;
 const CREATES = new Set(["chat.postMessage", "chat.startStream"]);
 const SHARE = "files.completeUploadExternal";
 /** How long to wait for bytes the session's machine is still storing. */
@@ -49,12 +53,54 @@ const EVENT = "opencomputer_message";
 
 export class SlackPlace implements Pick<Outside, "call" | "find"> {
   private bot: Bot | undefined;
+  private expires = 0;
+  private detached = false;
+  private looking?: Promise<void>;
 
   constructor(private readonly o: ThreadAccess) {}
 
-  /** Have the token before the first call needs it. */
+  /** Called immediately before using the token, including after a wait for file bytes or another history page. */
+  private current(): Bot | undefined {
+    if (this.o.thread.bot === undefined) return this.bot;
+    const left = this.expires - Date.now();
+    if (left <= 0) this.bot = undefined;
+    else if (this.bot && left <= BOT_LEASE_MS / 2 && !this.looking) {
+      const work = this.refresh().catch(() => undefined);
+      this.o.background?.(work);
+    }
+    return this.bot;
+  }
+
   async ready(): Promise<void> {
-    this.bot ??= (await this.o.bot()) ?? undefined;
+    if (this.o.thread.bot === undefined) {
+      this.bot ??= (await this.o.bot()) ?? undefined;
+      return;
+    }
+    if (!this.current() && !(this.detached && Date.now() < this.expires)) await this.refresh();
+  }
+
+  /** A slow lookup cannot grant another five seconds when it answers. An expired answer is never installed. */
+  async refresh(): Promise<void> {
+    if (this.o.thread.bot === undefined) return this.ready();
+    if (this.looking) return this.looking;
+    const expires = Date.now() + BOT_LEASE_MS;
+    let timer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("bot lookup expired")), BOT_LEASE_MS);
+    });
+    this.looking = Promise.race([this.o.bot(), timeout]).then((bot) => {
+      if (Date.now() >= expires) throw new Error("bot lookup expired");
+      this.detached = bot === null;
+      this.bot = bot ?? undefined;
+      this.expires = expires;
+    }).catch((error) => {
+      this.o.lookupFailed?.();
+      throw error;
+    }).finally(() => {
+      clearTimeout(timer);
+      this.looking = undefined;
+    });
+    return this.looking;
   }
 
   call(call: Call, current: () => boolean = () => true): Promise<Reply> {
@@ -73,7 +119,9 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
         const bytes = await stored().catch(() => null);
         const waited = Date.now() - from;
         if (!bytes) return waited < STORING_MS ? { did: "limited", ms: askAgain(waited), storing: true } : { did: "refused", code: "not_stored" };
-        const reply = await this.put(bot, file, bytes);
+        // The app may have gone while the bytes were waited for.
+        const current = this.o.thread.bot === undefined ? bot : this.current();
+        const reply: Reply = current ? await this.put(current, file, bytes) : { did: "limited", ms: 1 };
         if (!bytes.locked) await bytes.cancel().catch(() => undefined);
         return reply;
       });
@@ -107,38 +155,49 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
 
   private async asBot(attempt: (bot: Bot) => Promise<Reply>): Promise<Reply> {
     try {
-      if (!this.bot) await this.ready();
+      if (!this.current()) await this.ready();
     } catch {
       return { did: "limited", ms: 1_000 }; // nothing was sent
     }
-    const used = this.bot;
+    const used = this.current();
     if (!used) return { did: "refused", code: "not_connected" };
     const reply = await attempt(used);
     if (reply.did !== "refused" || !TOKEN_REFUSED.has(reply.code)) return reply;
     // The workspace may have been connected again since the token was read.
-    this.bot = undefined;
-    await this.ready().catch(() => undefined);
-    const fresh = this.bot as Bot | undefined;
+    if (this.bot === used) this.bot = undefined;
+    try {
+      await this.ready();
+    } catch {
+      return this.o.thread.bot === undefined ? reply : { did: "limited", ms: 1_000 };
+    }
+    const fresh = this.current();
     return fresh && fresh.token !== used.token ? attempt(fresh) : reply;
   }
 
   /**
-   * Read the thread from when the create was sent. A post is known by its metadata. Slack documents none for a
-   * stream, so a stream is a message of ours that no other create made and that begins as this one did. A shared file
-   * is known by its id, or by its title when an instance before this one uploaded it under another.
+   * Read the thread, or the top level of a direct message, from when the create was sent. A post is known by its
+   * metadata. Slack documents none for a stream, so a stream is a message of ours that no other create made and that
+   * begins as this one did. A shared file is known by its id, or by its title when an instance before this one uploaded
+   * it under another.
    */
   async find(key: string, call: Call, since: number): Promise<string | undefined> {
     await this.ready();
-    if (!this.bot) throw new Error("not_connected");
-    const { channel, ts } = this.o.thread;
-    const { token, user } = this.bot;
+    const first = this.current();
+    if (!first) throw new Error("not_connected");
+    const { channel } = this.o.thread;
+    // Where the call was sent, which in a direct message is its turn's to say.
+    const ts = (call.args.thread_ts as string | undefined) ?? this.o.thread.ts;
+    const { user } = first;
     const ours: Read[] = [];
     let cursor = "";
     for (let n = 0; ; n++) {
+      if (n > 0 && !this.current()) await this.ready();
+      const current = this.current();
+      if (!current || current.user !== user) throw new Error("not_connected");
       const page = await this.request()(
-        token,
-        "conversations.replies",
-        { channel, ts, oldest: ((since - SKEW_MS) / 1_000).toFixed(6), inclusive: true, include_all_metadata: true, limit: PAGE, ...(cursor ? { cursor } : {}) },
+        current.token,
+        ts === null ? "conversations.history" : "conversations.replies",
+        { channel, ...(ts === null ? {} : { ts }), oldest: ((since - SKEW_MS) / 1_000).toFixed(6), inclusive: true, include_all_metadata: true, limit: PAGE, ...(cursor ? { cursor } : {}) },
         "GET",
       ).catch((error: unknown) => {
         if (error instanceof SlackApiError && LIMITED.has(error.code)) throw new RetryAfter("replies limited", error.retryAfterMs || 1_000);

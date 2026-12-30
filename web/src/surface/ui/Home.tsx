@@ -14,6 +14,7 @@ import { askLine, emptyList, failureLine, ixOf, nameOf } from '../store/views'
 import { choices } from './ask-choices'
 import { Composer } from './Composer'
 import { ASK, accepts, LIST, meta, readFirst, since, usePath, useSuggests } from './home-row'
+import { SubscriptionNotice } from './SubscriptionNotice'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
@@ -21,6 +22,7 @@ import { NeedAsk } from './NeedAsk'
 import { COMPOSER, IN, MEASURE } from './pane-classes'
 import { SettingsPickers } from './SettingsPickers'
 import { StartAs } from './StartAs'
+import { StartVisibility } from './StartVisibility'
 import { BOT_PLACEHOLDER, tellPlaceholder } from './start-thread'
 
 // Home (design 026 4.2): what waits for the person as small rows, and at the foot the box, placed
@@ -144,30 +146,34 @@ function Box() {
   const bot = useS((s) => s.startBot)
   const settings = useS((s) => s.startSettings)
   return (
-    <Composer
-      draftKey="new"
-      placeholder={
-        target ? tellPlaceholder(target.title) : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
-      }
-      className={COMPOSER}
-      // The start box is its composer: New lands in it.
-      // eslint-disable-next-line jsx-a11y/no-autofocus
-      autoFocus
-      onSend={(text) => {
-        if (!target) return void (bot ? surface.startBot(text, { settings }) : surface.start(text, { open: true, draftKey: 'new', settings }))
-        // The files of the start box were uploaded for a new thread: the send takes them to this one.
-        surface.send(target.id, text, { draftKey: 'new' })
-        surface.toast({ text: `Sent to ${target.title || 'the thread'}` })
-      }}
-      tools={
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
-          <StartAs />
-          {!target && (
-            <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
-          )}
-        </div>
-      }
-    />
+    <>
+      <SubscriptionNotice className={cn(COMPOSER, 'mb-0')} />
+      <Composer
+        draftKey="new"
+        placeholder={
+          target ? tellPlaceholder(target.title) : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
+        }
+        className={COMPOSER}
+        // The start box is its composer: New lands in it.
+        // eslint-disable-next-line jsx-a11y/no-autofocus
+        autoFocus
+        onSend={(text) => {
+          if (!target) return void (bot ? surface.startBot(text, { settings }) : surface.start(text, { open: true, draftKey: 'new', settings }))
+          // The files of the start box were uploaded for a new thread: the send takes them to this one.
+          surface.send(target.id, text, { draftKey: 'new' })
+          surface.toast({ text: `Sent to ${target.title || 'the thread'}` })
+        }}
+        tools={
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <StartAs />
+            {!target && (
+              <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
+            )}
+            {!target && !bot && <StartVisibility />}
+          </div>
+        }
+      />
+    </>
   )
 }
 
@@ -341,8 +347,8 @@ export function NeedRowView(props: { need: NeedRow; text: string; meta: string; 
   const [reply, setReply] = useState('')
   const options = need.options ?? []
   // Short options sit in the row; longer ones, or more than three, in its detail.
-  // What a bot asks for is above its answers where a row would cut it off: a connector's tools, and what a write gives.
-  const inFull = !!need.proposal?.tools || need.proposal?.rights === 'write'
+  // What a bot asks for is above its answers where a row would cut it off: a connector's tools, and what a write or a secret gives.
+  const inFull = !!need.proposal?.tools || need.proposal?.rights === 'write' || need.proposal?.kind === 'secret'
   const inRow = !inFull && options.length <= 3 && options.reduce((n, o) => n + o.label.length, 0) <= 32
   const buttons = options.map((o, i) => (
     <Button
@@ -350,7 +356,8 @@ export function NeedRowView(props: { need: NeedRow; text: string; meta: string; 
       size="xs"
       variant={need.recommend === i ? 'secondary' : 'outline'}
       title={o.then ?? undefined}
-      onClick={() => surface.answerNeed(need.id, { option: i })}
+      // A secret is given where its value is typed.
+      onClick={() => (need.proposal?.kind === 'secret' && i === 0 ? props.onOpen() : surface.answerNeed(need.id, { option: i }))}
     >
       {o.label}
     </Button>

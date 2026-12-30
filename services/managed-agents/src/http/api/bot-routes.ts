@@ -2,10 +2,11 @@
 // message goes from here to its conversation's log before it is answered, so a refusal is heard.
 
 import { logOf, type ActorEnv } from "../../actors/addresses.js";
-import { areFeedTypes, isClientKey, isMember, personKey, type BotGrantAsked, type BotWrite, type CreateSession, type GrantWrite, type OrgRpc } from "../../actors/org/contract.js";
+import { areFeedTypes, isClientKey, isMember, MESSAGE_TEXT_MAX, personKey, type BotGrantAsked, type BotWrite, type CreateSession, type GrantWrite, type OrgRpc } from "../../actors/org/contract.js";
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { BotAudience, GrantKind } from "../../api-objects/bot.js";
 import type { Principal } from "../../auth/principal.js";
+import { SECRET_MAX_BYTES, botSecretNameProblem } from "../../actors/computer/contract.js";
 import { botSlackRoute } from "./bot-slack-routes.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
 import { fieldsOf, intParam, invalid, oneString, type Invalid } from "./request-body.js";
@@ -13,7 +14,6 @@ import { PATH_ID, type Route } from "./route-table.js";
 import { ARCHIVED, archivedOf, createInput } from "./session-input.js";
 import { validatePatch } from "./session-patch.js";
 
-const TEXT_MAX = 100_000;
 const DOC_MAX = 200_000;
 const NAME = "name must be a string of 1 to 200 characters.";
 const SETTINGS = ["name", "model", "effort", "speed", "mode", "metadata"] as const;
@@ -66,7 +66,7 @@ async function answerOf(request: Request, bot: string, need: string): Promise<Bo
   if ("error" in read) return read;
   const { option, text } = read.body;
   if (option !== undefined && !(Number.isInteger(option) && (option as number) >= 0)) return invalid("option", "option is the place of one of the need's options, from 0.");
-  if (text !== undefined && (typeof text !== "string" || !text.trim() || text.length > TEXT_MAX)) return invalid("text", "text is a string of 1 to 100,000 characters.");
+  if (text !== undefined && (typeof text !== "string" || !text.trim() || text.length > MESSAGE_TEXT_MAX)) return invalid("text", "text is a string of 1 to 100,000 characters.");
   if (option === undefined && text === undefined) return invalid("", "Send option, text or both.");
   return { op: "answer", bot, need, ...(option !== undefined ? { option: option as number } : {}), ...(text !== undefined ? { text } : {}) };
 }
@@ -81,7 +81,7 @@ async function docOf(request: Request, bot: string): Promise<BotWrite | Invalid>
 }
 
 /** The first is what an entry has when none is said. */
-const RIGHTS: Record<GrantKind, readonly unknown[]> = { connection: ["use"], repository: ["read", "write"] };
+const RIGHTS: Record<GrantKind, readonly unknown[]> = { connection: ["use"], repository: ["read", "write"], secret: ["use"] };
 const writes = (rights: unknown) => (rights === "write" ? { rights } as const : {});
 const isGrantKind = (kind: string | undefined): kind is GrantKind => kind !== undefined && Object.hasOwn(RIGHTS, kind);
 const TOOLS_MAX = 1_000;
@@ -97,6 +97,7 @@ async function grantOf(request: Request, query: URLSearchParams, entry: Pick<Gra
     if (rev !== null && !PATH_ID.rev!(rev)) return invalid("rev", REV);
     return { ...entry, op: "delete", ...(rev !== null ? { rev: Number(rev) } : {}) };
   }
+  if (entry.kind === "secret") return secretOf(request, entry);
   const read = await fieldsOf(request, ["rights", "tools", "rev"]);
   if ("error" in read) return read;
   const { rights, tools, rev } = read.body;
@@ -106,16 +107,30 @@ async function grantOf(request: Request, query: URLSearchParams, entry: Pick<Gra
   if (!Number.isInteger(rev) || (rev as number) < 0) return invalid("rev", REV);
   return { ...entry, op: "put", rev: rev as number, ...(tools !== undefined ? { tools } : {}), ...writes(rights) };
 }
+/** A secret by value, which is the bot's alone: never one of its owner's or the organization's by name. */
+async function secretOf(request: Request, entry: Pick<GrantWrite, "bot" | "kind" | "id">): Promise<GrantWrite | Invalid> {
+  const read = await fieldsOf(request, ["rights", "value", "file", "rev"]);
+  if ("error" in read) return read;
+  const { rights, value, file = false, rev } = read.body;
+  if (botSecretNameProblem(entry.id)) return invalid("id", SECRET_NAME);
+  if (rights !== undefined && rights !== "use") return invalid("rights", "rights of a secret is use.");
+  if (typeof value !== "string" || value === "") return invalid("value", "value is the secret, a string.");
+  if (new TextEncoder().encode(value).length > SECRET_MAX_BYTES) return { error: [413, "payload_too_large", `A secret is at most ${SECRET_MAX_BYTES} bytes.`, { field: "value" }] };
+  if (typeof file !== "boolean") return invalid("file", "file is true for a secret that is handed over as a file.");
+  if (!Number.isInteger(rev) || (rev as number) < 0) return invalid("rev", REV);
+  return { ...entry, op: "put", rev: rev as number, secret: { value, file } };
+}
+export const SECRET_NAME = "A secret's name is letters, digits and _, not starting with a digit, at most 64, and not one that changes how the bot itself runs, where its traffic goes, or what the platform sets for it, as GITHUB_TOKEN.";
 const REV = "rev is the one of the list the change was made from.";
 
 const GRANTS_MAX = 50;
-const GRANT = `grants is a list of at most ${GRANTS_MAX}, each {kind, id, rights}: kind is connection or repository, and rights is use of a connection, read or write of a repository. A connector's takes tools too.`;
+const GRANT = `grants is a list of at most ${GRANTS_MAX}, each {kind, id, rights}: kind is connection or repository, and rights is use of a connection, read or write of a repository. A connector's takes tools too. A secret is given to the published bot, once there is one.`;
 
 /** An entry of `grants`, as the list of a published bot has it; null when it is none. */
 function askedGrant(raw: unknown): BotGrantAsked | null {
   if (!raw || typeof raw !== "object") return null;
   const { kind, id, rights, tools, ...rest } = raw as Record<string, unknown>;
-  if (Object.keys(rest).length > 0 || typeof kind !== "string" || !isGrantKind(kind) || !RIGHTS[kind].includes(rights)) return null;
+  if (Object.keys(rest).length > 0 || typeof kind !== "string" || !isGrantKind(kind) || kind === "secret" || !RIGHTS[kind].includes(rights)) return null;
   if (typeof id !== "string" || id === "" || id.length > 200 || (tools !== undefined && (kind !== "connection" || !areTools(tools)))) return null;
   return { kind, id, ...(tools !== undefined ? { tools: tools as BotGrantAsked["tools"] } : {}), ...writes(rights) };
 }
@@ -154,13 +169,13 @@ async function writeOf(request: Request, p: Principal, op: string, bot: string, 
     case "bots.doc.put":
       return docOf(request, bot);
     case "bots.tell": {
-      const text = await oneString(request, "text", TEXT_MAX);
+      const text = await oneString(request, "text", MESSAGE_TEXT_MAX);
       return "error" in text ? text : { op: "tell", bot, text: text.value };
     }
     case "bots.messages.send": {
       const key = keyOf(p, args.key!, false);
       if ("error" in key) return key;
-      const text = await oneString(request, "text", TEXT_MAX);
+      const text = await oneString(request, "text", MESSAGE_TEXT_MAX);
       return "error" in text ? text : { op: "message", bot, ...key, text: text.value };
     }
     case "bots.conversations.put": {
@@ -199,7 +214,7 @@ export async function botRoute(
   if (args.bot !== undefined && !PATH_ID.sid!(bot)) return out.error(404, "not_found", "No such bot.");
   if (args.need !== undefined && !PATH_ID.needId!(args.need)) return out.error(404, "not_found", "No such need.");
   if (args.kind !== undefined) {
-    if (!isGrantKind(args.kind)) return out.error(404, "not_found", "What a bot can use is a connection or a repository.");
+    if (!isGrantKind(args.kind)) return out.error(404, "not_found", "What a bot can use is a connection, a repository or a secret.");
     const w = await grantOf(request, query, { bot, kind: args.kind, id: args.id! });
     if ("error" in w) return out.error(...w.error);
     const r = await org().writeGrant(p, w, idem ? { idem } : {});
