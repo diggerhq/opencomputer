@@ -38,6 +38,11 @@ export function createBots(ctx: Ctx): BotsClient {
       add: (bot, body, o) => write("POST", `${one(bot)}/slack`, body, o),
       remove: (bot, o) => write("DELETE", `${one(bot)}/slack`, undefined, o),
     },
+    github: {
+      get: (bot) => read(`${one(bot)}/github`),
+      add: (bot, body = {}, o) => write("POST", `${one(bot)}/github`, body, o),
+      remove: (bot, o) => write("DELETE", `${one(bot)}/github`, undefined, o),
+    },
     card: (bot) => read(`${one(bot)}/card`),
     cards: (q) => read("/bots/cards", { ...q }),
     uses: (bot, q) => read(`${one(bot)}/uses`, { ...q }),

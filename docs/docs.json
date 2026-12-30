@@ -68,6 +68,7 @@
           "api/overview",
           "api/sessions",
           "api/bots",
+          "api/github",
           "api/connectors",
           "api/turns",
           "api/events",

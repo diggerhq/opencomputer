@@ -176,6 +176,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         // After a write that was let in just before the end: what it gives is taken back too.
         return bot?.machine ? this.inTurn(bot.id, () => this.out.computer(bot.machine).endBot(bot.id)) : undefined;
       }
+      case "Computer.gitHubIdentityChanged": {
+        const bot = readSession(sql, sessionId);
+        return bot?.machine ? void (await this.out.computer(bot.machine).gitHubIdentityChanged(bot.id, { revoke: true })) : undefined;
+      }
       case "Computer.stop":
         if (body.machine === "") return;
         return this.out.computer((body.machine as string | undefined) ?? this.org).stop(sessionId);
@@ -211,6 +215,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (!gone.ok) throw new Error(gone.code);
         return;
       }
+      case "Account.dropBotGitHub":
+        return void (await this.out.account()?.gitHubApps().remove(sessionId));
       case "Slack.askOwner": {
         const need = readNeed(sql, body.needId as string);
         const bot = readSession(sql, sessionId);
@@ -753,9 +759,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return bots.listUses(this.sql, p, bot, q);
   }
 
-  async botForSlack(p: Principal, bot: string, act: Parameters<OrgRpc["botForSlack"]>[2]): ReturnType<OrgRpc["botForSlack"]> {
+  async botForOwnApp(p: Principal, bot: string, at: Parameters<OrgRpc["botForOwnApp"]>[2], act: Parameters<OrgRpc["botForOwnApp"]>[3]): ReturnType<OrgRpc["botForOwnApp"]> {
     this.seen(p);
-    return bots.forSlack(this.sql, p, bot, act);
+    return bots.forOwnApp(this.sql, p, bot, at, act);
+  }
+
+  async botActsAsAnother(bot: string): Promise<void> {
+    this.settle((tx) => tx.owe({ group: `bot-acts:${bot}`, key: `bot-acts:${bot}`, call: "Computer.gitHubIdentityChanged", body: { sessionId: bot } }));
   }
 
   async takeFromSlack(p: Principal, m: Parameters<OrgRpc["takeFromSlack"]>[1]): ReturnType<OrgRpc["takeFromSlack"]> {

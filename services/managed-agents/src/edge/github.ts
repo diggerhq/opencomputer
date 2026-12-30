@@ -342,6 +342,9 @@ export async function getGitHubInstallation(
       "The GitHub installation no longer exists",
     );
   }
+  if (response.status === 401) {
+    throw new GitHubMintError("app_auth_failed", "GitHub rejected the App credential");
+  }
   if (!response.ok) {
     throw new GitHubMintError(
       response.status >= 500 ? "github_unavailable" : "mint_failed",
@@ -380,6 +383,99 @@ export async function getGitHubInstallation(
     suspended: typeof body.suspended_at === "string",
     permissions: grantedPermissions(body.permissions),
   };
+}
+
+/** An App GitHub made from a manifest, with the three secrets it tells once. */
+export interface ConvertedGitHubApp {
+  id: number;
+  slug: string;
+  name: string;
+  clientId: string;
+  clientSecret: string;
+  privateKey: string;
+  webhookSecret: string | null;
+  owner: { id: number; login: string; type: string };
+  permissions: Record<string, string>;
+  /** Whether others can install it, where GitHub says: its documentation does not name this field. */
+  public: boolean | null;
+}
+
+/**
+ * The App behind the code GitHub's manifest page came back with. Asked once more when GitHub fails or does not answer:
+ * the code is good for an hour. Null when GitHub has no such code, or none any more.
+ */
+export async function convertGitHubManifest(code: string): Promise<ConvertedGitHubApp | null> {
+  const ask = async (): Promise<Response | null> => {
+    try {
+      const response = await fetch(`${GITHUB_API}/app-manifests/${encodeURIComponent(code)}/conversions`, {
+        method: "POST",
+        headers: { accept: "application/vnd.github+json", "user-agent": GITHUB_USER_AGENT, "x-github-api-version": GITHUB_API_VERSION },
+      });
+      return notNow(response) ? null : response;
+    } catch {
+      return null;
+    }
+  };
+  const response = (await ask()) ?? (await ask());
+  if (!response) throw new GitHubMintError("github_unavailable", "GitHub is unreachable", { retryable: true });
+  if (!response.ok) return null;
+  const body = (await response.json()) as Record<string, unknown> & { owner?: Record<string, unknown> };
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  const [privateKey, clientId, clientSecret, slug] = [text(body.pem), text(body.client_id), text(body.client_secret), text(body.slug)];
+  if (typeof body.id !== "number" || typeof body.owner?.id !== "number" || !privateKey || !clientId || !clientSecret || !slug) {
+    throw new GitHubMintError("mint_failed", "GitHub returned an invalid App");
+  }
+  return {
+    id: body.id,
+    slug,
+    name: text(body.name) || slug,
+    clientId,
+    clientSecret,
+    privateKey,
+    webhookSecret: text(body.webhook_secret) || null,
+    owner: { id: body.owner.id, login: text(body.owner.login), type: text(body.owner.type) },
+    permissions: grantedPermissions(body.permissions),
+    public: typeof body.public === "boolean" ? body.public : null,
+  };
+}
+
+/** GitHub fails, or asks to be asked later: the same may work at another time. */
+const notNow = (response: Response) => response.status >= 500 || response.status === 429 || retryAfterSeconds(response) !== undefined;
+
+/** Where GitHub sends an App's webhooks. Null when it has no address. */
+export async function getGitHubAppHook(appJwt: string): Promise<string | null> {
+  const response = await fetch(`${GITHUB_API}/app/hook/config`, { headers: gitHubHeaders(`Bearer ${appJwt}`) }).catch(() => null);
+  if (!response || notNow(response)) throw new GitHubMintError("github_unavailable", "GitHub is unreachable", { retryable: true });
+  if (response.status === 401) throw new GitHubMintError("app_auth_failed", "GitHub rejected the App credential");
+  if (!response.ok) throw new GitHubMintError("mint_failed", `GitHub's answer about the App's webhook was ${response.status}`);
+  const { url } = (await response.json()) as { url?: unknown };
+  return typeof url === "string" && url ? url : null;
+}
+
+/**
+ * Takes a private App out of every account it is installed in, which is one at the most. `refused`: GitHub will not do
+ * it for this key, now or later; `unanswered`: it may at another time.
+ */
+export async function uninstallGitHubApp(appJwt: string): Promise<"uninstalled" | "refused" | "unanswered"> {
+  const ask = async (method: string, path: string): Promise<Response | null> => {
+    try {
+      const response = await fetch(`${GITHUB_API}/app/installations${path}`, { method, headers: gitHubHeaders(`Bearer ${appJwt}`) });
+      return notNow(response) ? null : response;
+    } catch {
+      return null;
+    }
+  };
+  const listed = await ask("GET", "");
+  if (!listed) return "unanswered";
+  // The App itself is gone: so is what it was installed in.
+  if (listed.status === 404) return "uninstalled";
+  if (!listed.ok) return "refused";
+  for (const { id } of (await listed.json()) as { id: number }[]) {
+    const gone = await ask("DELETE", `/${id}`);
+    if (!gone) return "unanswered";
+    if (!gone.ok && gone.status !== 404) return "refused";
+  }
+  return "uninstalled";
 }
 
 function grantedPermissions(value: unknown): Record<string, string> {

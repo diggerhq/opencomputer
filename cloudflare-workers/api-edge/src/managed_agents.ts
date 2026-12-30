@@ -3084,6 +3084,8 @@ export async function handleManagedGitHubCallback(
 export async function handleManagedGitHubWebhook(
   request: Request,
   env: ManagedAgentsEnv,
+  /** A published bot's own app (design 034) has an address of its own: what follows the shared one, as it came. */
+  address = "",
 ): Promise<Response> {
   if (request.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
@@ -3091,7 +3093,7 @@ export async function handleManagedGitHubWebhook(
   const base = (
     env.MANAGED_AGENTS_API_URL ?? DEFAULT_MANAGED_AGENTS_API_URL
   ).replace(/\/+$/, "");
-  const target = new URL(`${base}/v1/github/webhooks`);
+  const target = new URL(`${base}/v1/github/webhooks${address}`);
   if (target.protocol !== "https:" && target.hostname !== "localhost") {
     return new Response("GitHub webhooks are unavailable", { status: 503 });
   }
@@ -3305,6 +3307,29 @@ export async function handleBotSlackCallback(
     "Slack",
     false,
     facts,
+    undefined,
+    undefined,
+    session && { orgID: session.orgID, userID: session.userID },
+  );
+}
+
+/**
+ * The three pages of a published bot's own GitHub App (design 034): the one that sends its owner to GitHub to create it,
+ * and the two returns from there. As with Slack's, the sealed `state` is taken only in that person's dashboard session.
+ */
+export async function handleBotGitHubApp(
+  request: Request,
+  env: ManagedAgentsEnv,
+  page: "create" | "created" | "installed",
+  session: { orgID: string; userID: string } | null,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    `/v1/github/apps/${page}`,
+    "GitHub",
+    false,
+    undefined,
     undefined,
     undefined,
     session && { orgID: session.orgID, userID: session.userID },

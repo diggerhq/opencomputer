@@ -109,6 +109,8 @@ export function admissionChanged(tx: Tx, bot: SessionRec): void {
     tx.owe({ group: `bot-end:${bot.id}`, key: `bot-end:${bot.id}`, call: "Computer.endBot", body: { sessionId: bot.id } });
     // One that ended does not open again: its own Slack app goes too (design 031 1). Asked until Slack has done it, or will not.
     tx.owe({ group: `bot-app:${bot.id}`, key: `bot-app:${bot.id}`, call: "Slack.dropBotApp", body: { sessionId: bot.id }, schedule: { first: [5_000, 60_000, 60_000, 600_000], every: 3_600_000 } });
+    // And its own GitHub App (design 034). What GitHub does not do at once, the Account object asks for again.
+    tx.owe({ group: `bot-github:${bot.id}`, key: `bot-github:${bot.id}`, call: "Account.dropBotGitHub", body: { sessionId: bot.id } });
   }
   // A new version: a log keeps only an access later than the one it holds.
   tx.stamp("session", bot.id);

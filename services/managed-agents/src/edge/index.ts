@@ -354,6 +354,7 @@ import {
   upstreamTiming,
 } from "./latency.js";
 import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboard/routes.js";
+import { type BotGitHubEnv, routeBotGitHubPublic } from "../http/github/bot-apps.js";
 import { routeAttachmentObject } from "../http/api/attachment-objects.js";
 import { API_SURFACE_HEADER, notePerson, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
@@ -10885,6 +10886,10 @@ export default {
       }
       if (url.pathname === "/v1/github/webhooks" && request.method === "POST") {
         return await receiveGitHubWebhook(request, env as Env & PlatformEnv);
+      }
+      if (url.pathname.startsWith("/v1/github/")) {
+        const ofBot = await routeBotGitHubPublic(request, env as unknown as BotGitHubEnv);
+        if (ofBot) return ofBot;
       }
       if (
         url.pathname === "/v1/channels/slack/oauth/callback" &&

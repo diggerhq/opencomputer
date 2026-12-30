@@ -452,7 +452,9 @@ export interface OrgExportTooLarge {
   table: string;
 }
 
-export type BotSlackAct = "read" | "add" | "remove";
+/** Where a published bot may have an app of its own. */
+export type BotAppAt = "slack" | "github";
+export type BotAppAct = "read" | "add" | "remove";
 
 export interface TakenFromSlack {
   sessionId: string;
@@ -544,11 +546,13 @@ export interface OrgRpc {
   /** The cards of the published bots the caller may talk to now, their own among them, the newest first. */
   listBotCards(p: Principal, q: { limit?: number; cursor?: string }): Promise<Reply<{ cards: BotCard[]; nextCursor: string | null }>>;
   /**
-   * Whether the caller may do this about the bot's own Slack app, which only a published bot has (design 031, 7); the
-   * app itself is the Slack actor's. `add` and `remove` are its owner's; a bot that ended or is suspended can still have its app removed.
-   * `adds`: whether the caller may add it, now.
+   * Whether the caller may do this about the bot's own app in Slack or on GitHub, which only a published bot has
+   * (designs 031 7, 034 5); the app itself is the Slack actor's, or the Account's. `add` and `remove` are its owner's; a bot that ended or is suspended can still have its app removed.
+   * `adds`: whether the caller may add it, now. `machine`: the Computer it is on.
    */
-  botForSlack(p: Principal, bot: string, act: BotSlackAct): Promise<Reply<{ name: string; adds: boolean }>>;
+  botForOwnApp(p: Principal, bot: string, at: BotAppAt, act: BotAppAct): Promise<Reply<{ name: string; adds: boolean; machine: string }>>;
+  /** For the edge alone: the bot acts on GitHub through another App now. Its Computer is told until it has heard, and takes back what the bot was handed before. */
+  botActsAsAnother(bot: string): Promise<void>;
   /**
    * Takes a message from Slack into the conversation it is in, made if there is none (design 031 6.2). `p`: the member who wrote it.
    * Refused for each message whose writer may not talk to the bot (`not_in_audience`), or when the bot takes none.
@@ -566,7 +570,7 @@ export interface OrgRpc {
   acceptSummary(pub: SummaryPub): Promise<{ accepted: boolean; revision: number }>;
   acceptMachine(pub: MachinePub): Promise<{ accepted: boolean }>;
   acceptPull(pub: PullPub): Promise<void>;
-  /** SessionLog only, when it holds none. */
+  /** SessionLog, when it holds none; and whoever is told of a bot and needs its Computer. */
   access(sessionId: string): Promise<Access | null>;
   /** Whom a session acts as: asked at each use, by whatever decides what it may use (auth/subject.ts). */
   subjectOf(sessionId: string): Promise<Subject>;

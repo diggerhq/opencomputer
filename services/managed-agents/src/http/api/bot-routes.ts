@@ -7,6 +7,8 @@ import { checkSettings } from "../../api-objects/capabilities.js";
 import type { BotAudience, GrantKind } from "../../api-objects/bot.js";
 import type { Principal } from "../../auth/principal.js";
 import { SECRET_MAX_BYTES, botSecretNameProblem } from "../../actors/computer/contract.js";
+import { botGitHubRoute } from "./bot-github-routes.js";
+import type { PullEnv } from "./pull-access.js";
 import { botSlackRoute } from "./bot-slack-routes.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
 import { fieldsOf, intParam, invalid, oneString, type Invalid } from "./request-body.js";
@@ -222,6 +224,7 @@ export async function botRoute(
     if (r.replayed) out.facts.replayed = true;
     return out.send(200, { grants: r.grants, rev: r.rev, ...(r.notice ? { notice: r.notice } : {}) });
   }
+  if (route.op.startsWith("bots.github.")) return botGitHubRoute(request, env as PullEnv, p, route.op, bot, org, out);
   if (route.op.startsWith("bots.slack.")) return botSlackRoute(request, env, p, route.op, bot, idem, org, out);
   if (request.method === "GET") return read(p, route.op, bot, args, query, org, out);
 

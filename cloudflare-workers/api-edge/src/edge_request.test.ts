@@ -126,3 +126,40 @@ describe("edge.request", () => {
     expect((await back("oc_session=made.up.one")).get("x-opencomputer-agent-token")).toBeNull();
   });
 });
+
+describe("a published bot's own GitHub App (design 034)", () => {
+  const toBlue = () => vi.mocked(fetch).mock.calls.find(([u]) => String(u).startsWith(BLUE))!;
+
+  it.each(["create", "created", "installed"])("tells the backend who is signed in at %s, and hands over no cookie", async (page) => {
+    const open = async (cookie?: string) => {
+      const { res } = await call(new Request(`${ORIGIN}/api/managed-agents/github/apps/${page}?code=c&state=s`, cookie ? { headers: { cookie } } : {}));
+      expect(res.status).toBe(200);
+      const [url, init] = toBlue();
+      expect(String(url)).toBe(`${BLUE}/v1/github/apps/${page}?code=c&state=s`);
+      const headers = new Headers((init as RequestInit).headers);
+      expect(headers.get("cookie")).toBeNull();
+      return headers.get("x-opencomputer-agent-token");
+    };
+    const session = await signJWT(SECRET, { iss: "opensandbox-session", sub: "user_a", user_id: "user_a", org_id: ORG, plan: "free", iat: 1, exp: Math.floor(Date.now() / 1000) + 60 });
+    const token = await open(`oc_session=${session}`);
+    expect(JSON.parse(atob(token!.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")))).toMatchObject({ org_id: ORG, user_id: "user_a" });
+    expect(await open()).toBeNull();
+    expect(await open("oc_session=made.up.one")).toBeNull();
+  });
+
+  it("passes the App's webhook to its own address with GitHub's signature, and nothing else of the caller's", async () => {
+    await call(
+      new Request(`${ORIGIN}/api/managed-agents/github/webhooks/sealed.address-1_x`, {
+        method: "POST",
+        headers: { "x-github-event": "installation", "x-hub-signature-256": "sha256=ab", cookie: "oc_session=x", authorization: "Bearer x" },
+        body: '{"action":"deleted"}',
+      }),
+    );
+    const [url, init] = toBlue();
+    expect(String(url)).toBe(`${BLUE}/v1/github/webhooks/sealed.address-1_x`);
+    const headers = new Headers((init as RequestInit).headers);
+    expect(headers.get("x-hub-signature-256")).toBe("sha256=ab");
+    expect(headers.get("cookie") ?? headers.get("authorization")).toBeNull();
+    expect(new TextDecoder().decode((init as RequestInit).body as ArrayBuffer)).toBe('{"action":"deleted"}');
+  });
+});

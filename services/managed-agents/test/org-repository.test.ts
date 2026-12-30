@@ -9,6 +9,7 @@ const account = (over: Partial<TokenMinter> = {}): TokenMinter => ({
   mintGitHubInstallationToken: async () => ({ outcome: "minted", token: "ghs_test", expiresAt: "2099-01-01T00:00:00Z" }),
   getGitHubInstallation: () => ({ accountLogin: "acme" }),
   listGitHubInstallations: () => [{ id: "12", githubInstallationId: 9012, accountLogin: "acme", accountType: "Organization", state: "active" }],
+  gitHubApps: () => ({ remove: async () => undefined }),
   ...over,
 });
 

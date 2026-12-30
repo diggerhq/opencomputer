@@ -9,8 +9,8 @@
 
 export const CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz";
 
-/** Each prefix's length. `trk`, `res`, `prp`, `op`: Org's tracks, results, proposals and ops (`crockfordId`'s 16); `at`: attachments (work 126); `sf`: surfaces (design 022); `nd`, `nt`: Org's needs and notes (design 026); `sch`, `run`: a schedule and its runs (design 027); `bsa`: an attempt to give a published bot its Slack app (design 031). */
-const LENGTHS = { cs: 16, ev: 16, tn: 12, ak: 12, tm: 12, wc: 12, trk: 16, res: 16, prp: 16, op: 16, at: 16, sf: 16, nd: 16, nt: 16, sch: 16, run: 16, bsa: 16 } as const;
+/** Each prefix's length. `trk`, `res`, `prp`, `op`: Org's tracks, results, proposals and ops (`crockfordId`'s 16); `at`: attachments (work 126); `sf`: surfaces (design 022); `nd`, `nt`: Org's needs and notes (design 026); `sch`, `run`: a schedule and its runs (design 027); `bsa`: an attempt to give a published bot its Slack app (design 031); `gha`: one to give it its GitHub App (design 034). */
+const LENGTHS = { cs: 16, ev: 16, tn: 12, ak: 12, tm: 12, wc: 12, trk: 16, res: 16, prp: 16, op: 16, at: 16, sf: 16, nd: 16, nt: 16, sch: 16, run: 16, bsa: 16, gha: 16 } as const;
 export type IdPrefix = keyof typeof LENGTHS;
 
 const PATTERNS = Object.fromEntries(

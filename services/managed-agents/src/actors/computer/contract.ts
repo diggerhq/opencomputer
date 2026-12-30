@@ -142,6 +142,11 @@ export interface ComputerRpc {
   removeBotRepository(bot: string, id?: number): Promise<TokenOut>;
   /** The bot has ended for good: every GitHub token it holds is revoked, and its secrets are deleted. Its other grants stay as rows, which nothing uses. */
   endBot(bot: string): Promise<void>;
+  /**
+   * What the bot reaches on GitHub is another now (design 034 section 2): its list is read again. `revoke`: so is whom it
+   * acts as, and every token it holds is taken back. Call it once the Account object has the change.
+   */
+  gitHubIdentityChanged(bot: string, change: { revoke: boolean }): Promise<TokenOut>;
 
   /** The repository of this name (`owner/name`) as a token for it is asked for, when the bot has it with at least these rights; else null. */
   repositoryForBot(bot: string, fullName: string, rights: RepositoryRights): Promise<GivenRepository | null>;

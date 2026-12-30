@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: a published bot's own GitHub App.
+  `client.bots.github` reads, adds and removes it (`BotGitHub`, a union on
+  its `state`, `BotGitHubFailure`, `BotGitHubLeft`).
 - `@opencomputer/sdk/computer`: `client.bots.cards` lists the published bots
   you can talk to, a teammate's too, each as its `BotCard`. `BotCard.slack`
   is the Slack workspace the bot is in and the address of its app there.

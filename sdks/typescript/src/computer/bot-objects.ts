@@ -258,6 +258,54 @@ export interface BotSlackLeft {
   message: string;
 }
 
+/** Why the app does not act for the bot: a code, and the same in a person's words. */
+export interface BotGitHubFailure {
+  code: "expired" | "other_account" | "not_as_asked" | "no_webhook_secret" | "removed_on_github" | "key_rejected";
+  message: string;
+}
+
+/** The app as GitHub has it. `settingsUrl`: where whoever it belongs to changes or deletes it. */
+export interface BotGitHubApp {
+  id: number;
+  slug: string;
+  name: string;
+  settingsUrl: string;
+}
+
+/** What each has, but where there is none. */
+export interface BotGitHubAttempt {
+  id: string;
+  /** When it came to this state. */
+  since: string;
+  /** The GitHub account it is for. In every other one the bot acts as OpenComputer. */
+  account: { id: number; login: string };
+}
+
+/** A published bot's own GitHub App, by its `state`. */
+export type BotGitHub =
+  /** The bot acts as OpenComputer. */
+  | { state: "none" }
+  /** `createUrl`, to the bot's owner: a page that goes on to GitHub. Each read gives a new one, for an hour. */
+  | (BotGitHubAttempt & { state: "awaiting_creation"; createUrl?: string })
+  /** `installUrl`, to the bot's owner. */
+  | (BotGitHubAttempt & { state: "awaiting_install"; app: BotGitHubApp; installUrl?: string })
+  | (BotGitHubAttempt & { state: "active" | "suspended"; app: BotGitHubApp })
+  | (BotGitHubAttempt & { state: "failed"; failure: BotGitHubFailure; app?: BotGitHubApp });
+
+export type BotGitHubState = BotGitHub["state"];
+
+/** What is left on GitHub of an app removed here: `app`, the registration, which stays until its owner deletes it. */
+export interface BotGitHubLeft {
+  removed: true;
+  /**
+   * `uninstalled`: it is installed nowhere. `pending`: GitHub did not answer, and is asked again. `manual`: a person has to
+   * uninstall it. `none`: there was no app to uninstall; `message` says what may be left to delete.
+   */
+  github: "uninstalled" | "pending" | "manual" | "none";
+  app?: BotGitHubApp;
+  message?: string;
+}
+
 /** A bot's name and settings. A `metadata` key set to null is taken away. */
 export interface BotSettings {
   name?: string;
@@ -359,6 +407,17 @@ export interface BotsClient {
     add(bot: string, body: { configurationToken: string }, o?: WriteOptions): Promise<BotSlack>;
     /** Takes it out of Slack, or forgets an attempt. Null when nothing of it is left. For its owner or an organization admin. */
     remove(bot: string, o?: WriteOptions): Promise<BotSlackLeft | null>;
+  };
+  /** A published bot's own GitHub App, as which it acts in one GitHub account. */
+  github: {
+    get(bot: string): Promise<BotGitHub>;
+    /**
+     * Starts one, or goes on with one that is not installed yet. Its owner then opens `createUrl`, and after that `installUrl`.
+     * `account`: GitHub's id of the account it is for, needed when the organization has several (`account_ambiguous`). For its owner.
+     */
+    add(bot: string, body?: { account?: number }, o?: WriteOptions): Promise<BotGitHub>;
+    /** The bot acts as OpenComputer again. For its owner or an organization admin. */
+    remove(bot: string, o?: WriteOptions): Promise<BotGitHubLeft>;
   };
   /** A published bot, for whoever it talks to: who made it, and what it can use by name. */
   card(bot: string): Promise<BotCard>;
