@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { CloudError } from './cloud.js';
-import { reachTools } from './reach-tools.js';
+import { listRow, reachTools } from './reach-tools.js';
 import { invoke } from './tool.js';
 import type { Work } from './work.js';
 
@@ -27,14 +27,14 @@ describe('tell_thread to the thread above', () => {
 
 describe('mark_done', () => {
   const id = (n: number) => `cs_${String(n).padStart(16, '0')}`;
-  /** Org answers each thread's Done with its reason in `no`, or does it. */
+  /** Org answers each thread of the one write with its reason in `no`, or does it. */
   const rig = (no: Record<string, string> = {}) => {
     const sent: { path: string; body?: unknown; key?: string }[] = [];
     const call = async (_method: string, path: string, opts?: { body?: unknown; key?: string }) => {
       sent.push({ path, ...opts });
-      const reason = path.endsWith('/done') ? no[path.split('/').at(-2)!] : undefined;
-      if (reason) throw new CloudError(409, 'refused', 'Refused', reason);
-      return {};
+      if (path !== '/work/done') return {};
+      const { items } = opts!.body as { items: { sid: string }[] };
+      return { value: { op: 'op_1', items: items.map(({ sid }) => (no[sid] ? { sid, result: 'refused', reason: no[sid] } : { sid, result: 'done' })) } };
     };
     const w = { api: { call }, session: () => ({ id: ME }), role: () => null } as unknown as Work;
     const tool = reachTools(w).find((t) => t.name === 'mark_done')!;
@@ -42,12 +42,12 @@ describe('mark_done', () => {
   };
   const text = (r: Awaited<ReturnType<typeof invoke>>) => (r.content[0] as { text: string }).text.split('\n');
 
-  it('ends several, each its own write, and goes on past one it cannot', async () => {
+  it('ends several in one write, so one Undo, and says what came of each in the order asked', async () => {
     const { sent, end } = rig({ [id(4)]: 'working' });
-    const r = await end(id(3), id(4), id(5), ME);
+    const r = await end(id(3), ME, id(4), id(5));
     expect(r.isError).toBeFalsy();
-    expect(text(r)).toEqual([`${id(3)}: Done.`, expect.stringContaining('still at work'), `${id(5)}: Done.`, expect.stringContaining('propose_done')]);
-    expect(new Set(sent.map((s) => s.key)).size).toBe(3);
+    expect(text(r)).toEqual([`${id(3)}: Done.`, expect.stringContaining('propose_done'), expect.stringContaining('still at work'), `${id(5)}: Done.`]);
+    expect(sent).toEqual([{ path: '/work/done', key: 'toolu_1', body: { items: [id(3), id(4), id(5)].map((sid) => ({ sid, outcome: 'Shipped' })) } }]);
   });
 
   it.each(['user_set', 'waits_on_them'])('offers the person one that is theirs to end: %s', async (reason) => {
@@ -62,5 +62,14 @@ describe('mark_done', () => {
     const { sent, end } = rig({ [id(3)]: 'scheduled' });
     expect((await end(id(3))).isError).toBe(true);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('list_work', () => {
+  it('names what a thread made, with its link and state, and counts where only a number is known', () => {
+    const pr = { type: 'pr', ref: 'https://github.com/o/r/pull/1', title: 'Fix it', state: 'merged' };
+    expect(listRow({ id: 'cs_1', results: [pr, { type: 'file', ref: 'notes.md', title: null, state: null }] }, ME)).toContain('results: pr https://github.com/o/r/pull/1 "Fix it" (merged); file notes.md');
+    expect(listRow({ id: 'cs_1', results: Array(7).fill(pr) }, ME)).toContain('; and 2 earlier');
+    expect(listRow({ id: 'cs_1', results: 2 }, ME)).toContain('2 results');
   });
 });

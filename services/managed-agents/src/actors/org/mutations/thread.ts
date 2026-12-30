@@ -10,7 +10,7 @@ import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
 import { conversationFree, heldAudience, isSelf, personKey, selfOf } from "../conversations.js";
-import { childrenOf, descendantsOf, isConversation, readSession, threadOfTrack, type SessionRec } from "../records.js";
+import { chainOf, childrenOf, descendantsOf, isConversation, readSession, threadOfTrack, type SessionRec } from "../records.js";
 import { liveSchedules } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
@@ -20,7 +20,7 @@ import { Changes } from "./changes.js";
 import { finishOf, markDone, reopenChain } from "./done.js";
 import { removeSession } from "./remove-session.js";
 import { applied, refuse, type MutationFn, type MutationOutcome, type MutationRefusal } from "./outcome.js";
-import { NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, type MutationName, type NeedOption } from "./table.js";
+import { NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, WORK_DONE_MAX, type MutationName, type NeedOption, type WorkDoneResult } from "./table.js";
 import { addNeed, addNote, closeNeeds, openNeeds } from "../needs.js";
 
 type Thread = { s: SessionRec };
@@ -111,6 +111,22 @@ function notForAgent(tx: Tx, p: Principal, s: SessionRec): string | null {
   return open.some((t) => working(summaryOf(t))) ? "working" : null;
 }
 
+/** Marks `s` Done in `ch`, and every open thread under it that `p` can see. */
+function endThread(ch: Changes, p: Principal, s: SessionRec, outcome: string): void {
+  const { tx } = ch;
+  markDone(ch, s, outcome);
+  tx.occurFor("thread.done", s, ch.by);
+  for (const under of descendantsOf(tx.sql, s.id)) {
+    if (under.done_at !== null) continue;
+    // Not a thread the one doing this cannot reach (another member's private thread under a shared
+    // one): it stays open, and Undo restores exactly what was closed.
+    if (!seesSession(tx.sql, p, under)) continue;
+    // What it said of itself when it finished, if it did.
+    markDone(ch, under, finishOf(ch, under));
+    tx.occurFor("thread.done", under, ch.by);
+  }
+}
+
 /**
  * `thread.done` (design 026 5.4): the thread and every open thread under it are Done, each one
  * interrupted if it is working, and the open needs and proposals of everything it closed are
@@ -130,26 +146,68 @@ const threadDone: MutationFn = (tx, p, args) => {
     const no = notForAgent(tx, p, t.s);
     if (no) return refuse("refused", no);
   }
-  const by = byFor(p, args);
-  const ch = new Changes(tx, by);
-  markDone(ch, t.s, (args.outcome as string | null | undefined) || "done");
-  tx.occurFor("thread.done", t.s, by);
-  for (const under of descendantsOf(tx.sql, t.s.id)) {
-    if (under.done_at !== null) continue;
-    // Not a thread the one doing this cannot reach (another member's private thread under a shared
-    // one): it stays open, and Undo restores exactly what was closed.
-    if (!seesSession(tx.sql, p, under)) continue;
-    // What it said of itself when it finished, if it did.
-    markDone(ch, under, finishOf(ch, under));
-    tx.occurFor("thread.done", under, by);
-  }
+  const ch = new Changes(tx, byFor(p, args));
+  endThread(ch, p, t.s, (args.outcome as string | null | undefined) || "done");
   const op = ch.op({ name: "thread.done", args: { sid: t.s.id, outcome: args.outcome ?? null }, sessionId: t.s.id, audience: t.s.audience });
   return applied({ op });
 };
 
+/**
+ * `work.done { items }`: an agent ends several threads beneath its own as one op, so its person undoes them together. Each is
+ * judged as `thread.done` judges it, the deepest first: one named with a thread above it keeps the outcome given for it.
+ */
+const workDone: MutationFn = (tx, p, args) => {
+  const own = p.kind === "agent" && p.session ? readSession(tx.sql, p.session) : null;
+  if (!own) return refuse("not_found");
+  const { items } = args;
+  if (!Array.isArray(items) || items.length === 0 || items.length > WORK_DONE_MAX) return refuse("invalid_request", "items");
+  const asked: { sid: string; outcome: string }[] = [];
+  for (const i of items as unknown[]) {
+    const { sid, outcome } = (i ?? {}) as Record<string, unknown>;
+    if (!isSid(sid) || !isStr(outcome, 500)) return refuse("invalid_request", "items");
+    asked.push({ sid, outcome });
+  }
+  const ch = new Changes(tx, byOf(p));
+  const end = ({ sid, outcome }: (typeof asked)[number]): WorkDoneResult => {
+    // Read anew each time: one before it may have closed it.
+    const s = readSession(tx.sql, sid);
+    const no = (reason: string): WorkDoneResult => ({ sid, result: "refused", reason });
+    if (!s || !agentEnds(tx, p, s)) return no("not_found");
+    if (isConversation(tx.sql, s)) return no("is_conversation");
+    if (s.done_at !== null) return { sid, result: "already" };
+    const reason = notForAgent(tx, p, s);
+    if (reason) return no(reason);
+    endThread(ch, p, s, outcome);
+    return { sid, result: "done" };
+  };
+  const depth = (sid: string) => {
+    const s = readSession(tx.sql, sid);
+    return s ? chainOf(tx.sql, s).length : 0;
+  };
+  const results: WorkDoneResult[] = [];
+  for (const { n, item } of asked.map((item, n) => ({ n, item, depth: depth(item.sid) })).sort((a, b) => b.depth - a.depth)) results[n] = end(item);
+  const threads = results.filter((r) => r.result === "done").map((r) => r.sid);
+  // On no one thread: it is its person's to undo (undo.ts `theirsToUndo`).
+  const op = threads.length === 0 ? null : ch.op({ name: "work.done", args: { threads }, audience: `member:${own.owner}` });
+  return applied({ op, items: results });
+};
+
+/** An agent takes back a Done of its own: of a thread beneath it, where it ended that one and each Done one above it, which open too. */
+function agentReopens(tx: Tx, p: Principal, s: SessionRec): MutationOutcome {
+  if (isConversation(tx.sql, s)) return refuse("refused", "is_conversation");
+  if (s.done_at === null) return applied();
+  if (endedForGood(tx.sql, s)) return refuse("refused", "bot_ended");
+  const by = byOf(p);
+  if (chainOf(tx.sql, s).some((t) => t.done_at !== null && t.done_by !== by)) return refuse("refused", "user_set");
+  const ch = new Changes(tx, by);
+  reopenChain(ch, s, true);
+  return applied({ op: ch.op({ name: "thread.reopen", args: { sid: s.id }, sessionId: s.id, audience: s.audience }) });
+}
+
 const threadReopen: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
+  if (agentEnds(tx, p, t.s)) return agentReopens(tx, p, t.s);
   // Asked of a conversation, it is asked of its bot: it is open with its bot and no other way (design 028 3.4), and so are the bot's others.
   const s = selfOf(tx.sql, t.s) ?? t.s;
   if (!ownerOnly(p, s)) return refuse("not_found");
@@ -396,6 +454,7 @@ export const THREAD_MUTATIONS = {
   "thread.place": threadPlace,
   "thread.done": threadDone,
   "thread.reopen": threadReopen,
+  "work.done": workDone,
   "thread.keep": threadKeep,
   "thread.bot": threadBot,
   "thread.ready": threadReady,

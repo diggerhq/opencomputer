@@ -3,7 +3,7 @@
 // caller's principal (spec 34.3).
 
 import { logOf, orgOf } from "../../actors/addresses.js";
-import type { CreateSession, OrgSettingsPatch, SessionRow } from "../../actors/org/contract.js";
+import type { CreateSession, MutationValues, OrgSettingsPatch, SessionRow } from "../../actors/org/contract.js";
 import type { LogSummary, TurnStatus } from "../../api-objects/objects.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
@@ -28,6 +28,12 @@ import { botAsk } from "./bot-ask.js";
 import { botRoute } from "./bot-routes.js";
 import { scheduleRoute } from "./schedule-routes.js";
 import { orgRoute } from "./work-routes.js";
+
+/** Stops the devices of each thread a `work.done` marked Done, one after another. */
+async function endDevicesOf(reply: Response, end: (sid: string) => Promise<void>): Promise<void> {
+  const { value } = (await reply.json()) as { value?: MutationValues["work.done"] };
+  for (const item of value?.items ?? []) if (item.result === "done") await end(item.sid);
+}
 
 const ID = /^[a-z]{2,4}_[0-9a-z]{4,40}$/;
 const ASK_STATUSES = new Set(["open", "answered", "dismissed", "declined", "interrupted", "all"]);
@@ -169,6 +175,7 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
     if (route.name === "result.add" && response.ok && waitUntil) waitUntil(seedPull(env, p, route.args!.resultId!, org, out.requestId).catch(() => undefined));
     // A thread done or deleted: its devices stop (devices.ts), after the reply.
     if ((route.name === "thread.done" || route.name === "thread.delete") && response.ok && waitUntil) waitUntil(endSessionDevices(env, { org: p.org, sid: route.args!.sid! }, org, route.name));
+    if (route.name === "work.done" && response.ok && waitUntil) waitUntil(endDevicesOf(response.clone(), (sid) => endSessionDevices(env, { org: p.org, sid }, org, "thread.done")).catch(() => undefined));
     return response;
   }
 

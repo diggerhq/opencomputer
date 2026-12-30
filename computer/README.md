@@ -187,8 +187,9 @@ Every thread gets the same work tools. On itself (`src/runner/work-tools.ts`):
 `list_work`, `place_thread` and `rename` (itself or a thread under it),
 `tell_thread` (steers a thread under it, or queues to its parent),
 `stop_thread`, `set_bot` (makes itself, or a top-level thread it started, a
-bot) and `mark_done` (ends threads under it, several at once; one that is a
-person's to end is offered to them). `doc_read` and `doc_edit` (`src/runner/doc-tools.ts`) read and
+bot), `mark_done` (ends threads under it, several at once and undone together;
+one that is a person's to end is offered to them) and `reopen_thread` (takes
+back a Done of its own). `doc_read` and `doc_edit` (`src/runner/doc-tools.ts`) read and
 edit the Doc of its top-level thread. Each is one call to the backend, which
 decides what it may touch; every call made from inside a tool call carries
 that call's anchor (`src/runner/anchor.ts`).

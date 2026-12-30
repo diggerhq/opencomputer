@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ApiEvent } from '@opencomputer/sdk/computer'
-import { buildTranscript, isCompacting, refusedNow, unsent, type Item } from './transcript'
+import type { ApiEvent, OpRow } from '@opencomputer/sdk/computer'
+import { buildTranscript, isCompacting, opLines, refusedNow, unsent, type Item } from './transcript'
 
 // The settled pattern: every message stays in view; the steps and thinking of
 // a turn are one line, last while it runs and above its answer once it ended.
@@ -176,6 +176,21 @@ describe('refused messages still to act on', () => {
     expect(refusedNow([said(40, 'usr_2')], [], [refused('a', 20)], 'cs_1', 'usr_1')).toHaveLength(1)
     const sending = { key: 'k', kind: 'turn', sessionId: 'cs_1', turnId: 'tn', input: 'x', at: 50_000 } as const
     expect(refusedNow([], [sending], [refused('a', 20)], 'cs_1', 'usr_1')).toEqual([])
+  })
+})
+
+// Threads an agent marked Done in one call: one Undo for them all, wherever it is pressed.
+describe('threads marked done together', () => {
+  const op = (threads: string[], undoneBy: string | null = null) => [{ id: 'op_1', at: 1000, by: 'agent:cs_1', name: 'work.done', args: { threads }, sessionId: null, undoneBy }] as unknown as OpRow[]
+  const lines = (ops: OpRow[], sessionId: string) => opLines(ops, { sessionId }, { thread: (id) => `Title ${id}` }).map((i) => i.kind === 'line' && [i.text, i.undo])
+
+  it('is said where it was done and in each of them, and nowhere else', () => {
+    const two = op(['cs_2', 'cs_3'])
+    expect(lines(two, 'cs_1')).toEqual([['Marked 2 threads done', 'op_1']])
+    expect(lines(two, 'cs_2')).toEqual([['Marked done · with 1 other thread', 'op_1']])
+    expect(lines(two, 'cs_4')).toEqual([])
+    expect(lines(op(['cs_2']), 'cs_1')).toEqual([['Marked **Title cs_2** done', 'op_1']])
+    expect(lines(op(['cs_2'], 'op_2'), 'cs_1')).toEqual([['Marked **Title cs_2** done', undefined]])
   })
 })
 

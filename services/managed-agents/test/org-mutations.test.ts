@@ -958,6 +958,52 @@ describe("bots (design 028 5.7, 7)", () => {
     });
   });
 
+  it("ends several at once as one op, each answered on its own, and one Undo takes back them all", async () => {
+    await withOrg((sql) => {
+      for (const [n, parent] of [[1, 0], [2, 1], [3, 2], [4, 1], [5, 1]] as const) seedThread(sql, sid(n), "usr_a", parent ? { parent: sid(parent) } : {});
+      ok(run(sql, agent(sid(4)), "thread.attention", { sid: sid(4), what: "Which branch?" }));
+      const end = (by: Principal, ...n: number[]) => run(sql, by, "work.done", { items: n.map((x) => ({ sid: sid(x), outcome: `Out ${x}` })) });
+      const out = ok(end(agent(BOT), 2, 4, 3, 5, 1, 9)) as unknown as { value: { op: string; items: unknown[] } };
+      expect(out.value.items).toEqual([
+        { sid: sid(2), result: "done" },
+        { sid: sid(4), result: "refused", reason: "waits_on_them" },
+        { sid: sid(3), result: "done" },
+        { sid: sid(5), result: "done" },
+        { sid: sid(1), result: "refused", reason: "not_found" },
+        { sid: sid(9), result: "refused", reason: "not_found" },
+      ]);
+      // Named with the thread above it, one keeps its own outcome.
+      expect([2, 3, 5].map((n) => row(sql, sid(n))!.outcome)).toEqual(["Out 2", "Out 3", "Out 5"]);
+      expect((ok(end(agent(BOT), 2)) as { value?: unknown }).value).toEqual({ op: null, items: [{ sid: sid(2), result: "already" }] });
+      expect(run(sql, B, "undo", { opId: out.value.op })).toMatchObject({ ok: false, code: "not_found" });
+      ok(run(sql, A, "undo", { opId: out.value.op }));
+      expect([2, 3, 5].map((n) => row(sql, sid(n))!.done_at)).toEqual([null, null, null]);
+      expect(end(A, 2)).toMatchObject({ ok: false, code: "not_found" });
+      expect(end(agent(BOT))).toMatchObject({ ok: false, code: "invalid_request" });
+    });
+  });
+
+  it("opens again only what it ended itself, with the threads above it, and may end that again", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, BOT);
+      seedThread(sql, sid(2), "usr_a", { parent: BOT });
+      seedThread(sql, sid(3), "usr_a", { parent: sid(2) });
+      const done = (by: Principal, n: number) => ok(run(sql, by, "thread.done", { sid: sid(n), outcome: "Shipped" }));
+      const reopen = (by: string, n: number) => run(sql, agent(by), "thread.reopen", { sid: sid(n) });
+      done(agent(BOT), 2);
+      expect(reopen(sid(3), 2)).toMatchObject({ ok: false, code: "not_found" });
+      expect(reopen(sid(2), 2)).toMatchObject({ ok: false, code: "not_found" });
+      ok(reopen(BOT, 3));
+      for (const n of [2, 3]) expect(row(sql, sid(n))).toMatchObject({ done_at: null, brought_back_at: null });
+      done(agent(BOT), 3);
+      done(A, 2);
+      // The one above is the person's Done, and would open too.
+      expect(reopen(BOT, 3)).toMatchObject(refused("user_set"));
+      expect(reopen(BOT, 2)).toMatchObject(refused("user_set"));
+      expect(row(sql, sid(3))!.done_at).not.toBeNull();
+    });
+  });
+
   it("its Doc is not written by the agents under it", async () => {
     await withOrg((sql) => {
       seedThread(sql, BOT);

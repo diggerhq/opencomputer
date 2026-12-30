@@ -33,12 +33,13 @@ const OPEN = { done_at: null, outcome: null, done_by: null, earlier_at: null } a
 
 /**
  * Reopen a thread and every Done thread above it (design 026 5.4), in `ch`. `brought_back_at` says a person did, or their actor
- * at their word, and is theirs alone: an agent does not end such a thread (thread.ts `notForAgent`). A rule that reopens one leaves it.
+ * at their word, and is theirs alone: an agent does not end such a thread (thread.ts `notForAgent`). A rule that reopens one leaves it,
+ * and so does an agent that takes back its own Done (`own`), which may end it again.
  * Beneath a published bot that was ended, nothing opens again (design 031 1): whoever answers a caller says so first.
  */
-export function reopenChain(ch: Changes, s: SessionRec): void {
+export function reopenChain(ch: Changes, s: SessionRec, own = false): void {
   if (endedForGood(ch.tx.sql, s)) return;
-  const open = ch.by.startsWith("rule:") ? OPEN : { ...OPEN, brought_back_at: ch.tx.now };
+  const open = own || ch.by.startsWith("rule:") ? OPEN : { ...OPEN, brought_back_at: ch.tx.now };
   ch.set("session", s.id, open);
   for (const up of chainOf(ch.tx.sql, s).slice(1)) {
     if (up.done_at === null) continue;

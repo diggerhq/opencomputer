@@ -158,13 +158,14 @@ On the sessions around it:
 
 | Tool | Parameters | What it does |
 | --- | --- | --- |
-| `list_work` | `page` (optional) | The threads this session can see, 80 a page: id, state, title, the thread each is under, open needs, results and schedules. |
+| `list_work` | `page` (optional) | The threads this session can see, 80 a page: id, state, title, the thread each is under, open needs, results (each with its link or path and its state) and schedules. |
 | `place_thread` | `thread` (optional, default this thread), `under` (a thread, or `top`) | Moves this thread, or one under it. Where it is not this session's to move, proposes the move to the person instead. |
 | `rename` | `thread` (optional, default this thread), `title` (up to 200 characters) | Renames this thread, or one under it. A title a person set stays. |
 | `tell_thread` | `thread`, `message` (up to 100,000 characters) | Sends a message to a thread under this one, steering it if it is working, or to the thread this one is under, where it is queued. |
 | `stop_thread` | `thread` | Stops what a thread under this one is doing. It keeps its work. |
 | `set_bot` | `thread` (optional, default this thread), `bot` | Makes this thread, or a top-level thread it started, a [bot](/api/bots), or an ordinary thread again. Refused for a thread under another, and where a person last set it. |
-| `mark_done` | `threads` (1 to 50, each `thread` and `outcome`, one line, up to 500 characters) | Marks threads under this one done, and what is under each; the reply says what happened to each. One that a person started, placed or reopened, or that waits on the person, is proposed to the person instead. Refused while a thread is working or has a schedule still to run. Never this thread itself, and not from a bot's conversation. |
+| `mark_done` | `threads` (1 to 50, each `thread` and `outcome`, one line, up to 500 characters) | Marks threads under this one done, and what is under each; the reply says what happened to each, and one Undo takes back the whole call. One that a person started, placed or reopened, or that waits on the person, is proposed to the person instead. Refused while a thread is working or has a schedule still to run. Never this thread itself, and not from a bot's conversation. |
+| `reopen_thread` | `thread` | Opens again a thread under this one that this session marked done, and the done threads above it. Refused where a person, or another session, marked one of them done. |
 
 The Doc:
 

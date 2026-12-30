@@ -46,7 +46,7 @@ const RUNNER = [
   "GET /sessions/{}/attachments", "GET /sessions/{}/attachments/{}/url", "PUT /sessions/{}/attachments/{}", "POST /sessions/{}/attachments/{}/complete", "POST /sessions/{}/attachments/{}/fail",
   "GET /work/overview", "GET /work/threads/{}/start", "GET /work/threads/{}/links", "GET /work/threads/{}/page", "PUT /work/threads/{}/page", "GET /work/threads/{}/doc", "PUT /work/threads/{}/doc",
   "PUT /work/threads/{}/attention", "POST /work/needs/{}/withdraw", "PUT /work/threads/{}/ready", "PUT /work/results/{}", "PUT /work/results/{}/review", "POST /work/proposals", "POST /work/threads/{}/asks",
-  "PUT /work/threads/{}/title", "PUT /work/threads/{}/track", "PUT /work/threads/{}/done",
+  "PUT /work/threads/{}/title", "PUT /work/threads/{}/track", "PUT /work/threads/{}/done", "DELETE /work/threads/{}/done", "POST /work/done",
   "POST /work/threads/{}/schedules", "POST /work/threads/{}/schedules/{}", "POST /work/threads/{}/schedules/{}/end",
 ].map((route) => route.replace(" ", " /computer"));
 /** Both, whole: a route added to a table is asked for here too, and refused until RUNNER has it. Its two that connect and grant are PERSON_ONLY's, and `slackFile` is asked for by itself. */
@@ -232,7 +232,8 @@ describe("a session's key at the platform's door", () => {
       // Its neighbours: below it, beside it, above its mount, by another method, and with an id that is a path.
       for (const near of [...(RUNNER.includes(`${route}/{}`) ? [] : [`/v1${path}/more`]), `/v1${path}/more/more`, `/v1${path}/`, `/v1${path}s2/x`, path, `/x/v1${path}`, `/v1${path}%2Fmore`, ...(route.includes("{}") ? [`/v1${path.replace("x1", "x1/x2")}`, `/v1${path.replace("x1", "..")}`, `/v1${path.replace("x1", "")}`] : [])]) expect(publishedMayCall(method, near), near).toBe(false);
       expect(publishedMayCall("PATCH", `/v1${path}`), route).toBe(false);
-      expect(publishedMayCall("DELETE", `/v1${path}`), route).toBe(false);
+      // Only a thread's Done is taken back by DELETE.
+      expect(publishedMayCall("DELETE", `/v1${path}`), route).toBe(RUNNER.includes(route.replace(/^[A-Z]+/, "DELETE")));
     }
   });
 
