@@ -22,9 +22,10 @@ import { cn } from '@/lib/utils'
 import type { OrgChoice } from '../host'
 import { useSurface } from '../hooks'
 
-// The desktop app's account menu, on the person's name: their orgs, to move
-// the app to another, and the web app's settings pages, opened in the browser
-// on the org the app is in. The web tab has the dashboard's own menu.
+// The apps' account menu, on the person's name: their orgs, to move the app to
+// another, and the web app's settings pages, opened in the browser on the org
+// the app is in. The web tab has the dashboard's own menu. At the foot of the
+// Mac app's sidebar it opens up; at the head of the phone's drawer, down.
 const PAGES = [
   { path: '/computer/secrets', label: 'Secrets', icon: LockKeyhole },
   { path: '/managed-agents/connections', label: 'Connections', icon: Plug },
@@ -35,7 +36,7 @@ const PAGES = [
   { path: '/billing', label: 'Billing', icon: CreditCard, cloud: true },
 ] as const
 
-export function AccountMenu({ name }: { name: string }) {
+export function AccountMenu({ name, side = 'top' }: { name: string; side?: 'top' | 'bottom' }) {
   const surface = useSurface()
   const account = surface.host.account!
   const [orgs, setOrgs] = useState<OrgChoice[] | null>(null)
@@ -67,7 +68,7 @@ export function AccountMenu({ name }: { name: string }) {
           <span className="truncate">{name || 'Account'}</span>
         </Pressable>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" className="min-w-56">
+      <DropdownMenuContent side={side} align="start" className="min-w-56">
         <DropdownMenuLabel className="truncate">
           {current?.name ?? 'Organization'}
           {name && (

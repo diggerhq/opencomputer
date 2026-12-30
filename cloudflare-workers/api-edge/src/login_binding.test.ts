@@ -11,9 +11,14 @@ const exchange = vi.fn(async () => Response.json({ user: { id: "wos-1", email: "
 
 const USER = { id: "11111111-1111-4111-8111-111111111111", email: "one@example.com", name: "One", created_at: 1 };
 const MEMBERSHIP = { id: "22222222-2222-4222-8222-222222222222", name: "One", plan: "free", is_personal: 1, workos_org_id: null, membership_created_at: 1, org_created_at: 1 };
+/** An org the person also belongs to, which they can pick in WorkOS's organization picker. */
+const TEAM = { ...MEMBERSHIP, id: "33333333-3333-4333-8333-333333333333", name: "Team", is_personal: 0, workos_org_id: "org_team" };
 const statement = (sql: string) => ({
   bind() { return this; },
-  first: async () => (sql.includes("FROM users") ? USER : sql.includes("JOIN org_memberships") ? MEMBERSHIP : null),
+  first: async () =>
+    sql.includes("FROM users") ? USER
+      : sql.includes("o.workos_org_id = ?2") ? TEAM
+      : sql.includes("JOIN org_memberships") ? MEMBERSHIP : null,
   all: async () => ({ results: sql.includes("JOIN org_memberships") ? [MEMBERSHIP] : [] }),
   run: async () => ({}),
 });
@@ -109,6 +114,15 @@ describe("a dashboard login belongs to the browser that started it", () => {
     expect((await browser.open(again[0]!)).to?.pathname).toBe("/a");
     expect((await browser.open(again[1]!)).to?.pathname).toBe("/c");
     expect(exchange).toHaveBeenCalledTimes(2);
+  });
+
+  it("lands in the org picked in WorkOS, not the first one", async () => {
+    exchange.mockImplementationOnce(async () =>
+      Response.json({ user: { id: "wos-1", email: "one@example.com" }, organization_id: "org_team" }));
+    const browser = new Browser();
+    await browser.open(await browser.login());
+    const session = browser.cookies.get("oc_session")!.value;
+    expect(JSON.parse(atob(session.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))).org_id).toBe(TEAM.id);
   });
 
   it("reads the cookie from a client that puts no space between cookies", async () => {

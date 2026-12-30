@@ -5,7 +5,7 @@ import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core'
 import { Haptics, ImpactStyle } from '@capacitor/haptics'
 import { Keyboard, KeyboardStyle } from '@capacitor/keyboard'
 import type { Principal } from '@opencomputer/sdk/computer'
-import type { Host } from './host'
+import type { Host, OrgChoice } from './host'
 import { socketChannel, urlLink, urlLocation, xhrUpload } from './host-web'
 
 // The phone app's host (work 195): a Capacitor shell around the desktop bundle.
@@ -164,6 +164,57 @@ export async function signIn(): Promise<void> {
   await take((await res.json()) as Reply)
 }
 
+/** The member's orgs, from the edge; null when signed out or unreachable. */
+async function orgs(): Promise<OrgChoice[] | null> {
+  const t = await token()
+  if (!t) return null
+  try {
+    const res = await fetch(`${EDGE}/auth/app/orgs`, { headers: { authorization: `Bearer ${t}` } })
+    if (!res.ok) return null
+    return ((await res.json()) as { orgs: OrgChoice[] }).orgs
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Moves this device to another of the member's orgs: new tokens for the same
+ * device, then the page again as the new principal. Runs in the refresh's
+ * slot, so the two never spend the same refresh token.
+ */
+async function switchOrg(org: string, current: string): Promise<void> {
+  if (org === current) return
+  await refreshing?.catch(() => null)
+  let failure: Error | null = null
+  const run = (async (): Promise<string | null> => {
+    if (!stored) return null
+    let res: Response
+    try {
+      res = await post({ grant_type: 'org_switch', refresh_token: stored.refreshToken, org_id: org })
+    } catch {
+      failure = new Error('Could not reach OpenComputer')
+      return null
+    }
+    if (res.status === 403) failure = new Error('You are not a member of that organization')
+    else if (!res.ok) failure = new Error(`Could not switch organization (${res.status})`)
+    if (failure) return null
+    try {
+      await take((await res.json()) as Reply)
+    } catch {
+      // The edge has moved the device; the next refresh brings its tokens.
+      access = null
+      return null
+    }
+    return access!.token
+  })()
+  refreshing = run.finally(() => (refreshing = null))
+  await refreshing
+  // Set inside the closure, which narrowing does not see.
+  const failed = failure as Error | null
+  if (failed) throw failed
+  location.replace('/')
+}
+
 async function call(path: string, init?: RequestInit): Promise<Response> {
   const t = await token()
   if (!t) return new Response(JSON.stringify({ error: { code: 'offline' } }), { status: stored ? 503 : 401 })
@@ -190,6 +241,12 @@ export async function mobileHost(): Promise<Host | null> {
   return {
     platform: 'mobile',
     principal: { org, subject },
+    account: {
+      orgs,
+      switchOrg: (to) => switchOrg(to, org),
+      // The web app's pages take `?org=` to open on the app's org.
+      web: (path) => `${EDGE}${path}?org=${encodeURIComponent(org)}`,
+    },
     billing: `${EDGE}/billing`,
     connections: `${EDGE}/managed-agents/connections`,
     api: {
