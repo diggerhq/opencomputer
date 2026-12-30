@@ -7,7 +7,7 @@ import { runInWords } from './store/schedule-words'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
 import { answeredWords, buildTranscript, opLines, refusedNow, unsent, type Item, type Refused } from './store/transcript'
-import { chatOf, homeView, listView, reportOf, scheduledView, schedulesOf, threadView, underView, workingCount, type ListView, type ThreadView, type UnderView } from './store/views'
+import { chatOf, homeView, listView, namesOf, reportOf, scheduledView, schedulesOf, threadView, underView, workingCount, type ListView, type ThreadView, type UnderView } from './store/views'
 
 // How components read the store: selectors, never a fetch (spec 26.2).
 
@@ -99,7 +99,7 @@ export function useConversation(sid: string | null): Conversation {
       thread: (id) => rows.session.get(id)?.title ?? 'A thread',
       me: `user:${surface.me}`,
     })
-    const base = buildTranscript(events, surface.me, open, answeredWords([...needs.values()].filter((n) => n.sessionId === sid)))
+    const base = buildTranscript(events, surface.me, open, answeredWords([...needs.values()].filter((n) => n.sessionId === sid)), namesOf(rows))
     const held = lines.filter((i) => loaded && (!from || i.at >= from))
     // A refused message is history, placed by when it was sent: pinned at the end, the agent's later
     // replies would be drawn above it. Only what still waits stays at the end.

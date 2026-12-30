@@ -148,7 +148,8 @@ export const takesBack = (i: Item): i is Extract<Item, { kind: 'user' }> => i.ki
 // message it will become, under the same key.
 // `answered`: messages stored before work 179 as `Answering "<need>":` and the answer, each to the
 // person's own words; built from the stored needs (answeredWords), so a message is never cut by its text alone.
-export function buildTranscript(events: readonly ApiEvent[], me?: string, open?: OpenBlock | null, answered?: ReadonlyMap<string, string>): Item[] {
+// `names`: a member's name by id, for messages from the app, whose actor carries only the id.
+export function buildTranscript(events: readonly ApiEvent[], me?: string, open?: OpenBlock | null, answered?: ReadonlyMap<string, string>, names?: ReadonlyMap<string, string>): Item[] {
   const items: Built[] = []
   const steps = new Map<string, Step>()
   type Agent = Extract<Item, { kind: 'agent' }>
@@ -226,7 +227,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         // The event's own array is kept: an unchanged item compares equal by field.
         const attachments = Array.isArray(d.attachments) && d.attachments.length ? (d.attachments as ItemAttachment[]) : undefined
         // Journals before the computer stopped using the git author name carry " via Computer".
-        const name = e.actor?.name?.replace(/ via Computer$/, '')
+        const name = e.actor?.name?.replace(/ via Computer$/, '') || (e.actor?.id ? names?.get(e.actor.id) : undefined)
         if (!text && !attachments) break
         if (e.actor?.via === 'agent') {
           if (text) items.push({ kind: 'passed', key: messageKey(e), text, from: e.actor.id ?? null, at: e.createdAt })

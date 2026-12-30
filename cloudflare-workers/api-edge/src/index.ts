@@ -113,6 +113,7 @@ import { sessionKeyRefusal } from "./session_door";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
 import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
+import { END_LOGIN_COOKIE, startLogin, startedHere } from "./login_binding";
 import { FIRST_TOUCH_COOKIE, metaMatchFromRequest, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
 import {
   ensureSelfhostOrg,
@@ -563,9 +564,11 @@ function constantTimeEqual(a: string, b: string): boolean {
 // ── WorkOS auth flow ─────────────────────────────────────────────────────
 //
 // Browser flow:
-//   GET /auth/login           → 302 to WorkOS AuthKit authorization URL
-//   GET /auth/callback?code=  → exchange code, upsert user+org in D1, mint
-//                                session JWT, set cookie, redirect to /dashboard
+//   GET /auth/login           → 302 to WorkOS AuthKit authorization URL, tied to
+//                                this browser (login_binding.ts)
+//   GET /auth/callback?code=  → for a login this browser started: exchange code,
+//                                upsert user+org in D1, mint session JWT, set
+//                                cookie, redirect to /dashboard
 //   POST /auth/logout         → clear session cookie
 //   POST /auth/refresh        → rotate session JWT (extends expiry)
 //
@@ -652,10 +655,12 @@ async function authLogin(req: Request, env: Env): Promise<Response> {
   // `retried` marks a login restarted by a failed callback; it rides `state` so
   // the callback restarts at most once instead of looping on a WorkOS session.
   const retried = reqURL.searchParams.get("retried") === "1";
-  if (returnTo || retried) {
-    authURL.searchParams.set("state", JSON.stringify({ ...(returnTo ? { returnTo } : {}), ...(retried ? { retried: true } : {}) }));
-  }
-  return Response.redirect(authURL.toString(), 302);
+  const login = startLogin(req);
+  authURL.searchParams.set("state", JSON.stringify({ login: login.value, ...(returnTo ? { returnTo } : {}), ...(retried ? { retried: true } : {}) }));
+  return new Response(null, {
+    status: 302,
+    headers: { location: authURL.toString(), "set-cookie": login.cookie, "cache-control": "no-store" },
+  });
 }
 
 /**
@@ -955,6 +960,20 @@ async function authCallback(req: Request, env: Env, ctx?: ExecutionContext): Pro
   const code = reqURL.searchParams.get("code");
   if (!code) return json({ error: "missing code" }, 400);
   const redirectURI = `${reqURL.origin}/auth/callback`;
+  const state = parseAuthState(reqURL.searchParams.get("state"));
+
+  // A login this browser did not start: a link someone sent, or one WorkOS starts itself (an
+  // identity provider's tile, impersonation), or a cookie that ran out. The code is left unspent
+  // and the login starts again from here, as whoever this browser is signed in as at WorkOS.
+  if (!startedHere(req, state.login)) {
+    if (!state.retried) return restartLogin(reqURL, state.returnTo);
+    // Another tab signed this browser in meanwhile, which ended the value both had.
+    const session = readCookie(req.headers.get("cookie"), SESSION_COOKIE);
+    if (session && (await verifySessionJWT(env.SESSION_JWT_SECRET, session))) {
+      return Response.redirect(`${reqURL.origin}${state.returnTo ?? "/dashboard"}`, 302);
+    }
+    return signInFailedPage(400, "Your browser did not keep the cookie that signing in needs. Allow cookies for this site.");
+  }
 
   // Exchange code for user profile.
   const tokenResp = await fetch("https://api.workos.com/user_management/authenticate", {
@@ -981,18 +1000,24 @@ async function authCallback(req: Request, env: Env, ctx?: ExecutionContext): Pro
   } catch (err) {
     if (err instanceof SelfhostNotInvited) return notInvitedPage(workosSessionIdFromAccessToken(tokenBody.access_token));
     console.error("auth callback: post-exchange failure", err);
-    const state = parseAuthState(reqURL.searchParams.get("state"));
-    if (state.retried) {
-      return new Response(
-        `<!doctype html><title>Sign-in failed</title><p>Sign-in hit a temporary error. <a href="/auth/login">Try again</a>.</p>`,
-        { status: 503, headers: { "content-type": "text/html; charset=utf-8", "retry-after": "5" } },
-      );
-    }
-    const retry = new URL("/auth/login", reqURL.origin);
-    retry.searchParams.set("retried", "1");
-    if (state.returnTo) retry.searchParams.set("returnTo", state.returnTo);
-    return Response.redirect(retry.toString(), 302);
+    if (state.retried) return signInFailedPage(503, "Sign-in hit a temporary error.");
+    return restartLogin(reqURL, state.returnTo);
   }
+}
+
+/** Starts the login again, once: `retried` comes back in `state`. */
+function restartLogin(reqURL: URL, returnTo: string | null): Response {
+  const retry = new URL("/auth/login", reqURL.origin);
+  retry.searchParams.set("retried", "1");
+  if (returnTo) retry.searchParams.set("returnTo", returnTo);
+  return Response.redirect(retry.toString(), 302);
+}
+
+function signInFailedPage(status: 400 | 503, why: string): Response {
+  return new Response(
+    `<!doctype html><title>Sign-in failed</title><p>${why} <a href="/auth/login">Try again</a>.</p>`,
+    { status, headers: { "content-type": "text/html; charset=utf-8", ...(status === 503 ? { "retry-after": "5" } : {}) } },
+  );
 }
 
 // The plan a signup came for: the site's pricing CTAs link `/?plan=pro|max`,
@@ -1003,13 +1028,20 @@ export function planIntentOf(returnTo: string | null): string | null {
   return plan === "pro" || plan === "max" ? plan : null;
 }
 
-function parseAuthState(raw: string | null): { returnTo: string | null; retried: boolean } {
-  if (!raw) return { returnTo: null, retried: false };
+interface AuthState {
+  /** The value /auth/login gave this login (login_binding.ts). */
+  login: string | null;
+  returnTo: string | null;
+  retried: boolean;
+}
+
+function parseAuthState(raw: string | null): AuthState {
+  if (!raw) return { login: null, returnTo: null, retried: false };
   try {
-    const parsed = JSON.parse(raw) as { returnTo?: string; retried?: boolean };
-    return { returnTo: safeReturnTo(parsed.returnTo), retried: parsed.retried === true };
+    const parsed = JSON.parse(raw) as { login?: unknown; returnTo?: string; retried?: boolean };
+    return { login: typeof parsed.login === "string" ? parsed.login : null, returnTo: safeReturnTo(parsed.returnTo), retried: parsed.retried === true };
   } catch {
-    return { returnTo: null, retried: false };
+    return { login: null, returnTo: null, retried: false };
   }
 }
 
@@ -1068,13 +1100,10 @@ async function completeAuthCallback(
   // Land on the deferred deep link if `state` carried a valid one, else the
   // dashboard.
   const landingURL = `${reqURL.origin}${returnTo ?? "/dashboard"}`;
-  return new Response(null, {
-    status: 302,
-    headers: {
-      location: landingURL,
-      "set-cookie": `${SESSION_COOKIE}=${sessionJWT}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SEC}`,
-    },
-  });
+  const headers = new Headers({ location: landingURL });
+  headers.append("set-cookie", `${SESSION_COOKIE}=${sessionJWT}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SEC}`);
+  headers.append("set-cookie", END_LOGIN_COOKIE);
+  return new Response(null, { status: 302, headers });
 }
 
 const CLI_AUTH_MAX_BODY_BYTES = 4096;
