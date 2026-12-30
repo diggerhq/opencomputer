@@ -541,6 +541,8 @@ export interface OrgRpc {
   writeGrant(p: Principal, w: GrantWrite, edge: { idem?: string }): Promise<Reply<BotGrants & { replayed: boolean }>>;
   /** The same for anyone it talks to: by name, with who made it. */
   botCard(p: Principal, bot: string): Promise<Reply<{ card: BotCard }>>;
+  /** The cards of the published bots the caller may talk to now, their own among them, the newest first. */
+  listBotCards(p: Principal, q: { limit?: number; cursor?: string }): Promise<Reply<{ cards: BotCard[]; nextCursor: string | null }>>;
   /**
    * Whether the caller may do this about the bot's own Slack app, which only a published bot has (design 031, 7); the
    * app itself is the Slack actor's. `add` and `remove` are its owner's; a bot that ended or is suspended can still have its app removed.

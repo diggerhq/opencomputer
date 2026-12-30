@@ -25,6 +25,7 @@ import { keepItem, markDone, mayPin } from './thread-acts'
 import { useConfirm } from './use-confirm'
 import { MenuItems, type MenuItem } from './MenuButton'
 import { NewBot } from './NewBot'
+import { A_BOT } from './start-thread'
 
 // S1, design 026 4.1: the list. Bots, then Threads (things and loose threads together, a
 // thing's mark a square), then the Earlier and Done folds, each in `position` order, drawn as one virtual list so a long Earlier
@@ -35,8 +36,10 @@ const ROW =
   'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40'
 // A section's label: furniture, quieter than the rows it heads.
 const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
-const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-2 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover phone:min-h-11'
+// What is pressed in the list and is no thread: a fold, the way to a page. Lit while its page is open.
+const GOES = 'hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover rounded-md outline-none'
+const LIT = 'bg-row-selected text-strong'
+const FOLD = cn(GOES, 'text-muted-foreground flex w-full items-center gap-2 px-2.5 text-left text-meta phone:min-h-11')
 const WH = 'text-faint flex-none text-xs tabular-nums'
 
 // The list's geometry, from one dot. Every row's mark is the same size, whatever
@@ -334,7 +337,7 @@ function RowMenu() {
 // A top-level thread: its mark, its name, and one line of where it is. A thing
 // with threads under it has a chevron that shows them.
 // One bot, two names: the one it was published from says which it is.
-const useRowName = (t: ThreadView): string => useS((s) => (!t.bot ? t.title : isUnfinished(s.bots[t.id]) ? `${t.title} · not finished` : publishedAs(s.bots, t.id) ? `${t.title} · private` : t.title))
+const useRowName = (t: ThreadView): string => useS((s) => (!t.bot ? t.title : isUnfinished(s.bots[t.id]) ? `${t.title} · not finished` : publishedAs(s.bots, t.id) ? `${t.title} · only you` : t.title))
 
 function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: boolean; dim?: boolean }) {
   const surface = useSurface()
@@ -527,10 +530,19 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
 // start from. There with no bots too, as that is where a person finds out that there can be one: it then says what a
 // bot is, and its "+" shows without the pointer.
 function BotsLabel({ none }: { none: boolean }) {
+  const surface = useSurface()
+  const on = useS((s) => s.loc.bots)
   const [making, setMaking] = useState(false)
   const label = (
     <div className={cn(SEC, 'group/sec relative')}>
-      Bots
+      {/* The way to the page of them. No `data-nav`: J and K go through threads. */}
+      <Pressable
+        aria-current={on ? 'page' : undefined}
+        className={cn(GOES, 'relative -mx-1.5 -my-0.5 px-1.5 py-0.5 phone:after:absolute phone:after:-inset-x-2.5 phone:after:-inset-y-3', on && LIT)}
+        onClick={() => surface.openBots()}
+      >
+        Bots
+      </Pressable>
       <Hint label="New bot">
         <Button
           variant="ghost"
@@ -553,7 +565,7 @@ function BotsLabel({ none }: { none: boolean }) {
   return (
     <>
       {label}
-      <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">A bot looks after something for you.</p>
+      <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">{A_BOT}</p>
     </>
   )
 }
@@ -606,7 +618,7 @@ function Scheduled({ n }: { n: number }) {
     <Pressable
       data-nav="scheduled"
       aria-current={on ? 'page' : undefined}
-      className={cn(FOLD, 'h-8 phone:h-11', on && 'bg-row-selected text-strong')}
+      className={cn(FOLD, 'h-8 phone:h-11', on && LIT)}
       style={{ paddingLeft: chevAt(1) }}
       onClick={() => surface.openScheduled()}
     >

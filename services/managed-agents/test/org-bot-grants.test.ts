@@ -9,7 +9,7 @@ import { summaryOf } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import type { ConnectorStore } from "../src/edge/connectors/store.js";
 import { ANA, BEN, bindings, CAT, error, PEOPLE, world } from "./bot-world.js";
-import { open, publish } from "./published-bot.js";
+import { open, publish, setAudience } from "./published-bot.js";
 
 /**
  * What a published bot can use, over the API (design 031 3.1, 7). Permissions: an entry gives everyone who can talk to
@@ -137,6 +137,75 @@ describe("who can talk to it", () => {
     await call(ANA, "PATCH", `/bots/${BOT}`, { audience: { people: [CAT] } });
     expect((await call(BEN, "GET", `/bots/${BOT}/conversations/me`)).status).toBe(200);
     expect((await call(BEN, "GET", `/bots/${BOT}/card`)).status).toBe(404);
+  });
+
+  it("the list of cards is of the published bots a person may talk to now, each card as it is read alone", async () => {
+    const { BOT, PRIVATE, at, call, connection, store, admins, stub, person, agent } = await world();
+    await call(ANA, "PUT", `${at}/connection/${await connection(ANA, "Linear")}`, { rev: 0 });
+    const listed = async (who: Parameters<typeof call>[0]) => (await call(who, "GET", "/bots/cards")).body.cards.map((c: any) => c.id);
+    // Its owner and whom it is for; a private bot is in nobody's, nor one that is not open yet.
+    const closed = BOT.replace("0f01", "0f03");
+    await store((sql) => publish(sql, closed, person(ANA).org, null, "org"));
+    expect([await listed(ANA), await listed(BEN), await listed(CAT)]).toEqual([[BOT], [BOT], []]);
+    expect((await call(BEN, "GET", "/bots/cards")).body.cards[0]).toEqual((await call(BEN, "GET", `/bots/${BOT}/card`)).body);
+    expect(await listed(person(NOBODY))).toEqual([]);
+    // An agent, where the person it works for reads the bot: what it sees itself, by its own rule.
+    expect(await listed(agent(PRIVATE))).toEqual([]);
+    // For everyone: whoever is in the organization, page by page, and in no other's list.
+    await store((sql) => (open(sql, closed), setAudience(sql, BOT, "org")));
+    const first = (await call(CAT, "GET", "/bots/cards?limit=1")).body;
+    const second = (await call(CAT, "GET", `/bots/cards?limit=1&cursor=${encodeURIComponent(first.nextCursor)}`)).body;
+    expect([...first.cards, ...second.cards].map((c: any) => c.id)).toEqual([closed, BOT]);
+    // Read together, each has what it was given and not what the other was.
+    await admins([ANA]);
+    await call(ANA, "PUT", `/bots/${closed}/grants/connection/${await connection(ANA, "Sentry")}`, { rev: 0 });
+    await call(ANA, "PUT", `/bots/${closed}/grants/repository/77`, { rev: 1 });
+    expect((await call(CAT, "GET", "/bots/cards")).body.cards.map((c: any) => c.canUse.map((u: any) => u.label))).toEqual([["Sentry", "acme/billing"], ["Linear"]]);
+    expect(second.nextCursor).toBeNull();
+    expect(error(await call(CAT, "GET", "/bots?cursor=" + encodeURIComponent(first.nextCursor)))).toEqual([400, "invalid_cursor", undefined]);
+    expect((await (await world()).call(CAT, "GET", "/bots/cards")).body).toEqual({ cards: [], nextCursor: null });
+    // Taken out: also one who has talked to it. Nobody is told of one whose owner left, or that ended.
+    await call(BEN, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" });
+    await call(ANA, "PATCH", `/bots/${BOT}`, { audience: { people: [CAT] } });
+    expect([await listed(BEN), await listed(CAT)]).toEqual([[closed], [closed, BOT]]);
+    await stub.mutate({ ...person(ANA), kind: "member", via: "app" }, { name: "thread.done", args: { sid: closed }, idem: "ended" });
+    expect(await listed(CAT)).toEqual([BOT]);
+    await stub.memberLeft(ANA);
+    expect(await listed(CAT)).toEqual([]);
+  });
+
+  it("a page of cards says of each bot what GitHub lets that one reach, and asks GitHub only for a list that lacks one", async () => {
+    const { BOT, person, store } = await world();
+    const org = person(ANA).org;
+    const [SHARES, OWN] = [BOT.replace("0f01", "0f04"), BOT.replace("0f01", "0f05")];
+    await store((sql) => [SHARES, OWN].forEach((bot) => publish(sql, bot, org, null, "org")));
+    await (runInDurableObject as any)(bindings.COMPUTERS.getByName(org), async (instance: any, state: DurableObjectState) => {
+      const reach = instance.reach;
+      const lists: Record<string, { id: number; fullName: string }[]> = { org: [{ id: 77, fullName: "acme/billing" }], [OWN]: [{ id: 77, fullName: "acme/billing" }, { id: 78, fullName: "acme/web" }] };
+      const keep = (of: string) => state.storage.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", of === "org" ? "repositories" : `repositories:${of}`, JSON.stringify(lists[of]));
+      Object.keys(lists).forEach(keep);
+      for (const bot of [BOT, SHARES, OWN]) state.storage.sql.exec("INSERT INTO bot_repositories (bot, repo_id, full_name, rights, at) VALUES (?, 77, 'acme/billing', 'read', 1)", bot);
+      state.storage.sql.exec("INSERT INTO bot_repositories (bot, repo_id, full_name, rights, at) VALUES (?, 78, 'acme/web', 'read', 2)", OWN);
+      const asked: string[] = [];
+      // As it is outside this test world: what GitHub answers is kept, for the subject it was asked for.
+      delete reach.relist;
+      reach.refresh = async (bot: string) => (asked.push(bot === OWN ? OWN : "org"), keep(bot === OWN ? OWN : "org"), []);
+      const cards = async () => Object.fromEntries(Object.entries((await instance.grantsOfBots([BOT, SHARES, OWN])) as Record<string, any[]>).map(([bot, list]) => [bot, list.map((g) => [g.id, g.available])]));
+      expect(await cards()).toEqual({ [BOT]: [["77", true]], [SHARES]: [["77", true]], [OWN]: [["77", true], ["78", true]] });
+      expect(asked).toEqual([]);
+      // Gone from the organization's list, and in the bot's own yet: two bots share one listing, and the third needs none.
+      state.storage.sql.exec("UPDATE settings SET value = '[]' WHERE key = 'repositories'");
+      expect((await cards())[SHARES]).toEqual([["77", true]]);
+      expect(asked).toEqual(["org"]);
+      // Its own list lacks one the organization's has: it is not the bot's to use.
+      lists[OWN] = [{ id: 78, fullName: "acme/web" }];
+      keep(OWN);
+      expect(await cards()).toEqual({ [BOT]: [["77", true]], [SHARES]: [["77", true]], [OWN]: [["77", false], ["78", true]] });
+      expect(asked).toEqual(["org", OWN]);
+      // Still missing, a moment later: GitHub was asked just now.
+      await cards();
+      expect(asked).toEqual(["org", OWN]);
+    });
   });
 });
 
@@ -544,7 +613,7 @@ describe("a published bot writes to a repository", () => {
       state.storage.sql.exec("UPDATE settings SET value = ? WHERE key = 'repositories'", JSON.stringify([{ id: 77, fullName: "acme/billing", installationId: "gh" }]));
       Object.assign(instance.reach, { installations: async () => [{ id: "gh", accountLogin: "acme" }] });
       Object.assign(instance, {
-        account: () => ({ botConnections: (bot: string) => account.botConnections(bot), mintGitHubInstallationToken: async (q: any) => ({ outcome: "minted", token: `ghs_${q.permissionsUpTo.contents}`, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) }),
+        account: () => ({ connectionsOfBots: (bots: string[]) => account.connectionsOfBots(bots), mintGitHubInstallationToken: async (q: any) => ({ outcome: "minted", token: `ghs_${q.permissionsUpTo.contents}`, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) }),
       });
       instance.botTokens.deps.revoke = async (value: string) => revoked.push(value) > 0;
       return instance.mintBotToken(w.BOT, ["acme/billing"], ben).then((t: { token: string }) => t.token, () => null);

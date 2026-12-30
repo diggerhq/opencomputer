@@ -134,7 +134,7 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
     const w = new World(org, sql);
     const nothing = async () => undefined as never;
     const out: OrgOut = {
-      computer: () => ({ start: nothing, stop: nothing, setAccess: nothing, setSurfaces: nothing, changed: nothing, accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }), botGrants: async () => [], repositoryForBot: async () => null, givableToBot: async () => null, putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }), endBot: nothing }),
+      computer: () => ({ start: nothing, stop: nothing, setAccess: nothing, setSurfaces: nothing, changed: nothing, accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }), botGrants: async () => [], grantsOfBots: async () => ({}), repositoryForBot: async () => null, givableToBot: async () => null, putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }), endBot: nothing }),
       log: (id) => ({
         setAccess: nothing,
         destroy: nothing,
@@ -171,7 +171,7 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
           return { ok: true, id: entry.id, duplicate, outcome } as never;
         },
       }),
-      slack: () => ({ announce: async () => ({ threadKey: "T1:C1:1.2" }), notify: nothing, sessionGone: nothing, dropBotApp: async () => ({ ok: true }), askOwner: nothing }),
+      slack: () => ({ announce: async () => ({ threadKey: "T1:C1:1.2" }), notify: nothing, sessionGone: nothing, dropBotApp: async () => ({ ok: true }), botsInSlack: async () => ({}), askOwner: nothing }),
       live: () => ({ publish: async () => ({ head: "" }) }),
       created: nothing,
       installationIndexed: nothing,

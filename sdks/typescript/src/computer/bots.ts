@@ -39,6 +39,7 @@ export function createBots(ctx: Ctx): BotsClient {
       remove: (bot, o) => write("DELETE", `${one(bot)}/slack`, undefined, o),
     },
     card: (bot) => read(`${one(bot)}/card`),
+    cards: (q) => read("/bots/cards", { ...q }),
     uses: (bot, q) => read(`${one(bot)}/uses`, { ...q }),
     doc: {
       get: (bot) => read(`${one(bot)}/doc`),

@@ -200,11 +200,11 @@ export function Results({
 
 // On a published bot's page before its owner has said anything to it.
 function PublishedLine({ bot, at }: { bot: string; at: string }) {
-  const from = useS((s) => nameOf(s.rows.session.get(s.bots[bot]?.publishedFrom ?? '')))
+  const from = useS((s) => s.rows.session.has(s.bots[bot]?.publishedFrom ?? ''))
   const when = agoInWords(at)
   return (
     <p className="text-muted-foreground text-meta mx-[max(1rem,calc(50%-22.5rem))] mb-2 px-1 text-pretty phone:mx-1">
-      Published {when}{from && ` from ${from} · private`}. This is your own chat with it; it starts empty.
+      Published {when}{from && ' from your private bot'}. This is your own chat with it; it starts empty.
     </p>
   )
 }

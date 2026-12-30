@@ -17,7 +17,7 @@ interface Repository {
 
 export interface BotGrantDeps {
   account(): {
-    botConnections(bot: string): Promise<BotConnection[]>;
+    connectionsOfBots(bots: string[]): Promise<Record<string, BotConnection[]>>;
     giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
     givableToBot(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): Promise<NotGivable | null>;
     takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
@@ -46,10 +46,20 @@ export class BotGrants {
   constructor(private readonly deps: BotGrantDeps) {}
 
   async of(bot: string): Promise<BotGrant[]> {
-    const connections = await this.deps.account().botConnections(bot);
+    return (await this.ofEach([bot]))[bot]!;
+  }
+
+  /** The list of each of `bots`, by id: the Account is asked once for them all, and GitHub only where a list lacks a repository. */
+  async ofEach(bots: string[]): Promise<Record<string, BotGrant[]>> {
+    const connections = await this.deps.account().connectionsOfBots(bots);
+    const repositories = await this.repositories(bots);
+    return Object.fromEntries(bots.map((bot) => [bot, this.list(bot, connections[bot] ?? [], repositories(bot))]));
+  }
+
+  private list(bot: string, connections: BotConnection[], repositories: BotGrant[]): BotGrant[] {
     return [
       ...connections.map((c): BotGrant => ({ kind: "connection", rights: "use", ...c })),
-      ...(await this.repositories(bot)),
+      ...repositories,
       ...this.deps.secrets.botRows(bot).map(({ name, file, at }): BotGrant => ({ kind: "secret", id: name, name, label: name, rights: "use", ...(file ? { file } : {}), available: true, addedAt: new Date(at).toISOString() })),
     ].sort((a, b) => (a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : a.id < b.id ? -1 : 1));
   }
@@ -123,16 +133,23 @@ export class BotGrants {
     return { grants, changes };
   }
 
-  private async repositories(bot: string): Promise<BotGrant[]> {
-    const rows = this.deps.rows(bot);
-    let listed = this.deps.listed(bot);
-    const find = (id: number) => listed.find((r) => r.id === id);
+  /**
+   * The repositories of any of `bots`, each from what GitHub lets that bot reach. Listed again only for a bot whose list
+   * lacks one of its own: those that share the organization's list are one listing, by `relist`'s stamp.
+   */
+  private async repositories(bots: string[]): Promise<(bot: string) => BotGrant[]> {
+    const lacks = (bot: string) => {
+      const ids = new Set(this.deps.listed(bot).map((r) => r.id));
+      return this.deps.rows(bot).some((r) => !ids.has(r.id));
+    };
     // One the last list lacks may have come back since. GitHub not answering is no reason to have no list.
-    if (rows.some((r) => !find(r.id))) listed = (await this.deps.relist(bot).catch(() => undefined)) ?? listed;
-    return rows.map(({ id, fullName, rights, at }) => {
-      const now = find(id);
-      const name = now?.fullName ?? fullName;
-      return { kind: "repository", id: String(id), name, label: name, rights, available: now !== undefined, addedAt: new Date(at).toISOString() };
-    });
+    await Promise.all(bots.filter(lacks).map((bot) => this.deps.relist(bot).catch(() => undefined)));
+    return (bot) => {
+      const listed = new Map(this.deps.listed(bot).map((r) => [r.id, r.fullName]));
+      return this.deps.rows(bot).map(({ id, fullName, rights, at }) => {
+        const name = listed.get(id) ?? fullName;
+        return { kind: "repository", id: String(id), name, label: name, rights, available: listed.has(id), addedAt: new Date(at).toISOString() };
+      });
+    };
   }
 }

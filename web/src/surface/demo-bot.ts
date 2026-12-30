@@ -89,7 +89,7 @@ export function demoBot(o: { like: SessionRow; version: number; published: boole
     thread(BOT, 'Releases', self, { bot: true, botFromSeq: fromSeq, page: { summary: 'Drafts the release notes each Thursday from what merged, and asks before it tags. 3.11 is drafted and waits to be read.', at: iso(now - 4 * DAY), replies: [], hiddenAt: null } }),
     ...(first ? [] : [thread(TALK, 'Releases', talk, { parentSession: BOT, conversation: `user:${ME}` })]),
     thread(WORK, 'Cut 3.11', logs[WORK], { parentSession: BOT }),
-    thread(NEW, 'Support triage', [], { bot: true, botFromSeq: null, position: now - 1 }),
+    thread(NEW, new URLSearchParams(location.search).get('list') === 'many' ? 'Support triage for everything that comes into the shared customer channels' : 'Support triage', [], { bot: true, botFromSeq: null, position: now - 1 }),
     thread(NEW_TALK, 'Support triage', fresh, { parentSession: NEW, conversation: `user:${ME}` }),
     read(BOT, fromSeq),
     read(TALK, talk.length),

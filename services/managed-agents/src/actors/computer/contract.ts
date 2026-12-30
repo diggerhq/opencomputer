@@ -149,6 +149,8 @@ export interface ComputerRpc {
   // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
   // The Org decides who may call, and sends one change to a bot at a time.
   botGrants(bot: string): Promise<BotGrant[]>;
+  /** The same of each of `bots`, by id, in one read. */
+  grantsOfBots(bots: string[]): Promise<Record<string, BotGrant[]>>;
   /** Whether a bot of `owner`'s could be given all of `grants`: the first that it could not. Writes nothing. */
   givableToBot(q: { owner: string; grants: Pick<PutBotGrant, "kind" | "id" | "tools">[] }): Promise<EntryRefused | null>;
   putBotGrant(put: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }>;
@@ -341,7 +343,7 @@ export interface AccountStub {
   ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
   revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
   moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
-  botConnections(bot: string): Promise<BotConnection[]>;
+  connectionsOfBots(bots: string[]): Promise<Record<string, BotConnection[]>>;
   connectorToAsk(q: { wanted: string; owners: string[]; bot: string }): Promise<ConnectorToAsk | null>;
   giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
   givableToBot(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): Promise<NotGivable | null>;

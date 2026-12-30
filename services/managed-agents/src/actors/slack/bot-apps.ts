@@ -2,6 +2,7 @@
 // here once and kept nowhere, not as a hash either. The attempt is stored before Slack is asked, so an answer that is
 // lost leaves `unknown`, and no second app is made while the first may be there.
 
+import type { BotCard } from "../../api-objects/bot.js";
 import type { BotSlack, BotSlackFailure, BotSlackState } from "../../api-objects/bot-slack.js";
 import { createSlackAppFromManifest, SlackApiError, slackTokenTeam, uninstallSlackApp } from "../../channels/slack-api.js";
 import { slackAuthorizationUrl, slackCreationFailure } from "../../channels/slack-setup.js";
@@ -69,13 +70,34 @@ function rowOf(sql: Sql, bot: string): Row | null {
 
 export const redirectOf = (at: BotAppsAt) => `${at.origin}/api/managed-agents/computer/slack/apps/callback`;
 
+/** The workspace an app is in, or would be added to. */
+function teamOf(sql: Sql, row: Row | null): { id: string; name: string } | null {
+  const id = row?.team_id ?? settings.get(sql, "slackTeamId");
+  return id ? { id, name: row?.team_name ?? settings.get(sql, "slackTeamName") ?? id } : null;
+}
+
+/** Where a person opens the app in Slack; null while it is not there. */
+const addressOf = (row: Row, team: { id: string } | null): string | null =>
+  row.state === "active" && row.app_id && team ? `https://slack.com/app_redirect?app=${row.app_id}&team=${team.id}` : null;
+
+/** Of `bots` those that are in Slack, by id: for their cards. */
+export function botsInSlack({ sql }: BotAppsAt, bots: string[]): Record<string, NonNullable<BotCard["slack"]>> {
+  return Object.fromEntries(
+    bots.flatMap((bot) => {
+      const row = rowOf(sql, bot);
+      const team = teamOf(sql, row);
+      const url = row && addressOf(row, team);
+      return url ? [[bot, { team: team!, url }]] : [];
+    }),
+  );
+}
+
 /** `linkFor`: the member who asks, when they may put it in Slack: they are given a link to allow it, which is theirs alone. */
 export async function botApp(at: BotAppsAt, bot: string, linkFor: string | null): Promise<BotSlack> {
   const row = rowOf(at.sql, bot);
-  const teamId = row?.team_id ?? settings.get(at.sql, "slackTeamId");
-  const teamName = row?.team_name ?? settings.get(at.sql, "slackTeamName") ?? teamId;
-  const team = teamId ? { team: { id: teamId, name: teamName! } } : {};
-  if (!row) return { state: "none", ...team };
+  const team = teamOf(at.sql, row);
+  if (!row) return { state: "none", ...(team ? { team } : {}) };
+  const url = addressOf(row, team);
   const click = row.client_id && (row.state === "awaiting_consent" || row.state === "awaiting_approval" || row.failure === "removed_from_slack");
   return {
     attempt: row.attempt,
@@ -88,13 +110,13 @@ export async function botApp(at: BotAppsAt, bot: string, linkFor: string | null)
             scopes: BOT_SCOPES,
             state: await sealInstallLink({ org: at.org, bot, attempt: row.attempt, by: linkFor, returns: row.returns }, at.sealKey),
             redirectUri: redirectOf(at),
-            ...(teamId ? { teamId } : {}),
+            ...(team ? { teamId: team.id } : {}),
           }),
         }
       : {}),
-    ...(row.failure ? { failure: { code: row.failure, message: words(row.failure, row.name, teamName, row.app_id !== null) } } : {}),
-    ...team,
-    ...(row.app_id ? { app: { id: row.app_id, name: row.name, ...(row.state === "active" && teamId ? { url: `https://slack.com/app_redirect?app=${row.app_id}&team=${teamId}` } : {}) } } : {}),
+    ...(row.failure ? { failure: { code: row.failure, message: words(row.failure, row.name, team?.name, row.app_id !== null) } } : {}),
+    ...(team ? { team } : {}),
+    ...(row.app_id ? { app: { id: row.app_id, name: row.name, ...(url ? { url } : {}) } } : {}),
   };
 }
 
