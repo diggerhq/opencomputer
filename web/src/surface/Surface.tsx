@@ -37,7 +37,8 @@ import { Bots } from './ui/Bots'
 import { Scheduled } from './ui/Scheduled'
 import { HomeAndNew } from './ui/HomeAndNew'
 import { ThreadPane } from './ui/ThreadPane'
-import { CallHost } from './voice/CallPanel'
+import { CallHost, CallPill } from './voice/CallPanel'
+import { voiceEnabled } from './voice/live'
 import { PhoneApp, PhoneFrame } from './phone/PhoneApp'
 import { usePhone } from './phone/use-phone'
 
@@ -140,6 +141,9 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
   const me = surface.host.name ?? ''
   const web = surface.host.platform === 'web'
 
+  // A call (design 035) shows at the top of the list on every page but its own thread's.
+  const [voice] = useState(voiceEnabled)
+  const callHere = loc.result ? null : loc.thread
   const sideButton = (
     <Tip
       label={
@@ -204,6 +208,9 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
                   </div>
                 </div>
                 <HomeAndNew />
+                {ready && voice && !listHidden && (
+                  <CallPill here={callHere} className="mx-2 mb-2" />
+                )}
                 {ready ? <List /> : <div className="flex-1" />}
                 {/* A voice call (design 035) runs here, so it outlives the page it began on. */}
                 {ready && <CallHost />}
