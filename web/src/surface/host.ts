@@ -24,6 +24,8 @@ export type Location = {
   start: boolean
   // The person's schedules (`/scheduled`, design 027 4.3), in home's place.
   scheduled: boolean
+  // The thread is a bot, and its Settings (or About, to one it is not theirs) are open in place of its chat.
+  settings: boolean
   // On a phone, what is over the place: the list of threads, what is in the open one, or search (`?pane=`).
   pane: Pane | null
 }
@@ -161,5 +163,6 @@ export const NOWHERE: Location = {
   result: null,
   start: false,
   scheduled: false,
+  settings: false,
   pane: null,
 }

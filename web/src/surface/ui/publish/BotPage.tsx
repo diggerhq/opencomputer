@@ -1,0 +1,84 @@
+import type { ReactNode } from 'react'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Monogram } from './Monogram'
+
+// The page of a bot beside its chat, laid out as the app's own Settings.
+
+export function BotPage({
+  name,
+  summary,
+  children,
+}: {
+  name: string
+  summary?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto" data-bot-page>
+      <div className="mx-auto w-full max-w-[768px] px-6 pt-8 pb-16 phone:px-4 phone:pt-4 phone:pb-[max(4rem,env(safe-area-inset-bottom))]">
+        <div className="mb-8 flex items-center gap-3">
+          <Monogram name={name} />
+          <div className="min-w-0 flex-1">
+            <h2
+              className="truncate text-xl font-semibold tracking-tight"
+              title={name}
+            >
+              {name}
+            </h2>
+            {summary ? (
+              <div className="text-muted-foreground line-clamp-2 text-sm">
+                {summary}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="space-y-10">{children}</div>
+      </div>
+    </div>
+  )
+}
+
+/** A value of one line: its dot when it waits, what it says, and quieter, what more there is to say. */
+export function Value({
+  lead,
+  children,
+  under,
+}: {
+  lead?: ReactNode
+  children: ReactNode
+  under?: ReactNode
+}) {
+  return (
+    <>
+      <span className="flex min-w-0 items-center gap-2">
+        {lead}
+        <span className="min-w-0 truncate phone:line-clamp-2 phone:whitespace-normal">
+          {children}
+        </span>
+      </span>
+      {under ? (
+        <span className="text-muted-foreground text-meta mt-0.5 block text-pretty">
+          {under}
+        </span>
+      ) : null}
+    </>
+  )
+}
+
+export const ValueSkeleton = () => <Skeleton className="h-3.5 w-48 max-w-full" />
+
+/** What a change came to, under the row it was made on. */
+export const Said = ({
+  failed,
+  children,
+}: {
+  failed: boolean
+  children: ReactNode
+}) => (
+  <p
+    role={failed ? 'alert' : 'status'}
+    className={`text-meta px-5 py-3 text-pretty ${failed ? 'text-destructive' : 'text-muted-foreground'}`}
+  >
+    {children}
+  </p>
+)

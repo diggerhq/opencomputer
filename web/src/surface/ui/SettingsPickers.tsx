@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { SettingsPatch } from '@opencomputer/sdk/computer'
 import { Select } from '@/components/form'
+import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { PhoneSettings } from '../phone/PhoneSettings'
 import { usePhone } from '../phone/use-phone'
@@ -17,10 +18,13 @@ export function SettingsPickers({
   value,
   onChange,
   onCloseAutoFocus,
+  className,
 }: {
   value: SettingsPatch
   onChange: (patch: SettingsPatch) => void
   onCloseAutoFocus?: (e: Event) => void
+  // On each choice, where it stands among larger text.
+  className?: string
 }) {
   const surface = useSurface()
   const phone = usePhone()
@@ -52,7 +56,7 @@ export function SettingsPickers({
           value={model?.id ?? ''}
           onValueChange={setModel}
           options={caps.models.map((m) => ({ value: m.id, label: m.name }))}
-          className={PICKER}
+          className={cn(PICKER, className)}
           onEscapeKeyDown={oneLayer}
           onCloseAutoFocus={onCloseAutoFocus}
         />
@@ -62,7 +66,7 @@ export function SettingsPickers({
           value={effort}
           onValueChange={setEffort}
           options={model.efforts.map((e) => ({ value: e, label: e }))}
-          className={`${PICKER} capitalize`}
+          className={cn(PICKER, 'capitalize', className)}
           onEscapeKeyDown={oneLayer}
           onCloseAutoFocus={onCloseAutoFocus}
         />

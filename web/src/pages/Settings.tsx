@@ -3,9 +3,8 @@ import { SELFHOST } from '@/lib/selfhost'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy, Mail, MoreHorizontal, UserPlus } from 'lucide-react'
+import { Mail, MoreHorizontal, UserPlus } from 'lucide-react'
 import { notifyError } from '@/lib/errors'
-import { useTransientFlag } from '@/lib/use-transient-flag'
 import { useAuth } from '@/hooks/useAuth'
 import { organizationPlanLabel } from '@/lib/plan-label'
 import {
@@ -23,9 +22,11 @@ import {
 } from '@/api/client'
 import { PageHeader } from '@/components/page-header'
 import {
+  CopyAction,
   SettingsAction,
   SettingsRow,
   SettingsSection,
+  SettingsTextRow,
 } from '@/components/settings'
 import {
   DropdownMenu,
@@ -84,25 +85,14 @@ function Organization() {
     enabled: usesAutumnBilling,
   })
 
-  // Local edits override the fetched name; null = "not edited" (avoids an
-  // effect to sync the field with the query).
-  const [draftName, setDraftName] = useState<string | null>(null)
-  const [saved, markSaved] = useTransientFlag(2000)
-  const name = draftName ?? org?.name ?? ''
-
   const saveMutation = useMutation({
     mutationFn: (n: string) => updateOrg({ name: n }),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(['org'], updated)
-      setDraftName(null)
-      markSaved()
-    },
+    onSuccess: (updated) => queryClient.setQueryData(['org'], updated),
     onError: (e) => notifyError("Couldn't save organization settings.", e),
   })
 
   const loading =
     isLoading || isBillingLoading || (usesAutumnBilling && isAutumnLoading)
-  const changed = name.trim() !== '' && name !== (org?.name ?? '')
 
   return (
     <SettingsSection
@@ -133,54 +123,12 @@ function Organization() {
         </div>
       ) : (
         <>
-          <SettingsRow
+          <SettingsTextRow
+            id="org-name"
             label="Name"
-            htmlFor="org-name"
-            action={
-              changed || saveMutation.isPending ? (
-                <>
-                  <SettingsAction
-                    type="button"
-                    onClick={() => setDraftName(null)}
-                    disabled={saveMutation.isPending}
-                  >
-                    Cancel
-                  </SettingsAction>
-                  <Button
-                    type="submit"
-                    form="org-name-form"
-                    size="sm"
-                    disabled={saveMutation.isPending}
-                  >
-                    {saveMutation.isPending ? <Spinner /> : null}
-                    Save
-                  </Button>
-                </>
-              ) : saved ? (
-                <span className="text-muted-foreground inline-flex items-center gap-1.5 px-2.5">
-                  <Check className="size-3.5" aria-hidden />
-                  Saved
-                </span>
-              ) : null
-            }
-          >
-            <form
-              id="org-name-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (changed) saveMutation.mutate(name)
-              }}
-            >
-              <Input
-                id="org-name"
-                value={name}
-                onChange={(e) => setDraftName(e.target.value)}
-                onKeyDown={(e) => e.key === 'Escape' && setDraftName(null)}
-                className="max-w-80"
-                autoComplete="off"
-              />
-            </form>
-          </SettingsRow>
+            value={org?.name ?? ''}
+            onSave={(name) => saveMutation.mutateAsync(name)}
+          />
           {!SELFHOST && (
             <SettingsRow
               label="Plan"
@@ -197,7 +145,7 @@ function Organization() {
           )}
           <SettingsRow
             label="Organization ID"
-            action={org?.id ? <CopyButton value={org.id} /> : null}
+            action={org?.id ? <CopyAction value={org.id} /> : null}
           >
             <code className="text-mono block truncate font-mono [font-variant-ligatures:none]">
               {org?.id ?? '—'}
@@ -206,26 +154,6 @@ function Organization() {
         </>
       )}
     </SettingsSection>
-  )
-}
-
-/** Copy, then "Copied" with a check for a moment once the clipboard has it. */
-function CopyButton({ value }: { value: string }) {
-  const [copied, markCopied] = useTransientFlag(1500)
-  return (
-    <SettingsAction
-      type="button"
-      onClick={() =>
-        void navigator.clipboard
-          .writeText(value)
-          .then(markCopied, (e) =>
-            notifyError("Couldn't copy to clipboard.", e),
-          )
-      }
-    >
-      {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-      {copied ? 'Copied' : 'Copy'}
-    </SettingsAction>
   )
 }
 

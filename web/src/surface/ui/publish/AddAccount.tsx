@@ -11,7 +11,7 @@ import { I } from '../icons'
 import { keyOf, type Entry } from './publish-form'
 import { useAccounts } from './use-accounts'
 
-/** Gives a bot an account it has not used. `have`: the entries it has, by key. `small`: a plus on a section's label. */
+/** Gives a bot an account it has not used. `have`: the entries it has, by key. `small`: at the end of a section's heading. */
 export function AddAccount({
   bot,
   have,
@@ -30,13 +30,8 @@ export function AddAccount({
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         {small ? (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            tone="faint"
-            aria-label="Add something it can use"
-          >
-            {I.plus}
+          <Button size="sm" variant="outline">
+            <Plus /> Add
           </Button>
         ) : (
           <Button size="sm" variant="ghost">
