@@ -88,6 +88,12 @@ export function subjectOf(sql: Sql, sessionId: string): Subject {
   return s.subject === null ? { kind: "owner" } : { kind: "bot", bot: s.subject.slice("bot:".length) };
 }
 
+/** The member whose bot a session acts as, on whose plan it may run; null for any other thread, and where the bot takes no message now, as when they left. */
+export function ownerOfBot(sql: Sql, sessionId: string): string | null {
+  const subject = subjectOf(sql, sessionId);
+  return subject.kind === "bot" ? (readSession(sql, subject.bot)?.owner ?? null) : null;
+}
+
 /** A published bot that was ended, above `s` or itself: it is not opened again, nor is anything beneath it. */
 export const endedForGood = (sql: Sql, s: SessionRec): boolean => chainOf(sql, s).some((up) => isPublished(up) && up.done_at !== null);
 

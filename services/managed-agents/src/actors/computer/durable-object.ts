@@ -118,8 +118,8 @@ import { PublishedBots } from "./held-for-org/published-bots.js";
 import { type DefinitionTiming, GitHubReach } from "./held-for-org/github-reach.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
-import { CHATGPT_PROFILE, MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, BOT_FREE_PLAN_REFUSAL, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
-import { apiSubscriptionOwner, linkedSlackUser, memberSubscription, routeApiSession, routeBotSession, type RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
+import { CHATGPT_PROFILE, MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, BOT_FREE_PLAN_REFUSAL, BOT_PLAN_ENDED_REFUSAL, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
+import { apiSubscriptionOwner, linkedSlackUser, memberSubscription, botOwnersRoute, harnessOf, routeApiSession, routeBotSession, servingSeat, type RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
   ORG_KEY_PROVIDERS,
@@ -1193,10 +1193,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return { reply: "", ...(member ? { member } : {}) };
     } else if (c.name === "claude") {
       const command = parseClaudeCommand(text);
-      if (command && slack) await slack.claude.command(command, ctx);
+      if (command && slack) await this.withSeats(slack.claude.command(command, ctx));
     } else {
       const command = parseCodexCommand(text);
-      if (command && slack) await slack.codex.command(command, ctx);
+      if (command && slack) await this.withSeats(slack.codex.command(command, ctx));
     }
     return { reply: "" };
   }
@@ -1280,7 +1280,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         if (next !== null) await this.schedule("pool", next);
       },
       assign: () => this.assignCheck(),
-      model: () => this.access.models.expire(),
+      model: () => this.withSeats(this.access.models.expire()),
       agent: () => this.access.agents.expire(),
       recover: () => this.api.recoverTick(),
       dial: () => this.dialCheck(),
@@ -1740,32 +1740,32 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   async agentConnect(accountId: string, userId: string, token: unknown): Promise<ConnectResult> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
-    return this.access.agents.connect(userId, token);
+    return this.withSeats(this.access.agents.connect(userId, token));
   }
 
   async agentDisconnect(accountId: string, userId: string): Promise<void> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
-    await this.access.agents.disconnect(userId);
+    await this.withSeats(this.access.agents.disconnect(userId));
   }
 
   /** PUT /v1/computer/agent/codex (work 082): the Codex CLI's auth.json. */
   async agentConnectCodex(accountId: string, userId: string, authJson: unknown): Promise<CodexConnectResult> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
-    return this.access.agents.connectCodex(userId, authJson);
+    return this.withSeats(this.access.agents.connectCodex(userId, authJson));
   }
 
   async agentDisconnectCodex(accountId: string, userId: string): Promise<void> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
-    await this.access.agents.disconnectCodex(userId);
+    await this.withSeats(this.access.agents.disconnectCodex(userId));
   }
 
   async agentResume(accountId: string, userId: string): Promise<AgentView> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
-    return this.access.agents.resume(userId);
+    return this.withSeats(this.access.agents.resume(userId));
   }
 
   agentChoose(accountId: string, userId: string, choice: AgentChoice): AgentView {
@@ -1883,7 +1883,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   async agentConnectWithCode(accountId: string, code: string, input: RedeemInput): Promise<RedeemResult> {
     if (this.setting("accountId") !== accountId) return this.access.codes.refuse("other_org", input.provider);
-    return this.access.codes.redeem(code, input);
+    return this.withSeats(this.access.codes.redeem(code, input));
   }
 
   // ------------------------------------------------------------------ connect code routing objects (`computer-connect-codes:<x>`)
@@ -2358,7 +2358,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * Slack thread is owed the paywall. Admitted: a paywall told before is forgotten, and a standing
    * warning is owed once per reason. Throws when billing is unavailable.
    */
-  private async admitSpend(row: Pick<ApiRow, "sessionId" | "originType" | "bot">): Promise<true | { refused: string }> {
+  private async admitSpend(row: Pick<ApiRow, "sessionId" | "originType" | "bot" | "key" | "model">): Promise<true | { refused: string }> {
     const admission = await this.admission();
     if (admission.deliver) {
       if (this.setting("billingPaywalled")) {
@@ -2369,8 +2369,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return true;
     }
     // Out of credits, with a healthy fallback of its own connected: the turn runs on it (2026-12-24, Mo: "Run on
-    // the fallback"). The paywall stays as told, so credits coming back is still news.
-    if (await this.onFallbackOnly()) {
+    // the fallback"), and a bot's on its owner's plan too. The paywall stays as told, so credits coming back is still news.
+    if (await (row.bot === null ? this.onFallbackOnly() : this.botRunsWithoutCredits(row))) {
       console.log(JSON.stringify({ level: "info", event: "computer.delivery_on_fallback", accountId: this.accountId(), haltReason: admission.haltReason ?? null }));
       return true;
     }
@@ -2381,13 +2381,20 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /**
    * Whether an organization billing refuses can still run: it has a healthy fallback of its own (work 164), for
-   * either harness, which its sessions' model calls go to before the platform's (org-model-key.ts), a published
-   * bot's too (`botModelRoute`).
+   * either harness, which its sessions' model calls go to before the platform's (org-model-key.ts).
    */
   private async onFallbackOnly(): Promise<boolean> {
     if (!this.setting("accountId")) return false;
     for (const provider of ORG_KEY_PROVIDERS) if (await this.fallbacks.serving(provider)) return true;
     return false;
+  }
+
+  /** The same for a published bot's turn, which `routeBot` sends where this finds something: its organization's own for its harness, or its owner's plan. */
+  private async botRunsWithoutCredits(row: Pick<ApiRow, "sessionId" | "key" | "model">): Promise<boolean> {
+    if (!this.setting("accountId")) return false;
+    const harness = harnessOf(this.access, row);
+    if (await this.fallbacks.serving(harness === "codex" ? "openai" : "anthropic")) return true;
+    return servingSeat(this.access, await this.actors.org().ownerOfBot(row.sessionId), harness, this.userOf) !== undefined;
   }
 
   /** The paywall, owed to the session's Slack thread; `billingPaywalled` until a turn is admitted again. */
@@ -2754,7 +2761,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const named = this.ctx.id.name;
     if (!this.setting("accountId") && named && !named.startsWith("computer-")) this.bind(named);
     if (!this.setting("accountId")) return;
-    await this.access.models.memberRemoved(slackUserId);
+    await this.withSeats(this.access.models.memberRemoved(slackUserId));
   }
 
   private async interact(userId: string, interaction: SlackInteraction): Promise<SlackModalReply> {
@@ -2763,13 +2770,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // Work 077: the Claude subscription modal; errors keep it open, `view` replaces it while the token is checked.
     if (slack && interaction.type === "view_submission" && interaction.view?.callback_id === MODEL_VIEW) {
       const { errors, view, after } = await slack.claude.submit(interaction.view as ModelSubmittedView, userId);
-      if (after) this.ctx.waitUntil(after().catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.model_followup_failed", message: errorText(error) }))));
+      if (after) this.ctx.waitUntil(this.withSeats(after()).catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.model_followup_failed", message: errorText(error) }))));
       return errors ? { errors } : view ? { view } : {};
     }
     // Work 082: the ChatGPT paste modal; errors keep it open.
     if (slack && interaction.type === "view_submission" && interaction.view?.callback_id === MODEL_VIEW_CODEX) {
       const { errors, after } = await slack.codex.submit(interaction.view as ModelSubmittedView, userId);
-      if (after) this.ctx.waitUntil(after().catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.model_followup_failed", provider: "chatgpt", message: errorText(error) }))));
+      if (after) this.ctx.waitUntil(this.withSeats(after()).catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.model_followup_failed", provider: "chatgpt", message: errorText(error) }))));
       return errors ? { errors } : {};
     }
     // Work 080: the grant-a-connection modal.
@@ -2825,9 +2832,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     if (slack && (actionId === DISCONNECT_ACTION || actionId === CODEX_DISCONNECT_ACTION)) {
       const responseUrl = interaction.response_url;
-      await (actionId === CODEX_DISCONNECT_ACTION ? slack.codex : slack.claude).disconnect(userId, async (text) => {
+      const disconnected = (actionId === CODEX_DISCONNECT_ACTION ? slack.codex : slack.claude).disconnect(userId, async (text) => {
         if (responseUrl) await fetch(responseUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ replace_original: true, text }) });
       });
+      await this.withSeats(disconnected);
       return {};
     }
     // "Set it anyway" on a variable that looks like a credential (secrets-store.ts).
@@ -2983,14 +2991,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       // Work 097, protocol 5: what an upstream answered on a session's credential, and the answer to a `model-request`.
       case "model-observed":
         await this.fallbackObserved(event);
-        return this.access.models.observed?.(event);
+        await this.access.models.observed?.(event);
+        // Only a refused call can end a seat or renew its token; every model call is reported here.
+        return (event.status ?? 0) >= 400 ? this.keepBotSeats() : undefined;
       case "model-response":
         return this.access.models.responded?.(event);
       case "model-health":
-        return this.access.models.health(event);
+        return event.status === "ok" ? this.access.models.health(event) : this.withSeats(this.access.models.health(event));
       case "model-denied":
         return this.access.models.denied(
-          // A bot runs on no seat of its owner's, so there is nothing to tell them.
+          // It caps the owner's plan for all their threads, which nobody who talks to their bot may do.
           this.botOf(event.sessionKey) === null ? this.runnerSession(event.sessionKey)?.ownerId : undefined,
           event.fallbackTo,
           this.access.models.harness(event.sessionKey) === "codex" ? "chatgpt" : "anthropic",
@@ -3178,6 +3188,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     await this.access.models.helloed((event.sessions ?? []).map((report) => report.key)).catch((error) =>
       console.error(JSON.stringify({ level: "error", event: "computer.model_hello_push_failed", message: errorText(error) })),
     );
+    await this.keepBotSeats();
     await this.scheduleBilling();
     // A host saying hello during a resize is the VM back on its new size: look
     // now rather than at the next poll (POLL_MS), so the queued messages go.
@@ -3241,7 +3252,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     });
   }
 
-  /** Subscription refreshes, disconnects and host reconnects include API sessions too; never a published bot's, which no seat serves. */
+  /**
+   * Subscription refreshes, disconnects and host reconnects include API sessions too. Never a published bot's: what
+   * model access does with a session, and tells about it, follows a person's rules. A bot's is `routeBot`'s and
+   * `keepBotSeats`'s alone.
+   */
   private modelSession(key: string): ModelSession | undefined {
     if (this.botOf(key) !== null) return undefined;
     const slack = this.runnerSession(key);
@@ -3337,17 +3352,18 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles, freePlan, orgKey === undefined ? await this.orgModelKey() : orgKey)) };
   }
 
-  /**
-   * A published bot's model (design 031 3.2): what the organization connected for itself, a plan or an API key, in its
-   * order, then for Claude the platform's models as its plan and policy allow. No member's own seat is ever asked.
-   */
-  private async botModelRoute(harness: CalvinHarness): Promise<ModelRoute> {
-    if (harness === "codex") {
-      return (await this.orgCodexRoute()) ?? { mode: "refuse", reason: "A published bot runs GPT models on a ChatGPT plan or an OpenAI API key its organization connected, and none can serve it now." };
-    }
-    const key = await this.orgModelKey("anthropic");
-    if (!key && this.platformModelsOff()) return { mode: "refuse", reason: "This organization keeps its sessions off OpenComputer's models, and has connected no Claude plan or Anthropic API key that can serve a published bot now." };
-    return (await this.managedModel(key ? null : (await this.organizationModelKey()).key, key, BOT_FREE_PLAN_REFUSAL)).route;
+  /** What the organization connected for itself, a plan or an API key, in its order, for a published bot's harness; undefined when none can serve. */
+  private async orgRoute(harness: CalvinHarness): Promise<ModelRoute | undefined> {
+    return harness === "codex" ? this.orgCodexRoute() : orgClaudeRoute(this.liveHost()?.profiles, await this.orgModelKey("anthropic"));
+  }
+
+  /** The platform's models for a published bot, which its organization's credits pay for: Claude only, as its plan, credits and policy allow. */
+  private async platformRouteForBot(harness: CalvinHarness): Promise<ModelRoute> {
+    if (harness === "codex") return { mode: "refuse", reason: "This bot runs GPT models on a ChatGPT plan or OpenAI API key of its organization's, or on its owner's ChatGPT plan, and none can serve it now." };
+    if (this.platformModelsOff()) return { mode: "refuse", reason: "This organization keeps its sessions off OpenComputer's models, and no Claude plan or Anthropic API key of its own, nor a Claude plan of this bot's owner, can serve the bot now." };
+    // Its turn may have been admitted for a plan that then could not serve.
+    if (!(await this.admission()).deliver) return { mode: "refuse", reason: BOT_FREE_PLAN_REFUSAL };
+    return (await this.managedModel((await this.organizationModelKey()).key, null, BOT_FREE_PLAN_REFUSAL)).route;
   }
 
   /** `!claude fallback none`: kept by the subscriptions overlay's table; a build without it has no such policy. */
@@ -3357,17 +3373,69 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return [...sql.exec("SELECT 1 FROM model_policy WHERE id = 1 AND fallback = 'none'")].length > 0;
   }
 
-  /** A published bot's `start` or turn: refused when the bot takes no message now, else on `botModelRoute`. */
+  /** A published bot's `start` or turn: refused when the bot takes no message now, else on what `routeBotSession` finds. */
   private async routeBot(session: CalvinSessionSpec): Promise<RoutedApiSession> {
-    if ((await this.runnerSubject(session.key)).kind !== "bot") {
+    const sessionId = this.sessionIdOf(session.key);
+    const owner = sessionId ? await this.actors.org().ownerOfBot(sessionId) : null;
+    if (owner === null) {
       return { session, refused: true, error: { code: "forbidden", status: 403, message: "This bot is not taking messages." } };
     }
     const routed = await routeBotSession(
-      { harness: this.access.models.harness(session.key), route: (harness) => this.botModelRoute(harness), send: (frame) => this.send(frame) },
+      {
+        access: this.access,
+        owner,
+        userOf: this.userOf,
+        organization: (harness) => this.orgRoute(harness),
+        platform: (harness) => this.platformRouteForBot(harness),
+        seated: (own) => this.seatBot(session.key, own ? owner : null),
+        send: (frame) => this.send(frame),
+      },
       session,
     );
     this.routeResolved(session, routed);
     return routed;
+  }
+
+  /** `member`: the owner whose plan the bot runs on; null when on none. */
+  private seatBot(key: string, member: string | null): void {
+    this.ctx.storage.sql.exec("UPDATE sessions SET model_seat = ? WHERE runner_key = ? AND model_seat IS NOT ?", member, key, member);
+  }
+
+  /** Model access did something that may have changed a member's plan: the bots running on one follow. */
+  private async withSeats<T>(change: Promise<T>): Promise<T> {
+    const done = await change;
+    await this.keepBotSeats();
+    return done;
+  }
+
+  /**
+   * The live published bots on their owner's plan, once a plan or the host changed: each is sent its route again, for a
+   * renewed token or a host that lost it, or refused where that plan is no longer its owner's or cannot serve. Never
+   * moved to another: its next turn's `routeBot` looks for one. The same route again changes nothing at the host.
+   */
+  private async keepBotSeats(): Promise<void> {
+    type Seated = { key: string; seat: string | null; model: string | null };
+    const seated = (key?: string) =>
+      [...this.ctx.storage.sql.exec<Seated>(
+        "SELECT runner_key AS key, model_seat AS seat, model FROM sessions WHERE bot IS NOT NULL AND model_seat IS NOT NULL AND status IN ('starting', 'idle', 'busy') AND runner_key = COALESCE(?, runner_key)",
+        key ?? null,
+      )];
+    for (const was of seated()) {
+      try {
+        const sessionId = this.sessionIdOf(was.key);
+        const harness = harnessOf(this.access, was);
+        const owner = sessionId ? await this.actors.org().ownerOfBot(sessionId) : null;
+        const own = owner === was.seat ? await botOwnersRoute(this.access, was.key, owner, harness, this.userOf, "go") : undefined;
+        // A turn routed it meanwhile: that is what it runs on.
+        const now = seated(was.key)[0];
+        if (!now || now.seat !== was.seat || harnessOf(this.access, now) !== harness) continue;
+        const sent = this.send({ t: "model", sessionKey: was.key, model: own ?? { mode: "refuse", reason: BOT_PLAN_ENDED_REFUSAL } });
+        // No host: its hello asks again.
+        if (sent && !own) this.seatBot(was.key, null);
+      } catch (error) {
+        console.error(JSON.stringify({ level: "error", event: "computer.bot_seat_failed", message: errorText(error) }));
+      }
+    }
   }
 
   // ------------------------------------------------------------------ the organization's API keys (org-model-key.ts)

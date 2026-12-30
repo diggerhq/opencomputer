@@ -388,23 +388,24 @@ it("says in its place that a message it took will not run, once for each, and ta
 it.each([
   { model: "claude-opus-5-6", provider: "anthropic", route: { profile: "claude-oauth", vars: { token: "sk-ant-oat01-the-organizations-plan-0123456789" } } },
   { model: "gpt-6.3-astra", provider: "openai", route: { profile: "chatgpt", vars: { token: "the-organizations-login", accountId: "acct_org" } } },
-])("out of credits, runs $model on the subscription its organization connected, and on no member's own", async ({ model, provider, route }) => {
+])("out of credits, runs $model on the subscription its organization connected, and on no other member's own", async ({ model, provider, route }) => {
   const w = await world();
   // biome-ignore lint/suspicious/noExplicitAny: as above
   const inComputer = (fn: (computer: any, sql: SqlStorage) => unknown) => runInDurableObject(bindings.COMPUTERS.getByName(w.org), ((computer: any, state: DurableObjectState) => fn(computer, state.storage.sql)) as never);
   // The real admission of a turn and the real route, of a free organization billing refuses, where a member has a plan.
   await inComputer((computer, sql) => {
     computer.api.deps.routeSession = (session: object, ...rest: unknown[]) => computer.wiredRoute({ ...session, model }, ...rest);
+    computer.api.deps.admitted = (row: object) => computer.admitSpend({ ...row, model });
     computer.access.models.forDelivery = async () => { throw new Error("a member's seat was asked"); };
     computer.knownPlan = async () => ({ plan: "free", known: true, trialEndsAt: null, haltedAt: null });
     computer.admission = async () => ({ deliver: false, reason: "no_credits" });
     computer.verifyFallback = async () => "unknown";
-    connectAPlan(sql, ANA);
+    connectAPlan(sql, BEN);
   });
   await w.say(1, `<@${ONE.user}> what shipped?`);
   const refused = { by: ONE, channel: "C1", under: 1, text: "/managed-agents/connections" };
   await w.shown(refused);
-  expect(messages.find((m) => m.text.includes(refused.text))!.text).toMatch(/no OpenComputer credits left.*no Claude plan, ChatGPT plan or API key.*\/billing/);
+  expect(messages.find((m) => m.text.includes(refused.text))!.text).toMatch(/no OpenComputer credits left.*no Claude plan, ChatGPT plan or API key of its own.* nor a plan of my owner's.*An admin or my owner can connect one.*An admin can see to billing.*\/billing/);
   expect(w.inputs).toEqual([]);
 
   const added = await inComputer((computer) =>

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { platformPrincipal, type Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { accessOf } from "../src/actors/org/access.js";
-import { closedOf, stateOf } from "../src/actors/org/bot-state.js";
+import { closedOf, ownerOfBot, stateOf } from "../src/actors/org/bot-state.js";
 import { conversationId, conversationOf, personKey } from "../src/actors/org/conversations.js";
 import { addNeed } from "../src/actors/org/needs.js";
 import { readSession } from "../src/actors/org/records.js";
@@ -41,6 +41,9 @@ describe("a published bot", () => {
       expect([PUB, MINE, WORK, DEEP, BOT].map((id) => row(sql, id).subject)).toEqual([...Array(4).fill(`bot:${PUB}`), null]);
       expect(await org.mutate(a, { name: "thread.bot", args: { sid: PUB, bot: false }, idem: "b1" })).toMatchObject(no("published"));
       expect([stateOf(sql, row(sql, PUB)), row(sql, PUB).published_from]).toEqual(["published", BOT]);
+      // Whose plan its models may run on: its owner's, in a conversation of another's too. A person's thread has none by this.
+      const theirs = transact(sql, Date.now(), (tx) => conversationOf(tx, row(sql, PUB), "slack:T1:C1:1.1")).s.id;
+      expect([PUB, MINE, WORK, DEEP, theirs, BOT].map((id) => ownerOfBot(sql, id))).toEqual([...Array(5).fill("usr_a"), null]);
     });
   });
 
@@ -92,6 +95,7 @@ describe("a published bot", () => {
       expect(await org.createSession(agentOf(a, PUB), { id: WORK, input: "x" })).toMatchObject({ ok: true });
       const all = [PUB, MINE, WORK];
       const closed = () => all.map((id) => accessOf(sql, id)!.closed ?? null);
+      const plans = () => all.map((id) => ownerOfBot(sql, id));
       const told = async () => {
         await org.drain();
         const ids = fakes.calls.filter((c) => c[0] === "SessionLog.setAccess").map((c) => JSON.stringify(c));
@@ -104,11 +108,13 @@ describe("a published bot", () => {
       const before = accessOf(sql, MINE)!.revision;
       transact(sql, Date.now(), (tx) => ownerGone(tx, "usr_a"));
       expect([closed(), stateOf(sql, row(sql, PUB)), await told()]).toEqual([Array(3).fill("bot_suspended"), "suspended", all]);
+      expect(plans()).toEqual([null, null, null]);
       // A log keeps only what is later than what it holds.
       expect(accessOf(sql, MINE)!.revision).toBeGreaterThan(before);
       // Its owner is back in the organization.
       await org.createSession(a, { id: BOT });
       expect([closed(), await told()]).toEqual([[null, null, null], all]);
+      expect(plans()).toEqual(Array(3).fill("usr_a"));
 
       expect(await org.mutate(a, { name: "thread.done", args: { sid: PUB }, idem: "d1" })).not.toHaveProperty("error");
       expect([closed(), await told()]).toEqual([Array(3).fill("bot_ended"), all]);
