@@ -22,6 +22,7 @@ import { isId } from "../../../ids/session-ids.js";
 import { byFor, isSid, isStr, isTid } from "./args.js";
 import { targetThread } from "./anchor.js";
 import { openProposal, ownsTarget, spansOnAccept } from "./doc.js";
+import { openFinish } from "./done.js";
 import { runMutation } from "./run.js";
 import { applied, refuse, refuseKeeping, type MutationFn, type MutationRefusal } from "./outcome.js";
 import type { MutationName } from "./table.js";
@@ -62,6 +63,8 @@ const proposalCreate: MutationFn = (tx, p, args) => {
   // A bot does not finish: its person says when it is done (design 028 5.7).
   if (kind === "done" && s.bot === 1 && isOwnSession(p, s.id)) return refuse("refused", "is_bot");
   if (tx.sql.exec("SELECT 1 FROM proposal WHERE id = ?", proposalId).length > 0) return refuse("taken");
+  // It said itself that it finished, which offers its Done already: another's words do not take the place of its own.
+  if (kind === "done" && !isOwnSession(p, s.id) && openFinish(tx.sql, s.id) !== null) return applied();
   if (kind === "move") {
     const no = placeRefusal(tx.sql, s.id, a.parent as string | null);
     if (no) return refuse("refused", no);

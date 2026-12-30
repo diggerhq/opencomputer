@@ -1,13 +1,13 @@
 // The tools a thread has on the threads around it (design 026 5.5, 5.6, 8.1):
 // see the work (list_work), move or rename itself or a thread under it
 // (place_thread, rename), steer or stop a thread under it and tell its parent
-// (tell_thread, stop_thread); make a top-level thread a bot, and as a bot end
-// what it started (set_bot, mark_done; design 028 5.5, 9.1). Each is one call to the public API (work.ts,
+// (tell_thread, stop_thread), and end those under it (mark_done); make a
+// top-level thread a bot (set_bot; design 028 5.5, 9.1). Each is one call to the public API (work.ts,
 // cloud.ts); Org's one reach check decides what a call may touch, and a
 // refusal comes back as the tool's failed result.
 //
-// Invariants: what Org refuses is told, never worked around; a move a person's
-// choice stands in the way of becomes a proposal to them, never a retry; a
+// Invariants: what Org refuses is told, never worked around; a move or
+// a Done a person's choice stands in the way of becomes a proposal to them, never a retry; a
 // message to the caller's parent is queued behind its work, never steers it,
 // but for a bot's conversation, whose person waits (design 028 5.5).
 
@@ -18,7 +18,7 @@ import type { WhenInput } from './mutation-table.js';
 import type { StartBlock } from './start-block.js';
 import { sessionOf, underOf } from './threads.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, explain, keyOf, mutate, type Work } from './work.js';
+import { answer, explain, keyOf, mutate, refusal, said, type Work } from './work.js';
 import { NAME_RULE } from './harness/title.js';
 
 /** Rows per page of list_work. */
@@ -33,6 +33,23 @@ export interface ListedSchedule {
   lastRun: string | null;
   input: string;
 }
+
+/** Threads one mark_done takes. */
+const DONE_MAX = 50;
+
+/** Why Org leaves a Done to the person, by its reason: each is offered to them. */
+const THEIRS_TO_END: Record<string, string> = {
+  user_set: 'a person started, placed or reopened it or a thread under it',
+  waits_on_them: 'something in it or under it waits on them',
+};
+
+/** Why a thread is not Done and what to do about it, by Org's reason. */
+const NOT_ENDED: Record<string, string> = {
+  not_found: "no thread under you has that id (list_work shows those that are); or this is a conversation of a bot, and only the bot's own thread marks Done",
+  scheduled: 'it or a thread under it has a schedule still to run, which would end with it; end the schedule first if it has done its job',
+  working: 'something in it or under it is still at work; you are told when it stops, or stop_thread it first if it is no longer wanted',
+  is_conversation: 'it is a conversation of a bot, which ends with its bot',
+};
 
 /** A thread as `GET /work/overview` lists it: today's fields, and those 026 7.3 adds (`parent`, `state`, `needs`). */
 export interface Listed {
@@ -90,6 +107,21 @@ export async function parentOf(w: Work): Promise<string | null> {
 /** A refusal of a move that the person may still make: their own choice, or a thread out of the caller's reach. */
 const proposable = (e: unknown, other: boolean) =>
   e instanceof CloudError && (e.code === 'refused' ? e.reason === 'user_set' || e.reason === 'marked' : other && ['not_found', 'forbidden'].includes(e.code));
+
+/** Marks one thread under the caller Done, or offers it to the person where it is theirs to end; what happened, in a line. */
+async function endOne(w: Work, thread: string, outcome: string, key: (part: string) => string): Promise<string> {
+  const sid = await sessionOf(w, thread);
+  if (sid === w.session().id) throw new Error('this is your own thread; say it is finished with propose_done');
+  try {
+    await mutate(w, 'thread.done', { sid, outcome }, { key: key('') });
+    return `${sid}: Done.`;
+  } catch (e) {
+    const theirs = e instanceof CloudError && e.code === 'refused' ? THEIRS_TO_END[e.reason ?? ''] : undefined;
+    if (!theirs) return explain(NOT_ENDED)(e);
+    await mutate(w, 'proposal.create', { proposalId: mintId('prp'), kind: 'done', target: sid, what: outcome, args: { outcome } }, { key: key('propose') });
+    return `${sid}: not Done yet, offered to the person: ${theirs}. It is Done when they accept.`;
+  }
+}
 
 export function reachTools(w: Work, start?: Pick<StartBlock, 'is'>): CalvinTool[] {
   const own = () => w.session().id;
@@ -190,23 +222,28 @@ export function reachTools(w: Work, start?: Pick<StartBlock, 'is'>): CalvinTool[
     ),
     tool(
       'mark_done',
-      'For a bot only: mark Done a thread directly under you that you or a schedule of yours started, once nothing in it is at work or waits on the person and you have kept what matters from it. ' +
-        'It closes the threads under it too; the person can undo it. `outcome`: what came of it, in one line, which they read on the thread.',
-      { thread: z.string().describe('The thread: a session id (cs_…) or its link'), outcome: z.string().min(1).max(500) },
-      ({ thread, outcome }, call) =>
-        answer('not marked Done', async () => {
-          const sid = await sessionOf(w, thread);
-          await mutate(w, 'thread.done', { sid, outcome }, { key: keyOf(call) }).catch(
-            explain({
-              not_found: 'either this thread is not a bot, and only a bot marks a thread Done; or no thread you can see has that id; or it is not directly under you, or neither you nor a schedule of yours started it. For any of these, Done is the person\'s',
-              user_set: 'a person started, placed or reopened it or a thread under it, so it is theirs to mark Done',
-              scheduled: 'it or a thread under it has a schedule that is still to run, which would end with it; end the schedule first if it has done its job',
-              waits_on_them: 'something in it or under it waits on the person',
-              working: 'something in it or under it is still at work; you are told when it stops',
-            }),
-          );
-          return `Marked ${sid} Done.`;
-        }),
+      'Mark threads under you Done, as many as you name in one call: when the person asks you to clean them up, or when one you started is finished with and you have what matters from it. ' +
+        'Each closes the threads under it too, and the person can undo it. One that a person started, placed or reopened, or that waits on them, is offered to them instead, to mark Done themselves. ' +
+        'Never this thread: that is propose_done.',
+      {
+        threads: z
+          .array(z.object({ thread: z.string().describe('A session id (cs_…) or its link'), outcome: z.string().min(1).max(500).describe('What came of it, in one line, which they read on the thread') }))
+          .min(1)
+          .max(DONE_MAX),
+      },
+      async ({ threads }, call) => {
+        const lines: string[] = [];
+        let failed = 0;
+        for (const [i, { thread, outcome }] of threads.entries()) {
+          try {
+            lines.push(await endOne(w, thread, outcome, (part) => keyOf(call, `${i}${part}`)));
+          } catch (e) {
+            failed++;
+            lines.push(`${thread}: not marked Done: ${refusal(e)}`);
+          }
+        }
+        return said(lines.join('\n'), failed === threads.length);
+      },
     ),
   ];
   return tools as CalvinTool[];
