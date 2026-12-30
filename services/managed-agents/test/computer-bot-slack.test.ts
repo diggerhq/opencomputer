@@ -162,9 +162,10 @@ async function host(org: string): Promise<{ frames: string[]; inputs: string[]; 
     const finish = () => {
       running.delete(sessionId);
       // What the runner says of a turn the managed model's provider refused for credits.
-      if (line.includes("no credits")) return void say("turn.completed", { refused: "credits" });
+      const refused = () => (send({ t: "out-of-credits", sessionId }), void say("turn.completed", { refused: "credits" }));
+      if (line.includes("no credits")) return refused();
       // The same of the platform's models alone: a member's own plan runs it.
-      if (line.includes("spent key") && !JSON.stringify(frame.model).includes(OWNERS_PLAN)) return void say("turn.completed", { refused: "credits" });
+      if (line.includes("spent key") && !JSON.stringify(frame.model).includes(OWNERS_PLAN)) return refused();
       if (line.includes("the chart")) say("attachment.shared", { attachment: { id: CHART, name: "chart.png", mimetype: "image/png", bytes: 5, external: null }, caption: "This week", title: null, alt: null, callId: null });
       const [blockId, text] = [`b_${turnId}`, `Re: ${lines.join(" + ")}`];
       const delta = (part: string, offset: number) => send({ t: "delta", sessionId, epoch, deltas: [{ type: "message.delta", turnId, data: { blockId, text: part }, offset, afterSeq: seqs.get(sessionId) }] });
@@ -465,6 +466,14 @@ describe("a bot whose organization cannot pay, and whose owner has a plan", () =
 
   it("runs a turn on it that the platform's provider refused for credits", async () => {
     const w = await owned({ billing: true });
+    // The host says of the refusal beside the log's event, for the paywall.
+    const heard: string[] = [];
+    await w.inComputer((computer) => {
+      computer.put("slackTeamId", "T1");
+      const { outOfCredits, oweSlack } = computer;
+      computer.outOfCredits = (key: string) => (heard.push("frame"), outOfCredits.call(computer, key));
+      computer.oweSlack = (key: string, notice: object) => (heard.push(key), oweSlack.call(computer, key, notice));
+    });
     await w.say(1, `<@${ONE.user}> spent key`);
     await w.shown({ by: ONE, channel: "C1", under: 1, text: "Re: spent key" });
     expect(w.ranOn()).toEqual(["the-platforms-key", OWNERS_PLAN]);
@@ -473,6 +482,15 @@ describe("a bot whose organization cannot pay, and whose owner has a plan", () =
     await w.shown({ by: ONE, channel: "C1", under: 1, text: "Re: spent key" }, { by: ONE, channel: "C1", under: 2, text: "Re: and now" });
     expect(w.ranOn()).toEqual(["the-platforms-key", OWNERS_PLAN, OWNERS_PLAN]);
     expect(w.legs()).toEqual([]);
+    // No paywall is owed for it.
+    expect(heard).toEqual(["frame"]);
+    expect(await w.inComputer((computer) => computer.setting("billingPaywalled") ?? null)).toBeNull();
+    // What the organization connects goes before the owner's plan, also while the platform is passed over.
+    await w.inComputer((computer) => {
+      computer.orgRoute = async () => ({ mode: "profile", profile: "anthropic", vars: { token: "the-organizations-key" }, key: "o" });
+    });
+    await w.say(3, `<@${ONE.user}> on its own`);
+    await vi.waitFor(() => expect(w.ranOn().slice(3)).toEqual(["the-organizations-key"]), { timeout: 8_000 });
   }, 40_000);
 
   const refused = { by: ONE, channel: "C1", under: 1, text: "This did not run: my organization has no OpenComputer credits left" };

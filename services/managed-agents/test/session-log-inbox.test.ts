@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { HANDUP_CAUSE, INBOX_MAX_WAITING } from "../src/actors/session-log/contract.js";
-import { INBOX_KEEP_MS } from "../src/actors/session-log/durable-object.js";
+import { INBOX_KEEP_MS, REFUSED_WAIT_MS } from "../src/actors/session-log/durable-object.js";
 import { surfaceIdFor } from "../src/ids/surface-ids.js";
 import { accessOf, agent, MACHINE, MATE_ID, member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 import type { Actor } from "../src/api-objects/objects.js";
@@ -576,8 +576,28 @@ describe("message progress, told to the Slack actor", () => {
       await log.stub.append(log.identity, 1, [log.ev(1, "turn.started", "tn_a", {}), log.ev(2, "turn.completed", "tn_a", refusedEnd)]);
       await log.flush();
       expect(said(log).flat()).toContainEqual({ is: "ended", turnId: "tn_a", refused: "insufficient_credits" });
-      expect(log.fakes.refusals).toEqual([]);
+      expect(log.fakes.refusals).toBe(0);
       expect(await inbox(log)).toHaveLength(1);
+    });
+
+    it("waits for the host's answer to its message, but not without end", async () => {
+      const log = await openLog({ ownersPlan: true, access: accessOf({ published: true }) });
+      await log.stub.accept(slack(), turn("tn_a"));
+      const ended = () => said(log).flat().filter((one) => one.is === "ended");
+      await log.stub.append(log.identity, 1, [log.ev(1, "turn.started", "tn_a", {}), log.ev(2, "turn.completed", "tn_a", refusedEnd)]);
+      await log.flush();
+      expect(ended()).toEqual([]);
+      const later = Date.now() + REFUSED_WAIT_MS;
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => later);
+      try {
+        await log.flush(later + 120_000);
+      } finally {
+        clock.mockRestore();
+      }
+      expect(ended()).toEqual([{ is: "ended", turnId: "tn_a", refused: "insufficient_credits" }]);
+      expect(log.fakes.refusals).toBe(0);
+      // Nothing holds what comes after it.
+      expect(await log.inside((_instance, state) => state.storage.sql.exec("SELECT 1 FROM _owed WHERE grp = 'progress'").toArray())).toEqual([]);
     });
 
     it("runs again for a published bot with every message it took in, once, and then ends refused", async () => {
@@ -605,7 +625,7 @@ describe("message progress, told to the Slack actor", () => {
       await log.stub.delivered(again, onPlatform);
       await log.stub.append(log.identity, 1, [log.ev(8, "turn.started", again, {}), log.ev(9, "turn.completed", again, refusedEnd)]);
       await log.flush();
-      expect(log.fakes.refusals).toEqual([true, true, false]);
+      expect(log.fakes.refusals).toBe(2);
       expect(await inbox(log)).toHaveLength(6);
       expect(said(log).flat().filter((one) => one.is === "ended")).toEqual([{ is: "ended", turnId: again, refused: "insufficient_credits" }]);
     });

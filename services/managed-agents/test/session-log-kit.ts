@@ -58,8 +58,8 @@ export interface Fakes {
   drains: string[];
   /** What `Computer.drain` does; default: takes it and delivers nothing (the machine is waking). */
   drain: (log: SessionLogDurableObject) => Promise<void> | void;
-  /** Every `Computer.botTurnRefused`: whether the turn could be moved; and whether the owner's plan is said to serve. */
-  refusals: boolean[];
+  /** How often `Computer.botTurnRefused` was asked, and whether it says that the owner's plan serves. */
+  refusals: number;
   ownersPlan: boolean;
   /** Every publish. */
   published: { topic: string; value: EventPush | { head: string } }[];
@@ -84,7 +84,7 @@ export async function openLog(over: Partial<Fakes> = {}) {
     orgAnswers: null,
     drains: [],
     drain: () => undefined,
-    refusals: [],
+    refusals: 0,
     ownersPlan: false,
     published: [],
     publishFails: false,
@@ -115,9 +115,9 @@ export async function openLog(over: Partial<Fakes> = {}) {
           fakes.drains.push(machine);
           return fakes.drain(instance);
         },
-        botTurnRefused: async (_session, movable) => {
-          fakes.refusals.push(movable);
-          return movable && fakes.ownersPlan;
+        botTurnRefused: async () => {
+          fakes.refusals++;
+          return fakes.ownersPlan;
         },
       }),
       live: () => ({
