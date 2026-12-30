@@ -379,7 +379,7 @@ function CanUse({
       action={
         open && grants ? (
           <AddAccount
-            small
+            outlined
             bot={bot.id}
             have={new Set(grants.map(keyOf))}
             onAdd={(e) => void add(e).then(setTold)}

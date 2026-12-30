@@ -11,9 +11,47 @@ import { sentence } from './publish-form'
 /** Where a person makes the token, and finds the apps they made. */
 export const SLACK_APPS = 'https://api.slack.com/apps'
 
-/** Said to the owner before the app is made and while it is there: what we cannot keep for them. */
-export const YOURS_IN_SLACK =
-  'In Slack the app is yours. You, and anyone you add to it at api.slack.com/apps, can read its signing secret and token there, and change what it may do.'
+const NOT_ACCESS = 'That isn’t an access token. Slack’s begins with xoxe.xoxp-.'
+
+/** What is wrong with the token as typed, by its shape; null while it may still become one. */
+export function wrongToken(typed: string): string | null {
+  const token = typed.trim()
+  if (token.startsWith('xoxe-'))
+    return 'That’s the refresh token. The access token begins with xoxe.xoxp-.'
+  const mayBe = ['xoxe.xoxp-', 'xoxe.xoxb-'].some(
+    (begins) => token.startsWith(begins) || begins.startsWith(token),
+  )
+  return mayBe && /^[\w.-]*$/.test(token) ? null : NOT_ACCESS
+}
+
+/** The one thing the dialog is at, by the state the platform gives. */
+export type Moment =
+  | 'paste'
+  | 'making'
+  | 'allow'
+  | 'approval'
+  | 'unknown'
+  | 'done'
+
+export function momentOf(slack: BotSlack | null): Moment {
+  switch (slack?.state) {
+    case 'creating':
+      return 'making'
+    case 'awaiting_consent':
+      return 'allow'
+    case 'awaiting_approval':
+      return 'approval'
+    case 'unknown':
+      return 'unknown'
+    case 'active':
+      return 'done'
+    case 'failed':
+      // Taken out in Slack, its app is still made: one click puts it back.
+      return slack.installUrl ? 'allow' : 'paste'
+    default:
+      return 'paste'
+  }
+}
 
 /** `onToken`: another token is what helps, so it is said on the field. */
 export interface NotMade {
@@ -33,6 +71,25 @@ export const refusedToken = ({ state, failure }: BotSlack): NotMade | null =>
     ? { onToken: OF_TOKEN.includes(failure.code), message: failure.message }
     : null
 
+/** Whether Continue does something: not with a token that is not one, nor again with the one Slack refused. */
+export const mayContinue = (o: {
+  token: string
+  making: boolean
+  notMade: NotMade | null
+}): boolean =>
+  !o.making && !!o.token.trim() && !wrongToken(o.token) && !o.notMade?.onToken
+
+/** What is wrong, said under the field. With nothing typed yet, that is why the last try made no app. */
+export const saidOfToken = (o: {
+  token: string
+  notMade: NotMade | null
+  slack: BotSlack | null
+}): NotMade | null => {
+  const message = wrongToken(o.token)
+  if (message) return { onToken: true, message }
+  return o.notMade ?? (o.slack && !o.token ? refusedToken(o.slack) : null)
+}
+
 /** Why the platform did not ask Slack at all. */
 export function whyNotMade(e: unknown): NotMade {
   if (!(e instanceof Refused))
@@ -48,8 +105,7 @@ export function whyNotMade(e: unknown): NotMade {
   if (field === 'configurationToken')
     return {
       onToken: true,
-      message:
-        'That isn’t the access token. It begins with xoxe.xoxp-; the refresh token beside it won’t do.',
+      message: NOT_ACCESS,
     }
   return {
     onToken: false,
@@ -59,6 +115,20 @@ export function whyNotMade(e: unknown): NotMade {
         : sentence(sayFailure(e)),
   }
 }
+
+/** What is asked before a bot is taken out of Slack, by its owner or an admin. */
+export const askTakeOut = (name: string, where: string) => ({
+  title: `Remove ${name} from Slack?`,
+  description: `It stops answering in ${where} at once. Its Slack chats stay readable here.`,
+  confirmLabel: 'Remove',
+  destructive: true,
+})
+
+/** Why it was not taken out, or that nobody knows. */
+export const notTakenOut = (e: unknown): string =>
+  e instanceof Refused
+    ? whyNotMade(e).message
+    : 'We couldn’t reach the service, so we don’t know whether it was removed.'
 
 /** The title over a failure's own sentence. */
 export function failedTitle(code: BotSlackFailure['code'] | undefined) {

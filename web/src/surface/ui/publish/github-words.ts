@@ -31,49 +31,46 @@ const FAILED: Record<
 > = {
   expired: { value: 'Its app was not created', step: 'again' },
   other_account: { value: 'That was another GitHub account', step: 'again' },
+  not_as_asked: { value: 'Its app can’t be used', step: 'again' },
   no_webhook_secret: { value: 'Its app can’t be used', step: 'again' },
   removed_on_github: { value: 'No longer installed on GitHub', step: 'remove' },
   key_rejected: { value: 'GitHub no longer takes its key', step: 'remove' },
 }
 
 export function githubLine(github: BotGitHub): GitHubLine {
-  const { state, account, app, actor, failure } = github
-  const where = account?.login ?? 'your account'
-  switch (state) {
+  switch (github.state) {
     case 'none':
       return {
         value: 'As OpenComputer',
-        why: 'Under names of their own, two bots can approve each other’s pull requests.',
+        why: 'With a name of its own, its pull requests, reviews and comments show which bot they are from, and another bot can approve them.',
         step: 'name',
       }
     case 'awaiting_creation':
       return {
         value: 'Two clicks left',
-        why: `Create its app, then install it. That takes an owner of ${where} on GitHub, and the app is yours.`,
+        why: `Create its app on GitHub, then install it. Only an owner of ${github.account.login} can.`,
         step: 'create',
       }
     case 'awaiting_install':
       return {
         value: 'One click left',
-        why: `${app?.name ?? 'Its app'} is created, and not installed in ${where} yet.`,
+        why: `${github.app.name} is created, and not installed in ${github.account.login} yet.`,
         step: 'install',
       }
     case 'active':
       return {
-        value: actor ?? app?.name ?? 'Its own app',
-        why: `In ${where}. Anywhere else, as OpenComputer.`,
+        value: github.app.name,
+        why: `In ${github.account.login}. Anywhere else, as OpenComputer.`,
         step: 'remove',
       }
     case 'suspended':
       return {
         value: 'Suspended on GitHub',
-        why: `It can’t use GitHub in ${where} until ${app?.name ?? 'its app'} is unsuspended there, or removed here.`,
-        step: app ? 'open' : 'remove',
+        why: `It can’t use GitHub in ${github.account.login} until ${github.app.name} is unsuspended there, or removed here.`,
+        step: 'open',
       }
     case 'failed':
-      return failure
-        ? { ...FAILED[failure.code], why: failure.message }
-        : { value: 'Its app can’t be used', step: 'remove' }
+      return { ...FAILED[github.failure.code], why: github.failure.message }
   }
 }
 
@@ -84,12 +81,15 @@ export const githubWaits = (github: BotGitHub | null): boolean =>
 /** Why the way back from GitHub changed nothing, while the same step is still to do. */
 export function whyBack(
   back: AppReturn | null,
-  { state, account }: BotGitHub,
+  github: BotGitHub,
 ): string | undefined {
   if (back?.from !== 'github' || !back.reason) return undefined
-  if (state !== 'awaiting_creation' && state !== 'awaiting_install')
+  if (
+    github.state !== 'awaiting_creation' &&
+    github.state !== 'awaiting_install'
+  )
     return undefined
-  const where = account?.login ?? 'the account it is for'
+  const where = github.account.login
   switch (back.reason) {
     case 'invalid_state':
       return 'That link was used already, or was over an hour old.'

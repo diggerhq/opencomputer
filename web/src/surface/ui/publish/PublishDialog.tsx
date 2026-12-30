@@ -11,30 +11,31 @@ import {
   TaskPart,
 } from '@/components/task-dialog'
 import { useS, useSchedules, useSurface } from '../../hooks'
-import { whenInWords } from '../../store/schedule-words'
 import type { ThreadView } from '../../store/views'
 import { useBotUses, type Used } from '../bot-uses'
-import { I } from '../icons'
+import { AddAccount } from './AddAccount'
 import { AudienceChoice } from './AudienceChoice'
-import { DocPart } from './DocPart'
-import { usePeople } from './people'
+import { DocStep } from './DocStep'
 import {
   audienceOf,
-  canUseLine,
   docMoved,
   grantsOf,
   keyOf,
+  passing,
+  publishedBefore,
   refusedEntry,
   suggested,
-  passing,
-  whyNotGiven,
   whyNotPublished,
   type Entry,
   type Who,
 } from './publish-form'
+import { Step, Trouble } from './Trouble'
 import { UsesPart } from './UsesPart'
 
-/** Makes a bot others can talk to from a private one (design 031 7): who, with what, knowing what. */
+const NO_DOC = { text: '', rev: 0 }
+const focus = (el: HTMLElement | null) => el?.focus()
+
+/** Makes a bot others can talk to from a private one (design 033 5): who, with what, knowing what. */
 export function PublishDialog({
   bot,
   onClose,
@@ -43,9 +44,12 @@ export function PublishDialog({
   onClose: () => void
 }) {
   const surface = useSurface()
-  const people = usePeople()
   const schedules = useSchedules(bot.id)
-  const doc = useS((s) => s.rows.doc.get(bot.id))
+  const fed = useS((s) => s.rows.doc.get(bot.id)) ?? NO_DOC
+  // Asked for when a refused publish knew of a newer one than the feed had brought.
+  const [fetched, setFetched] = useState(NO_DOC)
+  const [docUnread, setDocUnread] = useState(false)
+  const now = fetched.rev > fed.rev ? fetched : fed
   const uses = useBotUses(bot.id, true, true)
   const { used, more, loading, showMore, reading, failed: unread } = uses
   // All of it is weighed here, not its first page. A page that failed is asked for again by the person.
@@ -58,15 +62,14 @@ export function PublishDialog({
   const [added, setAdded] = useState<Entry[]>([])
   // The repositories it may write to, by key.
   const [writes, setWrites] = useState<ReadonlySet<string>>(new Set())
-  // The Doc as it was when this opened: what is published is what was read here, also when the bot writes on.
-  const [base, setBase] = useState({
-    text: doc?.text ?? '',
-    rev: doc?.rev ?? 0,
-  })
+  // The Doc as it was when it was read here: what is published is what was read, also when the bot writes on.
+  // Until then it is the bot's own.
+  const [held, setHeld] = useState<{ text: string; rev: number } | null>(null)
   const [edit, setEdit] = useState<string | null>(null)
   // The revision a refused publish named, which may be here before the Doc is.
   const [named, setNamed] = useState(0)
-  const [editing, setEditing] = useState(false)
+  const [atDoc, setAtDoc] = useState(false)
+  const leftDoc = useRef(false)
   const [sending, setSending] = useState(false)
   const [failed, setFailed] = useState<{ e: unknown } | null>(null)
   // The same for the same press repeated: an answer lost on the way does not make a second bot.
@@ -75,31 +78,63 @@ export function PublishDialog({
   const ticked = (e: Entry | Used) =>
     moved[keyOf(e)] ?? (!('last' in e) || suggested(e))
   const given = [...used, ...added].filter(ticked)
-  const text = edit ?? base.text
-  const latest = Math.max(doc?.rev ?? 0, named)
-  const docChanged = latest > base.rev
-  const org = people?.org ?? 'your organization'
+  const { text: read, rev } = held ?? now
+  const text = edit ?? read
+  const latest = Math.max(now.rev, named)
+  const docChanged = latest > rev
+  const before = failed && publishedBefore(failed.e)
   const nobody = !who.everyone && !who.named.size
-
-  const refusedKey = failed ? refusedEntry(failed.e) : null
-  const about = given.find((e) => keyOf(e) === refusedKey)
   // What could not be read is not given either, and that is said: it stops nobody.
   const ready =
-    !sending && !nobody && !reading && !docChanged && (!more || unread)
+    !sending &&
+    !nobody &&
+    !reading &&
+    !docChanged &&
+    !before &&
+    (!more || unread)
 
   const letWrite = (e: Entry, on: boolean) => {
     const next = new Set(writes)
     if (on) next.add(keyOf(e))
     else next.delete(keyOf(e))
     setWrites(next)
-    setFailed(null)
+    // That it is published already is so whatever is ticked.
+    if (!before) setFailed(null)
+  }
+  const tick = (e: Entry, on: boolean) => {
+    setMoved((m) => ({ ...m, [keyOf(e)]: on }))
+    // Ticked again, it starts able to read.
+    letWrite(e, false)
+  }
+  const openDoc = () => {
+    setHeld((h) => h ?? { text: now.text, rev: now.rev })
+    setAtDoc(true)
+  }
+  const closeDoc = () => {
+    leftDoc.current = true
+    setAtDoc(false)
+  }
+
+  const getDoc = async (to: number) => {
+    setDocUnread(false)
+    try {
+      const doc = await surface.readDoc(bot.id)
+      setFetched(doc)
+      setDocUnread(doc.rev < to)
+    } catch {
+      setDocUnread(true)
+    }
+  }
+  const openBefore = (id: string) => {
+    onClose()
+    surface.openSettings(id)
   }
 
   const publish = async () => {
     if (!ready) return
     const body = {
       doc: text,
-      docRev: base.rev,
+      docRev: rev,
       audience: audienceOf(who),
       grants: grantsOf(given, writes),
     }
@@ -111,14 +146,87 @@ export function PublishDialog({
     try {
       const made = await surface.publishBot(bot.id, body, attempt.current.key)
       onClose()
-      surface.openThread(made.id)
+      surface.openSettings(made.id)
     } catch (e) {
       // Answered, so the next press is another request; one that could not be answered yet is asked again.
       if (e instanceof Refused && !passing(e)) attempt.current = null
-      setNamed(docMoved(e) ?? 0)
-      setFailed({ e })
+      const to = docMoved(e)
+      if (to === null) setFailed({ e })
+      else {
+        setNamed(to)
+        if (to > now.rev) void getDoc(to)
+      }
       setSending(false)
     }
+  }
+
+  const getting = latest > now.rev && !docUnread
+  const keepMine =
+    held && edit !== null ? (
+      <Step onClick={() => setHeld({ text: read, rev: latest })}>
+        Keep mine
+      </Step>
+    ) : null
+  const refusal = () => {
+    if (docChanged && docUnread && latest > now.rev)
+      return (
+        <Trouble
+          steps={
+            <>
+              <Step onClick={() => void getDoc(latest)}>Try again</Step>
+              {keepMine}
+            </>
+          }
+        >
+          Its Doc changed, and the new one could not be read.
+        </Trouble>
+      )
+    if (docChanged && !getting)
+      return (
+        <Trouble
+          steps={
+            <>
+              <Step
+                onClick={() => {
+                  setHeld({ text: now.text, rev: now.rev })
+                  setEdit(null)
+                }}
+              >
+                Use the new one
+              </Step>
+              {keepMine}
+            </>
+          }
+        >
+          Its Doc changed while this was open.
+        </Trouble>
+      )
+    if (docChanged || !failed) return null
+    const key = refusedEntry(failed.e)
+    const about = given.find((e) => keyOf(e) === key)
+    return (
+      <Trouble
+        steps={
+          about ? (
+            <Step onClick={() => tick(about, false)}>Leave it out</Step>
+          ) : null
+        }
+      >
+        {whyNotPublished(failed.e, about)}
+      </Trouble>
+    )
+  }
+  // Nothing went wrong and nothing is asked: the Doc moved on under the press.
+  const news = () => {
+    if (docChanged)
+      return (
+        <span role="status" className="flex items-center gap-2">
+          <Spinner size={14} /> Its Doc changed. Getting the new one…
+        </span>
+      )
+    return named && !held && !sending ? (
+      <span role="status">Its Doc changed. This is the new one.</span>
+    ) : null
   }
 
   return (
@@ -126,173 +234,103 @@ export function PublishDialog({
       open
       onOpenChange={(open) => !open && !sending && onClose()}
       onEscapeKeyDown={(e) => {
-        if (!editing) return
+        if (!atDoc) return
         e.preventDefault()
-        setEditing(false)
+        closeDoc()
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
           e.preventDefault()
-          void publish()
+          if (atDoc) closeDoc()
+          else if (before) openBefore(before)
+          else void publish()
         }
       }}
     >
-      <TaskHead title={`Publish ${bot.title}`}>
-        This makes a new bot that other people can talk to. Your private bot
-        stays as it is, with its chats, files and schedules.
-      </TaskHead>
-      <TaskBody>
-        <TaskPart title="Who can talk to it">
-          <AudienceChoice who={who} onChange={setWho} />
-        </TaskPart>
-        <TaskPart
-          title="What it can use"
-          about={
-            used.length || added.length
-              ? 'What’s ticked is all it gets. For anything else it asks you, and you say yes or no.'
-              : undefined
-          }
-        >
-          {reading ? (
-            <p
-              role="status"
-              className="text-muted-foreground flex items-center gap-2 px-2 py-1.5 text-xs"
-            >
-              <Spinner /> Reading what it has used…
-            </p>
-          ) : (
-            <UsesPart
-              bot={bot.id}
-              used={used}
-              added={added}
-              since={uses.since}
-              unread={unread ? uses.again : null}
-              reading={more}
-              ticked={ticked}
-              onTick={(e, on) => {
-                setMoved((m) => ({ ...m, [keyOf(e)]: on }))
-                // Ticked again, it starts able to read.
-                letWrite(e, false)
-              }}
-              writes={writes}
-              onWrite={letWrite}
-              onAdd={(e) => setAdded((a) => [...a, e])}
-              refused={
-                about && failed
-                  ? { key: keyOf(about), why: whyNotGiven(about, failed.e) }
-                  : null
+      {atDoc ? (
+        <DocStep text={text} onChange={setEdit} onDone={closeDoc} />
+      ) : (
+        <>
+          <TaskHead title={`Publish ${bot.title}`} />
+          <TaskBody>
+            <TaskPart title="Who can talk to it">
+              <AudienceChoice who={who} onChange={setWho} />
+            </TaskPart>
+            <TaskPart
+              title="What it can use"
+              aside={
+                <AddAccount
+                  bot={bot.id}
+                  have={new Set([...used, ...added].map(keyOf))}
+                  onAdd={(e) => setAdded((a) => [...a, e])}
+                />
               }
-            />
-          )}
-        </TaskPart>
-        <TaskPart
-          title="What it will know"
-          about="Its Doc, exactly as written here. Nothing else comes along: not its chats, files or threads."
-        >
-          <DocPart
-            text={text}
-            onChange={setEdit}
-            changed={
-              docChanged
-                ? {
-                    edited: edit !== null,
-                    onTake:
-                      doc && doc.rev >= latest
-                        ? () => {
-                            setBase({ text: doc.text, rev: doc.rev })
-                            setEdit(null)
-                            setFailed(null)
-                          }
-                        : null,
-                    onKeep: () => {
-                      setBase({ ...base, rev: latest })
-                      setFailed(null)
-                    },
-                  }
-                : null
-            }
-            editing={editing}
-            setEditing={setEditing}
-          />
-        </TaskPart>
-        <TaskPart title="Not yet">
-          <ul className="text-muted-foreground space-y-1.5 px-2 text-xs text-pretty">
-            {schedules.length ? (
-              <Not icon={I.schedule}>
-                Schedules don’t come along. Set{' '}
-                {schedules.length === 1 ? 'this one' : 'these'} again there if
-                you want {schedules.length === 1 ? 'it' : 'them'}:
-                {schedules.map((s) => (
-                  <span key={s.id} className="text-foreground line-clamp-2">
-                    {whenInWords(s.when)}: {s.input}
-                  </span>
-                ))}
-              </Not>
-            ) : null}
-            <Not icon={I.x}>
-              It gets none of your secrets: it asks you when it needs one.
-            </Not>
-            <Not icon={I.x}>
-              Only members of {org} can talk to it; in Slack, only in public
-              channels and direct messages.
-            </Not>
-          </ul>
-        </TaskPart>
-      </TaskBody>
-      <TaskFoot
-        error={
-          failed ? whyNotPublished(failed.e, about !== undefined) : undefined
-        }
-        note={
-          nobody ? (
-            'Name at least one person who can talk to it.'
-          ) : docChanged && !failed ? (
-            'Its Doc changed while this was open. Choose above which one the new bot starts with.'
-          ) : (
-            <>
-              <span className="text-foreground">
-                {who.everyone
-                  ? `Everyone at ${org}`
-                  : who.named.size === 1
-                    ? (people?.members.find((m) => who.named.has(m.id))?.name ??
-                      '1 person')
-                    : `${who.named.size} people`}{' '}
-                can talk to it, and you can read every chat.
-              </span>{' '}
-              {canUseLine(given, writes)} You can close it later, not make it
-              private again.
-            </>
-          )
-        }
-      >
-        <Button
-          size="choice"
-          variant="ghost"
-          disabled={sending}
-          onClick={onClose}
-        >
-          Cancel
-        </Button>
-        <Button size="choice" disabled={!ready} onClick={() => void publish()}>
-          {sending ? <Spinner /> : null}
-          Publish <Kbd className="phone:hidden">⌘↵</Kbd>
-        </Button>
-      </TaskFoot>
+            >
+              <UsesPart
+                used={used}
+                added={added}
+                unread={unread ? uses.again : null}
+                reading={reading || (more && !unread)}
+                ticked={ticked}
+                onTick={tick}
+                writes={writes}
+                onWrite={letWrite}
+              />
+            </TaskPart>
+            <div className="flex items-center gap-4 border-t px-5 py-3.5">
+              <p className="text-muted-foreground min-w-0 flex-1 text-sm text-pretty">
+                {text.trim()
+                  ? 'It starts fresh from its Doc. Your chats stay yours.'
+                  : 'Its Doc is empty, so it knows only its name.'}
+                {schedules.length
+                  ? ' Its schedules stay with your private bot.'
+                  : null}
+              </p>
+              <Button
+                ref={(el) => {
+                  if (!el || !leftDoc.current) return
+                  leftDoc.current = false
+                  el.focus()
+                }}
+                size="sm"
+                variant="outline"
+                phone="act"
+                onClick={openDoc}
+              >
+                {text.trim() ? 'Read the Doc' : 'Write it'}
+              </Button>
+            </div>
+          </TaskBody>
+          <TaskFoot error={refusal()} note={news()}>
+            <Button
+              size="choice"
+              variant="ghost"
+              disabled={sending}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            {before ? (
+              <Button
+                ref={focus}
+                size="choice"
+                onClick={() => openBefore(before)}
+              >
+                Open it
+              </Button>
+            ) : (
+              <Button
+                size="choice"
+                disabled={!ready}
+                onClick={() => void publish()}
+              >
+                {sending ? <Spinner /> : null}
+                Publish <Kbd className="phone:hidden">⌘↵</Kbd>
+              </Button>
+            )}
+          </TaskFoot>
+        </>
+      )}
     </TaskDialog>
-  )
-}
-
-function Not({
-  icon,
-  children,
-}: {
-  icon: React.ReactNode
-  children: React.ReactNode
-}) {
-  return (
-    <li className="flex gap-2">
-      <span className="mt-0.5 flex-none [&_svg]:size-3.5">{icon}</span>
-      <span className="min-w-0">{children}</span>
-    </li>
   )
 }

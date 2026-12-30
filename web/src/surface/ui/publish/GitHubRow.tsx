@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import type { BotGitHubLeft } from '@opencomputer/sdk/computer'
+import type { BotGitHubApp, BotGitHubLeft } from '@opencomputer/sdk/computer'
 import { SettingsAction, SettingsRow } from '@/components/settings'
 import {
   TaskBody,
@@ -70,7 +70,7 @@ export function GitHubRow({
       </SettingsRow>
     )
 
-  const { app, createUrl, installUrl } = github
+  const app = 'app' in github ? github.app : undefined
   const { connections } = surface.host
   const line = githubLine(github)
   const start = (account?: number) => {
@@ -103,19 +103,19 @@ export function GitHubRow({
     name: { label: 'Give it its own name', run: () => start() },
     create: {
       label: 'Create on GitHub',
-      run: go(createUrl),
+      run: go('createUrl' in github ? github.createUrl : undefined),
       away: true,
       waits: true,
     },
     install: {
       label: 'Install on GitHub',
-      run: go(installUrl),
+      run: go('installUrl' in github ? github.installUrl : undefined),
       away: true,
       waits: true,
     },
     open: {
       label: 'Open GitHub',
-      run: () => app && surface.openExternal(app.url),
+      run: () => app && surface.openExternal(app.settingsUrl),
       away: true,
     },
     again: { label: 'Try again', run: () => start() },
@@ -136,14 +136,15 @@ export function GitHubRow({
       : null
   const step = open ? (connect ?? steps[line.step]) : null
   const items: MenuItem[] =
-    !open || line.step === 'name'
+    // Of one that works, its name is the way to it.
+    !open || line.step === 'name' || github.state === 'active'
       ? []
       : [
           ...(app && line.step !== 'open'
             ? [
                 {
                   label: 'Open the app on GitHub',
-                  onSelect: () => surface.openExternal(app.url),
+                  onSelect: () => surface.openExternal(app.settingsUrl),
                 },
               ]
             : []),
@@ -192,7 +193,11 @@ export function GitHubRow({
           lead={open && githubWaits(github) ? <Waits /> : null}
           under={open ? why : undefined}
         >
-          {line.value}
+          {github.state === 'active' ? (
+            <AppLink app={github.app} />
+          ) : (
+            line.value
+          )}
         </Value>
         {dialog}
         {notStarted?.accounts ? (
@@ -223,27 +228,33 @@ function Linked({
   app,
 }: {
   text: string
-  app: { name: string; url: string } | undefined
+  app: BotGitHubApp | undefined
 }) {
-  const surface = useSurface()
-  if (!app || !text.includes(app.url)) return text
-  const { url, name } = app
-  const [before, after] = text.split(url)
+  if (!app || !text.includes(app.settingsUrl)) return text
+  const [before, after] = text.split(app.settingsUrl)
   return (
     <>
       {before}
-      <a
-        href={url}
-        className="hover:text-foreground underline underline-offset-2"
-        onClick={(e) => {
-          e.preventDefault()
-          surface.openExternal(url)
-        }}
-      >
-        {name}
-      </a>
+      <AppLink app={app} />
       {after}
     </>
+  )
+}
+
+/** Its name, and its settings on GitHub behind it. */
+function AppLink({ app }: { app: BotGitHubApp }) {
+  const surface = useSurface()
+  return (
+    <a
+      href={app.settingsUrl}
+      className="hover:text-foreground underline underline-offset-2"
+      onClick={(e) => {
+        e.preventDefault()
+        surface.openExternal(app.settingsUrl)
+      }}
+    >
+      {app.name}
+    </a>
   )
 }
 

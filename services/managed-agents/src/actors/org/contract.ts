@@ -551,6 +551,8 @@ export interface OrgRpc {
    * `adds`: whether the caller may add it, now. `machine`: the Computer it is on.
    */
   botForOwnApp(p: Principal, bot: string, at: BotAppAt, act: BotAppAct): Promise<Reply<{ name: string; adds: boolean; machine: string }>>;
+  /** For the edge alone: the bot acts on GitHub through another App now. Its Computer is told until it has heard, and takes back what the bot was handed before. */
+  botActsAsAnother(bot: string): Promise<void>;
   /**
    * Takes a message from Slack into the conversation it is in, made if there is none (design 031 6.2). `p`: the member who wrote it.
    * Refused for each message whose writer may not talk to the bot (`not_in_audience`), or when the bot takes none.

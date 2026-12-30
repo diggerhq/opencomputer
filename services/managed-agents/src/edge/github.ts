@@ -395,6 +395,9 @@ export interface ConvertedGitHubApp {
   privateKey: string;
   webhookSecret: string | null;
   owner: { id: number; login: string; type: string };
+  permissions: Record<string, string>;
+  /** Whether others can install it, where GitHub says: its documentation does not name this field. */
+  public: boolean | null;
 }
 
 /**
@@ -408,7 +411,7 @@ export async function convertGitHubManifest(code: string): Promise<ConvertedGitH
         method: "POST",
         headers: { accept: "application/vnd.github+json", "user-agent": GITHUB_USER_AGENT, "x-github-api-version": GITHUB_API_VERSION },
       });
-      return response.status >= 500 ? null : response;
+      return notNow(response) ? null : response;
     } catch {
       return null;
     }
@@ -431,7 +434,22 @@ export async function convertGitHubManifest(code: string): Promise<ConvertedGitH
     privateKey,
     webhookSecret: text(body.webhook_secret) || null,
     owner: { id: body.owner.id, login: text(body.owner.login), type: text(body.owner.type) },
+    permissions: grantedPermissions(body.permissions),
+    public: typeof body.public === "boolean" ? body.public : null,
   };
+}
+
+/** GitHub fails, or asks to be asked later: the same may work at another time. */
+const notNow = (response: Response) => response.status >= 500 || response.status === 429 || retryAfterSeconds(response) !== undefined;
+
+/** Where GitHub sends an App's webhooks. Null when it has no address. */
+export async function getGitHubAppHook(appJwt: string): Promise<string | null> {
+  const response = await fetch(`${GITHUB_API}/app/hook/config`, { headers: gitHubHeaders(`Bearer ${appJwt}`) }).catch(() => null);
+  if (!response || notNow(response)) throw new GitHubMintError("github_unavailable", "GitHub is unreachable", { retryable: true });
+  if (response.status === 401) throw new GitHubMintError("app_auth_failed", "GitHub rejected the App credential");
+  if (!response.ok) throw new GitHubMintError("mint_failed", `GitHub's answer about the App's webhook was ${response.status}`);
+  const { url } = (await response.json()) as { url?: unknown };
+  return typeof url === "string" && url ? url : null;
 }
 
 /**
@@ -442,7 +460,7 @@ export async function uninstallGitHubApp(appJwt: string): Promise<"uninstalled" 
   const ask = async (method: string, path: string): Promise<Response | null> => {
     try {
       const response = await fetch(`${GITHUB_API}/app/installations${path}`, { method, headers: gitHubHeaders(`Bearer ${appJwt}`) });
-      return response.status >= 500 || response.status === 429 || retryAfterSeconds(response) !== undefined ? null : response;
+      return notNow(response) ? null : response;
     } catch {
       return null;
     }

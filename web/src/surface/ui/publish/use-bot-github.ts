@@ -9,6 +9,14 @@ import { useSurface } from '../../hooks'
 import type { Surface } from '../../store/surface-store'
 import { whyNotStarted, type NotStarted } from './github-words'
 
+/** The next page at GitHub, to its owner. */
+const nextOf = (github: BotGitHub | undefined) =>
+  github?.state === 'awaiting_creation'
+    ? github.createUrl
+    : github?.state === 'awaiting_install'
+      ? github.installUrl
+      : undefined
+
 const SOON = 3_000
 // A link to GitHub lasts an hour, and each read gives a new one.
 const LINK = 30 * 60_000
@@ -35,7 +43,7 @@ export function useBotGitHub(bot: string) {
     staleTime: 0,
     refetchOnWindowFocus: 'always',
     refetchInterval: ({ state: { data } }) =>
-      data?.createUrl || data?.installUrl ? (away ? SOON : LINK) : false,
+      nextOf(data) ? (away ? SOON : LINK) : false,
   })
   const again = () => client.invalidateQueries({ queryKey: key })
   const now = async (github: BotGitHub) => {
@@ -65,7 +73,7 @@ export function useBotGitHub(bot: string) {
           account === undefined ? {} : { account },
         )
         await now(github)
-        const next = github.createUrl ?? github.installUrl
+        const next = nextOf(github)
         if (next) go(next)
       } catch (e) {
         setNotStarted(whyNotStarted(e))

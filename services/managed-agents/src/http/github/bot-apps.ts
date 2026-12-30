@@ -16,14 +16,18 @@ import { retried } from "../slack/webhooks.js";
 
 export type BotGitHubEnv = PublicOriginEnv & ActorEnv & ManagedAgentAuthEnv & { ACCOUNTS: DurableObjectNamespace; BLUE_CHANNEL_ENCRYPTION_KEY?: string };
 
-type Reason = ReturnReason | "other_person" | "not_allowed" | "unavailable";
+type Reason = ReturnReason | "other_person" | "not_allowed";
 
 const WEBHOOK = /^\/v1\/github\/webhooks\/([\w.-]+)$/;
 /** An installation's events name its repositories, which may be thousands. GitHub's own limit is 25 MB. */
 const MAX_WEBHOOK_BYTES = 5 * 1024 * 1024;
 
 const problem = (status: number, code: string, message: string) => Response.json({ error: { code, message } }, { status });
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** What a log says of a call to one of our objects that failed. Its message is not said: it could repeat what GitHub or a person sent. */
+function faultOf(error: unknown): { code: "overloaded" | "unreachable" | "threw"; name: string } {
+  const e = error as { overloaded?: unknown; retryable?: unknown } | null;
+  return { code: e?.overloaded === true ? "overloaded" : e?.retryable === true ? "unreachable" : "threw", name: error instanceof Error ? error.name : typeof error };
+}
 
 /** Null when the path is not one of them. */
 export async function routeBotGitHubPublic(request: Request, env: BotGitHubEnv): Promise<Response | null> {
@@ -53,7 +57,7 @@ function back(env: BotGitHubEnv, bot: string | null, reason?: Reason): Response 
   return redirect(to.toString());
 }
 
-type Step = (env: BotGitHubEnv, url: URL, link: InstallLink, machine: string) => Promise<Response>;
+type Step = (env: BotGitHubEnv, url: URL, link: InstallLink) => Promise<Response>;
 
 /** `then`, for the owner the link was given to, who may still do this. Until then GitHub is not asked and nothing is written. */
 async function ofOwner(request: Request, env: BotGitHubEnv, url: URL, then: Step): Promise<Response> {
@@ -66,9 +70,9 @@ async function ofOwner(request: Request, env: BotGitHubEnv, url: URL, then: Step
   const owner: Principal = { org: link.org, subject: link.by, kind: "member", via: "app", scopes: [], audiences: ["org", `member:${link.by}`], admin: false, credential: { id: `github-install:${link.by}`, expiresAt: null } };
   try {
     const may = await orgOf(env, link.org).botForOwnApp(owner, link.bot, "github", "add");
-    return may.ok ? await then(env, url, link, may.machine) : back(env, link.bot, "not_allowed");
+    return may.ok ? await then(env, url, link) : back(env, link.bot, "not_allowed");
   } catch (error) {
-    console.error(JSON.stringify({ level: "error", event: "bot_github.return_failed", attempt: link.attempt, message: errorText(error) }));
+    console.error(JSON.stringify({ level: "error", event: "bot_github.return_failed", attempt: link.attempt, ...faultOf(error) }));
     return back(env, link.bot, "unavailable");
   }
 }
@@ -79,22 +83,33 @@ const escaped = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCod
 async function create(env: BotGitHubEnv, _url: URL, link: InstallLink): Promise<Response> {
   const form = await gitHubAppsOf(env, link.org).form(link);
   if (!form) return back(env, link.bot, "invalid_state");
-  const nonce = randomToken();
-  const page = `<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<meta name="color-scheme" content="light dark">
-<title>Create the GitHub App</title>
-<style nonce="${nonce}">body{font:16px/1.5 system-ui,sans-serif;max-width:26rem;margin:20vh auto;padding:0 1rem}button{font:inherit;padding:.5rem 1rem}</style>
-<p>On to GitHub, to create the app in ${escaped(form.login)}.</p>
+  return page("Create the GitHub App", (nonce) => `<p>On to GitHub, to create the app in ${escaped(form.login)}.</p>
 <form method="post" action="${escaped(form.action)}">
 <input type="hidden" name="manifest" value="${escaped(form.manifest)}">
 <button>Go to GitHub</button>
 </form>
-<script nonce="${nonce}">document.forms[0].submit()</script>
+<script nonce="${nonce}">document.forms[0].submit()</script>`);
+}
+
+/** GitHub's code is only in this address, and is still good: the person comes back with it, rather than make a second app. */
+function again(url: URL): Response {
+  return page("GitHub did not answer", () => `<p>GitHub did not answer. Nothing is lost.</p>
+<p><a href="${escaped(url.search)}">Try again</a></p>`, 503);
+}
+
+function page(title: string, body: (nonce: string) => string, status = 200): Response {
+  const nonce = randomToken();
+  const html = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
+<title>${title}</title>
+<style nonce="${nonce}">body{font:16px/1.5 system-ui,sans-serif;max-width:26rem;margin:20vh auto;padding:0 1rem}button{font:inherit;padding:.5rem 1rem}</style>
+${body(nonce)}
 </html>`;
-  return new Response(page, {
+  return new Response(html, {
+    status,
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
@@ -111,27 +126,23 @@ async function created(env: BotGitHubEnv, url: URL, link: InstallLink): Promise<
   const code = url.searchParams.get("code");
   if (!code) return back(env, link.bot, "not_created");
   const app = await gitHubAppsOf(env, link.org).created(link, code);
-  return app.ok ? redirect(app.next) : back(env, link.bot, app.reason);
+  return app.ok ? redirect(app.next) : app.reason === "unavailable" ? again(url) : back(env, link.bot, app.reason);
 }
 
-async function installed(env: BotGitHubEnv, url: URL, link: InstallLink, machine: string): Promise<Response> {
+async function installed(env: BotGitHubEnv, url: URL, link: InstallLink): Promise<Response> {
   const code = url.searchParams.get("code");
   // Nobody who may install it did, or the person did not agree to be known: it is still to be installed, with the same link.
   if (!code) return back(env, link.bot, "not_installed");
   const id = Number(url.searchParams.get("installation_id"));
   const app = await gitHubAppsOf(env, link.org).installed(link, code, Number.isSafeInteger(id) && id > 0 ? id : null);
-  if (!app.ok) return back(env, link.bot, app.reason);
-  await changed(env, machine, link.bot, true).catch((error: unknown) => {
-    console.error(JSON.stringify({ level: "error", event: "bot_github.change_untold", attempt: link.attempt, message: errorText(error) }));
+  if (!app.ok) return app.reason === "unavailable" ? again(url) : back(env, link.bot, app.reason);
+  // Bound is bound. Until its Computer has heard, the bot is given no token of before (it is asked for by installation),
+  // and one it holds ends within its hour.
+  await retried(() => orgOf(env, link.org).botActsAsAnother(link.bot), () => undefined).catch((error: unknown) => {
+    console.error(JSON.stringify({ level: "error", event: "bot_github.change_untold", attempt: link.attempt, ...faultOf(error) }));
   });
   return back(env, link.bot);
 }
-
-/**
- * The bot's Computer hears of it. When it does not answer, the bot is still the new one: a token is asked for by its
- * installation, so none of the earlier is given again, and one it holds ends within its hour.
- */
-const changed = (env: BotGitHubEnv, machine: string, bot: string, revoke: boolean) => retried(() => computerOf(env, machine).gitHubIdentityChanged(bot, { revoke }), () => undefined);
 
 async function heard(request: Request, env: BotGitHubEnv, token: string): Promise<Response> {
   const address = await openAddress("github", token, env.BLUE_CHANNEL_ENCRYPTION_KEY);
@@ -143,11 +154,11 @@ async function heard(request: Request, env: BotGitHubEnv, token: string): Promis
     const it = await retried(() => gitHubAppsOf(env, address.org).heard(address.attempt, { event: request.headers.get("x-github-event") ?? "", signature: request.headers.get("x-hub-signature-256"), body }), () => undefined);
     if (it.result === "unsigned") return problem(401, "invalid_signature", "Webhook signature mismatch");
     const machine = it.result === "taken" && it.changed ? (await orgOf(env, address.org).access(it.bot))?.machine : undefined;
-    if (it.result === "taken" && machine) await changed(env, machine, it.bot, false);
+    if (it.result === "taken" && machine) await retried(() => computerOf(env, machine).gitHubIdentityChanged(it.bot, { revoke: false }), () => undefined);
     return Response.json({ ok: true });
   } catch (error) {
     // GitHub sends nothing again by itself: a person can from the App's page, and a token asked for finds out as well.
-    console.error(JSON.stringify({ level: "error", event: "bot_github.delivery_failed", attempt: address.attempt, message: errorText(error) }));
+    console.error(JSON.stringify({ level: "error", event: "bot_github.delivery_failed", attempt: address.attempt, ...faultOf(error) }));
     return problem(503, "unavailable", "Try again");
   }
 }

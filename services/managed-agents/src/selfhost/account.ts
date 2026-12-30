@@ -52,13 +52,13 @@ class NoGitHubApps extends RpcTarget implements Pick<GitHubApps, "get" | "start"
     return { state: "none" as const };
   }
   async start() {
-    return { ok: false as const, code: "refused", status: 409, reason: "github_not_connected", message: "A bot cannot have its own GitHub App on a self-hosted computer." };
+    return { ok: false as const, code: "refused", status: 409, reason: "self_hosted", message: "A bot cannot have its own GitHub App on a self-hosted computer." };
   }
   async form() {
     return null;
   }
   async remove() {
-    return { removed: true as const, github: "uninstalled" as const };
+    return { removed: true as const, github: "none" as const };
   }
   async heard() {
     return { result: "ignored" as const };

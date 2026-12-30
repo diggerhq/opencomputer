@@ -119,6 +119,8 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  /* As text it is read, so it is lighter in the dark than the fill white words lie on. */
+  --text-color-destructive: var(--destructive-text);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
@@ -296,6 +298,7 @@
 
   /* Destructive (solid button bg; darker than site 60% for AA white text) */
   --destructive: hsl(0 70% 45%);
+  --destructive-text: var(--destructive);
   --destructive-foreground: hsl(0 0% 100%);
 
   /* Session lifecycle status. solids tuned for AA text on their tint;
@@ -396,6 +399,7 @@
   --primary-foreground: #1a1916;
 
   --destructive: hsl(0 62% 50%);
+  --destructive-text: var(--status-error);
   --destructive-foreground: hsl(0 0% 100%);
 
   --status-running: hsl(142 55% 50%);
