@@ -28,13 +28,6 @@ export function agoInWords(at: string | null, now = Date.now()): string {
   return a === 'now' ? 'just now' : /^\d+[mhd]$/.test(a) ? `${a} ago` : a
 }
 
-/** What is known of it: a repository it was only given a token for was not seen to be read. */
-export function usedLine(u: Used, now = Date.now()): string {
-  const last = agoInWords(u.last, now)
-  if (u.kind === 'connection') return `Last used ${last}`
-  return u.checkedOut ? `Checked out · last used ${last}` : `Given a token ${last}`
-}
-
 /** `still`: as it was when first read here, for one who is deciding by it. */
 export function useBotUses(bot: string, own: boolean, still = false) {
   const surface = useSurface()

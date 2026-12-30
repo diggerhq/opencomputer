@@ -62,7 +62,7 @@ export function SettingsSection({
       ) : null}
       <div
         data-slot="settings-panel"
-        className="bg-panel divide-y rounded-lg border"
+        className="bg-panel divide-y rounded-lg border empty:hidden"
       >
         {children}
       </div>

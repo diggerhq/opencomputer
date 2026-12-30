@@ -45,7 +45,7 @@ export function PhoneSettings({ models, model, effort, onModel, onEffort, row = 
           >
             <span className={cn('truncate', row && 'text-sm')}>{model.name}</span>
             {/* Beside Thread and Bot, the narrowest phones have room for the model's name alone. */}
-            {model.efforts.length > 1 && <span className={cn('flex-none capitalize in-data-[start-as]:max-[374px]:hidden', row ? 'text-muted-foreground text-sm' : 'text-faint')}>{effort}</span>}
+            {model.efforts.length > 1 && <span className={cn('flex-none capitalize in-data-[start-as]:max-[374px]:hidden', row ? 'text-sm' : 'text-faint')}>{row ? `· ${effort}` : effort}</span>}
             {row && <ChevronDown className="text-muted-foreground" />}
           </Button>
         </PopoverTrigger>

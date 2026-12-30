@@ -110,7 +110,9 @@ export function useAsk(
     over,
     /** Whether a yes can be pressed. */
     ready: !sending && (!secret || (!!value && !!onGive)),
+    yesLabel: secret ? 'Give it' : 'Allow',
     yes: () => void (secret ? giveIt() : answer(0)),
-    answer: (option: number) => void answer(option),
+    /** The last of its choices. */
+    no: () => void answer((ask.options?.length ?? 0) - 1),
   }
 }

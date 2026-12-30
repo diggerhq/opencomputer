@@ -28,8 +28,9 @@ function AskCard({ open, name }: { open: OpenAsk; name: string }) {
     sending,
     over,
     ready,
+    yesLabel,
     yes,
-    answer,
+    no,
   } = useAsk(open, name)
   return (
     <section
@@ -103,17 +104,24 @@ function AskCard({ open, name }: { open: OpenAsk; name: string }) {
             OK
           </Button>
         ) : (
-          (ask.options ?? []).map((o, i) => (
+          <>
             <Button
-              key={o.label}
               size="choice"
-              variant={i === 0 ? 'secondary' : 'outline'}
-              disabled={i === 0 ? !ready : sending}
-              onClick={() => (i === 0 ? yes() : answer(i))}
+              variant="secondary"
+              disabled={!ready}
+              onClick={yes}
             >
-              {o.label}
+              {yesLabel}
             </Button>
-          ))
+            <Button
+              size="choice"
+              variant="outline"
+              disabled={sending}
+              onClick={no}
+            >
+              No
+            </Button>
+          </>
         )}
       </div>
     </section>

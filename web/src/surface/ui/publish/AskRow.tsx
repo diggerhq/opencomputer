@@ -20,10 +20,10 @@ export function AskRow({ open, name }: { open: OpenAsk; name: string }) {
     sending,
     over,
     ready,
+    yesLabel,
     yes,
-    answer,
+    no,
   } = useAsk(open, name)
-  const no = (ask.options?.length ?? 0) - 1
   return (
     <div
       data-ask
@@ -81,13 +81,11 @@ export function AskRow({ open, name }: { open: OpenAsk; name: string }) {
         ) : (
           <>
             <Button size="sm" variant="outline" disabled={!ready} onClick={yes}>
-              {secret ? 'Give it' : 'Allow'}
+              {yesLabel}
             </Button>
-            {no > 0 ? (
-              <SettingsAction disabled={sending} onClick={() => answer(no)}>
-                No
-              </SettingsAction>
-            ) : null}
+            <SettingsAction disabled={sending} onClick={no}>
+              No
+            </SettingsAction>
           </>
         )}
       </div>

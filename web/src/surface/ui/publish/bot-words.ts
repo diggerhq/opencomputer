@@ -40,7 +40,7 @@ export function audienceLine(
     : `${first.slice(0, NAMED - 1).join(', ')} and ${ids.length - Math.min(first.length, NAMED - 1)} more`
 }
 
-/** The one thing to do about a bot's Slack app. `check`: look again whether an admin approved; `reread`: whether Slack ever answered. */
+/** The one thing to do about a bot's Slack app. `check`: see at Slack whether an admin approved; `reread`: whether Slack ever answered. */
 export type SlackStep =
   | 'add'
   | 'connect'

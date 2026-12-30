@@ -14,7 +14,7 @@ import { useIsPhone } from '../../phone/context'
 import { useS, useSurface } from '../../hooks'
 import { isUnfinished, publishedAs } from '../../store/bot-calls'
 import type { ThreadView } from '../../store/views'
-import { agoInWords, usedLine, useBotUses } from '../bot-uses'
+import { agoInWords, useBotUses } from '../bot-uses'
 import { MenuButton } from '../MenuButton'
 import { SettingsPickers } from '../SettingsPickers'
 import { doneLabel, forLife, markDone } from '../thread-acts'
@@ -50,11 +50,7 @@ export function BotSettings({ bot }: { bot: ThreadView }) {
     >
       <Itself bot={bot} open={open} />
       <Who bot={bot} published={published} half={half} open={open} />
-      {published ? (
-        <CanUse bot={bot} half={half} open={open} />
-      ) : (
-        <HasUsed bot={bot} />
-      )}
+      {published ? <CanUse bot={bot} open={open} /> : <HasUsed bot={bot} />}
       <End bot={bot} half={half} />
     </BotPage>
   )
@@ -281,19 +277,19 @@ const LEFT: Record<BotGrant['kind'], string> = {
     'Whoever copied it still has it: to end that, replace it where it came from.',
 }
 
-function CanUse({
-  bot,
-  half,
-  open,
-}: {
-  bot: ThreadView
-  half: boolean
-  open: boolean
-}) {
+function CanUse({ bot, open }: { bot: ThreadView; open: boolean }) {
   const { grants, failed, again, add, setRights, remove } = useGrants(bot.id)
   const asks = useOpenAsks(bot.id)
   const [confirm, dialog] = useConfirm()
   const [told, setTold] = useState<Told | null>(null)
+
+  // Of the list under it, so not where that could not be read.
+  const only =
+    grants?.length === 0
+      ? 'Nothing yet. '
+      : !grants && failed
+        ? ''
+        : 'Only these. '
 
   const takeOff = (g: BotGrant) =>
     confirm({
@@ -317,9 +313,7 @@ function CanUse({
   return (
     <SettingsSection
       title="What it can use"
-      description={
-        open ? 'Nothing else. It asks you when it needs more.' : undefined
-      }
+      description={open ? `${only}It asks you when it needs more.` : undefined}
       action={
         open && grants ? (
           <AddAccount
@@ -375,7 +369,7 @@ function CanUse({
               g.available
                 ? undefined
                 : g.kind === 'repository'
-                  ? 'Out of our GitHub App’s reach'
+                  ? 'No longer shared on GitHub'
                   : 'Disconnected, so it can’t use it now'
             }
           >
@@ -383,9 +377,7 @@ function CanUse({
           </Named>
         </SettingsRow>
       ))}
-      {grants?.length === 0 && !(open && asks.length) ? (
-        <Quiet>{half ? 'Nothing yet' : 'Nothing'}</Quiet>
-      ) : null}
+      {!open && grants?.length === 0 ? <Quiet>Nothing</Quiet> : null}
       {!grants && !failed ? <SettingsRowSkeleton label={false} /> : null}
       {failed ? <Unread again={() => void again()} /> : null}
       {told ? <Said failed={told.failed}>{told.text}</Said> : null}
@@ -412,13 +404,15 @@ function HasUsed({ bot }: { bot: ThreadView }) {
           key={`${u.kind}:${u.id}`}
           action={
             <span className="text-muted-foreground text-meta phone:hidden">
-              {usedLine(u)}
+              {`Used ${agoInWords(u.last)}`}
             </span>
           }
         >
           <Named
             kind={u.kind}
-            under={<span className="wide:hidden">{usedLine(u)}</span>}
+            under={
+              <span className="wide:hidden">{`Used ${agoInWords(u.last)}`}</span>
+            }
           >
             {u.label}
           </Named>

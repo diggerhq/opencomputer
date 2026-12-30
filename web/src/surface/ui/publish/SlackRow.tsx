@@ -131,7 +131,7 @@ export function SlackRow({
       waits: true,
     },
     // Slack says nothing of an approval: its Allow page does.
-    check: { label: 'Check again', run: link ? allow : undefined, away: true },
+    check: { label: 'Open Slack', run: link ? allow : undefined, away: true },
     reread: { label: 'Check again', run: () => void app.again() },
     open: {
       label: 'Open',
