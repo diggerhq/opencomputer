@@ -37,6 +37,10 @@ export const writers = {
     const { id } = tx.exec<{ id: string | null }>("INSERT INTO writer (session_id, gone) VALUES (?, 1) ON CONFLICT(session_id) DO UPDATE SET gone = 1 RETURNING id", session)[0]!;
     if (id) owed.add(tx, { group: eraseGroup(session), key: eraseGroup(session), call: "eraseWriter", body: { id }, schedule: { every: 60_000 } });
   },
+  /** Only an absent row means a notice may go directly. A deletion leaves a row even before the first claim. */
+  forNotice(sql: Sql, session: string): string | null | undefined {
+    return sql.exec<{ id: string | null }>("SELECT CASE WHEN gone = 0 THEN id END AS id FROM writer WHERE session_id = ?", session)[0]?.id;
+  },
   /** The writer of a session that is not deleted. */
   idOf(sql: Sql, session: string): string | undefined {
     return sql.exec<{ id: string }>("SELECT id FROM writer WHERE session_id = ? AND gone = 0 AND id IS NOT NULL", session)[0]?.id;

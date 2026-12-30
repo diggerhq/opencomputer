@@ -109,6 +109,7 @@ export const CATALOG = {
   'thread.open_refused': gateway('reason', 'public_turn_id'),
   // A post the writer would not send, for good: `code` Slack's, or wrong_place | not_held (it names a place that is not the writer's, or one it does not write).
   'thread.post_refused': gateway('method', 'code'),
+  'slack.bot_notice_refused': gateway('method', 'code'),
   'thread.card_refused': gateway('gateway_session_id', 'card_id', 'reason'),
   // A call of a bot's turn that no `open` told the place of (`PLACE_MS`): not sent, and lost.
   'thread.no_place': gateway('gateway_session_id', 'public_turn_id', 'waited_ms'),

@@ -383,6 +383,26 @@ it("says in its place that a message it took will not run, once for each, and ta
   expect(w.inputs).toHaveLength(2);
 }, 40_000);
 
+it.each(["refused", "gone", "deleted"] as const)("ends a bot notice when its writer is %s", async (outcome) => {
+  const w = await world();
+  await w.say(1, "hello", { channel: "D1" });
+  await w.shown({ by: ONE, channel: "D1", text: "Re: hello" });
+  if (outcome === "deleted") {
+    await w.inSlack((sql) => sql.exec("UPDATE writer SET gone = 1"));
+  } else {
+    vi.mocked(ThreadWriterDurableObject.prototype.post).mockResolvedValue(outcome);
+  }
+  await w.say(2, "no credits now", { channel: "D1" });
+  await vi.waitFor(async () => {
+    expect(w.inputs).toHaveLength(2);
+    expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM bot_notices WHERE place LIKE 'refused:%'"))).toHaveLength(1);
+    expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE call = 'botNotice'"))).toHaveLength(0);
+  }, { timeout: 8_000 });
+  expect(messages.some((m) => m.text.includes("no OpenComputer credits left"))).toBe(false);
+  expect(w.byWriters()).toHaveLength(outcome === "deleted" ? 0 : 1);
+  expect(logged.some((line) => line.includes("slack.bot_notice_refused") && line.includes(outcome === "deleted" ? "gone" : outcome))).toBe(true);
+}, 40_000);
+
 it("says once that its computer is starting to those who wait for it, and to nobody else", async () => {
   const w = await world();
   await w.say(1, "directly", { channel: "D1" });
@@ -559,4 +579,22 @@ it("says once in a thread that there are no credits, until a turn runs there", a
   await w.refuse({ credits: true });
   await w.say(4, `<@${ONE.user}> again`, { thread: 1 });
   await w.shown(line, answer, line);
+}, 40_000);
+
+it("keeps a notice owed while its writer is claimed and not opened, and says it by the writer once it is", async () => {
+  const w = await world();
+  const open = ThreadWriterDurableObject.prototype.open;
+  let opens = true;
+  vi.spyOn(ThreadWriterDurableObject.prototype, "open").mockImplementation(function (this: ThreadWriterDurableObject, input) {
+    return opens ? open.call(this, input) : Promise.reject(new Error("not yet"));
+  });
+  opens = false;
+  await w.say(1, "hello", { channel: "D1" });
+  await vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM writer WHERE id IS NOT NULL"))).toHaveLength(1), { timeout: 8_000 });
+  await w.refuse({ credits: true });
+  await w.say(2, "directly", { channel: "D1" });
+  // Neither dropped nor sent past the writer.
+  await vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE call = 'botNotice' AND tries > 0"))).toHaveLength(1), { timeout: 8_000 });
+  expect(messages.some((m) => m.text.includes("no OpenComputer credits left"))).toBe(false);
+  expect(logged.some((line) => line.includes("slack.bot_notice_refused"))).toBe(false);
 }, 40_000);
