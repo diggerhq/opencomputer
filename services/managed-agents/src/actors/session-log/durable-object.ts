@@ -36,6 +36,7 @@ import { withoutNames } from "../../slack-api/turn-input.js";
 import { migrate } from "../../durable/migrations.js";
 import { NotYet, owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
+import { logBotTurnRefused } from "../../telemetry/bot-turn-refused.js";
 import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, isMessage, putsToWork, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type MessageProgress, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
@@ -126,6 +127,11 @@ export function blobPrefix(organizationId: string, sessionId: string): string {
 
 /** A delivered or refused entry is kept this long (idempotency; "not sent" in the list), then removed. */
 export const INBOX_KEEP_MS = 24 * 60 * 60 * 1_000;
+/**
+ * How long a refused turn waits for the host's answer to its messages, which says what they ran on, before it is told
+ * refused. The answer is there at once; one lost comes with the drain's next tries (outbox.ts), the first within seconds.
+ */
+export const REFUSED_WAIT_MS = 60_000;
 /**
  * An `accept` with `wait` answers by then: past one delivery's bound (the host's answer, HOST_CALL_HELD_TIMEOUT_MS),
  * the entry is still waiting and the write answers 202.
@@ -521,7 +527,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (call === "live") return this.sendLive();
     if (call === "surface") return this.sendSurface((_body as { surface: SurfaceSpec }).surface);
     if (call === "progress") return this.sendProgress((_body as { said: MessageProgress[] }).said);
-    if (call === "refused") return this.sendRefused((_body as { turnId: string }).turnId);
+    if (call === "refused") {
+      const { turnId, at } = _body as { turnId: string; at: number };
+      return this.sendRefused(turnId, at);
+    }
   };
 
   /**
@@ -538,7 +547,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (one.is === "ended" && one.refused) {
           this.oweProgress(said);
           said = [];
-          owed.add(this.db, { group: "progress", call: "refused", body: { turnId: one.turnId } });
+          owed.add(this.db, { group: "progress", call: "refused", body: { turnId: one.turnId, at: Date.now() } });
           continue;
         }
       }
@@ -558,20 +567,21 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   /**
    * A published bot's turn that its model's provider refused for credits, before it said or did anything (design 031
    * 3.2). Where the Computer finds that its owner's plan can serve, the turn's messages go in once more, as new entries,
-   * and nobody is told that it was refused. Else, and for one that was itself run again, Slack is told.
+   * and nobody is told that it was refused. Else, and for one that was itself run again, Slack is told. `at`: when it was refused.
    */
-  private async sendRefused(turnId: string): Promise<void> {
+  private async sendRefused(turnId: string, at: number): Promise<void> {
     const sessionId = this.sessionId();
     if (!this.access || !sessionId) throw new Error("refused: the log holds no access");
     const ranAgain = () => this.sql.exec("SELECT 1 FROM inbox WHERE again_of = ? LIMIT 1", turnId).toArray().length > 0;
     if (ranAgain()) return;
     const took = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE kind = 'turn' AND turn_id = ? ORDER BY n", turnId).toArray();
     // The host's answer, which says what it ran on, may come after the turn's end.
-    if (took.some((row) => row.state === "waiting")) throw new NotYet("refused: the message is still being delivered", 1_000);
-    const movable = took.some((row) => row.platform === 1) && took.every((row) => row.again_of === null);
-    const again = await this.peers.computer(this.access.machine).botTurnRefused(sessionId, movable);
-    if (!again) {
+    const waiting = took.some((row) => row.state === "waiting");
+    if (waiting && Date.now() - at < REFUSED_WAIT_MS) throw new NotYet("refused: the message is still being delivered", 1_000);
+    const movable = !waiting && took.some((row) => row.platform === 1) && took.every((row) => row.again_of === null);
+    if (!movable || !(await this.peers.computer(this.access.machine).botTurnRefused(sessionId))) {
       if (this.fromSlack()) await this.sendProgress([{ is: "ended", turnId, refused: "insufficient_credits" }]);
+      logBotTurnRefused(this.meta.organizationId!, "provider");
       return;
     }
     const now = Date.now();

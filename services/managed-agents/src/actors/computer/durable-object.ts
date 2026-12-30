@@ -86,7 +86,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { GitHubTokenMint, MintedRepository } from "../../protocol.js";
 import type { ComputerGrantAudience } from "../../edge/computer-grants.js";
 import { AGENT_GITHUB_PERMISSIONS, revokeInstallationToken } from "../../edge/github.js";
-import { type BillingWarning, type DeliveryAdmission, admitDelivery, logBotTurnRefused, outOfCreditsReason, refusal } from "./admission.js";
+import { type BillingWarning, type DeliveryAdmission, admitDelivery, outOfCreditsReason, refusal } from "./admission.js";
 import { ComputerRuntimeBilling } from "./machine/billing.js";
 import { PlatformComputerCloud } from "./machine/cloud.js";
 import {
@@ -321,8 +321,9 @@ export const ADMISSION_FRESH_MS = 60_000;
 export const ADMISSION_MAX_AGE_MS = 10 * 60_000;
 /**
  * How long published bots pass over the platform's models once their provider refused a turn for credits: they run on
- * their owner's plan where it serves. A span, as nothing says when it ends: billing admits throughout (its view of the
- * credits and the key's limit differ). After it, one turn finds out again, and runs again on the plan.
+ * their owner's plan where it serves. All of the organization's bots, not only the one refused, as its credits are one.
+ * A span, as nothing says when it ends: billing admits throughout (its view of the credits and the key's limit differ).
+ * After it, one turn finds out again, and runs again on the plan.
  */
 const PLATFORM_SPENT_MS = 10 * 60_000;
 /** The owed group of the billing notices to Slack: one, so a paywall, its `admitted` and the next go in order. */
@@ -1011,15 +1012,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.ctx.waitUntil(this.refreshDefinitionIfStale());
   }
 
-  async botTurnRefused(sessionId: string, movable: boolean): Promise<boolean> {
+  async botTurnRefused(sessionId: string): Promise<boolean> {
     const row = this.api.row(sessionId);
     if (!row || row.bot === null) return false;
-    if (movable) {
-      this.put("platformSpentAt", String(Date.now()));
-      if (servingSeat(this.access, await this.actors.org().ownerOfBot(sessionId), harnessOf(this.access, row), this.userOf)) return true;
-    }
-    logBotTurnRefused(this.accountId(), "provider");
-    return false;
+    this.put("platformSpentAt", String(Date.now()));
+    // As it is routed when sent again: a looser answer would send it to the platform a second time.
+    const owner = await this.actors.org().ownerOfBot(sessionId);
+    return (await botOwnersRoute(this.access, row.key, owner, harnessOf(this.access, row), this.userOf)) !== undefined;
   }
 
   async watch(sessionId: string, until: number): Promise<void> {

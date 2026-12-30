@@ -84,8 +84,9 @@ export async function botOwnersRoute(
 /**
  * A published bot's session (design 031 3.2, "Models"): what its organization has, which is what it connected and then
  * the platform's models on its credits; then its owner's own plan. Whoever posted is never asked: no plan but the
- * owner's is looked at. `platformSpent`: the platform's provider refused a turn for credits a moment ago, so the owner's
- * plan goes before it; where that cannot serve, the platform is still asked. `seated`: told whether the owner's plan serves it, before the host is told the route.
+ * owner's is looked at. `platformSpent`: the platform's provider refused a turn of any of the organization's bots
+ * for credits a moment ago, so the owner's plan goes before it; where that cannot serve, the platform is still asked.
+ * `seated`: told whether the owner's plan serves it, before the host is told the route.
  */
 export async function routeBotSession(
   deps: {
