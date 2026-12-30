@@ -20,7 +20,7 @@ import {
   projectOrg,
   trackAutumnUsage,
 } from "./autumn_webhook";
-import { getOrKey, patchOrKey, type OpenRouterEnv } from "./openrouter";
+import { getOrKey, listOrKeys, patchOrKey, type OpenRouterEnv, type OpenRouterKey } from "./openrouter";
 import type { ManagedModelKeyRow } from "./model_billing";
 
 export interface ModelMeterEnv extends OpenRouterEnv, AutumnEnv {
@@ -68,10 +68,22 @@ export async function runModelMeter(env: ModelMeterEnv, _nowMs: number): Promise
     byOrg.set(r.org_id, list);
   }
 
+  // Read every key's usage in a few paged list calls rather than one get_key per
+  // key: OR allows 256 management requests per window for the whole account, and
+  // ~1000 keys polled one by one hit 429s every few ticks, leaving those orgs
+  // undebited and their caps stale for that tick. A key the list lacks (minted
+  // since) is read on its own; if the list fails, every key is, as before.
+  let listed: Map<string, OpenRouterKey> | null = null;
+  try {
+    listed = new Map((await listOrKeys(env)).map((k) => [k.hash, k]));
+  } catch (err) {
+    console.error("model-meter: list_keys failed, reading keys one by one", err);
+  }
+
   let billed = 0;
   for (const [orgId, keys] of byOrg) {
     try {
-      if (await meterOrg(env, orgId, keys)) billed++;
+      if (await meterOrg(env, orgId, keys, listed)) billed++;
     } catch (err) {
       // Leave watermarks; next tick replays (idempotent). One org's failure never
       // blocks the others.
@@ -81,7 +93,12 @@ export async function runModelMeter(env: ModelMeterEnv, _nowMs: number): Promise
   console.log(`model-meter: ${byOrg.size} org(s), ${billed} debited this run`);
 }
 
-async function meterOrg(env: ModelMeterEnv, orgId: string, keys: ManagedModelKeyRow[]): Promise<boolean> {
+async function meterOrg(
+  env: ModelMeterEnv,
+  orgId: string,
+  keys: ManagedModelKeyRow[],
+  listed: Map<string, OpenRouterKey> | null,
+): Promise<boolean> {
   const org = await env.OPENCOMPUTER_DB.prepare(
     `SELECT id, model_markup_bps, billing_provider, trial_started_at, payment_past_due_at, billing_warning
        FROM orgs WHERE id = ?1`,
@@ -102,7 +119,7 @@ async function meterOrg(env: ModelMeterEnv, orgId: string, keys: ManagedModelKey
   const usage = new Map<string, { usageUsd: number; limitUsd: number | null }>();
   for (const k of keys) {
     if (!k.or_key_hash) continue;
-    const ok = await getOrKey(env, k.or_key_hash);
+    const ok = listed?.get(k.or_key_hash) ?? (await getOrKey(env, k.or_key_hash));
     usage.set(k.id, { usageUsd: ok.usage, limitUsd: ok.limit });
   }
 

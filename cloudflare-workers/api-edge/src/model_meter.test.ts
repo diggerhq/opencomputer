@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mock the OR + Autumn clients so we test the meter's debit/cap/halt logic in isolation.
-vi.mock("./openrouter", () => ({ getOrKey: vi.fn(), patchOrKey: vi.fn() }));
+vi.mock("./openrouter", () => ({ getOrKey: vi.fn(), listOrKeys: vi.fn(), patchOrKey: vi.fn() }));
 vi.mock("./autumn_webhook", () => ({
   getAutumnCustomer: vi.fn(),
   trackAutumnUsage: vi.fn(async () => 1),
@@ -10,12 +10,13 @@ vi.mock("./autumn_webhook", () => ({
   haltKeepsFallback: (reason: string | null | undefined) => reason == null || reason === "credits_exhausted",
 }));
 
-import { getOrKey, patchOrKey } from "./openrouter";
+import { getOrKey, listOrKeys, patchOrKey } from "./openrouter";
 import { billingWarning, getAutumnCustomer, trackAutumnUsage, projectOrg } from "./autumn_webhook";
 import { runModelMeter, syncModelCaps, type ModelMeterEnv } from "./model_meter";
 import type { ManagedModelKeyRow } from "./model_billing";
 
 const gOrKey = getOrKey as unknown as ReturnType<typeof vi.fn>;
+const gList = listOrKeys as unknown as ReturnType<typeof vi.fn>;
 const gPatch = patchOrKey as unknown as ReturnType<typeof vi.fn>;
 const gCust = getAutumnCustomer as unknown as ReturnType<typeof vi.fn>;
 const gTrack = trackAutumnUsage as unknown as ReturnType<typeof vi.fn>;
@@ -81,6 +82,7 @@ function orKey(usage: number, limit: number | null = 1000) {
 
 beforeEach(() => {
   gOrKey.mockReset();
+  gList.mockReset().mockResolvedValue([]); // nothing listed → each key read on its own
   gPatch.mockReset().mockResolvedValue(undefined); // returns a promise so `.catch` is safe
   gCust.mockReset();
   gTrack.mockReset().mockResolvedValue(1);
@@ -169,6 +171,49 @@ describe("model_meter cap + halt (§5.4/§7)", () => {
 
     await runModelMeter(env(db), 0);
     expect(gPatch).toHaveBeenCalledWith(expect.anything(), "hash1", { limitUsd: expect.closeTo(0.5, 5) });
+  });
+});
+
+describe("model_meter reads usage from the key list (OR 429s, 256 requests per window)", () => {
+  function twoOrgs(db: FakeDb) {
+    for (const o of ["org1", "org2"]) db.orgs.set(o, { id: o, model_markup_bps: 0, billing_provider: "autumn" });
+    db.keys.push(key({ id: "mmk_1", org_id: "org1", or_key_hash: "hash1" }));
+    db.keys.push(key({ id: "mmk_2", org_id: "org2", or_key_hash: "hash2" }));
+    gCust.mockResolvedValue({ balances: { credits: { remaining: 10 } } });
+  }
+
+  it("debits every org from one list call, without a get_key per key", async () => {
+    const db = new FakeDb();
+    twoOrgs(db);
+    gList.mockResolvedValue([{ ...orKey(0.5), hash: "hash1" }, { ...orKey(0.25), hash: "hash2" }]);
+
+    await runModelMeter(env(db), 0);
+    expect(gList).toHaveBeenCalledTimes(1);
+    expect(gOrKey).not.toHaveBeenCalled();
+    expect(db.keys.map((k) => k.committed_micro)).toEqual([500000, 250000]);
+  });
+
+  it("reads a key missing from the list (minted since) on its own", async () => {
+    const db = new FakeDb();
+    twoOrgs(db);
+    gList.mockResolvedValue([{ ...orKey(0.5), hash: "hash1" }]);
+    gOrKey.mockResolvedValue({ ...orKey(0.25), hash: "hash2" });
+
+    await runModelMeter(env(db), 0);
+    expect(gOrKey).toHaveBeenCalledTimes(1);
+    expect(gOrKey.mock.calls[0][1]).toBe("hash2");
+    expect(db.keys.map((k) => k.committed_micro)).toEqual([500000, 250000]);
+  });
+
+  it("falls back to one get_key per key when the list fails", async () => {
+    const db = new FakeDb();
+    twoOrgs(db);
+    gList.mockRejectedValue(new Error("openrouter list_keys 429"));
+    gOrKey.mockImplementation(async (_e: unknown, h: string) => ({ ...orKey(h === "hash1" ? 0.5 : 0.25), hash: h }));
+
+    await runModelMeter(env(db), 0);
+    expect(gOrKey).toHaveBeenCalledTimes(2);
+    expect(db.keys.map((k) => k.committed_micro)).toEqual([500000, 250000]);
   });
 });
 
