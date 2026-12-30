@@ -13,10 +13,18 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { LockKeyhole, Ellipsis, Mail } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Check,
+  Copy,
+  Ellipsis,
+  LockKeyhole,
+  Mail,
+} from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { sendDesktopLink } from '@/api/client'
 import { ApiError } from '@/api/errors'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyCommand, CopyRow } from '@/components/copy-row'
@@ -42,6 +50,7 @@ import { AuthContext } from '@/hooks/useAuth'
 import { OFFER_CREDITS, TRIAL_CREDITS_USD } from '@/lib/billing-onramp'
 import { SELFHOST } from '@/lib/selfhost'
 import { notifyError, notifySuccess } from '@/lib/errors'
+import { useCopy } from '@/lib/use-copy'
 import { cn } from '@/lib/utils'
 import {
   trackAgentChosen,
@@ -53,9 +62,19 @@ import {
   trackLinkShown,
 } from './computer-analytics'
 import {
+  CHATGPT_DEVICE_URL,
+  ChatGPTSignInError,
+  noteChatGPTOpened,
+  pollChatGPTCode,
+  requestChatGPTCode,
+  type ChatGPTCode,
+  type CodexAuthJson,
+} from './chatgpt-sign-in'
+import {
   computerConnectCodeQueryKey,
   computerQueryKey,
   connectClaudeSubscription,
+  connectCodexSubscription,
   connectCommand,
   createConnectCode,
   disconnectClaudeSubscription,
@@ -281,7 +300,20 @@ export function AgentSetup({
     !creditsLead &&
     !agent.subscription
   ) {
-    return <PhoneHandoff onSkip={() => setOnComputer(true)} />
+    return (
+      <PhoneHandoff
+        onSkip={() => setOnComputer(true)}
+        // ChatGPT signs in on the page, so a phone can finish it.
+        onChatGPT={
+          isHarnessAvailable(agent, 'codex')
+            ? () => {
+                setOnComputer(true)
+                pick('codex')
+              }
+            : undefined
+        }
+      />
+    )
   }
 
   return (
@@ -321,8 +353,8 @@ export function AgentSetup({
           </p>
           {creditsLead || orgCovers ? (
             <p>
-              Claude Pro or Max, or ChatGPT Plus or Pro. You sign in from a
-              terminal.
+              Claude Pro or Max, or ChatGPT Plus or Pro. ChatGPT signs in right
+              here; Claude from a terminal.
             </p>
           ) : null}
         </div>
@@ -391,7 +423,13 @@ export function AgentSetup({
  * where the one connect command runs. "I'm on a computer" shows the usual
  * step, for a guess that was wrong.
  */
-function PhoneHandoff({ onSkip }: { onSkip: () => void }) {
+function PhoneHandoff({
+  onSkip,
+  onChatGPT,
+}: {
+  onSkip: () => void
+  onChatGPT?: () => void
+}) {
   useEffect(() => {
     trackDesktopLink('shown')
   }, [])
@@ -407,29 +445,37 @@ function PhoneHandoff({ onSkip }: { onSkip: () => void }) {
       <div>
         <p className="text-foreground font-semibold">Finish on your computer</p>
         <p className="mt-1 max-w-prose text-pretty">
-          Your agent runs on your own Claude or ChatGPT plan, connected with one
-          command in a terminal. We&apos;ll email you a link to pick up here on
-          your computer.
+          {onChatGPT
+            ? "Claude connects with one command in a terminal. We'll email you a link to pick up here on your computer."
+            : "Your agent runs on your own Claude or ChatGPT plan, connected with one command in a terminal. We'll email you a link to pick up here on your computer."}
         </p>
       </div>
-      {sent ? (
-        <p role="status" className="text-foreground">
-          Sent. Open the email on your computer.
-        </p>
-      ) : (
-        <Button
-          size="lg"
-          onClick={() => send.mutate()}
-          disabled={send.isPending}
-        >
-          {send.isPending ? (
-            <Spinner />
-          ) : (
-            <Mail className="size-4" aria-hidden />
-          )}
-          Email me the link
-        </Button>
-      )}
+      <div className="flex flex-wrap items-center gap-3">
+        {sent ? (
+          <p role="status" className="text-foreground">
+            Sent. Open the email on your computer.
+          </p>
+        ) : (
+          <Button
+            size="lg"
+            onClick={() => send.mutate()}
+            disabled={send.isPending}
+          >
+            {send.isPending ? (
+              <Spinner />
+            ) : (
+              <Mail className="size-4" aria-hidden />
+            )}
+            Email me the link
+          </Button>
+        )}
+        {onChatGPT ? (
+          <Button size="lg" variant="outline" onClick={onChatGPT}>
+            <ServiceLogo service="openai" className="size-4" />
+            Connect ChatGPT here
+          </Button>
+        ) : null}
+      </div>
       {failed && !sent ? (
         <p role="alert">
           Couldn&apos;t send the email. Open{' '}
@@ -673,12 +719,18 @@ function SubscriptionConnect({
 }) {
   const [pasting, setPasting] = useState(false)
   const [started, setStarted] = useState(mintOnShow)
+  // ChatGPT signs in on the page; the command stays for whoever wants it.
+  const [terminal, setTerminal] = useState(false)
   // One way at a time, so a connect is announced (and counted) once.
   const canPaste = provider === 'claude'
+  const inBrowser = provider === 'codex' && !terminal
+  const canSwitch = provider === 'codex' && started
   return (
     <div className="space-y-4">
       {canPaste && pasting ? (
         <ClaudeConnect replacing={replacing} onDone={onDone} />
+      ) : started && inBrowser ? (
+        <ChatGPTConnect replacing={replacing} onDone={onDone} />
       ) : started ? (
         <CommandConnect
           provider={provider}
@@ -690,8 +742,18 @@ function SubscriptionConnect({
           {replacing ? 'Reconnect' : 'Connect'} {PROVIDER_NAME[provider]}
         </Button>
       )}
-      {canPaste || onCancel ? (
+      {canPaste || canSwitch || onCancel ? (
         <div className="flex flex-wrap items-center gap-4">
+          {canSwitch ? (
+            <Button
+              variant="link"
+              size="sm"
+              tone="muted"
+              onClick={() => setTerminal(!terminal)}
+            >
+              {terminal ? 'Sign in here instead' : 'Use a terminal instead'}
+            </Button>
+          ) : null}
           {canPaste ? (
             <Button
               variant="link"
@@ -711,6 +773,300 @@ function SubscriptionConnect({
             </Button>
           ) : null}
         </div>
+      ) : null}
+    </div>
+  )
+}
+
+// After this long waiting on ChatGPT, the panel says what usually holds it up.
+const CHATGPT_HELP_AFTER_MS = 45_000
+
+function signInErrorCopy(error: unknown): ReactNode {
+  if (error instanceof ChatGPTSignInError)
+    return error.kind === 'unreachable'
+      ? "Couldn't reach ChatGPT. Check your connection and try again."
+      : `${error.message} Try again.`
+  return connectErrorCopy(error)
+}
+
+/** ChatGPT's code page, beside this one on a computer, a tab on a phone. */
+function openChatGPT() {
+  noteChatGPTOpened()
+  if (isHandheld()) {
+    window.open(CHATGPT_DEVICE_URL, '_blank', 'noopener')
+    return
+  }
+  const width = 520
+  const height = 720
+  const left = Math.round(window.screenX + (window.outerWidth - width) / 2)
+  const top = Math.round(window.screenY + (window.outerHeight - height) / 3)
+  // From a click, so not blocked; the person types the code there.
+  window.open(
+    CHATGPT_DEVICE_URL,
+    '_blank',
+    `popup,noopener,width=${width},height=${height},left=${left},top=${top}`,
+  )
+}
+
+/**
+ * Connecting a ChatGPT plan without a terminal: a one-time code from
+ * ChatGPT, one click that copies it and opens ChatGPT's code page, and a
+ * poll that connects the plan the moment the person approves (sooner when
+ * they come back to this tab). A code that runs out before the person
+ * opened ChatGPT is replaced quietly; after, they ask for a new one.
+ */
+function ChatGPTConnect({
+  replacing,
+  onDone,
+}: {
+  replacing: boolean
+  onDone?: () => void
+}) {
+  const { setAgent, reread } = useAgentCache()
+  const [attempt, setAttempt] = useState(0)
+  const [code, setCode] = useState<ChatGPTCode | null>(null)
+  const [openedAt, setOpenedAt] = useState<number | null>(null)
+  const [expired, setExpired] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [connected, setConnected] = useState(false)
+  const [failure, setFailure] = useState<ReactNode>(null)
+  const [stuck, setStuck] = useState(false)
+  const [copied, copy] = useCopy(code?.userCode ?? '')
+  // The poll reads these when the person approves, without restarting.
+  const latest = useRef({ setAgent, reread, replacing, onDone })
+  useEffect(() => {
+    latest.current = { setAgent, reread, replacing, onDone }
+  })
+
+  const restart = () => {
+    setCode(null)
+    setExpired(false)
+    setFailure(null)
+    setStuck(false)
+    setOpenedAt(null)
+    setAttempt((n) => n + 1)
+  }
+
+  useEffect(() => {
+    const abort = new AbortController()
+    requestChatGPTCode(abort.signal).then(setCode, (error: unknown) => {
+      if (abort.signal.aborted) return
+      trackAgentFailed('chatgpt_code')
+      setFailure(signInErrorCopy(error))
+    })
+    return () => abort.abort()
+  }, [attempt])
+
+  // Unopened, a code that ran out is swapped for a fresh one while the tab
+  // is in view; once ChatGPT was opened the person may be typing it, so the
+  // panel says it expired instead.
+  const opened = openedAt !== null
+  useEffect(() => {
+    if (!code) return
+    const timer = window.setTimeout(
+      () => {
+        if (!opened && document.visibilityState === 'visible') {
+          setCode(null)
+          setAttempt((n) => n + 1)
+        } else setExpired(true)
+      },
+      Math.max(0, code.expiresAt - Date.now()),
+    )
+    return () => window.clearTimeout(timer)
+  }, [code, opened])
+
+  useEffect(() => {
+    if (openedAt === null) return
+    const timer = window.setTimeout(
+      () => setStuck(true),
+      Math.max(0, openedAt + CHATGPT_HELP_AFTER_MS - Date.now()),
+    )
+    return () => window.clearTimeout(timer)
+  }, [openedAt])
+
+  useEffect(() => {
+    if (!code || expired) return
+    const abort = new AbortController()
+    let timer: number | undefined
+    let inFlight = false
+    let finished = false
+    const save = async (authJson: CodexAuthJson) => {
+      const { setAgent, reread, replacing, onDone } = latest.current
+      setSaving(true)
+      try {
+        // Not aborted: the server may already be saving it.
+        const agent = await connectCodexSubscription(authJson)
+        await setAgent(agent)
+        setConnected(true)
+        trackAgentChosen('codex')
+        trackAgentConnected({
+          provider: 'codex',
+          verified: agent.subscription?.health === 'ok',
+          via: 'browser',
+        })
+        notifySuccess(
+          replacing ? 'ChatGPT plan reconnected.' : 'Codex is connected.',
+        )
+        onDone?.()
+      } catch (error) {
+        const refused = refusalCode(error)
+        trackAgentFailed(refused ?? 'unknown')
+        if (refused === undefined) reread()
+        setFailure(connectErrorCopy(error))
+      } finally {
+        setSaving(false)
+      }
+    }
+    const poll = async () => {
+      window.clearTimeout(timer)
+      if (inFlight || finished || abort.signal.aborted) return
+      inFlight = true
+      try {
+        const authJson = await pollChatGPTCode(code, abort.signal)
+        if (authJson) {
+          finished = true
+          await save(authJson)
+        }
+      } catch (error) {
+        if (abort.signal.aborted) return
+        // A dropped poll is retried; a refusal ends this code.
+        if (
+          !(error instanceof ChatGPTSignInError) ||
+          error.kind !== 'unreachable'
+        ) {
+          finished = true
+          trackAgentFailed('chatgpt_sign_in')
+          setFailure(signInErrorCopy(error))
+        }
+      } finally {
+        inFlight = false
+        if (!finished && !abort.signal.aborted)
+          timer = window.setTimeout(() => void poll(), code.intervalMs)
+      }
+    }
+    // Back from ChatGPT: look now rather than at the next tick.
+    const now = () => {
+      if (document.visibilityState === 'visible') void poll()
+    }
+    timer = window.setTimeout(() => void poll(), code.intervalMs)
+    window.addEventListener('focus', now)
+    document.addEventListener('visibilitychange', now)
+    return () => {
+      abort.abort()
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', now)
+      document.removeEventListener('visibilitychange', now)
+    }
+  }, [code, expired])
+
+  if (failure) {
+    return (
+      <div className="bg-muted/60 text-foreground space-y-3 rounded-lg p-4">
+        <p role="alert" className="text-destructive">
+          {failure}
+        </p>
+        <Button size="sm" variant="outline" onClick={restart}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+
+  const open = () => {
+    if (!code) return
+    copy()
+    openChatGPT()
+    setOpenedAt(Date.now())
+  }
+  return (
+    <div className="bg-muted/60 text-foreground space-y-4 rounded-lg p-4">
+      <p>
+        {opened
+          ? 'Paste the code in ChatGPT and approve. This page connects by itself.'
+          : 'Sign in to ChatGPT and enter this code. No terminal needed.'}
+      </p>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <div className="bg-panel-2 flex h-12 items-center gap-1 rounded-md border pr-1.5 pl-4">
+          {code ? (
+            <code
+              aria-label={`Your code: ${code.userCode.split('').join(' ')}`}
+              className={cn(
+                'text-foreground font-mono text-xl font-semibold tracking-[0.18em] select-all [font-variant-ligatures:none]',
+                expired && 'text-muted-foreground line-through',
+              )}
+            >
+              {code.userCode}
+            </code>
+          ) : (
+            <Skeleton
+              aria-busy
+              aria-label="Getting your code"
+              className="h-5 w-36 rounded"
+            />
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={copied ? 'Copied' : 'Copy code'}
+            disabled={!code || expired}
+            onClick={copy}
+          >
+            {copied ? (
+              <Check className="size-4" aria-hidden />
+            ) : (
+              <Copy className="size-4" aria-hidden />
+            )}
+          </Button>
+        </div>
+        {expired ? (
+          <Button size="lg" onClick={restart}>
+            Get a new code
+          </Button>
+        ) : (
+          <Button
+            size="lg"
+            variant={opened ? 'outline' : 'default'}
+            disabled={!code || saving || connected}
+            onClick={open}
+          >
+            <ServiceLogo service="openai" className="size-4" />
+            {opened ? 'Open ChatGPT again' : 'Copy code and open ChatGPT'}
+            <ArrowUpRight className="size-4 opacity-60" aria-hidden />
+          </Button>
+        )}
+      </div>
+      <div
+        className="flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+        aria-live="polite"
+      >
+        {connected ? (
+          <span className="flex items-center gap-1.5">
+            <Check className="size-4" aria-hidden />
+            {replacing ? 'ChatGPT plan reconnected.' : 'Codex is connected.'}
+          </span>
+        ) : saving ? (
+          <span className="flex items-center gap-1.5">
+            <Spinner size={12} />
+            Approved. Connecting your ChatGPT plan…
+          </span>
+        ) : expired ? (
+          <span>This code expired.</span>
+        ) : opened ? (
+          <span className="flex items-center gap-1.5">
+            <Spinner size={12} />
+            Waiting for you to approve in ChatGPT…
+          </span>
+        ) : code ? (
+          <span className="text-muted-foreground">
+            Works once, for 15 minutes.
+          </span>
+        ) : null}
+      </div>
+      {stuck && !saving && !connected && !expired ? (
+        <p className="text-muted-foreground max-w-prose text-sm text-pretty">
+          No place to enter the code? In ChatGPT, open Settings → Security, turn
+          on device code authorization for Codex, then open ChatGPT again.
+        </p>
       ) : null}
     </div>
   )

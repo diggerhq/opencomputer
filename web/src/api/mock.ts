@@ -558,6 +558,18 @@ function previewAgentRequest(path: string, method: string, body: unknown) {
     if (agent.subscription?.provider === provider) agent.subscription = null
     return undefined
   }
+  // The page's own ChatGPT sign-in (chatgpt-sign-in.ts plays the approval).
+  if (method === 'PUT' && path.endsWith('/codex')) {
+    agent.choice = 'codex'
+    agent.subscription = {
+      provider: 'codex',
+      health: 'ok',
+      setAt: new Date().toISOString(),
+      plan: 'plus',
+    }
+    if (agent.subscriptions) agent.subscriptions.codex = agent.subscription
+    return { agent: structuredClone(agent) }
+  }
   if (token?.includes('rejected')) {
     throw new ApiError(
       "That token didn't work. Run claude setup-token again and paste the new one.",
