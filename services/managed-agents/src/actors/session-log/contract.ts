@@ -38,6 +38,13 @@ export interface AppendStats {
   spillsDue: number;
   /** The log's SQLite size after the commit. */
   storageBytes: number;
+  /**
+   * The log's clock (`Date.now()`, epoch ms) when `append` was called here, and when its turn at the write lock
+   * began. With the caller's own sent and answered stamps they split the round trip in three; two clocks, so the
+   * outer two carry their skew. Stamps only: nothing waits for them.
+   */
+  enteredAt?: number;
+  beganAt?: number;
 }
 
 export type AppendResult =

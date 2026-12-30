@@ -956,9 +956,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   // ---- writes ---------------------------------------------------------------------------------
 
   async append(identity: SessionLogIdentity, epoch: number, events: ApiEvent[]): Promise<AppendResult> {
+    const enteredAt = Date.now();
     return this.exclusive(() => {
       this.claim(identity);
-      return this.store(epoch, events);
+      return this.store(epoch, events, { enteredAt, beganAt: Date.now() });
     });
   }
 
@@ -1088,7 +1089,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   }
 
   /** The append core; runs inside `exclusive`. */
-  private async store(epoch: number, events: ApiEvent[]): Promise<AppendResult> {
+  private async store(epoch: number, events: ApiEvent[], stamps?: { enteredAt: number; beganAt: number }): Promise<AppendResult> {
     const began = performance.now();
     const m = this.meta;
     if (epoch < m.logEpoch) return { ok: false, reason: "stale_epoch", logEpoch: m.logEpoch, ack: m.ack };
@@ -1244,6 +1245,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       refoldMs,
       spillsDue: this.blobs ? rows.filter((r) => r.spill !== null).length : 0,
       storageBytes,
+      ...stamps,
     };
     return { ok: true, ack: this.meta.ack, summary: this.meta.summary, stats };
   }
