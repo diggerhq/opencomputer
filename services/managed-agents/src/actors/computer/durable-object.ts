@@ -4182,7 +4182,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 }
 
 // Every call into the Computer captures the owner generation its storage calls are checked against (owned-storage.ts).
-admitting(ComputerDurableObject);
+admitting(ComputerDurableObject, { quiet: ["alarm"] });
 
 /** A storage call that no admitted call of the object led to: said once per instance, with what was called and from where. */
 function unadmitted(call: string, from: string): void {

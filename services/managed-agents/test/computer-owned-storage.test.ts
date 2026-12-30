@@ -2,7 +2,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
-import { admit, OwnerChanged, Ownership, ownershipOf } from "../src/actors/computer/owned-storage.js";
+import { admit, NotOwner, OwnerChanged, Ownership, ownershipOf } from "../src/actors/computer/owned-storage.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 
 /**
@@ -104,5 +104,89 @@ describe("the Computer's storage is owned", () => {
     });
     const said = log.mock.calls.map(([line]) => JSON.parse(String(line))).filter((line) => line.event === "computer.write_unadmitted");
     expect(said).toEqual([{ level: "warn", event: "computer.write_unadmitted", call: "sql.exec", from: expect.any(String) }]);
+  });
+  /** What an instance started now would read where it wraps its state: the stored row, with a deadline already past resolved. */
+  const restarted = (raw: DurableObjectState, now?: number) => {
+    const read = new Ownership(raw.storage);
+    if (now !== undefined) read.now = () => now;
+    read.enter(true);
+    return { state: read.state, generation: read.generation, attempt: read.attempt, deadline: read.deadline, target: read.target };
+  };
+
+  it("stores the owner state one generation on with what the change writes, lets the changing work go on, and stops all other", async () => {
+    const stub = await computer("own-turn");
+    await inside(stub, async (instance, raw) => {
+      const owner = ownershipOf(instance.ctx)!;
+      expect(restarted(raw)).toEqual({ state: "owner", generation: 0, attempt: null, deadline: null, target: null });
+      // A change whose own writes fail stores nothing: neither the writes, nor the state, nor the generation.
+      expect(() => admit(owner, () => owner.turn("handing", { attempt: "a0", deadline: Date.now() + 60_000 }, () => {
+        instance.put("knowledge", "half");
+        throw new Error("the release could not be written");
+      }))).toThrow("the release could not be written");
+      expect([knowledge(raw), owner.state, owner.generation, restarted(raw).generation]).toEqual([undefined, "owner", 0, 0]);
+
+      const deadline = Date.now() + 60_000;
+      admit(owner, () => {
+        expect(owner.turn("handing", { attempt: "a1", deadline, target: "t1" }, () => instance.put("knowledge", "released"))).toBe(1);
+        // The work that changed the owner is the mover's: it goes on under the generation it stored.
+        instance.ctx.storage.sql.exec("SELECT 1");
+      });
+      expect(knowledge(raw)).toBe("released");
+      expect(restarted(raw)).toEqual({ state: "handing", generation: 1, attempt: "a1", deadline, target: "t1" });
+      // Back to the owner by hand, as the deadline would: generation 2.
+      admit(owner, () => owner.turn("owner"));
+      expect(restarted(raw)).toEqual({ state: "owner", generation: 2, attempt: null, deadline: null, target: null });
+      expect(() => admit(owner, () => owner.turn("handing", { attempt: "a2" }))).toThrow("handing needs a deadline");
+      expect(() => admit(owner, () => owner.turn("owner", { attempt: "a2" }))).toThrow("takes no handoff");
+    });
+  });
+
+  it("serves no call from outside while handing, is the owner again on the first entry after the deadline, and stays forwarded for good", async () => {
+    const stub = await computer("own-states");
+    await inside(stub, async (instance, raw) => {
+      const owner = ownershipOf(instance.ctx)!;
+      const deadline = Date.now() + 60_000;
+      // Work let in before the release, still waiting when the object is the owner again: the case a state alone would let write.
+      let resume!: () => void;
+      const suspended = admit(owner, async () => {
+        await new Promise<void>((resolve) => (resume = resolve));
+        instance.put("knowledge", "read before the release");
+      });
+      admit(owner, () => owner.turn("handing", { attempt: "a1", deadline, target: "t1" }));
+
+      expect(() => instance.put("knowledge", "during")).toThrow(NotOwner);
+      // The alarm does not run and does not throw (the platform would retry a throw); the due rows wait for whoever owns next.
+      const alarm = vi.spyOn(console, "log");
+      expect(instance.alarm()).toBeUndefined();
+      expect(alarm).not.toHaveBeenCalled();
+      // A storage call with no admission is refused outright while the object is not the owner.
+      expect(() => instance.ctx.storage.sql.exec("SELECT 1")).toThrow(NotOwner);
+      expect(restarted(raw).state).toBe("handing");
+      // An instance started after the deadline is the owner before its first statement.
+      expect(restarted(raw, deadline)).toMatchObject({ state: "owner", generation: 2 });
+      raw.storage.sql.exec("UPDATE owner SET state = 'handing', generation = 1, attempt = 'a1', deadline = ?, target = 't1'", deadline);
+
+      // The deadline passes with no alarm: the next call from outside resolves it and is served.
+      owner.now = () => deadline;
+      instance.put("knowledge", "after");
+      expect(knowledge(raw)).toBe("after");
+      expect(restarted(raw)).toEqual({ state: "owner", generation: 2, attempt: null, deadline: null, target: null });
+      resume();
+      await expect(suspended).rejects.toBeInstanceOf(OwnerChanged);
+      expect(knowledge(raw)).toBe("after");
+
+      admit(owner, () => {
+        owner.turn("handing", { attempt: "a2", deadline: deadline + 60_000, target: "t2" });
+        owner.turn("forwarded", { attempt: "a2", target: "t2" });
+      });
+      owner.now = () => deadline + 3_600_000;
+      expect(() => instance.put("knowledge", "late")).toThrow(NotOwner);
+      expect(instance.alarm()).toBeUndefined();
+      expect(restarted(raw, deadline + 3_600_000)).toEqual({ state: "forwarded", generation: 4, attempt: "a2", deadline: null, target: "t2" });
+      expect(knowledge(raw)).toBe("after");
+      // Left as the owner, so the fixture that clears objects after the test can.
+      raw.storage.sql.exec("DELETE FROM owner");
+      Object.assign(owner, { state: "owner", generation: 0, attempt: null, deadline: null, target: null });
+    });
   });
 });
