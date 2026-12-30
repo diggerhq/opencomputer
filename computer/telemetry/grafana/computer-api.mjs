@@ -25,6 +25,8 @@ const PROTOCOL = `multiIf(JSONExtractUInt(data, 'host_protocol') = 4 AND JSONExt
 const STARTED = (where = 'occurred_at >= $__fromTime - INTERVAL 1 DAY AND occurred_at < $__toTime + INTERVAL 1 HOUR') =>
   `(SELECT turn_id, trace_id, ${PROTOCOL} AS protocol FROM calvin_events WHERE event_name = 'turn.started' AND turn_id != '' AND ${where} LIMIT 1 BY turn_id)`;
 const SLACK = "surface = 'slack'";
+/** api-edge's `edge.request` of the computer API's door only (`door` api, or none before it was sent), not its Slack, connect or v1 doors. */
+const API_DOOR = "(event_name != 'edge.request' OR JSONExtractString(data, 'door') IN ('', 'api'))";
 const proto = "if(p.protocol = '', 'v3', p.protocol)";
 
 /** Minutes in which an org's Computer DO appended journal batches: the "busy" side of check 1. */
@@ -188,12 +190,12 @@ const httpRow = () => [
     unit: 'short',
     stack: true,
     sql: `SELECT $__timeInterval(occurred_at) AS time, concat(if(event_name = 'edge.request', 'edge ', 'blue '), toString(intDiv(${int('status')}, 100)), 'xx') AS metric, count() AS value
-FROM ${E(['edge.request', 'httpapi.request'])} GROUP BY time, metric ORDER BY time`,
+FROM ${E(['edge.request', 'httpapi.request'])} WHERE ${API_DOOR} GROUP BY time, metric ORDER BY time`,
   },
   ms(
     'Latency p95 by route: edge total and blue DO time',
     union(
-      series("concat('edge ', " + str('route') + ')', 'quantile(0.95)(duration_ms)', ['edge.request'], { synthetic: false }),
+      series("concat('edge ', " + str('route') + ')', 'quantile(0.95)(duration_ms)', ['edge.request'], { where: API_DOOR, synthetic: false }),
       series("concat('blue DO ', " + str('route') + ')', `quantile(0.95)(${int('do_ms')})`, ['httpapi.request'], { where: "JSONHas(data, 'do_ms')", synthetic: false }),
     ),
   ),
@@ -202,7 +204,7 @@ FROM ${E(['edge.request', 'httpapi.request'])} GROUP BY time, metric ORDER BY ti
     unit: 'short',
     sql: union(
       series("'503 (blue)'", 'count()', ['httpapi.request'], { where: `${int('status')} = 503`, synthetic: false }),
-      series("'429 (edge)'", 'count()', ['edge.request'], { where: `${int('status')} = 429 OR ${bool('rate_limited')}`, synthetic: false }),
+      series("'429 (edge)'", 'count()', ['edge.request'], { where: `${API_DOOR} AND (${int('status')} = 429 OR ${bool('rate_limited')})`, synthetic: false }),
       series("'idempotent replays'", 'count()', ['httpapi.request'], { where: bool('replayed'), synthetic: false }),
       series("'long-polls returned empty'", 'count()', ['httpapi.request'], { where: `${int('wait_ms')} > 0 AND ${bool('empty')}`, synthetic: false }),
     ),
@@ -212,8 +214,8 @@ FROM ${E(['edge.request', 'httpapi.request'])} GROUP BY time, metric ORDER BY ti
     type: 'table',
     sql: `SELECT * FROM (
 SELECT 'outage: time until the host came' AS what, '' AS detail, count() AS n, quantile(0.5)(${int('wait_ms')}) AS p50_ms, quantile(0.95)(${int('wait_ms')}) AS p95_ms FROM ${E(['computer.unavailable'])}
-UNION ALL SELECT 'edge auth refused', ${str('auth')}, count(), NULL, NULL FROM ${E(['edge.request'])} WHERE ${str('auth')} NOT IN ('ok', '') GROUP BY 2
-UNION ALL SELECT 'rate limited key', ${str('key_id')}, count(), NULL, NULL FROM ${E(['edge.request'])} WHERE ${int('status')} = 429 OR ${bool('rate_limited')} GROUP BY 2
+UNION ALL SELECT 'edge auth refused', ${str('auth')}, count(), NULL, NULL FROM ${E(['edge.request'])} WHERE ${API_DOOR} AND ${str('auth')} NOT IN ('ok', '') GROUP BY 2
+UNION ALL SELECT 'rate limited key', ${str('key_id')}, count(), NULL, NULL FROM ${E(['edge.request'])} WHERE ${API_DOOR} AND (${int('status')} = 429 OR ${bool('rate_limited')}) GROUP BY 2
 UNION ALL SELECT 'long-poll hold', ${str('route')}, count(), quantile(0.5)(duration_ms), quantile(0.95)(duration_ms) FROM ${E(['httpapi.request'])} WHERE ${int('wait_ms')} > 0 GROUP BY 2
 ) ORDER BY what, n DESC`,
   },
