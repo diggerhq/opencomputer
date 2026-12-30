@@ -25,10 +25,12 @@ import type { DeliveredOutcome, Inbox, InboxEntry, InboxKind } from "../session-
 import type { DeltaPush, LiveRpc } from "../live/contract.js";
 import type { ApiOp, ApiReply, ApiRequest, StartSpec } from "./contract.js";
 import type { ApiTelemetry, Prepared } from "./telemetry/api.js";
-import type { RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
+import type { MemberSubscription, RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { type SessionAddress, deliveryRefusal } from "./host-bridge.js";
-import { logOf } from "../addresses.js";
-import { emitter } from "../../telemetry/log-emitter.js";
+import { logOf, threadWriterOf } from "../addresses.js";
+import { ThreadFeed, type Asked, type Shown } from "./thread-feed.js";
+import type { SlackThread, ThreadOpen, ThreadWriterRpc } from "../thread-writer/contract.js";
+import { emitter, type Emitter } from "../../telemetry/log-emitter.js";
 import type { Sql } from "../../durable/sql.js";
 import { owed } from "../../durable/outbox.js";
 import type { Ask, LogSummary, SessionSurface } from "../../api-objects/objects.js";
@@ -38,13 +40,19 @@ import type { ComputerEdgeEnv } from "./config.js";
 import type { ComputerKeys } from "./held-for-org/keys/keys.js";
 import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/api-shapes.js";
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
-import { type CalvinPerson, personForMember } from "../../host-protocol/person.js";
+import { type CalvinPerson, personForBot, personForMember } from "../../host-protocol/person.js";
+import { inOrder } from "./held-for-org/secrets/secrets-store.js";
 import type { SessionSecret } from "../../host-protocol/secrets.js";
+import type { CalvinSlackFile } from "../../host-protocol/slack-file.js";
 import { parseSessionKey, sessionKey } from "../../host-protocol/session-key.js";
 import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
+import type { PublishedBot } from "../../host-protocol/workspace.js";
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
 import { isId, isMemberId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackSessionIdNow } from "../../ids/slack-ids.js";
+import { filesOf } from "../../slack-api/file-pass.js";
+import { slackTurnOf } from "../../slack-api/turn-input.js";
+import { isSlackThread, surfaceOfSession, surfaceOfSpec } from "./telemetry/api.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
 
 /** A `start` frame's answer from the host: 15 s, then it is let go. */
@@ -56,6 +64,11 @@ export const HOST_CALL_TIMEOUT_MS = 15_000;
 export const HOST_CALL_HELD_TIMEOUT_MS = 40_000;
 /** A drain waiting for the host is made due by its `hello`; this is the backstop. */
 export const HOST_AWAITED_MS = 10 * 60_000;
+/**
+ * A drain waiting while the organization's machine will not wake (`planRefusal`: a trial with no plan connected):
+ * the `hello` of the computer it gets once a plan is connected makes it due; this is the backstop.
+ */
+export const PLAN_AWAITED_MS = 24 * 60 * 60_000;
 /** Waits before each retry of a failed `epochTail` read (review r3 P1-1). */
 export const EPOCH_TAIL_RETRY_MS = [250, 1_000, 4_000];
 /** A writer silent this long with a turn open, its runner gone, is lost. */
@@ -83,10 +96,20 @@ export const STALE_EPOCH_RESEND_MS = 5_000;
 const APPLIED_MAX = 1_024;
 /** A journal gap closes the host's socket (it reconnects and resends from the last ack) at most this often. */
 export const GAP_CLOSE_INTERVAL_MS = 30_000;
+/**
+ * Appends of one session out at the log at once. A host sends a batch (512 KiB at most) without waiting for the ack
+ * of the one before, and a backlog whole after a relink: this bounds what the log's queue holds of a session. A
+ * batch past it is sent when the ones before it are answered.
+ */
+export const JOURNAL_OUT_MOST = 8;
 const TICKETS_PER_MINUTE = 60;
 /** Who typed while no host was there is told to it at its `hello`, for this long: a page still typing asks again every 45 s. */
 export const PREPARE_WAITS_MS = 5 * 60_000;
 const RETRY_COMPUTER_MS = 5_000;
+
+/** The owed call that says a failed `open` to a thread's writer again (thread-feed.ts). */
+const THREAD_OPEN = "thread.open";
+const openKey = (sessionId: string, surfaceId: string) => `thread-open:${sessionId}:${surfaceId}`;
 
 export interface ApiRow {
   key: string;
@@ -121,6 +144,14 @@ export interface ApiRow {
   codexName: string | null;
   /** The person's folder its workspace is in (`owner.dir` on the spec), kept from its first row on, whoever owns it later. */
   ownerDir: string | null;
+  /** What its runner said it takes (`string[]` as JSON). Null: none is known to run, and the next one has the features of its host. */
+  runnerFeatures: string | null;
+  /** The id of the writer of the session's own Slack thread, from `start` or the Slack object's answer; null: the runner holds the thread. */
+  threadWriter: string | null;
+  /** The published bot the session runs as (its id), from `start`; null: a person's thread. */
+  bot: string | null;
+  /** Where the session is in Slack as a published bot's conversation (`Shown` as JSON), from `start`; null for any other. */
+  botPlace: string | null;
 }
 
 /**
@@ -144,7 +175,7 @@ const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id A
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
   active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces,
-  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir FROM sessions`;
+  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, runner_features AS runnerFeatures, thread_writer AS threadWriter, bot, bot_place AS botPlace FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -173,7 +204,31 @@ const COLUMNS: Array<[string, string]> = [
   ["codex_name", "TEXT"],
   // The person's folder they are in (design 029 3.2): the same, so a thread that gains a member keeps its workspace.
   ["owner_dir", "TEXT"],
+  // Of the runner there is now, and gone with it: what one took says nothing of the next (design 029, S5).
+  ["runner_features", "TEXT"],
+  // The writer of the session's own Slack thread, by id (design 029, S6): the platform's alone, never sent to a host.
+  ["thread_writer", "TEXT"],
+  // The published bot it runs as (design 031 3.2), from `start`. Whether the bot takes messages now is Org's to say.
+  ["bot", "TEXT"],
+  // Where it is in Slack as that bot's conversation (design 031 6.2), from `start`: the platform's alone, never sent to a host.
+  ["bot_place", "TEXT"],
+  // The member whose own plan the published bot runs on (design 031 3.2), from its last route; null: nobody's.
+  ["model_seat", "TEXT"],
+  // When the session was last sent a frame that starts its runner; null once a runner of it reports itself.
+  ["start_sent_at", "INTEGER"],
 ];
+
+/** How long after such a frame a runner may still be on its way up: its clones are fetched before it first reports. */
+export const START_LASTS_MS = 10 * 60_000;
+
+/** What a session's row says of a runner that has gone: it ended, or the host lost it. */
+const isGone = (status: string | null | undefined): boolean => status === "stopped" || status === "error";
+
+/** What a report says its runner takes, as `runner_features` keeps it: nothing said is nothing taken, and no runner is null. */
+function featuresOf(report: CalvinSessionReport): string | null {
+  if (isGone(report.status)) return null;
+  return JSON.stringify(Array.isArray(report.features) ? report.features.filter((f) => typeof f === "string").slice(0, 32) : []);
+}
 
 export interface SessionsApiDeps {
   sql: SqlStorage;
@@ -190,6 +245,8 @@ export interface SessionsApiDeps {
   /** Starts or wakes the computer (no Slack notice). */
   wake: () => Promise<void>;
   computerStatus: () => "ready" | "asleep" | "not_set_up";
+  /** The subscription this member's threads run on; null when they have none. */
+  subscriptionOf?: (member: string) => Promise<MemberSubscription | null>;
   /**
    * Billing's admission for a session's spending entries, asked before the machine is woken or a frame
    * sent (cached); a refusal owes the session's paywall. Throws when billing is unavailable.
@@ -197,10 +254,17 @@ export interface SessionsApiDeps {
   admitted: (row: ApiRow) => Promise<true | { refused: string }>;
   /** Wakes a parked machine for work that is about to come, and keeps a running one from parking (durable-object.ts `wakeAhead`). */
   wakeAhead: () => Promise<Ahead>;
-  /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
-  planRefusal?: () => Promise<string | undefined>;
-  /** Why the connected host cannot be told of this session truthfully (host-bridge.ts `deliveryRefusal`); undefined: it can. */
-  blocked?: (spec: CalvinSessionSpec) => string | undefined;
+  /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected), in a published bot's words for its session; undefined: they are not. */
+  planRefusal?: (ofBot: boolean) => Promise<string | undefined>;
+  /**
+   * Why the connected host cannot be told of this session truthfully (host-bridge.ts `deliveryRefusal`, `subjectBlocked`);
+   * undefined: it can. `bot`: what its frame will name.
+   */
+  blocked?: (spec: CalvinSessionSpec, bot?: PublishedBot) => string | undefined;
+  /** A published bot as a frame names it. */
+  publishedBot: (bot: string) => PublishedBot;
+  /** The name a published bot has. */
+  botName?: (bot: string) => string | null;
   /** A message waits in a session that is `blocked`: its people are told, once. */
   tellHeld?: (sessionId: string) => void;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
@@ -208,7 +272,11 @@ export interface SessionsApiDeps {
   slackPerson: (slackUserId: string) => CalvinPerson;
   linkOfSlack: (slackUserId: string) => string | undefined;
   /** The vault's secrets for a session (secrets-store.ts `forSession`), sent with its `start`. Absent: none. */
-  secretsFor?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">) => Promise<SessionSecret[]>;
+  secretsFor?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId" | "bot">) => Promise<SessionSecret[]>;
+  /** The number of the secrets' state (secrets-store.ts `rev`), read around `secretsFor`. Absent: sets go without one. */
+  secretsRev?: () => number;
+  /** Passes to the files a Slack message carries, by file id (slack-api/file-pass.ts). Absent: none are made. */
+  filePasses?: (sessionId: string, files: CalvinSlackFile[]) => Promise<Record<string, string>>;
   slackTeamId: () => string | undefined;
   keys: ComputerKeys;
   tunnelId: () => string | null;
@@ -223,8 +291,12 @@ export interface SessionsApiDeps {
   log?: (sessionId: string) => SessionLogRpc;
   /** The organization's Live (actors/addresses.ts `liveOf`). */
   live: () => LiveRpc;
+  /** A Slack thread's writer, by id (actors/addresses.ts `threadWriterOf`). Absent: the `THREAD_WRITERS` binding. */
+  threadWriter?: (id: string) => ThreadWriterRpc;
+  /** The claim of the writer of a thread a session holds (design 029, S6): its id, the same for everyone who asks; null when the session does not hold the thread. Absent: no session is fed. */
+  threadWriterFor?: (place: SlackThread, sessionId: string, emit: Emitter) => Promise<string | null>;
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
-  chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
+  chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId" | "bot">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
   slackOfMember?: (member: string) => string | undefined | Promise<string | undefined>;
   /** Runs `fn` in one storage transaction. Absent: as is. */
@@ -257,9 +329,9 @@ const ALL_SAYABLE = "sessionsSayable";
  * Who started it does not say which: a child of a Slack thread has that origin and owner, and no thread of its own.
  */
 function addressOf(row: Pick<ApiRow, "key" | "sessionId" | "originType" | "teamId" | "channelId" | "threadTs">): SessionAddress {
-  const { key, sessionId, teamId, channelId: channel, threadTs } = row;
-  if (row.originType !== "slack" || !channel || !threadTs) return { key, sessionId, kind: "api" };
-  return { key, sessionId, kind: "thread", channel, threadTs, ...(teamId ? { teamId } : {}) };
+  const { key, sessionId, teamId } = row;
+  if (!isSlackThread(row)) return { key, sessionId, kind: "api" };
+  return { key, sessionId, kind: "thread", channel: row.channelId, threadTs: row.threadTs, ...(teamId ? { teamId } : {}) };
 }
 
 const drainKey = (sessionId: string) => `drain:${sessionId}`;
@@ -275,7 +347,42 @@ interface Pending {
 export class ComputerSessionsApi {
   private readonly now: () => number;
   private readonly pending = new Map<string, Pending>();
-  private readonly chains = new Map<string, Promise<void>>();
+  /** What the session's Slack threads are told (thread-feed.ts). */
+  private readonly threads = new ThreadFeed({
+    organizationId: () => this.deps.organizationId(),
+    // A Computer is named by its machine, and bound to that name (durable-object.ts `bind`).
+    machine: () => this.deps.organizationId(),
+    writer: (id) => (this.deps.threadWriter ? this.deps.threadWriter(id) : threadWriterOf(this.deps.env, id)),
+    row: (sessionId) => {
+      const row = [...this.deps.sql.exec(`${ROW_SELECT} WHERE session_id = ?`, sessionId)][0] as unknown as ApiRow | undefined;
+      if (!row) return undefined;
+      const at = addressOf(row);
+      return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, ...(row.botPlace ? { place: JSON.parse(row.botPlace) as Shown } : {}), writer: row.threadWriter ?? null };
+    },
+    bound: (thread, sessionId) => this.deps.threadWriterFor?.(thread, sessionId, this.emit) ?? Promise.resolve(null),
+    // One durable counter per Computer. Rebuilding a session row must not let a clock step back
+    // make the next turn look older than an open the writer has already accepted.
+    dispatched: () => {
+      const next = Math.max(this.now(), Number(this.deps.setting("threadDispatched") ?? 0) + 1);
+      this.deps.put("threadDispatched", String(next));
+      return next;
+    },
+    // Never replaced: a bound id is the thread's for good.
+    keep: (sessionId, writer) => void this.deps.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ? AND thread_writer IS NULL", writer, sessionId),
+    // In a group of its own, so it holds up no drain; one slot per surface, so a later turn's replaces it. Not tried at
+    // once: the call just failed.
+    owe: (sessionId, writer, open: ThreadOpen) => owed.add(this.deps.store, { group: `thread-open:${sessionId}`, key: openKey(sessionId, open.surface.id), call: THREAD_OPEN, body: { writer, open }, at: this.now() + 1_000 }),
+    settled: (sessionId, surfaceId) => owed.drop(this.deps.store, { key: openKey(sessionId, surfaceId) }),
+    owed: (sessionId, surfaceId) => (owed.body(this.deps.store, openKey(sessionId, surfaceId)) as { open: ThreadOpen } | undefined)?.open,
+    waitUntil: (promise) => this.deps.waitUntil(promise),
+    now: () => this.now(),
+    watch: (sessionId, until) => {
+      this.feeding.set(sessionId, until);
+      this.watching(sessionId);
+    },
+  });
+  /** A session's journal batches that are out: the log's stub they went by, and the last one's answer taken. */
+  private readonly chains = new Map<string, { log: SessionLogRpc; last: Promise<void>; out: number; held: number }>();
   private readonly tickets = new Map<string, number[]>();
   private gapClosedAt = 0;
   /** People (their `dir`) who typed while no host was there, and until when it is worth telling it. In memory: a hint, like `watches`. */
@@ -333,7 +440,7 @@ export class ComputerSessionsApi {
     const counts = { unpinned: 0, filled: 0, reported: 0, moved: 0 };
     this.fillAtWake("computer.session_owner_dir_pinned", counts, () => {
       const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT runner_key AS key, origin_type AS originType, owner_id AS ownerId, owner_user_id AS ownerUserId,
-        owner_name AS ownerName, owner_email AS ownerEmail, storage_dir AS storageDir, fork_path AS forkPath FROM sessions WHERE owner_dir IS NULL`);
+        owner_name AS ownerName, owner_email AS ownerEmail, storage_dir AS storageDir, fork_path AS forkPath, bot FROM sessions WHERE owner_dir IS NULL`);
       for (const row of [...rows] as unknown as Array<ApiRow & { forkPath: string | null }>) {
         counts.unpinned++;
         const today = this.owner(row).dir;
@@ -447,7 +554,8 @@ export class ComputerSessionsApi {
   }
 
   /** Who a session is for, by its origin and owner as they are now. Their `dir` is where a new session of theirs goes. */
-  private owner(row: Pick<ApiRow, "originType" | "ownerId" | "ownerUserId" | "ownerName" | "ownerEmail">): CalvinPerson {
+  private owner(row: Pick<ApiRow, "originType" | "ownerId" | "ownerUserId" | "ownerName" | "ownerEmail"> & { bot?: string | null }): CalvinPerson {
+    if (row.bot) return personForBot(row.bot, this.deps.botName?.(row.bot));
     if (row.originType === "slack" && (row.ownerId || !row.ownerUserId)) {
       const person = this.deps.slackPerson(row.ownerId ?? "");
       return row.ownerUserId ? { ...person, userId: row.ownerUserId } : person;
@@ -470,7 +578,8 @@ export class ComputerSessionsApi {
       ...(row.sdkSessionId ? { sdkSessionId: row.sdkSessionId } : {}),
     };
     const person = this.owner(row);
-    const owner = { ...person, dir: row.ownerDir ?? person.dir };
+    // A bot's folder is its id's and no other, also for a thread that ran as a person's until the bot answered in it.
+    const owner = { ...person, dir: row.bot ? person.dir : row.ownerDir ?? person.dir };
     const origin = common.kind === "thread" ? { type: "slack" } : { type: row.originType, ...(row.originClient ? { client: row.originClient } : {}) };
     return { ...common, origin, owner };
   }
@@ -491,8 +600,10 @@ export class ComputerSessionsApi {
     }
   }
 
-  private me(caller: ApiRequest): ApiReply {
+  private async me(caller: ApiRequest): Promise<ApiReply> {
     const key = caller.apiKey;
+    // A person's own, so only their own credential is told: never an agent's or a project's.
+    const personal = caller.principal.kind !== "agent" && key?.kind !== "project";
     return {
       status: 200,
       body: {
@@ -504,6 +615,7 @@ export class ComputerSessionsApi {
         computer: { status: this.deps.computerStatus(), region: null, wireUrl: this.deps.env.WIRE_PUBLIC_URL || null },
         defaults: { model: MODELS[0]!.id, effort: null, mode: DEFAULT_MODE, speed: null },
         capabilities: capabilities(attachmentsOf(this.deps.env) !== null),
+        subscription: (personal && (await this.deps.subscriptionOf?.(caller.principal.subject))) || null,
       },
     };
   }
@@ -584,6 +696,16 @@ export class ComputerSessionsApi {
 
   /** Watch leases (spec 40.5), in memory only: session → until (ms). */
   private readonly watches = new Map<string, number>();
+  /** The thread feed's lease on a session's live text (thread-feed.ts), beside the browsers': in memory, as theirs. */
+  private readonly feeding = new Map<string, number>();
+  /**
+   * Sessions whose live text Live said no socket reads: once the browser lease ends, skipped until a new `watch` (at each
+   * subscribe and renewal). In memory and with no timer: an object that woke knows of none, publishes, and is told
+   * again. Not read from `watches`, which an eviction empties while the browser still reads.
+   */
+  private readonly unread = new Set<string>();
+  /** Counts `watch` calls: a "nobody reads" that left Live before a watch may arrive after it, and is not believed. */
+  private watched = 0;
 
   /**
    * Writes only the runner's row (spec 35.4) and answers; the session's drain is owed with its start: the
@@ -591,6 +713,7 @@ export class ComputerSessionsApi {
    */
   async start(spec: StartSpec): Promise<void> {
     const s = spec.session;
+    if (spec.bot === undefined) throw new Error(`the start of ${s.id} does not say whom it runs as`);
     const slack = s.origin.slack;
     const key = slack?.teamId && slack.threadTs ? sessionKey(slack.teamId, slack.channelId, slack.threadTs) : s.id;
     const member = isMemberId(s.owner.id) ? s.owner.id : null;
@@ -598,22 +721,23 @@ export class ComputerSessionsApi {
     const now = this.now();
     const role = spec.role ? JSON.stringify(spec.role) : null;
     const metadata = Object.keys(s.metadata ?? {}).length ? JSON.stringify(s.metadata) : null;
-    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null];
+    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null, spec.bot?.id ?? null, spec.place ? JSON.stringify(spec.place) : null];
     if (this.row(s.id)) {
-      this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ? WHERE session_id = ?", ...set, s.id);
+      this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ?, bot_place = ? WHERE session_id = ?", ...set, s.id);
     } else if (this.rowByKey(key)) {
       // A Slack thread this Computer already ran: the same row, now named by its session.
+      // A writer belongs to the previous session alone. The new one must claim its own.
       this.deps.sql.exec(
-        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, session_id = ?, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
+        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ?, bot_place = ?, session_id = ?, thread_writer = NULL, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
         ...set, s.id, member, key,
       );
     } else {
       const names = storageNames(key);
-      const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email });
+      const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email, bot: spec.bot?.id });
       this.deps.sql.exec(
-        `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by,
+        `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by, bot, bot_place,
            created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email, storage_dir, codex_name, owner_dir)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         key, slack?.teamId ?? "", slack?.channelId ?? "", slack?.threadTs ?? "", slackUser,
         ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email, names?.dir ?? null, names?.codexName ?? null, dir,
       );
@@ -621,7 +745,10 @@ export class ComputerSessionsApi {
     if (s.surfaces) this.setSurfaces(s.id, s.surfaces);
     const row = this.row(s.id)!;
     this.deps.chooseHarness?.(row, spec.harness === "claude" || spec.harness === "codex" ? spec.harness : undefined);
-    this.owe(s.id, { start: true });
+    // Made to be written to, perhaps never: the first entry's drain brings its runner up, as it does one that was stopped.
+    // An entry may be waiting all the same: its drain can come before this row, and is dropped then (`drainNow`). So
+    // the inbox is read once, with no start owed: nothing waiting, nothing sent.
+    this.owe(s.id, spec.idle ? {} : { start: true });
     this.deps.waitUntil(this.runOwed(s.id).catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.start_failed", sessionId: s.id, message: String(error) }))));
   }
 
@@ -631,12 +758,29 @@ export class ComputerSessionsApi {
     // A start still owed is not sent: the drain stays owed for the entries that wait, if any.
     if (owed.has(this.deps.store, drainKey(sessionId))) this.owe(sessionId);
     this.watches.delete(sessionId);
+    this.feeding.delete(sessionId);
+    this.threads.stopped(sessionId);
     if (!row || !this.v4Host()) return;
     await this.ask({
       t: "api", id: crypto.randomUUID(), sessionId, method: "sessions.suspend", params: { sessionId },
       actor: { id: "platform", name: null, via: "system", client: null },
       member: "platform",
     });
+  }
+
+  /**
+   * A thread's writer says what Slack would not show (contract.ts `record`): the host's writer appends it. Sent to a
+   * host that is there and never wakes one; the host's code is the answer, unchanged, for the caller to try again by.
+   */
+  async record(lost: { idempotencyKey: string; params: { sessionId: string; type: "delivery.failed"; data: Record<string, unknown> } }): Promise<string | undefined> {
+    const { sessionId } = lost.params;
+    const outcome = await this.ask({
+      t: "api", id: crypto.randomUUID(), sessionId, method: "host.record", params: lost.params,
+      actor: { id: "platform", name: null, via: "system", client: null },
+      member: "platform",
+      idempotencyKey: lost.idempotencyKey,
+    });
+    return outcome.error?.code;
   }
 
   /**
@@ -660,6 +804,10 @@ export class ComputerSessionsApi {
   });
 
   private readonly sendOwed = async (call: string, body: unknown): Promise<void> => {
+    if (call === THREAD_OPEN) {
+      const { writer, open } = body as { writer: string | null; open: ThreadOpen };
+      return this.threads.again(open.session, writer, open);
+    }
     if (call !== "drain") return this.deps.sendOwed(call, body);
     const { sessionId, start, token } = body as OwedDrain;
     await this.drainNow(sessionId, start === true, token);
@@ -680,7 +828,11 @@ export class ComputerSessionsApi {
     if (!this.row(sessionId)) return;
     const log = this.log(sessionId);
     let inbox = await this.admit(sessionId, await log.inbox());
-    if (!this.v4Host()) return this.awaitHost(sessionId, start, inbox.entries, token);
+    if (!this.v4Host()) {
+      // Billing is asked before the host is looked at again: a host that says hello meanwhile is drained now.
+      const refused = inbox.entries.length > 0 && (await this.planRefused());
+      if (!this.v4Host()) return this.awaitHost(sessionId, start, inbox.entries, token, refused);
+    }
     if (inbox.entries.length === 0) return start ? this.sendStart(sessionId, inbox, token) : undefined;
     const moving = this.epochSends.get(sessionId);
     if (moving) {
@@ -710,7 +862,7 @@ export class ComputerSessionsApi {
     const spending = inbox.entries.filter((entry) => SPENDS.has(entry.kind));
     const row = this.row(sessionId);
     if (spending.length === 0 || !row) return inbox;
-    const refusal = await this.deps.planRefusal?.();
+    const refusal = await this.deps.planRefusal?.(row.bot !== null);
     const admitted = refusal ? undefined : await this.deps.admitted(row);
     if (admitted === true) return inbox;
     const log = this.log(sessionId);
@@ -723,42 +875,85 @@ export class ComputerSessionsApi {
 
   /** The `start` frame: the runner up before its first entry. A refused route starts nothing: the first turn reports it. */
   private async sendStart(sessionId: string, inbox: Inbox, token?: string): Promise<void> {
-    const row = this.row(sessionId)!;
+    // The same Slack row can have been adopted by a new session while inbox was pending.
+    const row = this.row(sessionId);
+    if (!row) return;
     const routed = await this.deps.routeSession?.(this.spec(row), row.ownerUserId ?? undefined);
     if (routed?.error) return;
-    this.requireSayable(routed?.session ?? this.spec(row));
-    const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
+    const as = this.runsAs(row);
+    this.requireSayable(routed?.session ?? this.spec(row), as.bot);
     const id = crypto.randomUUID();
-    const sent = this.deps.send({
-      t: "start", id, session: routed?.session ?? this.spec(row), epoch: inbox.epoch, lastSeq: inbox.lastSeq,
-      ...(secrets ? { secrets } : {}), role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
+    const sent = await this.withSecrets(row, (secrets) => {
+      // Routing and secrets can also yield. Only the current session may start this folder.
+      if (row.originType === "slack" && !this.hasRow(sessionId)) return undefined;
+      this.startSent(row);
+      return this.deps.send({
+        t: "start", id, session: routed?.session ?? this.spec(row), ...as, epoch: inbox.epoch, lastSeq: inbox.lastSeq,
+        ...secrets, role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
+      });
     });
+    if (sent === undefined) return;
     if (!sent) return this.awaitHost(sessionId, true, [], token);
     this.pending.set(id, { sessionId, resolve: () => undefined, timer: setTimeout(() => this.settle(id, {}), HOST_CALL_TIMEOUT_MS) });
   }
 
   /**
    * No host: the drain stays owed until `hello` makes it due (`helloOwed`), HOST_AWAITED_MS at the latest.
-   * Entries that wait wake the machine, each reported `dispatch.parked` (the no-host alert); a start alone does not.
+   * Entries that wait wake the machine, each reported `dispatch.parked` (the no-host alert); a start alone does not,
+   * nor entries of an organization whose machine will not wake (`planRefusal`), which wait PLAN_AWAITED_MS.
    */
-  private awaitHost(sessionId: string, start: boolean, entries: InboxEntry[], token?: string): void {
+  private awaitHost(sessionId: string, start: boolean, entries: InboxEntry[], token?: string, refused = false): void {
     // A drain owed while this one ran replaces it and runs next, reading the inbox again: it waits and reports, not this one.
     const current = owed.body(this.deps.store, drainKey(sessionId)) as OwedDrain | undefined;
     if (current && current.token !== token) return;
-    this.owe(sessionId, { start, at: Date.now() + HOST_AWAITED_MS });
-    if (entries.length === 0) return;
-    const key = this.row(sessionId)?.key;
-    for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: key, method: DRAIN_METHODS[entry.kind] });
+    this.owe(sessionId, { start, at: Date.now() + (refused ? PLAN_AWAITED_MS : HOST_AWAITED_MS) });
+    if (entries.length === 0 || refused) return;
+    const row = this.row(sessionId);
+    for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: sessionId, ...(row ? { surface: surfaceOfSession(row) } : {}), method: DRAIN_METHODS[entry.kind] });
     this.wakeHost();
   }
 
+  /**
+   * The machine will not wake for this organization (2026-12-01, a trial with no plan connected): its waiting entries
+   * wait for the computer a connected plan brings, unreported and waking nothing. Billing that cannot answer is no refusal.
+   */
+  private async planRefused(): Promise<boolean> {
+    return (await this.deps.planRefusal?.(false).catch(() => undefined)) !== undefined;
+  }
+
+  /** What a frame with a spec says beside it (host-protocol/frames.ts `bot`): the bot, with the repositories it has now. Nothing: a person's. */
+  private runsAs(row: ApiRow): { bot?: PublishedBot } {
+    return row.bot === null ? {} : { bot: this.deps.publishedBot(row.bot) };
+  }
+
+  /** `send` in the step the session's secrets are as they are now (secrets-store.ts `inOrder`), given what the frame says of them. */
+  private async withSecrets<T>(row: ApiRow, send: (secrets: { secrets?: SessionSecret[]; secretsRev?: number }) => T): Promise<T> {
+    const { secretsFor, secretsRev } = this.deps;
+    if (!secretsFor) return send({});
+    return secretsRev ? inOrder(() => secretsFor(row), secretsRev, send) : send({ secrets: await secretsFor(row) });
+  }
+
+  /** Before a frame with a spec: what the host asks for the session from here on may be for its start (`ended`), and a change of its secrets is for it too. */
+  private startSent(row: ApiRow): void {
+    this.deps.sql.exec("UPDATE sessions SET start_sent_at = ? WHERE session_id = ?", this.now(), row.sessionId);
+  }
+
+  /**
+   * Whether a published bot's session has ended: its runner is gone and none is being started. The row alone does not
+   * say so: it stays `stopped` or `error` until the next runner reports itself, which is after that one's clones were asked for.
+   */
+  ended(key: string): boolean {
+    const row = [...this.deps.sql.exec<{ status: string | null; at: number | null }>("SELECT status, start_sent_at AS at FROM sessions WHERE runner_key = ?", key)][0];
+    return isGone(row?.status) && (row!.at === null || row!.at < this.now() - START_LASTS_MS);
+  }
+
   /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
-  private requireSayable(spec: CalvinSessionSpec, entry?: InboxEntry): void {
-    const reason = this.deps.blocked?.(spec);
+  private requireSayable(spec: CalvinSessionSpec, bot: PublishedBot | undefined, entry?: InboxEntry): void {
+    const reason = this.deps.blocked?.(spec, bot);
     if (!reason) return;
     console.error(JSON.stringify({ level: "error", event: "computer.delivery_blocked", sessionId: spec.sessionId, reason }));
     if (entry) {
-      this.emit("dispatch.blocked", { ...dispatchOf(entry), session_key: spec.key, method: DRAIN_METHODS[entry.kind], reason }, "warn");
+      this.emit("dispatch.blocked", { ...dispatchOf(entry), session_key: spec.sessionId, surface: surfaceOfSpec(spec), method: DRAIN_METHODS[entry.kind], reason }, "warn");
       if (spec.sessionId) this.deps.tellHeld?.(spec.sessionId);
     }
     throw new Error(`the session cannot be delivered: ${reason}`);
@@ -771,7 +966,10 @@ export class ComputerSessionsApi {
   /** One entry to the host: the model route first (a turn's; admitted already, `admit`), then the `api` frame. */
   private async deliver(row: ApiRow, entry: InboxEntry, inbox: Inbox): Promise<DeliveredOutcome | "lost"> {
     let session = this.spec(row);
-    this.requireSayable(session, entry);
+    this.requireSayable(session, this.runsAs(row).bot, entry);
+    // Asked for beside the route, so a message with files waits for the longer of them, and one without for nothing.
+    // None for a published bot: a pass reads with the organization's Slack app.
+    const passes = row.bot === null ? this.filePasses(row.sessionId, entry) : undefined;
     let model: RoutedApiSession["model"];
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {
@@ -786,39 +984,51 @@ export class ComputerSessionsApi {
         model = routed.model;
       }
     }
-    const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
     // A turn's attachments (work 126) ride beside `params`, not in them: the runner reads the frame's own
     // `attachments` and takes an unknown field in `params` as `invalid_request`.
-    const { attachments, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
+    // Nor what a turn answers in Slack (`asked`), which is the thread's writer's to know and no runner's.
+    const { attachments, asked, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
     const method = DRAIN_METHODS[entry.kind];
     const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
-    const dims = { ...dispatchOf(entry), session_key: row.key, method };
+    const dims = { ...dispatchOf(entry), session_key: row.sessionId, surface: surfaceOfSession(row), method };
+    // The session's threads hear of the turn before the host does: their fold is there for its first text. Not waited for.
+    const turnId = entry.kind === "turn" && isId("tn", entry.id) ? entry.id : undefined;
+    const place = row.botPlace ? { place: JSON.parse(row.botPlace) as Shown, ...(asked ? { asked: asked as Asked } : {}) } : undefined;
+    this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null, turnId, place);
     let sentAt: number | undefined;
     const sent = () => {
       sentAt = Date.now();
-      this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at) });
+      // `session_kind`: where the session is rendered, thread (Slack) or api, the field that sets the host's delivery mode (host-bridge.ts).
+      // `via`: where this message came from; a Slack reply can reach a session started elsewhere that was bound to its thread.
+      this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at), session_kind: session.kind, via: apiVia(entry.actor.via) });
     };
-    const outcome = await this.ask({
-      t: "api",
-      id: crypto.randomUUID(),
-      sessionId: row.sessionId,
-      method: DRAIN_METHODS[entry.kind],
-      // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
-      params: { ...body, sessionId: row.sessionId, ...(entry.kind === "turn" && isId("tn", entry.id) ? { turnId: entry.id } : {}) },
-      ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
-      actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
-      member: entry.actor.subject,
-      idempotencyKey: entry.id,
-      ...(entry.trace ? { requestId: entry.trace } : {}),
-      session,
-      epoch: inbox.epoch,
-      lastSeq: inbox.lastSeq,
-      ...(secrets ? { secrets } : {}),
-      ...(model ? { model } : {}),
-      // Design 022 3.1: the surface the message came from (none: not on the frame, which the runner reads as null), and the set.
-      ...(entry.surfaceId ? { surfaceId: entry.surfaceId } : {}),
-      ...(surfaces ? { surfaces } : {}),
-    }, sent);
+    const filePasses = passes && (await passes);
+    const outcome = await this.withSecrets(row, (secrets) => {
+      this.startSent(row);
+      return this.ask({
+        t: "api",
+        id: crypto.randomUUID(),
+        sessionId: row.sessionId,
+        method: DRAIN_METHODS[entry.kind],
+        // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
+        params: { ...body, sessionId: row.sessionId, ...(turnId ? { turnId } : {}) },
+        ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
+        actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
+        member: entry.actor.subject,
+        idempotencyKey: entry.id,
+        ...(entry.trace ? { requestId: entry.trace } : {}),
+        session,
+        ...this.runsAs(row),
+        epoch: inbox.epoch,
+        lastSeq: inbox.lastSeq,
+        ...secrets,
+        ...(model ? { model } : {}),
+        // Design 022 3.1: the surface the message came from (none: not on the frame, which the runner reads as null), and the set.
+        ...(entry.surfaceId ? { surfaceId: entry.surfaceId } : {}),
+        ...(surfaces ? { surfaces } : {}),
+        ...(filePasses ? { filePasses } : {}),
+      }, sent);
+    });
     if (sentAt !== undefined) {
       const duration_ms = Date.now() - sentAt;
       if (outcome.timedOut) this.emit("dispatch.replied", { ...dims, duration_ms, outcome: "timed_out", error_type: "timeout" }, "warn");
@@ -830,6 +1040,17 @@ export class ComputerSessionsApi {
     // The host's error whole: its status (409 `turn_not_cancellable`, …) and fields are the response's.
     const { retryable: _retryable, requestId: _requestId, ...error } = outcome.error;
     return { ok: false, ...error };
+  }
+
+  /** The passes to a Slack turn's files; undefined when it has none. Never throws: a file with no pass stays a link to Slack, and the message goes. */
+  private filePasses(sessionId: string, entry: InboxEntry): Promise<Record<string, string> | undefined> | undefined {
+    const turn = entry.actor.via === "slack" ? slackTurnOf(entry.body) : undefined;
+    const files = turn ? filesOf(turn) : [];
+    if (!files.length) return undefined;
+    return this.deps.filePasses?.(sessionId, files).catch((error: unknown) => {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.file_passes_failed", sessionId, message: String(error) }));
+      return undefined;
+    });
   }
 
   /** A frame the host answers by `id`; `computer_unavailable` when it is gone or silent. */
@@ -869,18 +1090,26 @@ export class ComputerSessionsApi {
     owed.due(this.deps.store);
     this.deps.waitUntil(this.runOwed().catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.drain_failed", message: String(error) }))));
     const now = this.now();
-    for (const [sessionId, until] of this.watches) {
-      if (until <= now) this.watches.delete(sessionId);
-      else this.deps.send({ t: "watch", sessionId, until });
-    }
+    for (const leases of [this.watches, this.feeding]) for (const [sessionId, until] of leases) if (until <= now) leases.delete(sessionId);
+    for (const sessionId of new Set([...this.watches.keys(), ...this.feeding.keys()])) this.watching(sessionId);
+  }
+
+  /** The host is told the later of the two leases, a browser's and the thread feed's: neither shortens the other's. */
+  private watching(sessionId: string): void {
+    const until = Math.max(this.watches.get(sessionId) ?? 0, this.feeding.get(sessionId) ?? 0);
+    if (until > this.now() && this.v4Host()) this.deps.send({ t: "watch", sessionId, until });
   }
 
   /** Spec 40.5: relayed while the lease is later than now; never wakes a machine, never counted by parking. */
   watch(sessionId: string, until: number): void {
     if (!this.hasRow(sessionId)) return;
-    if (until <= this.now()) return void this.watches.delete(sessionId);
+    this.watched++;
+    this.unread.delete(sessionId);
+    // Two readers and their renewals can arrive out of order. A late lease must
+    // neither shorten the host's watch nor remove the one replayed on redial.
+    if (until <= this.now() || until <= (this.watches.get(sessionId) ?? 0)) return;
     this.watches.set(sessionId, until);
-    if (this.v4Host()) this.deps.send({ t: "watch", sessionId, until });
+    this.watching(sessionId);
   }
 
   /** "Send this block so far." */
@@ -890,11 +1119,12 @@ export class ComputerSessionsApi {
 
   /**
    * Org's access for a session, as the host's `access` frame (kept by the host in memory; read again from Org at `hello`):
-   * `members` null for the `org` audience, else the people it is shared with (the owner is implicit).
+   * `members` null for the `org` audience, else the people it is shared with (the owner is implicit). They have its
+   * files and its terminal, which beneath a published bot are its owner's alone: none are named there (design 031 2).
    */
   setAccess(sessionId: string, access: Access, admins: string[]): void {
     if (!this.v4Host()) return;
-    const people = access.writers === "members" ? [] : access.writers.filter((by) => by.startsWith("user:") && by !== `user:${access.owner}`).map((by) => by.slice(5));
+    const people = access.published || access.writers === "members" ? [] : access.writers.filter((by) => by.startsWith("user:") && by !== `user:${access.owner}`).map((by) => by.slice(5));
     const members = access.audience === "org" ? null : people;
     this.deps.send({ t: "access", access: { sessionId, owner: access.owner, members, ...(admins.length ? { admins } : {}) } });
   }
@@ -953,12 +1183,29 @@ export class ComputerSessionsApi {
       case "delta": {
         // Never acknowledged, never stored; dropped for a session with no runner row here (spec 36.3).
         if (Array.isArray(frame.deltas) && this.hasRow(frame.sessionId)) {
-          const live = this.deps.live();
+          const { sessionId } = frame;
+          this.threads.deltas(sessionId, frame.epoch, frame.deltas);
+          // The thread feed's watch has the host send a Slack turn's text whether or not a browser reads it.
+          // A browser can resubscribe before its new watch reaches us. While its old lease
+          // still has the host sending, give that browser the same first frame as before.
+          if (this.unread.has(sessionId) && (this.watches.get(sessionId) ?? 0) <= this.now()) {
+            this.deps.telemetry?.liveFrame(sessionId, frame.deltas, true);
+            return true;
+          }
           // Each stamped delta notes when it got here (design 022, 8.2).
           const c = Date.now();
           const deltas = frame.deltas.map((d) => (d && typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
-          const push = { epoch: frame.epoch, deltas } as unknown as DeltaPush;
-          this.deps.waitUntil(live.publish(`deltas:${frame.sessionId}`, push).then(() => undefined, () => undefined));
+          // `afterSeq` is the thread writer's: Live's subscribers do not have it yet (design 029, 4.3.1).
+          const push = { epoch: frame.epoch, deltas: deltas.map((d) => (d && typeof d === "object" && "afterSeq" in d ? (({ afterSeq: _, ...delta }) => delta)(d) : d)) } as unknown as DeltaPush;
+          const asked = this.watched;
+          const published = this.deps.live().publish(`deltas:${sessionId}`, push);
+          const counts = this.deps.telemetry?.liveFrame(sessionId, frame.deltas, false);
+          this.deps.waitUntil(
+            published.then((said) => {
+              if (said?.watched === false && asked === this.watched) this.unread.add(sessionId);
+              if (said?.watched && counts) for (const count of counts) count.watched = true;
+            }, () => undefined),
+          );
         }
         return true;
       }
@@ -981,45 +1228,85 @@ export class ComputerSessionsApi {
   /** One journal batch, after the session's previous ones: stored, mirrored to the row, acked. */
   journal(sessionId: string, epoch: number, events: Extract<CalvinHostToGatewayV4, { t: "journal" }>["events"]): Promise<void> {
     const received = performance.now();
+    // A frame naming a session with no runner row here is dropped (spec 36.3).
+    if (!this.hasRow(sessionId)) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.journal_unknown_session", sessionId }));
+      return Promise.resolve();
+    }
+    if (!Number.isInteger(epoch) || !Array.isArray(events)) return Promise.resolve();
+    // One stub while batches are out: its calls reach the log in the order they are made.
+    const chain = this.chains.get(sessionId) ?? { log: this.log(sessionId), last: Promise.resolve(), out: 0, held: 0 };
+    const { log } = chain;
+    // Said beside the append, not after it: what extends a reply that exists is shown without waiting for the log.
+    if (events.length) this.threads.events(sessionId, epoch, events);
+    // Sent as the frame comes, not when the batches before it are answered: the log takes them one at a time in
+    // the order they were sent and refuses one whose predecessor it does not hold (`gap`), so a burst of batches is
+    // held after one answer's time, not one for each. A writer of an older epoch is fenced by the log itself
+    // (`stale_epoch`, in `appended`).
+    // An empty batch is the host asking for the epoch it is missing (a held frame past its deadline,
+    // review r3 P1-1): answered as a stale batch is, rate-limited. At the log's epoch it is nothing.
+    // The epoch is the SessionLog's (spec 40.10): read there, never kept here.
+    let sent = received;
+    let sentAt = 0;
+    let sessionsOut = 0;
+    const send = () => {
+      // The other sessions of this Computer with an append out now (telemetry: is the Computer what they share).
+      for (const [id, c] of this.chains) if (id !== sessionId && c.out > 0) sessionsOut++;
+      chain.out++;
+      sent = performance.now();
+      sentAt = Date.now();
+      return new Promise<AppendResult | Awaited<ReturnType<SessionLogRpc["epochTail"]>>>((resolve) =>
+        resolve(events.length ? log.append(this.identity(sessionId), epoch, events) : log.epochTail(this.identity(sessionId))),
+      ).then(
+        (value) => ({ value, at: performance.now(), wall: Date.now() }),
+        (error: unknown) => ({ error, at: performance.now(), wall: Date.now() }),
+      );
+    };
+    // At most `JOURNAL_OUT_MOST` out; one past that waits for its turn, and so does every one behind it, or it
+    // would reach the log first.
+    const held = chain.held > 0 || chain.out >= JOURNAL_OUT_MOST;
+    if (held) chain.held++;
+    let out = held ? undefined : send();
+    // Answers are taken in the order of their batches: the row, the ack and the writer never hear a later one first.
     const run = async () => {
-      const ran = performance.now();
-      // A frame naming a session with no runner row here is dropped (spec 36.3).
-      if (!this.hasRow(sessionId)) {
-        console.warn(JSON.stringify({ level: "warn", event: "computer.journal_unknown_session", sessionId }));
-        return;
+      if (!out) {
+        chain.held--;
+        out = send();
       }
-      if (!Number.isInteger(epoch) || !Array.isArray(events)) return;
-      // An empty batch is the host asking for the epoch it is missing (a held frame past its deadline,
-      // review r3 P1-1): answered as a stale batch is, rate-limited. At the log's epoch it is nothing.
-      // The epoch is the SessionLog's (spec 40.10): read there, never kept here.
-      if (events.length === 0) {
-        const at = await this.log(sessionId).epochTail(this.identity(sessionId));
+      const answer = await out;
+      chain.out--;
+      const ran = performance.now();
+      if ("error" in answer) throw answer.error;
+      if (!events.length) {
+        const at = answer.value as Awaited<ReturnType<SessionLogRpc["epochTail"]>>;
         return at && epoch < at.epoch ? this.staleEpoch(sessionId) : undefined;
       }
-      // A writer of an older epoch is fenced by the log itself (`stale_epoch`, in `appended`).
-      const began = performance.now();
-      const result = await this.log(sessionId).append({ sessionId, organizationId: this.deps.organizationId() }, epoch, events);
-      const answered = performance.now();
+      const result = answer.value as AppendResult;
+      if (result.ok) this.threads.committed(sessionId, epoch, result.ack);
       this.appended(sessionId, epoch, result);
       const acked = performance.now();
       this.deps.telemetry?.journaled({
         sessionId,
         epoch,
         events,
-        appendMs: answered - began,
-        chainWaitMs: ran - received,
-        preMs: began - received,
-        postMs: acked - answered,
+        appendMs: answer.at - sent,
+        chainWaitMs: ran - answer.at,
+        preMs: sent - received,
+        postMs: acked - ran,
         ...(result.ok ? { ackMs: acked - received } : {}),
+        sentAt,
+        answeredAt: answer.wall,
+        sessionsOut,
         result,
       });
     };
-    const next = (this.chains.get(sessionId) ?? Promise.resolve()).then(run).catch((error: unknown) => {
+    const next = chain.last.then(run).catch((error: unknown) => {
       console.error(JSON.stringify({ level: "error", event: "computer.journal_append_failed", sessionId, message: String(error) }));
     });
-    this.chains.set(sessionId, next);
+    chain.last = next;
+    this.chains.set(sessionId, chain);
     void next.finally(() => {
-      if (this.chains.get(sessionId) === next) this.chains.delete(sessionId);
+      if (chain.last === next) this.chains.delete(sessionId);
     });
     return next;
   }
@@ -1094,18 +1381,61 @@ export class ComputerSessionsApi {
    * After the welcome: the epoch of every journal the log is ahead of (before anything else for it),
    * the relay's access lists, and a look at writers lost while the host was away.
    */
-  onHello(journals: CalvinJournalReport[] = []): void {
+  onHello(journals: CalvinJournalReport[] = [], refuse?: (frame: Extract<CalvinGatewayToHost, { t: "journal-retired" }>) => boolean): void {
+    const missing = new Set<string>();
     this.deps.telemetry?.hostBack();
     if (!this.v4Host()) return;
     for (const j of Array.isArray(journals) ? journals : []) {
       if (!j || typeof j.sessionId !== "string" || !Number.isInteger(j.epoch)) continue;
       // A recovery in flight sends `epoch` itself once it commits (the host is connected by then).
       if (this.epochSends.has(j.sessionId)) continue;
-      if (!this.hasRow(j.sessionId)) continue;
+      if (!this.hasRow(j.sessionId)) {
+        // Only unknown journals pay for proof, off the welcome and dispatch paths.
+        if (refuse && missing.size < 32 && !missing.has(j.sessionId) && isSessionId(j.sessionId) && j.epoch > 0 && Number.isSafeInteger(j.lastSeq) && j.lastSeq > 0) {
+          missing.add(j.sessionId);
+          this.deps.waitUntil(this.checkRetirement(j, refuse));
+        }
+        continue;
+      }
       this.helloEpoch(j.sessionId, j.epoch, Number.isInteger(j.lastSeq) ? j.lastSeq : 0);
     }
     this.helloOwed();
     if (this.activeCount() > 0) this.deps.waitUntil(this.deps.scheduleRecover(this.now() + RECOVER_AFTER_MS));
+  }
+
+  /**
+   * Before tracks a Slack thread could have a different session id. The journal of such an id is retired when no row
+   * here can run it: none has the id, and the thread's row is another session's (`successor`: the id Slack gives the
+   * thread now; `other`: any other, created later for the same thread) or there is none (`no_row`). An id comes back
+   * only by `start`, which the Org owes once, when it makes the session, and it makes no id twice; were it to, the
+   * start's first frame opens the mirror on the host, which forgets the refusal. Stored state decides, read again after
+   * the last RPC. Anything short of that keeps the journal (the host retries as before) and says why.
+   */
+  private async checkRetirement({ sessionId, epoch, lastSeq }: CalvinJournalReport, refuse: (frame: Extract<CalvinGatewayToHost, { t: "journal-retired" }>) => boolean) {
+    const r = await this.retirementOf(sessionId, epoch, lastSeq).catch(() => "error" as const);
+    if (typeof r === "string") return this.deps.telemetry?.recovery("journal_kept", { sessionId, reason: r, data: { epoch } });
+    if (refuse({ t: "journal-retired", sessionId, epoch, lastSeq, unstoredTail: r.unstoredTail })) {
+      this.deps.telemetry?.recovery("journal_retired", { sessionId, reason: r.proof, data: { epoch, unstored_tail: r.unstoredTail } });
+    }
+  }
+
+  /** Why the journal is not proven retired, or the proof and how many of its events the log never stored. */
+  private async retirementOf(sessionId: string, epoch: number, lastSeq: number) {
+    const old = await this.log(sessionId).slackJournal(this.identity(sessionId));
+    if (!old) return "no_origin";
+    if (old.epoch !== epoch || old.ack > lastSeq) return "log_differs";
+    const key = sessionKey(old.teamId, old.channelId, old.threadTs);
+    const successor = slackSessionIdNow(key);
+    if (successor === sessionId) return "canonical";
+    const unstoredTail = lastSeq - old.ack;
+    const holder = this.rowByKey(key)?.sessionId;
+    // No await since the log's answer: the rows are as read.
+    if (holder === undefined) return this.hasRow(sessionId) ? "row_changed" : { proof: "no_row", unstoredTail };
+    const next = await this.log(holder).slackJournal(this.identity(holder));
+    if (!next || next.createdAt <= old.createdAt || sessionKey(next.teamId, next.channelId, next.threadTs) !== key) return "successor_differs";
+    const row = this.rowByKey(key);
+    if (!row || row.sessionId !== holder || row.bot || row.originType !== "slack" || this.hasRow(sessionId)) return "row_changed";
+    return { proof: holder === successor ? "successor" : "other", unstoredTail };
   }
 
   /**
@@ -1132,15 +1462,28 @@ export class ComputerSessionsApi {
     this.deps.waitUntil(run);
   }
 
+  /** The runners a host has as it connects: known before its welcome, as input may follow that at once. Any other session has none. */
+  runnersAre(reports: CalvinSessionReport[]): void {
+    const of = Object.fromEntries(reports.map((report) => [report.key, featuresOf(report)]));
+    this.deps.sql.exec(
+      `WITH said AS (SELECT key, value FROM json_each(?))
+       UPDATE sessions SET runner_features = (SELECT value FROM said WHERE key = runner_key)
+       WHERE runner_features IS NOT (SELECT value FROM said WHERE key = runner_key)`,
+      JSON.stringify(of),
+    );
+  }
+
   /** A runner's report: subagents keep the computer busy; a runner that stopped mid-turn is looked at later. */
   reported(report: CalvinSessionReport): void {
     const subagents = typeof report.subagents === "number" && report.subagents > 0 ? Math.floor(report.subagents) : 0;
     this.deps.sql.exec(
-      "UPDATE sessions SET subagents = ? WHERE runner_key = ?",
+      "UPDATE sessions SET subagents = ?, runner_features = ? WHERE runner_key = ?",
       subagents,
+      featuresOf(report),
       report.key,
     );
-    if (report.status === "stopped" || report.status === "error") {
+    if (!isGone(report.status)) this.deps.sql.exec("UPDATE sessions SET start_sent_at = NULL WHERE runner_key = ? AND start_sent_at IS NOT NULL", report.key);
+    else {
       const row = this.rowByKey(report.key);
       if (row?.activeTurnId) this.deps.waitUntil(this.deps.scheduleRecover(this.now() + RECOVER_AFTER_MS + 1_000));
     }

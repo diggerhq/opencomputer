@@ -30,29 +30,71 @@ describe("the inputs", () => {
   });
 });
 
-describe("bots (design 028)", () => {
-  it("are listed apart, whatever is under them, and do not age; Done, one is with the Done", () => {
-    const ix = d.index({ threads: [thread("bot", { bot: true, thingSince: "2026-01-01T00:00:00Z" }), thread("kid", { parentSession: "bot" }), thread("deep", { parentSession: "kid" }), thread("loose"), thread("ended", { bot: true, doneAt: "2026-01-02T00:00:00Z" })] });
-    const list = d.listOf(ix);
-    expect([ids(list.bots), ids(list.things), ids(list.loose), ids(list.done)]).toEqual([["bot"], [], ["loose"], ["ended"]]);
-    expect([d.isThing(ix, "bot"), d.isLoose(ix, "bot")]).toEqual([false, false]);
-    expect([d.mayAge(ix, "bot"), d.mayAge(ix, "loose")]).toEqual([false, true]);
-    expect(d.placeRefusal(ix, "bot", "loose", THREAD_DEPTH_MAX)).toBe("not_top");
-  });
-});
-
 describe("a bot's conversations (design 028 3.3)", () => {
-  it("a conversation has a key and a bot for a parent; everything beneath a bot finds it", () => {
-    const ix = d.index({
-      threads: [thread("bot", { bot: true }), thread("talk", { parentSession: "bot", conversation: "user:usr_me" }), thread("work", { parentSession: "bot" }), thread("deep", { parentSession: "work" }), thread("loose")],
-    });
-    expect(["bot", "talk", "work", "deep", "loose"].map((id) => d.isConversation(ix, id))).toEqual([false, true, false, false, false]);
-    expect(["bot", "talk", "work", "deep", "loose", "none"].map((id) => d.botOf(ix, id))).toEqual(["bot", "bot", "bot", "bot", null, null]);
-  });
-
   it("beneath a thread that is no longer a bot, it is an ordinary thread that keeps its key", () => {
     const ix = d.index({ threads: [thread("was", { bot: false }), thread("talk", { parentSession: "was", conversation: "user:usr_me" })] });
     expect([d.isConversation(ix, "talk"), d.botOf(ix, "talk")]).toEqual([false, null]);
+  });
+
+  it("a member's conversation is the one under their key, and no conversation is listed under the bot (8.1)", () => {
+    const ix = d.index({
+      threads: [
+        thread("bot", { bot: true }),
+        thread("mine", { parentSession: "bot", conversation: "user:usr_me" }),
+        thread("theirs", { parentSession: "bot", conversation: "user:usr_other" }),
+        thread("work", { parentSession: "bot" }),
+        thread("plain"),
+        thread("kept", { parentSession: "plain", conversation: "user:usr_me" }),
+      ],
+    });
+    expect(d.conversationOf(ix, "bot", "usr_me")?.id).toBe("mine");
+    expect(d.conversationOf(ix, "bot", "usr_none")).toBeNull();
+    expect(d.conversationOf(ix, "plain", "usr_me")).toBeNull();
+    expect(d.threadsUnder(ix, "bot").open.map((t) => t.id)).toEqual(["work"]);
+    // Beneath a thread that is not a bot it is an ordinary thread, and listed.
+    expect(d.threadsUnder(ix, "plain").open.map((t) => t.id)).toEqual(["kept"]);
+  });
+});
+
+describe("a conversation on home (design 028 8.1)", () => {
+  // The bot's owner owns every conversation; whose it is on home is its key's member.
+  const ix = () =>
+    d.index({
+      threads: [
+        thread("bot", { bot: true }),
+        thread("mine", { parentSession: "bot", conversation: `user:${ME}` }),
+        thread("theirs", { parentSession: "bot", conversation: `user:${OTHER}`, status: "running" }),
+        thread("work", { parentSession: "bot" }),
+      ],
+      needs: [need("nd_mine", "mine"), need("nd_theirs", "theirs"), need("nd_work", "work")],
+      notes: [note("nt_theirs", "theirs", 4)],
+    });
+  it("a need in a member's conversation is on that member's home, not on the owner's", () => {
+    expect(d.homeOf(ix(), ME).needsYou.map((r) => r.id).sort()).toEqual(["nd_mine", "nd_work"]);
+    expect(d.homeOf(ix(), OTHER).needsYou.map((r) => r.id)).toEqual(["nd_theirs"]);
+  });
+  it("what is new in a member's conversation is theirs to look at, under the bot", () => {
+    expect(d.homeOf(ix(), ME).toLookAt).toEqual([]);
+    expect(d.homeOf(ix(), OTHER).toLookAt.map((r) => [r.topId, r.note.id])).toEqual([["bot", "nt_theirs"]]);
+  });
+  it("a question of another's published bot is on the home of the one it asks, who is sent it without its thread", () => {
+    const ix = d.index({ threads: [], needs: [need("nd_asked", "talk", { asks: ME }), need("nd_answered", "talk", { asks: ME, state: "answered" })] });
+    expect(d.homeOf(ix, ME).needsYou.map((r) => [r.id, r.threadId, r.topId])).toEqual([["nd_asked", "talk", "talk"]]);
+  });
+  it("a need that is here before its thread is on nobody's home unless it asks them", () => {
+    const ix = d.index({ threads: [], needs: [need("nd_shared", "early", { asks: null }), need("nd_other", "early", { asks: OTHER }), need("nd_older", "early")] });
+    expect(d.homeOf(ix, ME).needsYou).toEqual([]);
+  });
+  it("a conversation with another's published bot is its member's when the bot is not among the rows, under any key", () => {
+    const talks = [thread("talk", { parentSession: "gone", conversation: `user:${ME}`, owner: { id: OTHER } }), thread("ticket", { parentSession: "gone", conversation: `user:${ME}:ticket-1`, owner: { id: OTHER } })];
+    const ix = d.index({ threads: talks });
+    expect(talks.map((t) => d.holderOf(ix, t))).toEqual([ME, ME]);
+  });
+  it("a published bot's conversation in Slack is whose its row says: a channel's thread nobody's, a direct message its person's", () => {
+    const talks = ([["slack:T1:C1:100.1", null], ["slack:T1:D1", OTHER]] as const).map(([conversation, holder]) => thread(conversation, { parentSession: "bot", conversation, holder, status: "running" }));
+    const ix = d.index({ threads: [thread("bot", { bot: true }), ...talks], needs: talks.map((t) => need(`nd_${t.id}`, t.id)), notes: talks.map((t) => note(`nt_${t.id}`, t.id, 4)) });
+    expect(talks.map((t) => d.holderOf(ix, t))).toEqual([null, OTHER]);
+    expect([d.homeOf(ix, ME).needsYou, d.homeOf(ix, ME).toLookAt]).toEqual([[], []]);
   });
 });
 

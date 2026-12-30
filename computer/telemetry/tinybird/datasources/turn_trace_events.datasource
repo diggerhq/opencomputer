@@ -1,0 +1,19 @@
+DESCRIPTION >
+    The gateway's and host's events that `turns` joins by `trace_id` (its `trace_facts`), copied from `calvin_events` on insert by `turn_trace_events_mv` and sorted by trace (work 216 gap 3). At least once like its source: read with `LIMIT 1 BY event_id`.
+
+TOKEN "calvin_read" READ
+
+SCHEMA >
+    `trace_id` String,
+    `event_id` String,
+    `event_name` LowCardinality(String),
+    `occurred_at` DateTime64(3),
+    `service_name` LowCardinality(String),
+    `service_version` LowCardinality(String),
+    `outcome` LowCardinality(String),
+    `duration_ms` Nullable(UInt32)
+
+ENGINE MergeTree
+ENGINE_PARTITION_KEY toYYYYMM(occurred_at)
+ENGINE_SORTING_KEY trace_id, occurred_at, event_id
+ENGINE_TTL toDateTime(occurred_at) + toIntervalDay(90)

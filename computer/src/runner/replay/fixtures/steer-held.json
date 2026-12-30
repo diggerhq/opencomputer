@@ -1,0 +1,930 @@
+{
+ "name": "steer-held",
+ "source": "fake-client",
+ "entries": [
+  {
+   "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "watch the deploy",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
+   "out": "call",
+   "n": 1,
+   "method": "conversations.info",
+   "args": {
+    "channel": "C1"
+   }
+  },
+  {
+   "at": 0,
+   "out": "call",
+   "n": 2,
+   "method": "users.info",
+   "args": {
+    "user": "U1"
+   }
+  },
+  {
+   "at": 40,
+   "out": "result",
+   "n": 1,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "channel": {
+     "name": "eng"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "out": "result",
+   "n": 2,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "user": {
+     "profile": {
+      "display_name": "name-U1",
+      "image_192": "https://img.invalid/U1"
+     }
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#1",
+    "seq": 1,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.received",
+    "actor": {
+     "id": "usr_ann",
+     "name": "Ann",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "input": "[Slack: from name-U1 (<@U1>) in #eng, mentions you]\nwatch the deploy",
+     "ifBusy": "steer",
+     "delivery": "started",
+     "interruptedTurnIds": [],
+     "declinedAskIds": [],
+     "attachments": [],
+     "surfaceId": "sf_cccccccccccccccc"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#2",
+    "seq": 2,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.updated",
+    "actor": null,
+    "data": {
+     "changes": {
+      "model": {
+       "from": null,
+       "to": "claude-opus-5-5"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#3",
+    "seq": 3,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "turn.started",
+    "actor": null,
+    "data": {
+     "cwd": "/tmp/calvin-golden/work",
+     "model": "claude-opus-5-5",
+     "effort": null,
+     "mode": "default",
+     "trigger": "message",
+     "subagentId": null
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#4",
+    "seq": 4,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.status_changed",
+    "actor": null,
+    "data": {
+     "from": "starting",
+     "to": "running"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "out": "call",
+   "n": 3,
+   "method": "agents.sessions.setStatus",
+   "args": {
+    "channel_id": "C1",
+    "status": "processing",
+    "thread_ts": "1.0",
+    "title": "golden",
+    "initiator_user_id": "U1"
+   }
+  },
+  {
+   "at": 41,
+   "out": "call",
+   "n": 4,
+   "method": "chat.startStream",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "recipient_user_id": "U1",
+    "recipient_team_id": "T1",
+    "task_display_mode": "timeline",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#1",
+      "title": "Started",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 80,
+   "out": "result",
+   "n": 3,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 81,
+   "out": "result",
+   "n": 4,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.1"
+   }
+  },
+  {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1240,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": "Watching."
+    },
+    "at": 1792972801240,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1240,
+   "out": "call",
+   "n": 5,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#1",
+      "title": "Started",
+      "status": "complete"
+     },
+     {
+      "type": "markdown_text",
+      "text": "Watching."
+     }
+    ]
+   }
+  },
+  {
+   "at": 1280,
+   "out": "result",
+   "n": 5,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 1320,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1400,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "Watching."
+   }
+  },
+  {
+   "at": 1400,
+   "in": "event",
+   "event": {
+    "id": "ev#6",
+    "seq": 5,
+    "createdAt": "2026-10-26T00:00:01.400Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": "Watching."
+    }
+   }
+  },
+  {
+   "at": 1480,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1560,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_1",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 1560,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_1",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1640,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_1",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 1720,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1800,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_1",
+    "name": "Bash",
+    "input": {
+     "command": "gh run watch"
+    }
+   }
+  },
+  {
+   "at": 1800,
+   "in": "event",
+   "event": {
+    "id": "ev#7",
+    "seq": 6,
+    "createdAt": "2026-10-26T00:00:01.800Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_1",
+     "parentCallId": null,
+     "title": "Bash(gh run watch)",
+     "input": {
+      "command": "gh run watch"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 1840,
+   "out": "call",
+   "n": 6,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#2",
+      "title": "Bash(gh run watch)",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 1880,
+   "out": "result",
+   "n": 6,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 2880,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "is it done yet?",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 2880,
+   "in": "event",
+   "event": {
+    "id": "ev#8",
+    "seq": 7,
+    "createdAt": "2026-10-26T00:00:02.880Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.received",
+    "actor": {
+     "id": "usr_ann",
+     "name": "Ann",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "input": "[Slack: from name-U1 (<@U1>) in #eng, mentions you]\nis it done yet?",
+     "ifBusy": "steer",
+     "delivery": "steered",
+     "interruptedTurnIds": [],
+     "declinedAskIds": [],
+     "messageId": "tn#2",
+     "attachments": [],
+     "surfaceId": "sf_cccccccccccccccc"
+    }
+   }
+  },
+  {
+   "at": 2880,
+   "out": "call",
+   "n": 7,
+   "method": "chat.stopStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#2",
+      "title": "Bash(gh run watch) · continues below ↓",
+      "status": "pending"
+     }
+    ],
+    "session_status": "processing"
+   }
+  },
+  {
+   "at": 2920,
+   "out": "result",
+   "n": 7,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 6041,
+   "out": "call",
+   "n": 8,
+   "method": "chat.startStream",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "recipient_user_id": "U1",
+    "recipient_team_id": "T1",
+    "task_display_mode": "timeline",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(gh run watch) · 4s",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 6081,
+   "out": "result",
+   "n": 8,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.2"
+   }
+  },
+  {
+   "at": 9041,
+   "out": "call",
+   "n": 9,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(gh run watch) · 7s",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 9081,
+   "out": "result",
+   "n": 9,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 10880,
+   "out": "call",
+   "n": 10,
+   "method": "chat.postMessage",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "text": "Still in `Bash(gh run watch)` (9s). I'll read your message when it finishes; start a message with `!!` to stop it now."
+   }
+  },
+  {
+   "at": 10920,
+   "out": "result",
+   "n": 10,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.3"
+   }
+  },
+  {
+   "at": 12041,
+   "out": "call",
+   "n": 11,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(gh run watch) · 10s",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 12081,
+   "out": "result",
+   "n": 11,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 14880,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_1",
+    "ok": true,
+    "output": "completed"
+   }
+  },
+  {
+   "at": 14880,
+   "in": "event",
+   "event": {
+    "id": "ev#9",
+    "seq": 8,
+    "createdAt": "2026-10-26T00:00:14.880Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_1",
+     "parentCallId": null,
+     "title": "Bash(gh run watch)",
+     "output": "completed",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 13080
+    }
+   }
+  },
+  {
+   "at": 14880,
+   "out": "call",
+   "n": 12,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(gh run watch) · 10s · completed",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 14920,
+   "out": "result",
+   "n": 12,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 14960,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 14960,
+   "in": "event",
+   "event": {
+    "id": "ev#10",
+    "seq": 9,
+    "createdAt": "2026-10-26T00:00:14.960Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "turn.steered",
+    "actor": {
+     "id": "usr_ann",
+     "name": "Ann",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "messageSeq": 7
+    }
+   }
+  },
+  {
+   "at": 15040,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 15040,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 15120,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 15200,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#11",
+     "parentCallId": null,
+     "text": "It is done."
+    },
+    "at": 1792972815200,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 15200,
+   "out": "call",
+   "n": 13,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(gh run watch)",
+      "status": "complete",
+      "output": "completed"
+     },
+     {
+      "type": "markdown_text",
+      "text": "It is done."
+     }
+    ]
+   }
+  },
+  {
+   "at": 15240,
+   "out": "result",
+   "n": 13,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 15280,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 15360,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "It is done."
+   }
+  },
+  {
+   "at": 15360,
+   "in": "event",
+   "event": {
+    "id": "ev#12",
+    "seq": 10,
+    "createdAt": "2026-10-26T00:00:15.360Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#11",
+     "parentCallId": null,
+     "text": "It is done."
+    }
+   }
+  },
+  {
+   "at": 15440,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 15520,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
+   }
+  },
+  {
+   "at": 15520,
+   "in": "event",
+   "event": {
+    "id": "ev#13",
+    "seq": 11,
+    "createdAt": "2026-10-26T00:00:15.520Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "usage.recorded",
+    "actor": null,
+    "data": {
+     "model": "claude-opus-5-5",
+     "inputTokens": 1200,
+     "outputTokens": 80,
+     "reasoningTokens": 0,
+     "cachedTokens": 0,
+     "cacheWriteTokens": 0,
+     "costUsd": "0.0123",
+     "firstTokenMs": 1040,
+     "durationMs": null,
+     "usedTokens": 1200,
+     "windowTokens": null
+    }
+   }
+  },
+  {
+   "at": 15520,
+   "in": "event",
+   "event": {
+    "id": "ev#14",
+    "seq": 12,
+    "createdAt": "2026-10-26T00:00:15.520Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "turn.completed",
+    "actor": null,
+    "data": {
+     "text": "Watching.\n\nIt is done.",
+     "durationMs": 15480,
+     "silent": false
+    }
+   }
+  },
+  {
+   "at": 15520,
+   "in": "event",
+   "event": {
+    "id": "ev#15",
+    "seq": 13,
+    "createdAt": "2026-10-26T00:00:15.520Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.status_changed",
+    "actor": null,
+    "data": {
+     "from": "running",
+     "to": "idle"
+    }
+   }
+  },
+  {
+   "at": 15520,
+   "out": "call",
+   "n": 14,
+   "method": "chat.stopStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "blocks": [
+     {
+      "type": "context",
+      "elements": [
+       {
+        "type": "mrkdwn",
+        "text": "default · default · 15s · ctx 1.2k"
+       }
+      ]
+     }
+    ],
+    "session_status": "active"
+   }
+  },
+  {
+   "at": 15560,
+   "out": "result",
+   "n": 14,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  }
+ ]
+}

@@ -101,6 +101,32 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "PUT", path: "/work/repository", op: "work.repository.put", scope: WW, actors: true },
   { method: "GET", path: "/work/repositories", op: "work.repositories", scope: WR, actors: true },
 
+  { method: "POST", path: "/bots", op: "bots.create", scope: W, actors: true },
+  { method: "GET", path: "/bots", op: "bots.list", scope: R, actors: true },
+  // Before `/bots/{bot}`: the first route that fits is taken.
+  { method: "GET", path: "/bots/cards", op: "bots.cards.list", scope: R, actors: true },
+  { method: "GET", path: "/bots/{bot}", op: "bots.get", scope: R, actors: true },
+  { method: "PATCH", path: "/bots/{bot}", op: "bots.update", scope: W, actors: true },
+  { method: "DELETE", path: "/bots/{bot}", op: "bots.delete", scope: W, actors: true },
+  { method: "POST", path: "/bots/{bot}/conversations/{key}/messages", op: "bots.messages.send", scope: W, actors: true },
+  { method: "GET", path: "/bots/{bot}/conversations", op: "bots.conversations.list", scope: R, actors: true },
+  { method: "GET", path: "/bots/{bot}/conversations/{key}", op: "bots.conversations.get", scope: R, actors: true },
+  { method: "PUT", path: "/bots/{bot}/conversations/{key}", op: "bots.conversations.put", scope: W, actors: true },
+  { method: "GET", path: "/bots/{bot}/events", op: "bots.events", scope: R, actors: true },
+  { method: "GET", path: "/bots/{bot}/needs", op: "bots.needs.list", scope: R, actors: true },
+  { method: "POST", path: "/bots/{bot}/needs/{need}/answer", op: "bots.needs.answer", scope: W, actors: true },
+  { method: "GET", path: "/bots/{bot}/doc", op: "bots.doc.get", scope: R, actors: true },
+  { method: "PUT", path: "/bots/{bot}/doc", op: "bots.doc.put", scope: W, actors: true },
+  { method: "GET", path: "/bots/{bot}/uses", op: "bots.uses.list", scope: R, actors: true },
+  { method: "GET", path: "/bots/{bot}/card", op: "bots.card", scope: R, actors: true },
+  { method: "GET", path: "/bots/{bot}/grants", op: "bots.grants.list", scope: R, actors: true },
+  { method: "PUT", path: "/bots/{bot}/grants/{kind}/{id}", op: "bots.grants.put", scope: W, actors: true },
+  { method: "DELETE", path: "/bots/{bot}/grants/{kind}/{id}", op: "bots.grants.delete", scope: W, actors: true },
+  { method: "POST", path: "/bots/{bot}/publish", op: "bots.publish", scope: W, actors: true },
+  { method: "POST", path: "/bots/{bot}/tell", op: "bots.tell", scope: W, actors: true },
+  { method: "GET", path: "/bots/{bot}/slack", op: "bots.slack.get", scope: R, actors: true },
+  { method: "POST", path: "/bots/{bot}/slack", op: "bots.slack.add", scope: W, actors: true },
+  { method: "DELETE", path: "/bots/{bot}/slack", op: "bots.slack.remove", scope: W, actors: true },
   { method: "GET", path: "/schedules", op: "schedules.listAll", scope: R, actors: true },
   { method: "GET", path: "/sessions", op: "list", scope: R, actors: true },
   { method: "POST", path: "/sessions", op: "create", scope: W, actors: true },
@@ -146,6 +172,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "POST", path: "/sessions/{sessionId}/attachments/{attachmentId}/complete", op: "attachments.complete", scope: W, actors: true },
   { method: "POST", path: "/sessions/{sessionId}/attachments/{attachmentId}/fail", op: "attachments.fail", scope: W, actors: true },
   { method: "GET", path: "/sessions/{sessionId}/attachments/{attachmentId}/url", op: "attachments.url", scope: R, actors: true },
+  // A file sent in Slack, to the session's own machine by the pass its delivery carried (slack-file.ts); not in the public docs.
+  { method: "POST", path: "/sessions/{sessionId}/slack-file", op: "attachments.slack", scope: R },
   // A connection ask in the app (work 080): the caller's connections for a service, and a grant of one.
   { method: "GET", path: "/sessions/{sessionId}/connections/{service}", op: "connections.session.get", scope: R },
   { method: "POST", path: "/sessions/{sessionId}/connections/{service}", op: "connections.session.grant", scope: W },
@@ -159,12 +187,12 @@ export const API_ROUTES: readonly ApiRoute[] = [
 ];
 
 /** The ops a mutation's route answers with (`matchApiRoute`), and their scope: every one writes work. */
-const MUTATION_OPS = ["mutate", "work.merge", "work.revert"] as const;
+const MUTATION_OPS = ["mutate", "work.merge", "work.revert", "work.ask"] as const;
 
 const SPLIT = API_ROUTES.map((route) => ({ route, parts: route.path.split("/").filter(Boolean) }));
 
 /** The path's parameters a handler reads by name, from `args`. */
-export const ARGS: ReadonlySet<string> = new Set(["sid", "rev", "scheduleId", "runId"]);
+export const ARGS: ReadonlySet<string> = new Set(["sid", "rev", "scheduleId", "runId", "bot", "key", "need", "kind", "id"]);
 
 /** A path id's shape, by its argument's name: a malformed one is `not_found`. */
 export const PATH_ID: Record<string, (value: string) => boolean> = {
@@ -188,13 +216,13 @@ export const PATH_ID: Record<string, (value: string) => boolean> = {
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._~:-]{0,199}$/;
 
 /**
- * A path's segments, raw and decoded once; null when one is malformed. A literal matches its raw segment and a
+ * A path's segments, raw and decoded once, `plain` when SEGMENT has it; null when one is empty or cannot be decoded. A literal matches its raw segment and a
  * parameter takes the decoded one, so `/liv%65` or `/service%2Dconnections` is no route, as it is to api-edge and to
  * the handler behind it, while an escaped id (`T1%3AC1%3A1.2`) is handed on as `T1:C1:1.2`.
  */
-function segmentsOf(suffix: string): { raw: string; value: string }[] | null {
+function segmentsOf(suffix: string): { raw: string; value: string; plain: boolean }[] | null {
   if (!suffix.startsWith("/")) return null;
-  const segments: { raw: string; value: string }[] = [];
+  const segments: { raw: string; value: string; plain: boolean }[] = [];
   for (const raw of suffix.slice(1).split("/")) {
     let value: string;
     try {
@@ -202,8 +230,8 @@ function segmentsOf(suffix: string): { raw: string; value: string }[] | null {
     } catch {
       return null;
     }
-    if (!SEGMENT.test(value)) return null;
-    segments.push({ raw, value });
+    if (value === "") return null;
+    segments.push({ raw, value, plain: SEGMENT.test(value) });
   }
   return segments;
 }
@@ -218,11 +246,11 @@ const decodedOf = (args: Record<string, string>): Record<string, string> =>
 export function matchApiRoute(method: string, suffix: string): Route | null {
   const segments = segmentsOf(suffix);
   if (!segments) return null;
-  if (segments[0]!.raw === "work") {
+  if (segments[0]!.raw === "work" && segments.every((s) => s.plain)) {
     const found = matchMutation(method, suffix);
     const mutation = found && { ...found, args: decodedOf(found.args) };
-    // GitHub's first, then Org's: a route of its own (result-merge.ts), `work.merge` or `work.revert`.
-    if (mutation && EDGE_MUTATIONS.has(mutation.name)) return { op: `work.${mutation.name.split(".")[1]!}`, sub: mutation.args.resultId! };
+    // Another service first, then Org's: a route of its own, `work.merge` or `work.revert` (result-merge.ts), or `work.ask` (bot-ask.ts).
+    if (mutation && EDGE_MUTATIONS.has(mutation.name)) return { op: `work.${mutation.name.split(".")[1]!}`, sub: (mutation.args.resultId ?? mutation.args.sid)! };
     if (mutation) return { op: "mutate", ...mutation };
   }
   for (const { route, parts } of SPLIT) {
@@ -232,7 +260,12 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
     let same = true;
     for (let i = 0; same && i < parts.length; i++) {
       const part = parts[i]!;
-      const { raw, value } = segments[i]!;
+      const { raw, value, plain } = segments[i]!;
+      // A conversation's key is a client's own word: one that is none is told so (bot-routes.ts), and goes nowhere else.
+      if (!plain && part !== "{key}") {
+        same = false;
+        continue;
+      }
       if (!part.startsWith("{")) same = part === raw;
       else if (part === "{sessionId}") found.sessionId = value;
       else if (ARGS.has(part.slice(1, -1))) (args ??= {})[part.slice(1, -1)] = value;

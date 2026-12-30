@@ -17,12 +17,9 @@ export interface SessionCreated {
 }
 
 export function createdOf(spec: SessionSpec): SessionCreated {
-  const slack = spec.channel
-    ? { teamId: spec.teamId ?? null, channelId: spec.channel, channelName: null, threadTs: spec.threadTs ?? null, url: null }
-    : null;
   return {
     title: spec.title,
-    origin: { type: spec.origin?.type ?? (slack ? 'slack' : 'api'), client: spec.origin?.client ?? null, slack },
+    origin: { type: spec.origin.type, client: spec.origin.client ?? null, slack: spec.origin.slack ?? null },
     settings: { model: spec.model ?? null, effort: spec.effort ?? null, mode: spec.mode, speed: spec.speed ?? null },
   };
 }

@@ -6,6 +6,7 @@ import { addNote } from "../needs.js";
 import { Validator, type Schema } from "@cfworker/json-schema";
 // The review summary's schema, emitted from its definition in the SDK (sdks/typescript/src/computer/review.ts).
 import reviewSchema from "../../../../../../sdks/typescript/schema/review.v1.json" with { type: "json" };
+import { heldAudience } from "../conversations.js";
 import { readSession } from "../records.js";
 import { raised } from "../schedule-result.js";
 import { runOnEvent } from "../schedules.js";
@@ -57,8 +58,8 @@ const resultAdd: MutationFn = (tx, p, args) => {
     );
     // R20: a pull request waiting on the person is a note on its thread, whether or not the agent says so.
     if (kind === "pr" && s.done_at === null) {
-      addNote(tx, { sessionId: sid, what: `Pull request: ${title ?? ref}`.slice(0, 500), resultId, audience: s.audience });
-      tx.occurFor("thread.ready", s, byFor(p, args));
+      addNote(tx, { sessionId: sid, what: `Pull request: ${title ?? ref}`.slice(0, 500), resultId, audience: heldAudience(s) });
+      tx.occurFor("thread.ready", { id: sid, audience: heldAudience(s) }, byFor(p, args));
     }
     // A thread with a result is a thing (design 026 5.9).
     tx.thing(sid);

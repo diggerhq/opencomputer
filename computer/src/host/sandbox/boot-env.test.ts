@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { IMAGE_ENV } from '../../../contracts/host/session-env.js';
 import { RUNNER_ENV } from '../../runner-env.js';
 import { BOOT_ENV, HOST_ONLY, bootEnv } from './boot-env.js';
 
@@ -13,6 +14,12 @@ describe('boot.env', () => {
     const both = [...BOOT_ENV, ...HOST_ONLY] as string[];
     expect(new Set(both).size).toBe(both.length);
     expect([...both].sort()).toEqual([...RUNNER_ENV].sort());
+  });
+
+  it("the image's variables are the list a bot's secrets are refused by", () => {
+    const file = readFileSync(new URL('../../../deploy/image/Containerfile', import.meta.url), 'utf8');
+    const set = [...file.matchAll(/^ENV ((?:.*\\\n)*.*)$/gm)].flatMap(([, body]) => [...body.matchAll(/(?:^|\s)([A-Za-z_]\w*)=/g)].map((m) => m[1]));
+    expect(set.sort()).toEqual([...IMAGE_ENV].sort());
   });
 
   it('a shell reads back exactly what was written', () => {

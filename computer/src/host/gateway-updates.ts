@@ -6,25 +6,31 @@
 // Invariants:
 // - Credentials live in memory only and reach runners over their sockets,
 //   shaped per session by `forRunner` (model-access.ts: Slack's, plus the
-//   session's model, never a model credential); a spare's as key ''.
-// - A multi-workspace gateway's welcome has only the shared agent credentials
-//   (each delivery brings its workspace's Slack installation): its empty Slack
-//   values must not replace live runners' after a host reconnect.
+//   session's model, never a model credential); a spare's as session ''.
+// - A welcome or a refresh with no Slack credentials (the gateway could not
+//   read them) goes to live runners like any other, for their model; they
+//   keep the token they have (runner/main.ts `applyCredentials`).
 // - A `people` update reaches a running session's commits (its owner's name
 //   and email) and warms new members' workspaces before their first mention.
+//   It says whose directory is whose and how their commits are signed, never
+//   who owns a session: a person is matched by directory, and the owner keeps
+//   the ids and rights its spec gave it.
 
 import type net from 'node:net';
-import type { GatewayToHost, HostCredentials, HostToRunner, Person } from '../protocol.js';
+import type { HostCredentials, HostToRunner, Owner, Person } from '../protocol.js';
+import type { GatewayToHost } from '../gateway-protocol.js';
 import { send } from '../ipc.js';
 import { log } from '../log.js';
+import { type Receiver, sendCredentials } from './runner-credentials.js';
+import type { SessionNames } from './session-index.js';
 
 export interface UpdateTargets {
   /** The sessions' runners. */
-  runners(): Iterable<{ key: string; sock: net.Socket; owner?: Person }>;
+  runners(): Iterable<Receiver & { owner?: Owner }>;
   /** The pool's spares. */
   spares(): Iterable<{ sock: net.Socket }>;
-  /** Credentials as `key`'s runner gets them. */
-  forRunner(key: string, c: HostCredentials): HostCredentials | undefined;
+  /** Credentials as the session's runner gets them. */
+  forRunner(s: SessionNames, c: HostCredentials): HostCredentials | undefined;
   /** Spares start once there is a model route to park with. */
   fillPool(): void;
   /** A member the gateway just learned: prepare their workspace (a no-op without workspaces). */
@@ -38,8 +44,8 @@ type People = Extract<GatewayToHost, { t: 'people' }>;
 export function gatewayUpdates(o: UpdateTargets) {
   let creds: HostCredentials | undefined;
   let people: Person[] = [];
-  const push = (r: { key: string; sock: net.Socket }, c: HostCredentials) =>
-    send(r.sock, { t: 'credentials', credentials: o.forRunner(r.key, c)! } satisfies HostToRunner);
+  const push = (r: Receiver, c: HostCredentials) =>
+    sendCredentials(r, o.forRunner(r, c));
 
   return {
     get creds() {
@@ -51,8 +57,8 @@ export function gatewayUpdates(o: UpdateTargets) {
     welcome(m: Welcome) {
       creds = m.credentials;
       people = m.people;
-      if (creds.slackBotToken) for (const r of o.runners()) push(r, creds);
-      for (const r of o.spares()) push({ key: '', sock: r.sock }, creds);
+      for (const r of o.runners()) push(r, creds);
+      for (const r of o.spares()) push({ sessionId: '', sock: r.sock }, creds);
       o.fillPool();
     },
     credentials(m: Credentials) {
@@ -60,18 +66,20 @@ export function gatewayUpdates(o: UpdateTargets) {
       const spares = [...o.spares()];
       log.info(`credentials refreshed by the gateway; forwarding to ${[...o.runners()].length + spares.length} runner(s)`);
       for (const r of o.runners()) push(r, creds);
-      for (const r of spares) push({ key: '', sock: r.sock }, creds);
+      for (const r of spares) push({ sessionId: '', sock: r.sock }, creds);
       o.fillPool();
     },
     peopleChanged(m: People) {
-      const known = new Set(people.map((p) => p.slackUserId));
-      const added = m.people.filter((p) => !known.has(p.slackUserId));
+      const known = new Set(people.map((p) => p.dir));
+      const added = m.people.filter((p) => !known.has(p.dir));
       people = m.people;
       for (const r of o.runners()) {
-        const p = r.owner && m.people.find((p) => p.slackUserId === r.owner!.slackUserId);
-        if (!p || (p.gitName === r.owner!.gitName && p.gitEmail === r.owner!.gitEmail)) continue;
-        r.owner = p;
-        send(r.sock, { t: 'owner', owner: p } satisfies HostToRunner);
+        const { owner } = r;
+        if (!owner) continue;
+        const p = m.people.find((p) => p.dir === owner.dir); // the folder and its commits only: never who owns the session
+        if (!p || (p.gitName === owner.gitName && p.gitEmail === owner.gitEmail)) continue;
+        r.owner = { ...owner, name: p.name ?? owner.name, email: p.email ?? owner.email, gitName: p.gitName, gitEmail: p.gitEmail };
+        send(r.sock, { t: 'owner', owner: r.owner } satisfies HostToRunner);
       }
       for (const p of added) o.prepare(p);
     },

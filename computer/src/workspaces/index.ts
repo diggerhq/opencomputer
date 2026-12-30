@@ -28,6 +28,7 @@
 // The git sequences themselves are the scripts bin/ws-*.sh (script-runner.ts).
 
 export * from './definition.js';
+export { definitionOf, definitionText } from './bot-definition.js';
 export { configureAsRunner, mkdir as mkdirAsRunner } from './as-runner.js';
 export {
   ensureWorkspace, type FetchTrigger, forkDir, observeWorkspaces, personRoot, prepareInBackground, safeKey, useScripts, workspaceDir,

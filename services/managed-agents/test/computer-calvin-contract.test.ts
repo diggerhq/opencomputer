@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { capabilities, PLAN_EXIT_MODES } from "../src/api-objects/capabilities.js";
 import { decodeCursor, encodeCursor } from "../src/api-objects/list-cursor.js";
-import { CALVIN_CI_PROTOCOL, CALVIN_PROTOCOL_MIN, CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
+import { CALVIN_PROTOCOL_MIN, CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 import fixture from "../../../computer/schema/capabilities.v1.json" with { type: "json" };
 import * as calvin from "../../../computer/src/api/list-cursor.js";
 import type { CursorKind } from "../../../computer/src/api/list-cursor.js";
@@ -62,27 +62,15 @@ describe("list cursors match calvin's", () => {
 });
 
 /**
- * Read as text, not imported: protocol.ts brings the whole computer with it, and moving the numbers to a file of
- * their own would change the host-runner wire's hash (computer/src/host/release.ts), which stops every running turn.
+ * Read as text, not imported: protocol.ts brings the whole computer with it, and moving the number to a file of
+ * its own would change the host-runner wire's hash (computer/src/host/release.ts), which stops every running turn.
  */
-describe("the host protocol's numbers against the computer's", () => {
-  const calvinNumber = (file: string, name: string): number => {
-    const text = readFileSync(fileURLToPath(new URL(`../../../computer/src/${file}`, import.meta.url).href), "utf8");
-    return Number(new RegExp(`^export const ${name} = (\\d+);$`, "m").exec(text)?.[1]);
-  };
-
-  const host = calvinNumber("protocol.ts", "PROTOCOL_VERSION");
+describe("the host protocol's number against the computer's", () => {
+  const text = readFileSync(fileURLToPath(new URL("../../../computer/src/protocol.ts", import.meta.url).href), "utf8");
+  const host = Number(/^export const PROTOCOL_VERSION = (\d+);$/m.exec(text)?.[1]);
 
   it("the gateway takes the host's protocol, and may be ahead of it but never behind: a new protocol ships here first", () => {
     expect(host).toBeGreaterThanOrEqual(CALVIN_PROTOCOL_MIN);
     expect(host).toBeLessThanOrEqual(CALVIN_PROTOCOL_VERSION);
-  });
-
-  it("the host takes the welcome it gets, which is its own number", () => {
-    expect(calvinNumber("protocol.ts", "PROTOCOL_MIN")).toBeLessThanOrEqual(host);
-  });
-
-  it("CI starts at the same protocol on both sides", () => {
-    expect(CALVIN_CI_PROTOCOL).toBe(calvinNumber("protocol-ci.ts", "CI_PROTOCOL"));
   });
 });

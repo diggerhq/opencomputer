@@ -14,7 +14,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
 import '@/index.css'
-import type { Host } from './host'
+import { atHome, type Host } from './host'
 import { SurfaceContext, useList, useS, useSurface } from './hooks'
 import {
   createSurface,
@@ -33,6 +33,7 @@ import { AppUpdatePill } from './ui/AppUpdatePill'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
+import { Bots } from './ui/Bots'
 import { Scheduled } from './ui/Scheduled'
 import { HomeAndNew } from './ui/HomeAndNew'
 import { ThreadPane } from './ui/ThreadPane'
@@ -110,6 +111,17 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
   useEffect(() => {
     if (ready) surface.host.ready?.()
   }, [ready, surface])
+  // Which of the person's bots are published is the API's to say, not the feed's: asked again when they have another.
+  const bots = useS((s) =>
+    [...s.rows.session.values()]
+      .filter((t) => t.bot && t.owner.id === s.me)
+      .map((t) => t.id)
+      .sort()
+      .join(' '),
+  )
+  useEffect(() => {
+    if (bots) void surface.readBots()
+  }, [bots, surface])
   // The dashboard's theme (`.dark` on <html>), so the two toggles agree.
   const { dark, setDark } = useTheme()
 
@@ -123,7 +135,7 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
     document.title = `${marked ? '● ' : ''}OpenComputer`
   }, [marked])
 
-  const home = !loc.thread && !loc.scheduled
+  const home = atHome(loc)
   const me = surface.host.name ?? ''
   const web = surface.host.platform === 'web'
 
@@ -274,17 +286,22 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
               </aside>
               <main
                 className="relative flex min-w-0 flex-1"
-                data-mode={home ? 'home' : loc.thread ? 'thread' : 'scheduled'}
+                data-mode={home ? 'home' : loc.thread ? 'thread' : loc.bots ? 'bots' : 'scheduled'}
               >
                 <section
                   className="@container flex min-w-0 flex-1 flex-col overflow-hidden"
                   id="thread"
                 >
                   {ready && loc.thread && (
-                    <ThreadPane key={loc.thread} sid={loc.thread} />
+                    <ThreadPane
+                      key={loc.thread}
+                      sid={loc.thread}
+                      settings={loc.settings}
+                    />
                   )}
                   {ready && home && <Home />}
                   {ready && !loc.thread && loc.scheduled && <Scheduled />}
+                  {ready && !loc.thread && loc.bots && <Bots />}
                 </section>
                 {loc.result && (
                   <Suspense fallback={null}>

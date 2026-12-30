@@ -12,9 +12,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { atOnce } from '../phone/nav'
 import { PHONE } from '../phone/use-phone'
-import { nameOf, pinsOf, scheduledView, threadsOf, threadView, underView, type ListView, type ThreadView } from '../store/views'
+import { isUnfinished, publishedAs } from '../store/bot-calls'
+import { nameOf, pinsOf, scheduledView, teamView, threadsOf, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
 import { Hint } from './Acts'
@@ -24,7 +24,8 @@ import { Mk, TitleMk } from './Mark'
 import { keepItem, markDone, mayPin } from './thread-acts'
 import { useConfirm } from './use-confirm'
 import { MenuItems, type MenuItem } from './MenuButton'
-import { startThread } from './start-thread'
+import { NewBot } from './NewBot'
+import { A_BOT } from './start-thread'
 
 // S1, design 026 4.1: the list. Bots, then Threads (things and loose threads together, a
 // thing's mark a square), then the Earlier and Done folds, each in `position` order, drawn as one virtual list so a long Earlier
@@ -35,8 +36,10 @@ const ROW =
   'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40'
 // A section's label: furniture, quieter than the rows it heads.
 const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
-const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-2 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover phone:min-h-11'
+// What is pressed in the list and is no thread: a fold, the way to a page. Lit while its page is open.
+const GOES = 'hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover rounded-md outline-none'
+const LIT = 'bg-row-selected text-strong'
+const FOLD = cn(GOES, 'text-muted-foreground flex w-full items-center gap-2 px-2.5 text-left text-meta phone:min-h-11')
 const WH = 'text-faint flex-none text-xs tabular-nums'
 
 // The list's geometry, from one dot. Every row's mark is the same size, whatever
@@ -239,7 +242,7 @@ function RowDone({ t, right }: { t: ThreadView; right: number }) {
     </>
   )
 }
-const canDone = (t: ThreadView) => !t.done && !t.bot
+const canDone = (t: ThreadView) => !t.done && !t.bot && !t.shared
 
 // What a row offers under the pointer, other than its link, placed from the right by its own room.
 const ACT =
@@ -333,8 +336,12 @@ function RowMenu() {
 
 // A top-level thread: its mark, its name, and one line of where it is. A thing
 // with threads under it has a chevron that shows them.
+// One bot, two names: the one it was published from says which it is.
+const useRowName = (t: ThreadView): string => useS((s) => (!t.bot ? t.title : isUnfinished(s.bots[t.id]) ? `${t.title} · not finished` : publishedAs(s.bots, t.id) ? `${t.title} · only you` : t.title))
+
 function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: boolean; dim?: boolean }) {
   const surface = useSurface()
+  const name = useRowName(t)
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
   const drag = useDrag(t.id)
@@ -380,7 +387,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           )}
           onPointerEnter={whole}
         >
-          {t.title}
+          {name}
         </span>
         {line && (
           <span className="text-muted-foreground block truncate text-xs leading-[1.0625rem]">
@@ -420,6 +427,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
 // A thread under a thing, one line, indented by how deep it is.
 function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
   const surface = useSurface()
+  const name = useRowName(t)
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
   const drag = useDrag(t.id)
@@ -445,7 +453,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
         style={over((surface.canLink ? LINK : 0) + (canDone(t) ? DONE : 0))}
         onPointerEnter={whole}
       >
-        {t.title}
+        {name}
       </span>
       {canDone(t) && <RowDone t={t} right={surface.canLink ? 32 : 10} />}
       <RowLink id={t.id} />
@@ -455,8 +463,38 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
 
 // A thread in a fold (Earlier, Done, finished): its name and when. Its title
 // stands on the column of the fold's label, its mark in the column before it.
+// A teammate's thread in Team (work 221): quiet, with whose it is in place of a mark, as it is theirs to answer.
+function MateRow({ t }: { t: ThreadView }) {
+  const surface = useSurface()
+  const sel = useS((s) => s.loc.thread === t.id)
+  const owner = t.session.owner
+  const who = owner.name || owner.email || 'A teammate'
+  const initials = who.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join('')
+  return (
+    <Pressable
+      className={cn(ROW, 'text-muted-foreground h-7 phone:h-11')}
+      style={{ paddingLeft: markAt(1) }}
+      data-nav={`thread:${t.id}`}
+      data-sel={sel || undefined}
+      onClick={() => surface.openThread(t.id)}
+    >
+      <span
+        title={who}
+        className="bg-muted text-faint -ml-0.5 flex size-4 shrink-0 items-center justify-center rounded-full text-3xs font-medium"
+      >
+        {initials}
+      </span>
+      <span className="min-w-0 flex-1 truncate" onPointerEnter={whole}>
+        {t.title}
+      </span>
+      <span className={WH}>{when(t.session.lastActiveAt)}</span>
+    </Pressable>
+  )
+}
+
 function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: number; guides?: number; on?: number }) {
   const surface = useSurface()
+  const name = useRowName(t)
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
   const finished = t.mark === 'finished'
@@ -477,7 +515,7 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
       <Mk mark={finished ? 'finished' : null} className={cn(DOT_CLASS, !finished && QUIET)} />
       {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
       <span className="min-w-0 flex-1 truncate" title={outcome} onPointerEnter={outcome ? undefined : whole}>
-        {t.title}
+        {name}
       </span>
       {/* The link takes the date's place under the pointer. */}
       <span className={cn(WH, surface.canLink && 'transition-opacity duration-100 group-hover/row:opacity-0')}>
@@ -488,14 +526,23 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
   )
 }
 
-// Its bots' label, with the way to one more. There with no bots too, as that is where a person finds out that
-// there can be one: it then says what a bot is, and its "+" shows without the pointer.
+// Its bots' label, with the way to one more: its "+" opens New bot, which says what a bot is for and offers kinds to
+// start from. There with no bots too, as that is where a person finds out that there can be one: it then says what a
+// bot is, and its "+" shows without the pointer.
 function BotsLabel({ none }: { none: boolean }) {
   const surface = useSurface()
-  const phone = useIsPhone()
+  const on = useS((s) => s.loc.bots)
+  const [making, setMaking] = useState(false)
   const label = (
     <div className={cn(SEC, 'group/sec relative')}>
-      Bots
+      {/* The way to the page of them. No `data-nav`: J and K go through threads. */}
+      <Pressable
+        aria-current={on ? 'page' : undefined}
+        className={cn(GOES, 'relative -mx-1.5 -my-0.5 px-1.5 py-0.5 phone:after:absolute phone:after:-inset-x-2.5 phone:after:-inset-y-3', on && LIT)}
+        onClick={() => surface.openBots()}
+      >
+        Bots
+      </Pressable>
       <Hint label="New bot">
         <Button
           variant="ghost"
@@ -506,32 +553,59 @@ function BotsLabel({ none }: { none: boolean }) {
             !none && 'opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 phone:opacity-100 [@media(hover:none)]:opacity-100',
           )}
           aria-label="New bot"
-          onClick={() => startThread(surface, phone ? atOnce : undefined, true)}
+          onClick={() => setMaking(true)}
         >
           {I.plus}
         </Button>
       </Hint>
+      {making && <NewBot close={() => setMaking(false)} />}
     </div>
   )
   if (!none) return label
   return (
     <>
       {label}
-      <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">A bot looks after something for you.</p>
+      <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">{A_BOT}</p>
     </>
   )
 }
 
 const PinnedLabel = () => <div className={SEC}>Pinned</div>
 
-function ThreadsLabel() {
+function ThreadsLabel({ flip }: { flip: boolean }) {
   const surface = useSurface()
   // Dropped here, a thread goes out to the top.
   const drop = useDrop(null, (sid) => surface.place(sid, null))
   return (
-    <div className={cn(SEC, 'rounded-md', drop.over && 'bg-row-selected')} {...drop.props}>
-      Threads
+    <div className={cn(SEC, 'flex items-center rounded-md', drop.over && 'bg-row-selected')} {...drop.props}>
+      <span className="flex-1">Threads</span>
+      {flip && <ListFlip />}
     </div>
+  )
+}
+
+// Mine is the person's own threads; Team adds teammates' threads below them (work 221). Kept per device.
+function ListFlip() {
+  const surface = useSurface()
+  const mode = useS((s) => s.listMode)
+  const opt = (m: 'mine' | 'team', label: string) => (
+    <Pressable
+      type="button"
+      aria-pressed={mode === m}
+      className={cn(
+        'rounded px-1.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        mode === m ? 'bg-row-selected text-strong' : 'hover:text-muted-foreground',
+      )}
+      onClick={() => surface.setListMode(m)}
+    >
+      {label}
+    </Pressable>
+  )
+  return (
+    <span className="-my-0.5 flex gap-0.5" role="group" aria-label="Show">
+      {opt('mine', 'Mine')}
+      {opt('team', 'Team')}
+    </span>
   )
 }
 
@@ -544,7 +618,7 @@ function Scheduled({ n }: { n: number }) {
     <Pressable
       data-nav="scheduled"
       aria-current={on ? 'page' : undefined}
-      className={cn(FOLD, 'h-8 phone:h-11', on && 'bg-row-selected text-strong')}
+      className={cn(FOLD, 'h-8 phone:h-11', on && LIT)}
       style={{ paddingLeft: chevAt(1) }}
       onClick={() => surface.openScheduled()}
     >
@@ -558,7 +632,7 @@ function Scheduled({ n }: { n: number }) {
 type Row =
   | { kind: 'bots'; key: string; none: boolean }
   | { kind: 'pinned'; key: string }
-  | { kind: 'threads'; key: string }
+  | { kind: 'threads'; key: string; flip: boolean }
   | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; apart: boolean; dim?: boolean }
   | { kind: 'kid'; key: string; t: ThreadView; kids: boolean }
   | { kind: 'finished'; key: string; parent: string; n: number; depth: number; open: boolean }
@@ -567,6 +641,8 @@ type Row =
   | { kind: 'more'; key: string; n: number; what: 'earlier' | 'done' }
   | { kind: 'gap'; key: string }
   | { kind: 'scheduled'; key: string; n: number }
+  | { kind: 'team'; key: string; none: boolean }
+  | { kind: 'mate'; key: string; t: ThreadView }
 
 type Shown = {
   rows: Rows
@@ -578,6 +654,7 @@ type Shown = {
   doneOpen: boolean
   more: unknown
   doneNext: unknown
+  team: boolean
 }
 
 function rowsOf(list: ListView, s: Shown): Row[] {
@@ -610,8 +687,14 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   if (list.pinned.length) rows.push({ kind: 'pinned', key: 'sec:pinned' })
   for (const t of list.pinned) top(t, !t.thing)
   const threads = threadsOf(list)
-  if (threads.length) rows.push({ kind: 'threads', key: 'sec:threads' })
+  // The Mine/Team flip is on the Threads label, there with no thread of one's own too, so Team can be found.
+  rows.push({ kind: 'threads', key: 'sec:threads', flip: true })
   for (const t of threads) top(t, !t.thing)
+  if (s.team) {
+    const mates = teamView(s.rows, s.me)
+    rows.push({ kind: 'team', key: 'sec:team', none: !mates.length })
+    for (const t of mates) rows.push({ kind: 'mate', key: `m:${t.id}`, t })
+  }
   rows.push({ kind: 'gap', key: 'gap:scheduled' }, { kind: 'scheduled', key: 'scheduled', n: scheduledView(s.rows, s.me).length })
   if (list.earlier.length + list.earlierMore + list.done.length + list.doneMore) rows.push({ kind: 'gap', key: 'gap' })
   const earlier = list.earlier.length + list.earlierMore
@@ -650,6 +733,8 @@ function sizeOf(r: Row): number {
     case 'pinned':
     case 'threads':
       return 36
+    case 'team':
+      return r.none ? 60 : 36
     case 'bots':
       return r.none ? 60 : 36
     case 'gap':
@@ -722,6 +807,7 @@ export function List() {
     doneOpen: useS((s) => s.doneOpen),
     more: useS((s) => s.earlierNext),
     doneNext: useS((s) => s.doneNext),
+    team: useS((s) => s.listMode === 'team'),
   }
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
@@ -779,7 +865,7 @@ export function List() {
       case 'pinned':
         return <PinnedLabel />
       case 'threads':
-        return <ThreadsLabel />
+        return <ThreadsLabel flip={r.flip} />
       case 'gap':
         return <div className="h-2.5" />
       case 'top':
@@ -790,6 +876,15 @@ export function List() {
         )
       case 'kid':
         return <KidRow t={r.t} kids={r.kids} on={on} />
+      case 'team':
+        return (
+          <>
+            <div className={SEC}>Team</div>
+            {r.none && <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">Threads your teammates share show here.</p>}
+          </>
+        )
+      case 'mate':
+        return <MateRow t={r.t} />
       case 'old':
         return <OldRow t={r.t} depth={r.depth} guides={r.guides} on={on} />
       case 'finished':

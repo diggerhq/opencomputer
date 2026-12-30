@@ -36,6 +36,8 @@ op=$1 home=$2
 IFS= read -r url || url=
 case $url in https://*) ;; *) ws_failed history "no URL"; exit 0 ;; esac
 tgz=$ws_tmp/history.tgz
+nl='
+'
 turn_url= index=
 if [ "$op" = push ]; then
   IFS= read -r turn_url || turn_url=
@@ -52,10 +54,12 @@ push_turn() {
   : >"$ws_tmp/new"
   # shellcheck disable=SC2086
   for d in $list; do
-    (cd "$home" && find "$d" -type f) || return 0
+    # Not a path with a line break: it is two lines here, the second a path of its own.
+    (cd "$home" && LC_ALL=C find "$d" -type f ! -path "*$nl*") || return 0
   done >"$ws_tmp/files"
   while IFS= read -r f; do
-    case $f in *[[:space:]]*) continue ;; esac
+    case $f in *[[:space:]]*) continue ;; .claude/projects/* | .calvin/codex/*) ;; *) continue ;; esac
+    [ -f "$home/$f" ] || continue
     size=$(wc -c <"$home/$f" | tr -d ' ')
     sum=$(head -c "$size" "$home/$f" | sha256sum | cut -d' ' -f1)
     printf '%s %s %s\n' "$size" "$sum" "$f" >>"$ws_tmp/new"
@@ -75,21 +79,37 @@ push_turn() {
   ws_ok turn "$(wc -c <"$ws_tmp/turn.tgz" | tr -d ' ')" "$(base64 -w0 <"$ws_tmp/new")"
 }
 
-# The transcript directories of this home that hold something, relative to it.
+# The transcript directories of this home that hold something, relative to it. A session names what is in its home:
+# only a Codex home's own name (24 hex digits, codex-home.ts) is taken, so none is a pattern, two words or an option.
 transcripts() {
   for d in "$home"/.claude/projects "$home"/.calvin/codex/*/sessions; do
+    d_=${d#"$home"/.calvin/codex/}
+    case ${d_%/sessions} in "$d") ;; *[!0-9a-f]*) continue ;; ????????????????????????) ;; *) continue ;; esac
     [ -d "$d" ] && [ ! -L "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ] && printf '%s\n' "${d#"$home"/}"
   done
   return 0
 }
 
+# linked: prints the first link on the way to the transcripts. Through one, another directory would be saved as this
+# conversation's, or written on a pull. What is linked inside them stays a link in the archive.
+linked() {
+  for d in "$home"/.claude "$home"/.claude/projects "$home"/.calvin "$home"/.calvin/codex \
+    "$home"/.calvin/codex/???????????????????????? "$home"/.calvin/codex/????????????????????????/sessions; do
+    [ -L "$d" ] || continue
+    printf '%s' "${d#"$home"/}"
+    return 0
+  done
+  return 1
+}
+if link=$(linked); then ws_failed history "$link is a link; left as it is"; exit 0; fi
+
 case $op in
 push)
   list=$(transcripts)
   [ -n "$list" ] || { printf 'history\tnone\n'; exit 0; }
-  # The names are .claude/projects and .calvin/codex/<hex>/sessions: no spaces, safe unquoted.
+  # The names are .claude/projects and .calvin/codex/<24 hex>/sessions (transcripts): no spaces, safe unquoted.
   # shellcheck disable=SC2086
-  ws_in "$home" tar -czf "$tgz" $list || { ws_failed history "tar: $(ws_why 'failed')"; exit 0; }
+  ws_in "$home" tar -czf "$tgz" -- $list || { ws_failed history "tar: $(ws_why 'failed')"; exit 0; }
   ws_in "$ws_tmp" curl -fsS --retry 2 --max-time 300 -H 'Content-Type: application/gzip' --upload-file "$tgz" "$url" -o /dev/null ||
     { ws_failed history "upload: $(ws_why 'failed')"; exit 0; }
   ws_ok history "$(wc -c <"$tgz" | tr -d ' ')"

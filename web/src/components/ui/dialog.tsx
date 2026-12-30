@@ -4,6 +4,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { XIcon } from 'lucide-react'
+import { useReturnFocus } from '@/components/ui/return-focus'
 import { shouldKeepParentOpenForFloatingLayer } from '@/components/ui/floating-layer'
 
 // A portaled Select/dropdown inside the dialog reads as an "outside" click and
@@ -60,10 +61,12 @@ function DialogContent({
   onPointerDownOutside,
   onFocusOutside,
   onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const { remember, giveBack } = useReturnFocus()
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -86,7 +89,12 @@ function DialogContent({
           onFocusOutside?.(event)
         }}
         {...props}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          giveBack(event)
+        }}
         onOpenAutoFocus={(event) => {
+          remember()
           onOpenAutoFocus?.(event)
           if (event.defaultPrevented) return
           // With nothing else to focus, Radix lands on the close button and a

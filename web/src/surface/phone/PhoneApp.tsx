@@ -6,10 +6,13 @@ import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { useHome, useS, useSurface } from '../hooks'
 import { Composer } from '../ui/Composer'
+import { SubscriptionNotice } from '../ui/SubscriptionNotice'
 import { usePath } from '../ui/home-row'
 import { I } from '../ui/icons'
 import { TRAY } from '../ui/pane-classes'
-import { Rich } from '../ui/Rich'
+import { NeedAsk } from '../ui/NeedAsk'
+import { atHome } from '../host'
+import { Bots } from '../ui/Bots'
 import { Scheduled } from '../ui/Scheduled'
 import { SettingsPickers } from '../ui/SettingsPickers'
 import { StartAs } from '../ui/StartAs'
@@ -51,7 +54,7 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
       <div ref={root} className="relative flex min-h-0 flex-1 flex-col overflow-clip">
       {loc.thread ? (
         <section className="@container flex min-h-0 flex-1 flex-col overflow-hidden pt-[env(safe-area-inset-top)]" id="thread" inert={list}>
-          {ready && <ThreadPane key={loc.thread} sid={loc.thread} sheet={loc.pane === 'side'} />}
+          {ready && <ThreadPane key={loc.thread} sid={loc.thread} settings={loc.settings} sheet={loc.pane === 'side'} />}
         </section>
       ) : (
         <div className="contents" inert={list}>
@@ -60,10 +63,10 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
               {I.side}
             </Button>
           </header>
-          <div className="relative min-h-0 flex-1">{ready && (loc.scheduled ? <Scheduled /> : <PhoneHome />)}</div>
+          <div className="relative min-h-0 flex-1">{ready && (loc.scheduled ? <Scheduled /> : loc.bots ? <Bots /> : <PhoneHome />)}</div>
           {/* Being answered, a question has the screen: the rest steps back, and a tap on it leaves. */}
           {need && <Pressable type="button" aria-label="Not now" className="bg-background/70 animate-in fade-in-0 absolute inset-0 z-6 duration-200" onClick={leave} />}
-          {!loc.scheduled && <Foot fade>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>}
+          {atHome(loc) && <Foot fade>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>}
         </div>
       )}
       {loc.result && (
@@ -97,20 +100,23 @@ function NewBox({ focus }: { focus: boolean }) {
   const settings = useS((s) => s.startSettings)
   const bot = useS((s) => s.startBot)
   return (
-    <Composer
-      draftKey="new"
-      placeholder={bot ? BOT_PLACEHOLDER : 'A question or a fix…'}
-      // eslint-disable-next-line jsx-a11y/no-autofocus
-      autoFocus={focus}
-      // Started from New, the thread takes its place: back is where the person was before.
-      onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', bot, settings, replace: focus })}
-      tools={
-        <div data-start-as className="flex min-w-0 items-center gap-1">
-          <StartAs />
-          <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
-        </div>
-      }
-    />
+    <>
+      <SubscriptionNotice />
+      <Composer
+        draftKey="new"
+        placeholder={bot ? BOT_PLACEHOLDER : 'A question or a fix…'}
+        // eslint-disable-next-line jsx-a11y/no-autofocus
+        autoFocus={focus}
+        // Started from New, the thread takes its place: back is where the person was before.
+        onSend={(text) => void (bot ? surface.startBot(text, { settings, replace: focus }) : surface.start(text, { open: true, draftKey: 'new', settings, replace: focus }))}
+        tools={
+          <div data-start-as className="flex min-w-0 items-center gap-1">
+            <StartAs />
+            <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
+          </div>
+        }
+      />
+    </>
   )
 }
 
@@ -129,7 +135,7 @@ function AnswerBox({ need, from }: { need: NeedRow; from: string }) {
         <section aria-label="Answering" data-tray="asks" className={cn(TRAY, 'max-h-[40dvh] overflow-y-auto overscroll-contain rounded-t-[calc(var(--radius-2xl)-1px)] py-2.5 pr-12 pl-3.5')}>
           <p className="text-muted-foreground text-meta truncate">{from}</p>
           <div className="text-pretty break-words font-medium">
-            <Rich text={need.what} />
+            <NeedAsk need={need} />
           </div>
           <Button variant="ghost" size="icon-touch" className="absolute top-0 right-0" aria-label="Not now" onClick={leave}>
             <X />

@@ -13,7 +13,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Ellipsis, Mail } from 'lucide-react'
+import { LockKeyhole, Ellipsis, Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { sendDesktopLink } from '@/api/client'
 import { ApiError } from '@/api/errors'
@@ -77,6 +77,7 @@ import {
 } from './computer-api'
 import { agentSummary, linkedSlackUserLine } from './computer-state'
 import { isHandheld } from './handheld'
+import { ClaudePlans } from './ClaudePlans'
 import { OrgCoversYou } from './OrgFallbacks'
 
 /**
@@ -994,13 +995,22 @@ export function LinkSlack() {
  */
 function ClaudeConnect({
   replacing = false,
+  adding = false,
+  names = [],
+  replace,
+  onPending,
   onDone,
 }: {
+  adding?: boolean
+  names?: string[]
+  replace?: { id: string; label: string }
+  onPending?: (busy: boolean) => void
   replacing?: boolean
   /** The server has the token. */
   onDone?: () => void
 }) {
   const { setAgent, reread } = useAgentCache()
+  const [label, setLabel] = useState('')
   const fieldId = useId()
   const [token, setToken] = useState('')
   const [formatChecked, setFormatChecked] = useState(false)
@@ -1008,16 +1018,31 @@ function ClaudeConnect({
   const [slow, setSlow] = useState(false)
   const sending = useRef('')
   const connect = useMutation({
-    mutationFn: () => connectClaudeSubscription(sending.current),
+    mutationFn: () =>
+      adding
+        ? connectClaudeSubscription(
+            sending.current,
+            replace?.label ?? label.trim(),
+            replace?.id,
+          )
+        : connectClaudeSubscription(sending.current),
     onSuccess: async (result) => {
+      onPending?.(false)
       await setAgent(result.agent)
-      trackAgentChosen('claude')
+      if (!adding) trackAgentChosen('claude')
       trackAgentConnected({
         provider: 'claude',
         verified: result.verified,
         via: result.via,
       })
-      if (result.verified) notifySuccess('Claude Code is connected.')
+      if (result.verified)
+        notifySuccess(
+          replace
+            ? 'Claude plan reconnected.'
+            : adding
+              ? 'Claude plan added.'
+              : 'Claude Code is connected.',
+        )
       else notifySuccess("Saved. We'll check it when your computer starts.")
       onDone?.()
     },
@@ -1028,6 +1053,7 @@ function ClaudeConnect({
       setFailure(connectErrorCopy(error))
     },
     onSettled: () => {
+      onPending?.(false)
       sending.current = ''
       connect.reset()
     },
@@ -1043,6 +1069,8 @@ function ClaudeConnect({
   }, [pending])
 
   const cleaned = cleanToken(token)
+  const duplicate = adding && !replace && names.includes(label.trim())
+  const missingName = adding && !replace && !label.trim()
   const badFormat =
     formatChecked && cleaned !== '' && !SETUP_TOKEN.test(cleaned)
   const error = badFormat
@@ -1057,11 +1085,12 @@ function ClaudeConnect({
       onSubmit={(event) => {
         event.preventDefault()
         setFormatChecked(true)
-        if (pending) return
+        if (pending || duplicate || missingName) return
         if (!SETUP_TOKEN.test(cleaned)) {
           if (cleaned !== '') trackAgentFailed('computer_agent_token_format')
           return
         }
+        onPending?.(true)
         sending.current = cleaned
         setToken('')
         setFormatChecked(false)
@@ -1069,11 +1098,29 @@ function ClaudeConnect({
         connect.mutate()
       }}
     >
+      {adding && !replace && (
+        <label className="block space-y-2">
+          Plan name
+          <Input
+            required
+            maxLength={48}
+            placeholder="Work, Personal, Side projects…"
+            disabled={pending}
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+          {duplicate && (
+            <span role="alert" className="text-destructive text-xs">
+              That name is already in use.
+            </span>
+          )}
+        </label>
+      )}
       <ol className="bg-muted/60 text-foreground space-y-3 rounded-lg p-4">
         <li className="flex gap-3">
           <span className="text-muted-foreground w-3 shrink-0">1</span>
           <div className="min-w-0 flex-1 space-y-2">
-            <p>Run</p>
+            <p>Run in your terminal</p>
             <CopyRow value="claude setup-token" />
           </div>
         </li>
@@ -1086,12 +1133,12 @@ function ClaudeConnect({
             <Input
               id={fieldId}
               type="password"
+              disabled={pending}
               autoComplete="off"
               spellCheck={false}
               placeholder="sk-ant-oat01-…"
               className="bg-panel h-9 font-mono"
               value={token}
-              disabled={pending}
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? `${fieldId}-error` : undefined}
               onChange={(event) => {
@@ -1114,19 +1161,32 @@ function ClaudeConnect({
           {error}
         </p>
       ) : null}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" size="lg" disabled={pending}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
+          <LockKeyhole className="size-3.5" />
+          Encrypted. Hidden from threads.
+        </span>
+        <Button
+          type="submit"
+          size="lg"
+          disabled={
+            pending || duplicate || !!missingName || (adding && !cleaned)
+          }
+        >
           {pending ? <Spinner /> : null}
           {pending
             ? slow
               ? 'Still checking…'
               : 'Checking…'
-            : replacing
-              ? 'Replace token'
-              : 'Connect Claude Code'}
+            : replace
+              ? 'Reconnect plan'
+              : adding
+                ? 'Add plan'
+                : replacing
+                  ? 'Replace token'
+                  : 'Connect Claude Code'}
         </Button>
       </div>
-      <p className="text-xs">Stored sealed. Sessions never see it.</p>
     </form>
   )
 }
@@ -1145,6 +1205,11 @@ const HEALTH: Record<
 function healthLine(
   subscription: NonNullable<ComputerAgent['subscription']>,
 ): string {
+  if (subscription.provider === 'claude') {
+    if (subscription.health === 'paused') return 'All plans paused'
+    const count = subscription.plans?.length ?? 1
+    return count === 1 ? '1 connected plan' : `${count} connected plans`
+  }
   if (subscription.provider === 'codex' && subscription.health === 'invalid')
     return 'This ChatGPT login stopped working. Reconnect it.'
   if (subscription.health !== 'limited') return HEALTH[subscription.health]
@@ -1294,9 +1359,7 @@ function ProviderRow({
     onError: (error) => notifyError("Couldn't disconnect.", error),
   })
   // Resume is Claude's: a ChatGPT login that stopped working signs in again.
-  const canResume =
-    provider === 'claude' &&
-    (subscription?.health === 'paused' || subscription?.health === 'invalid')
+  const canResume = provider === 'claude' && subscription?.health === 'paused'
   const status = subscription
     ? healthLine(subscription)
     : available
@@ -1333,7 +1396,9 @@ function ProviderRow({
               id={`${groupName}-${provider}-status`}
               className={cn(
                 'block text-xs',
-                subscription?.health === 'invalid' && 'text-destructive',
+                provider === 'codex' &&
+                  subscription?.health === 'invalid' &&
+                  'text-destructive',
               )}
             >
               {subscription?.plan
@@ -1391,13 +1456,19 @@ function ProviderRow({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-40">
-                  {available ? (
+                  {available &&
+                  (provider === 'codex' || !subscription.plans?.length) ? (
                     <DropdownMenuItem onSelect={() => setConnecting(true)}>
-                      {provider === 'codex' ? 'Reconnect' : 'Replace'}
+                      {provider === 'codex' ? 'Reconnect' : 'Replace account'}
                     </DropdownMenuItem>
                   ) : null}
-                  <DropdownMenuItem onSelect={() => setConfirmDisconnect(true)}>
-                    Disconnect
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => setConfirmDisconnect(true)}
+                  >
+                    {(subscription.plans?.length ?? 0) > 1
+                      ? 'Disconnect all plans'
+                      : 'Disconnect'}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -1405,6 +1476,23 @@ function ProviderRow({
           </div>
         )}
       </div>
+      {provider === 'claude' && subscription && !locked && !connecting && (
+        <ClaudePlans
+          subscription={subscription}
+          available={available}
+          runs={runs}
+          save={setAgent}
+          connect={(plans, replace, close, onPending) => (
+            <ClaudeConnect
+              adding
+              names={plans.map((p) => p.label)}
+              replace={replace}
+              onPending={onPending}
+              onDone={close}
+            />
+          )}
+        />
+      )}
       {connecting ? (
         <SubscriptionConnect
           provider={provider}
@@ -1416,12 +1504,17 @@ function ProviderRow({
       <ConfirmDialog
         open={confirmDisconnect}
         onOpenChange={setConfirmDisconnect}
-        title={`Disconnect ${name}?`}
+        title={
+          (subscription?.plans?.length ?? 0) > 1
+            ? 'Disconnect all Claude plans?'
+            : `Disconnect ${name}?`
+        }
         description={
           runs
             ? `Threads run on OpenComputer credits (${agent.managedModel}) until you connect one again.`
             : `${name} stays off until you connect it again.`
         }
+        destructive
         confirmLabel="Disconnect"
         pending={disconnect.isPending}
         onConfirm={() => disconnect.mutate(provider)}

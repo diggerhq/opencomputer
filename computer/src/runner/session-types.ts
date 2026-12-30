@@ -1,6 +1,7 @@
 // The shape of a Session (session.ts): what it persists about its
 // conversation, and the observers a hosting process gives it.
 
+import type { ConnectorsLink } from './connectors.js';
 import type { CheckoutResult, ConnectionRequest, DepsResult, EffortLevel, PermissionMode, SecretRequest, Speed } from '../protocol.js';
 import type { SessionTap } from './api/tap.js';
 import type { HarnessEvent } from './harness/types.js';
@@ -13,7 +14,8 @@ import type { TurnEvents } from './turn-events.js';
 import type { Work } from './work.js';
 
 export interface SessionInfo {
-  key: string;
+  key: string; // what its Slack buttons carry
+  dir?: string; // its thread name; absent: from the key
   kind: 'thread' | 'channel'; // a session created over the API (work 084) is a 'thread' with no channel
   channel?: string;
   threadTs?: string;
@@ -42,6 +44,7 @@ export interface SessionHooks {
   output?(): void;
   /** The public API as this session's agent (work 118, section 41); offers the tools that reach the cloud when set. */
   work?: Work;
+  connectors?: () => ConnectorsLink; // an address at the connectors' endpoint for a harness that starts (design 032)
   page?: Page; // the summary above the text box (work 189): what the agent keeps there, and when to ask for it
   start?: StartBlock; // what a conversation starts from (design 028 5.1), in front of the messages that need it
   previews?: PreviewHooks; // public URLs for the session's servers (work 074); offers preview and unpreview

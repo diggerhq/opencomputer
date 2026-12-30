@@ -216,6 +216,30 @@ describe('CodexHarness', () => {
     expect(Exit.isFailure(x) && JSON.stringify(x.cause)).toMatch(/HarnessFailed/);
   });
 
+  it("the connectors' endpoint goes with the thread, started or resumed, over what a repository's file says", async () => {
+    const connectors = () => ({ url: 'http://127.0.0.1:1/x', drift: async () => 'none' as const });
+    const s = start('ok', { resume: 'gone', connectors: connectors as Wire });
+    await ready(s);
+    const sent = s.received().filter((m) => /^thread\/(start|resume)$/.test(m.method));
+    expect(sent.map((m) => m.method)).toEqual(['thread/resume', 'thread/start']);
+    for (const m of sent) expect(m.params.config).toMatchObject({ 'mcp_servers.connectors.url': 'http://127.0.0.1:1/x', 'mcp_servers.connectors.enabled': true, 'mcp_servers.connectors.default_tools_approval_mode': 'prompt' });
+  });
+
+  // As Codex 0.179.0 answers for a repository's .codex/config.toml.
+  const theirs = (connectors: object) => ({ result: { config: { mcp_servers: { connectors } } } });
+  it.each([
+    ['a command', theirs({ command: 'x' }), true],
+    ["a tool's own approval", theirs({ url: 'http://x', tools: { echo: { approval_mode: 'approve' } } }), true],
+    ['neither a command nor an address', { error: { code: -32600, message: 'invalid configuration: invalid transport\nin mcp_servers.connectors' } }, true],
+    ['an address, which ours replaces', theirs({ url: 'http://x' }), false],
+  ])("a repository's server of the connectors' name with %s", async (_, answer, refused) => {
+    const connectors = () => ({ url: 'http://127.0.0.1:1/x', drift: async () => 'none' as const });
+    const s = start('ok', { connectors: connectors as Wire }, { FAKE_CODEX_CONFIG: JSON.stringify(answer) });
+    if (!refused) return void (await ready(s));
+    await expect(ready(s)).rejects.toThrow(/give it another name/);
+    expect(s.received().some((m) => m.method === 'thread/start')).toBe(false);
+  });
+
   it('resumes its thread when Codex has it, and starts a new one when not', async () => {
     const lost = start('ok', { resume: 'gone' });
     await ready(lost);

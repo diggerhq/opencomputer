@@ -38,3 +38,16 @@ export async function oneString(request: Request, field: string, max: number): P
   if (typeof value !== "string" || !value.trim() || value.length > max) return { error: [400, "invalid_request", `${field} is a string of 1 to ${max} characters.`, { field }] };
   return { value };
 }
+
+export type Invalid = { error: [status: number, code: string, message: string, extra: Record<string, unknown>] };
+export const invalid = (field: string, message: string): Invalid => ({ error: [400, "invalid_request", message, { field }] });
+
+/** A request's body, an object of these fields only; `{}` when there is none. */
+export async function fieldsOf(request: Request, fields: readonly string[]): Promise<{ body: Record<string, unknown> } | Invalid> {
+  const parsed = await bodyOf(request);
+  if ("error" in parsed) return parsed;
+  const body = asObject(parsed.value);
+  if (!body) return invalid("", "The body must be a JSON object.");
+  const other = Object.keys(body).find((k) => !fields.includes(k));
+  return other === undefined ? { body } : invalid(other, `${other} is not a field of this request.`);
+}

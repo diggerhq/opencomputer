@@ -43,8 +43,8 @@ function listed(cwd: () => string, hooks: SessionHooks, send: FileSender, card: 
     ...(hooks.work ? [deviceTool(hooks.work, hooks.secrets && ((layer, vars) => hooks.secrets!.layer(layer, vars)))] : []),
     ...(hooks.checkout ? [checkoutTool(hooks.checkout, () => linkRepoSkills(cwd()))] : []),
     ...(hooks.depsAdd ? [depsAddTool(hooks.depsAdd)] : []),
-    ...(hooks.requestSecret ? [requestSecretTool(hooks.requestSecret, () => hooks.secrets?.names ?? [])] : []),
-    ...(hooks.requestConnection ? [requestConnectionTool(hooks.requestConnection)] : []),
+    ...(hooks.requestSecret ? [requestSecretTool(hooks.requestSecret, () => hooks.secrets?.names ?? [], hooks.work)] : []),
+    ...(hooks.requestConnection ? [requestConnectionTool(hooks.requestConnection, hooks.work)] : []),
     ...(hooks.previews ? previewTools(hooks.previews) : []),
   ];
 }

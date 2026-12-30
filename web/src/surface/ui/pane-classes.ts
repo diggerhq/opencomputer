@@ -22,6 +22,9 @@ export const IN =
 // least 1rem either side. As padding on a scroll area it holds the content;
 // as margin it places a composer under it.
 export const MEASURE = 'px-[max(1rem,calc(50%-22.5rem))]'
+// A page in home's place (Bots, Scheduled), down the pane; on a phone it is as wide as the screen.
+export const PLACE =
+  'flex min-h-0 flex-1 flex-col overflow-y-auto pt-[max(8vh,2rem)] pb-6 phone:pt-1 phone:pb-[max(1.5rem,env(safe-area-inset-bottom))]'
 // A pane's composer, on the conversation's measure.
 export const COMPOSER =
   'mx-[max(1rem,calc(50%-22.5rem))] mt-2 mb-[max(1rem,env(safe-area-inset-bottom))]'
@@ -34,3 +37,7 @@ export const ACTS = 'mt-3 flex flex-wrap items-center gap-2'
 // What stands over the text in the composer's frame. The frame is padded for the input; this fills it to the edges.
 export const TRAY =
   'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-xl border-b'
+// A side column's row, and the label over a section of them.
+export const SIDE_HEAD = 'text-muted-foreground px-2 pt-3 pb-1 text-xs font-medium phone:text-meta'
+export const SIDE_ROW =
+  'hover:bg-row-hover focus-visible:bg-row-hover flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none phone:min-h-11 phone:active:bg-row-hover'

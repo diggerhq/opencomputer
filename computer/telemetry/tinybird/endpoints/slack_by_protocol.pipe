@@ -29,7 +29,8 @@ NODE sbp_turns
 SQL >
     %
     SELECT t.path AS path, if(p.protocol = '', 'v3', p.protocol) AS protocol, t.outcome AS outcome,
-        t.first_visible_ms AS first_visible_ms, t.overhead_ms AS overhead_ms, t.ttft_ms AS ttft_ms, t.max_silence_ms AS max_silence_ms
+        t.first_visible_ms AS first_visible_ms, t.overhead_ms AS overhead_ms, t.ttft_ms AS ttft_ms, t.max_silence_ms AS max_silence_ms,
+        t.self_opened AS self_opened
     FROM
         (
             SELECT *
@@ -68,17 +69,15 @@ SQL >
     SELECT if(p.protocol = '', 'v3', p.protocol) AS protocol, s.latency_ms AS k6_ms
     FROM
         (
-            SELECT session_key, occurred_at, toInt64(dateDiff('millisecond', assumeNotNull(sent_at), occurred_at)) AS latency_ms
-            FROM calvin_events
+            SELECT session_key, occurred_at, assumeNotNull(latency_ms) AS latency_ms
+            FROM steers
             WHERE
-                event_name = 'prompt.pushed'
-                AND JSONExtractBool(data, 'steer')
-                AND sent_at IS NOT NULL
+                latency_ms IS NOT NULL
+                AND by = 'person'
                 AND occurred_at >= {{ DateTime(since, required=True) }}
                 AND occurred_at < {{ DateTime(until, required=True) }}
                 {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
                 {% if not defined(include_synthetic) %} AND synthetic = false {% end %}
-            LIMIT 1 BY event_id
         ) AS s
     ASOF LEFT JOIN sbp_protocol AS p ON p.session_key = s.session_key AND s.occurred_at >= p.started_at
 
@@ -115,9 +114,9 @@ SQL >
         protocol,
         path,
         count() AS turns,
-        countIf(outcome != 'silent' AND first_visible_ms IS NOT NULL) AS k2_n,
-        round(quantileIf(0.5)(first_visible_ms, outcome != 'silent')) AS k2_p50,
-        round(quantileIf(0.95)(first_visible_ms, outcome != 'silent')) AS k2_p95,
+        countIf(outcome != 'silent' AND NOT self_opened AND first_visible_ms IS NOT NULL) AS k2_n,
+        round(quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND NOT self_opened)) AS k2_p50,
+        round(quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND NOT self_opened)) AS k2_p95,
         round(quantileIf(0.5)(overhead_ms, outcome != 'silent')) AS k3_p50,
         round(quantileIf(0.95)(overhead_ms, outcome != 'silent')) AS k3_p95,
         round(quantile(0.95)(ttft_ms)) AS k4_p95,

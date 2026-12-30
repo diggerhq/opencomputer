@@ -11,7 +11,8 @@ import { nameOf, threadView } from '../store/views'
 import { ASK, LIST } from './home-row'
 import { I } from './icons'
 import { TitleMk } from './Mark'
-import { IN, MEASURE } from './pane-classes'
+import { IN, MEASURE, PLACE } from './pane-classes'
+import { PlaceHead } from './PlaceHead'
 import { usePress } from './press'
 import { NEW_SCHEDULE, startWith } from './start-thread'
 
@@ -34,19 +35,15 @@ export function Scheduled() {
   const start = (text: string) => startWith(surface, text, OURS, phone ? atOnce : undefined)
   return (
     <div className={cn(IN, 'animate-in fade-in-0 duration-200 phone:animate-none')} data-pane="scheduled">
-      <div className={cn(!phone && MEASURE, 'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pt-[max(8vh,2rem)] pb-6 phone:pt-1 phone:pb-[max(1.5rem,env(safe-area-inset-bottom))]')}>
-        <div className="flex items-center justify-between gap-3 px-3.5">
-          <h2 className="text-muted-foreground text-meta font-medium">
-            Scheduled
-            {mine.length > 0 && <span className="text-muted-foreground/60 ml-1.5 tabular-nums">{mine.length}</span>}
-          </h2>
+      <div className={cn(!phone && MEASURE, PLACE, 'gap-4')}>
+        <PlaceHead title="Scheduled" n={mine.length}>
           <Button variant="outline" size={phone ? 'default' : 'sm'} onClick={() => start(NEW_SCHEDULE)}>
             {I.plus}New schedule
           </Button>
-        </div>
+        </PlaceHead>
         {synced && !mine.length && (
           <>
-            <p className="mt-1 px-3.5 text-sm">Have a thread do something later, or again and again. Say what and when:</p>
+            <p className="px-3.5 text-sm">Have a thread do something later, or again and again. Say what and when:</p>
             <div className="mb-4 flex flex-col gap-2 phone:px-3.5">
               {EXAMPLES.map((text) => (
                 <Pressable key={text} className={ASK} onClick={() => start(text)}>

@@ -41,6 +41,7 @@ function store(): Attachments & { deleted: string[]; removed: string[] } {
     uploadUrl: vi.fn(async () => ({ url: "https://store.test/put", headers: {} })),
     downloadUrl: vi.fn(async () => "https://store.test/get"),
     head: vi.fn(async () => null),
+    read: async () => null,
     delete: async (key: string) => void s.deleted.push(key),
     removeAll: async (prefix: string) => void s.removed.push(prefix),
   };

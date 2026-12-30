@@ -5,6 +5,8 @@ import { openInspect } from './inspect/route'
 import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
 import { demoActor } from './demo-actor'
+import { demoBot, type DemoBot } from './demo-bot'
+import { demoPeople, demoTeamCards } from './demo-publish'
 import { demoSchedules, type DemoSchedules } from './demo-schedules'
 import { playTurn, type DemoTurn } from './demo-turn'
 import { rank, wordsOf } from './ui/find-text'
@@ -20,7 +22,8 @@ import { inspectReply, withToolIO } from './demo-inspect'
 // `?fake=empty` is the same organization with nothing in it. `?fake=long` and
 // `?fake=tools` make one thread (LONG) a long one (demo-log.ts), read in pages
 // the way the server answers them, each after a network's delay. `?fake=schedules` adds threads with
-// schedules, whose times are taken from now (demo-schedules.ts).
+// schedules, whose times are taken from now (demo-schedules.ts). `?fake=bot` adds bots whose pages read two
+// logs (demo-bot.ts); `&edit` proposes a change to one's instructions.
 //
 // Attachments (work 126) are the one thing the fake plays: a message of the
 // recording carries files so their chips can be seen, their bytes are drawn
@@ -170,8 +173,10 @@ function withFiles(recorded: unknown): unknown {
 
 // What `?fake=schedules` adds to the recording.
 let schedules: DemoSchedules | null = null
+// What `?fake=bot` adds.
+let bots: DemoBot | null = null
 
-function reply(path: string, empty: boolean): Response {
+function reply(path: string, empty: boolean): Response | Promise<Response> {
   const url = new URL(path, 'http://demo')
   const after = url.searchParams.get('after')
   const feed = replies['/feed'] as {
@@ -179,17 +184,28 @@ function reply(path: string, empty: boolean): Response {
     to: string
     version: number
   }
+  // `&plan=limited` or `&plan=invalid`: the notice over the text box.
+  const plan = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('plan')
+  if (url.pathname === '/me' && plan)
+    return json(200, { subscription: { provider: 'claude', health: plan, limitedUntil: plan === 'limited' ? new Date(Date.now() + 26 * 3_600_000).toISOString() : null, fallback: 'credits' } })
   if (url.pathname === '/work/search') return empty ? json(200, { rows: [] }) : json(200, demoSearch(url.searchParams.get('q') ?? ''))
   if (url.pathname === '/feed') {
     if (empty) return json(200, { ...feed, rows: [], counts: { earlier: 0 } })
     return json(
       200,
       after === null
-        ? { ...feed, rows: [...feed.rows, ...(schedules?.rows ?? [])] }
+        ? { ...feed, rows: [...feed.rows, ...(schedules?.rows ?? []), ...(bots?.rows ?? [])] }
         : { ...feed, from: after, to: after, rows: [], gone: [] },
     )
   }
-  const added = after === null ? schedules?.read(url.pathname) : undefined
+  if (url.pathname === '/bots/cards') {
+    const list = new URLSearchParams(location.search).get('list')
+    if (list === 'failed') return json(503, { error: { code: 'unavailable', message: 'The bots could not be read just now.' } })
+    if (!bots) return json(200, { cards: list ? demoTeamCards(list) : [], nextCursor: null })
+  }
+  const known = bots?.api('GET', url, {}, actor.next)
+  if (known) return known.status ? json(known.status, known.body) : new Promise(() => {})
+  const added = (after === null ? schedules?.read(url.pathname) : undefined) ?? bots?.read(url)
   if (added) return json(200, added)
   // Inspect's reads (demo-inspect.ts).
   if (empty && url.pathname === '/sessions') return json(200, { sessions: [], nextCursor: null })
@@ -234,6 +250,8 @@ function sharedRead(path: string): Promise<Response> | null {
 
 function read(path: string, empty: boolean): Promise<Response> {
   const url = new URL(path, 'http://demo')
+  // Never answered: the page of bots as it is until its cards come.
+  if (url.pathname === '/bots/cards' && new URLSearchParams(location.search).get('list') === 'loading') return new Promise(() => {})
   const log = long
   if (!log || url.pathname !== `/sessions/${log.sid}/events`)
     return Promise.resolve(reply(path, empty))
@@ -299,7 +317,13 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
 const actor = demoActor({ feed: replies['/feed'] as { to: string; rows: unknown[] }, emit: (f) => toSocket(f), play, schedules: () => schedules })
 
 function write(path: string, init?: RequestInit): Promise<Response> {
-  const heard = actor.write(init?.method ?? 'POST', path, JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>)
+  const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>
+  const answered = bots?.api(init?.method ?? 'POST', new URL(path, 'http://demo'), body, actor.next)
+  if (answered) {
+    if (answered.rows || answered.gone) queueMicrotask(() => actor.push(answered.rows ?? [], answered.gone))
+    return Promise.resolve(json(answered.status, answered.body))
+  }
+  const heard = actor.write(init?.method ?? 'POST', path, body)
   if (heard) return Promise.resolve(json(200, heard))
   const turn = /^\/sessions\/([^/]+)\/turns$/.exec(path)
   const interrupt = /^\/sessions\/([^/]+)\/interrupt$/.exec(path)
@@ -310,6 +334,7 @@ function write(path: string, init?: RequestInit): Promise<Response> {
         ? json(200, {})
         : json(409, { error: { code: 'turn_not_cancellable', message: 'The agent has already read the message.' } }),
     )
+  if (/^\/sessions\/[^/]+\/connections\/[^/]+$/.test(path)) return Promise.resolve(json(200, {}))
   const file = attachment(path, init)
   if (file) return Promise.resolve(file)
   if (interrupt) playing.get(interrupt[1])?.stop()
@@ -366,6 +391,7 @@ export function demoHost(o: {
   empty?: boolean
   long?: DemoShape
   schedules?: boolean
+  bots?: 'bot' | 'published'
   platform?: Host['platform']
 }): Host {
   long = o.long
@@ -373,9 +399,11 @@ export function demoHost(o: {
     : null
   const recorded = (replies['/feed'] as { rows: Row[]; version: number })
   const pull = recorded.rows.find((r) => r.kind === 'result')!
+  const like = recorded.rows.find((r): r is SessionRow => r.kind === 'session' && r.id === 'cs_demo0nodeup0000')!
+  bots = o.bots ? demoBot({ like, version: recorded.version, published: o.bots === 'published', edit: new URLSearchParams(location.search).get('edit') }) : null
   schedules = o.schedules
     ? demoSchedules({
-        like: recorded.rows.find((r): r is SessionRow => r.kind === 'session' && r.id === 'cs_demo0nodeup0000')!,
+        like,
         pull: { sessionId: pull.sessionId, resultId: pull.id },
         version: recorded.version,
       })
@@ -384,7 +412,10 @@ export function demoHost(o: {
     platform: o.platform ?? 'web',
     demo: true,
     principal: recording.principal,
+    connections: '/managed-agents/connections',
     name: 'Igor',
+    orgName: demoPeople.org,
+    people: () => Promise.resolve(demoPeople),
     api: {
       fetch: (path, init) =>
         (init?.method ?? 'GET') === 'GET'

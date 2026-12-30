@@ -19,7 +19,7 @@ const CLEAN = '1\tok\tclean\t0\tsp/C1-1-1\t/x\n2\tok\tclean\t0\tsp/C1-1-1\t/y\n'
 /** One person's stopped thread, last used `usedDaysAgo` days ago, with two worktrees. Everything done is in `log`, in order. */
 function rig(o: { usedDaysAgo?: number; state?: string | Error; running?: () => boolean; remove?: boolean; repos?: SandboxRecord['repos'] | null; during?: () => void;
   /** Called at each Podman call and at Remove. */
-  at?: (what: string) => unknown; rm?: Error; captured?: (r: SandboxRecord, since: number) => Promise<string | undefined> } = {}) {
+  at?: (what: string) => unknown; rm?: Error; /** What ws-forget.sh prints. */ forget?: string; captured?: (r: SandboxRecord, since: number) => Promise<string | undefined> } = {}) {
   const data = mkdtempSync(path.join(os.tmpdir(), 'sp-prune-'));
   const log: string[] = [];
   const helped: { person: string; binds?: Bind[]; args: string[] }[] = [];
@@ -43,6 +43,7 @@ function rig(o: { usedDaysAgo?: number; state?: string | Error; running?: () => 
     run: async (script, args) => {
       helped.push({ person, binds, args: [script, ...args] });
       log.push(script);
+      if (script === 'ws-forget.sh') return o.forget ?? args.slice(2).map((name) => `${name}\tok\n`).join('');
       if (script !== 'ws-inspect.sh') return '';
       o.during?.();
       if (o.state instanceof Error) throw o.state;
@@ -126,7 +127,7 @@ describe('pruning a sandboxed thread (work 103, Prune)', () => {
 
   it('a start that arrives while a thread is removed waits until all of it went, the record too', async () => {
     let started: Promise<unknown> | undefined;
-    const t = rig({ at: (what) => what === 'remove' && (started = t.locks.run('pat', 'C1:1.1', async () => void t.log.push(`start finds ${t.records.find('pat', 'C1:1.1')?.id ?? 'no record'}`))) });
+    const t = rig({ at: (what) => what === 'remove' && (started = t.locks.run('pat', 'C1:1.1', async () => void t.log.push(`start finds ${t.records.all().find((r) => r.id === ID)?.id ?? 'no record'}`))) });
     await t.p.pruneIdle('pat');
     await started;
     expect(t.log.slice(-3)).toEqual([`run deleted ${ID}`, `record deleted ${ID}`, 'start finds no record']);

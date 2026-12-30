@@ -17,7 +17,7 @@ const heldFetch = () => {
   return { fetch, send: (r: Response) => send(r) };
 };
 
-const SLACK = { slack: 'xoxb-test' };
+const SLACK = { slack: (f: { url_private?: string }) => () => fetch(f.url_private!) };
 /** The session's directory: what `attachmentsDir` names under a home, here a home of the test's own. */
 const HOME = mkdtempSync(path.join(os.tmpdir(), 'attachments-test-'));
 const DIR = attachmentsDir('T1:C1:1.5', HOME);
@@ -44,16 +44,6 @@ describe('fetchAttachments', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(notes).toHaveLength(1);
     expect(files('F12-')).toEqual(['F12-shared.bin']);
-  });
-
-  it('sends the bot token to Slack only', async () => {
-    const fetch = respond(new Uint8Array([1]), 'image/png');
-    vi.stubGlobal('fetch', fetch);
-    for (const url_private of ['https://evil.example/x', 'http://files.slack.com/x', 'https://files.slack.com.evil.example/x', 'not a url']) {
-      const [a] = await fetchAttachments([{ id: `F7${url_private.length}`, name: 'x.png', mimetype: 'image/png', size: 1, url_private }], SLACK, DIR);
-      expect(a.error).toBe('not a Slack file URL');
-    }
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('says whose a linked file is, and lets no name pass for a note', async () => {

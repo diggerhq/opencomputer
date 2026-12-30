@@ -40,7 +40,7 @@
 // Public responses never name the cloud, region, VM size or private host
 // (002, forbidden vocabulary).
 
-import type { RequestIdentity } from "../../edge/auth.js";
+import { NO_USER, type RequestIdentity } from "../../edge/auth.js";
 import { json, problem } from "../../edge/http.js";
 import { AGENT_CHOICES, type AgentChoice } from "../../actors/computer/held-for-org/model-access/model-access.js";
 import type { GitHubInstallation } from "../../protocol.js";
@@ -120,8 +120,8 @@ function syncedKeyOf(value: unknown): { id: string; hash: string; kind: "user" |
 /** `POST /v1/internal/live/revoke {org, credentialId}`: from the edge only, never an API key or the session API's mount. */
 async function liveRevoke(request: Request, env: ComputerEdgeEnv, identity: RequestIdentity): Promise<Response> {
   if (request.method !== "POST") return problem(405, "method_not_allowed", "POST only");
-  // The edge asserts the organization with no user: `authenticateRequest` names that caller "opencomputer-edge".
-  if (identity.kind !== "user" || identity.userId !== "opencomputer-edge" || identity.principal || identity.projectId || identity.apiKey) return problem(403, "forbidden", "Revocations come from the edge");
+  // The edge asserts the organization with no user: `authenticateRequest` names that caller `NO_USER`.
+  if (identity.kind !== "user" || identity.userId !== NO_USER || identity.principal || identity.projectId || identity.apiKey) return problem(403, "forbidden", "Revocations come from the edge");
   const input = await agentBody(request);
   if (input instanceof Response) return input;
   if (input.org !== identity.accountId) return problem(403, "forbidden", "org is not the asserted organization");
@@ -185,6 +185,8 @@ export async function routeComputerDashboard(
     "GET /v1/computer",
     "POST /v1/computer",
     "GET /v1/computer/sessions",
+    "PUT /v1/computer/agent/claude/plans",
+    "POST /v1/computer/agent/claude/plans",
     "PUT /v1/computer/agent/claude",
     "DELETE /v1/computer/agent/claude",
     "POST /v1/computer/agent/claude/resume",
@@ -213,12 +215,14 @@ export async function routeComputerDashboard(
   if (route === "GET /v1/computer") return json(await body(env, accountId, identity.userId));
 
   // Work 081. The token is in the request body only: never logged, never echoed.
-  if (route === "PUT /v1/computer/agent/claude") {
+  if (route === "PUT /v1/computer/agent/claude" || route.endsWith("/claude/plans")) {
     const input = await agentBody(request);
     if (input instanceof Response) return input;
-    const result = await computer.agentConnect(accountId, identity.userId, input.token);
+    const result = route.endsWith("/plans")
+      ? await computer.agentClaudePlans(accountId, identity.userId, request.method === "PUT", input)
+      : await computer.agentConnect(accountId, identity.userId, input.token);
     if (!result.ok) return problem(result.status, result.code, result.message);
-    return json({ agent: result.agent, verified: result.verified, via: result.via });
+    return json("verified" in result && "via" in result ? { agent: result.agent, verified: result.verified, via: result.via } : { agent: result.agent });
   }
   if (route === "DELETE /v1/computer/agent/claude") {
     await computer.agentDisconnect(accountId, identity.userId);

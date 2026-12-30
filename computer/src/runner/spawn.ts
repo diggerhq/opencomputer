@@ -23,7 +23,8 @@ import { keyOf, refusal, said, type Work } from './work.js';
 import { NAME_RULE } from './harness/title.js';
 import { capabilities } from '../api/capabilities.js';
 
-export const START_THREAD_TOOL = 'mcp__calvin__start_thread';
+export { START_THREAD_TOOL } from '../../contracts/slack/ask-prompts.js';
+import { START_THREAD_TOOL } from '../../contracts/slack/ask-prompts.js';
 
 const git = (cwd: string, ...args: string[]) =>
   promisify(execFile)('git', ['-C', cwd, ...args], { encoding: 'utf8' }).then((r) => r.stdout.trim());

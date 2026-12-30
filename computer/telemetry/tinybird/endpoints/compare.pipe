@@ -22,8 +22,8 @@ SQL >
         {% else %} {{ column(by, 'harness') }}
         {% end %} AS dimension,
         count() AS turns,
-        round(quantileIf(0.5)(first_visible_ms, outcome != 'silent')) AS k2_p50,
-        round(quantileIf(0.95)(first_visible_ms, outcome != 'silent')) AS k2_p95,
+        round(quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND NOT self_opened)) AS k2_p50,
+        round(quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND NOT self_opened)) AS k2_p95,
         round(quantileIf(0.5)(overhead_ms, outcome != 'silent')) AS k3_p50,
         round(quantileIf(0.95)(overhead_ms, outcome != 'silent')) AS k3_p95,
         round(quantile(0.5)(ttft_ms)) AS k4_p50,

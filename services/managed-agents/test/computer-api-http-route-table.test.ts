@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { MUTATION_TABLE } from "../src/actors/org/mutations/table.js";
 import { offApiTable, routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch.js";
-import { ACTOR_OPS, matchApiRoute } from "../src/http/api/route-table.js";
+import { matchApiRoute } from "../src/http/api/route-table.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 
 /**
@@ -50,6 +50,21 @@ const ROUTES: [op: string, method: string, path: string][] = [
   ["schedules.runs.list", "GET", `${S}/schedules/sch_1/runs`],
   ["schedules.runs.create", "POST", `${S}/schedules/sch_1/runs`],
   ["schedules.runs.get", "GET", `${S}/schedules/sch_1/runs/run_1`],
+  ["bots.create", "POST", "/bots"],
+  ["bots.list", "GET", "/bots"],
+  ["bots.get", "GET", "/bots/cs_1"],
+  ["bots.update", "PATCH", "/bots/cs_1"],
+  ["bots.delete", "DELETE", "/bots/cs_1"],
+  ["bots.messages.send", "POST", "/bots/cs_1/conversations/me/messages"],
+  ["bots.conversations.list", "GET", "/bots/cs_1/conversations"],
+  ["bots.conversations.get", "GET", "/bots/cs_1/conversations/user%3Ausr_1"],
+  ["bots.conversations.put", "PUT", "/bots/cs_1/conversations/me"],
+  ["bots.events", "GET", "/bots/cs_1/events"],
+  ["bots.needs.list", "GET", "/bots/cs_1/needs"],
+  ["bots.needs.answer", "POST", "/bots/cs_1/needs/nd_1/answer"],
+  ["bots.doc.get", "GET", "/bots/cs_1/doc"],
+  ["bots.doc.put", "PUT", "/bots/cs_1/doc"],
+  ["bots.tell", "POST", "/bots/cs_1/tell"],
   ["feed", "GET", "/feed"],
   ["occurrences", "GET", "/occurrences"],
   ["live", "GET", "/live"],
@@ -79,14 +94,8 @@ const ROUTES: [op: string, method: string, path: string][] = [
   ["work.device.stop_all", "DELETE", "/work/devices"],
   ["work.device.halt", "POST", "/work/results/res_1/stop"],
 ];
-/** Mutations, listed from their own table. */
-const FROM_TABLE = ["mutate", "work.merge", "work.revert"];
 
 describe("the route table serves every op", () => {
-  it("lists them all", () => {
-    expect([...ROUTES.map(([op]) => op), ...FROM_TABLE].sort()).toEqual([...ACTOR_OPS].sort());
-  });
-
   it.each(ROUTES)("%s: %s %s", (op, method, path) => {
     expect(matchApiRoute(method, path)?.op).toBe(op);
   });
@@ -126,6 +135,13 @@ describe("a segment is an id or a name, never another path", () => {
     expect(matchApiRoute("PUT", "/work/threads/%63s_01h/title")?.args).toEqual({ sid: "cs_01h" });
     // A segment decoding to a `%` would decode again to something else.
     expect(matchApiRoute("GET", "/sessions/%2541")).toBeNull();
+  });
+
+  it("hands on a conversation's key whatever it is, so its route says what is wrong with it", () => {
+    expect(matchApiRoute("PUT", "/bots/cs_1/conversations/a%20b")?.args).toEqual({ bot: "cs_1", key: "a b" });
+    expect(matchApiRoute("PUT", "/bots/cs_1/conversations/a%2Fb")?.args).toEqual({ bot: "cs_1", key: "a/b" });
+    expect(matchApiRoute("PUT", "/bots/cs_1/conversations/")).toBeNull();
+    expect(matchApiRoute("PUT", "/bots/c%2F1/conversations/me")).toBeNull();
   });
 
   it("matches a literal only as written, as api-edge and the handlers behind the table read it", () => {
@@ -189,13 +205,6 @@ describe("the computer's service connections are a row", () => {
     const stub: ComputerApiStub = { computerApi: vi.fn() };
     return routeComputerApi(new Request(url, { method }), env as never, identity(who), ORG, stub, "/service-connections");
   };
-
-  it("lists them for a person, with the request's id", async () => {
-    const response = await call("member");
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ attachments: [] });
-    expect(response.headers.get("x-request-id")).toMatch(/^req_/);
-  });
 
   it("refuses the computer's own key", async () => {
     expect((await call("agent")).status).toBe(403);

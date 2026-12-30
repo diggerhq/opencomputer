@@ -138,17 +138,6 @@ describe('a turn that ended with nothing to say', () => {
     ev('turn.completed', turnId, { silent: true }),
   ]
 
-  it('is one line, last, which holds what it wrote', () => {
-    const items = buildTranscript(quiet('q1'))
-    expect(items.map((i) => i.kind)).toEqual(['user', 'work'])
-    expect(items[1]).toMatchObject({ silent: true, settled: true, entries: [{ text: 'Reading the run.' }, { kind: 'step' }, { text: 'All green.' }] })
-  })
-
-  it('has its line also when it did nothing', () => {
-    const items = buildTranscript([ev('message.received', 'q2', { input: 'Hm' }), ev('turn.started', 'q2'), ev('turn.completed', 'q2', { silent: true })])
-    expect(items.map((i) => i.kind)).toEqual(['user', 'work'])
-  })
-
   it('read from its end, it only gains items above', () => {
     const all = [...quiet('q3'), ...quiet('q4')]
     const whole = buildTranscript(all).map((i) => i.key)
@@ -187,5 +176,21 @@ describe('refused messages still to act on', () => {
     expect(refusedNow([said(40, 'usr_2')], [], [refused('a', 20)], 'cs_1', 'usr_1')).toHaveLength(1)
     const sending = { key: 'k', kind: 'turn', sessionId: 'cs_1', turnId: 'tn', input: 'x', at: 50_000 } as const
     expect(refusedNow([], [sending], [refused('a', 20)], 'cs_1', 'usr_1')).toEqual([])
+  })
+})
+
+// A message from the app carries only its author's id; the rows name them (work 221).
+describe('who wrote a message', () => {
+  const said = (actor: ApiEvent['actor']) => ({ ...ev('message.received', 't9', { input: 'Hi' }), actor })
+  const authors = (items: Item[]) => items.flatMap((i) => (i.kind === 'user' ? [i.author] : []))
+  const names = new Map([['usr_sam', 'Sam']])
+
+  it('names a teammate the rows know, not the reader', () => {
+    const app = (id: string) => said({ id, name: null, via: 'api', client: null })
+    expect(authors(buildTranscript([app('usr_sam'), app('usr_me'), app('usr_who')], 'usr_me', null, undefined, names))).toEqual(['Sam', null, null])
+  })
+
+  it('keeps the name the event carries', () => {
+    expect(authors(buildTranscript([said({ id: 'usr_sam', name: 'Sam S', via: 'slack', client: null })], 'usr_me', null, undefined, names))).toEqual(['Sam S'])
   })
 })

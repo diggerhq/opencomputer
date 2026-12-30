@@ -1,65 +1,30 @@
 // Contracts between the three processes of the split deployment (work 045):
 //
-//   gateway  (the backend's Worker in production, src/gateway on a laptop)  Slack HTTP, routing, tables, secrets
-//     ⇅  one WebSocket per host, dialed by the host: GatewayToHost / HostToGateway
+//   gateway  (the backend's Worker)     Slack HTTP, routing, tables, secrets
+//     ⇅  one WebSocket per host, dialed by the host: contracts/host/frames.ts
 //   host agent (VM or laptop)           forks, runner lifecycle, housekeeping
-//     ⇅  one unix socket per runner, the runner listens: HostToRunner / RunnerToHost
-//   runner   (one per active session)    Agent SDK query(), renders to Slack itself
+//     ⇅  one unix socket per runner, the runner listens: HostToRunner / RunnerToHost, below
+//   runner   (one per active session)    the harness's turns; renders to Slack itself
 //
-// Every message is one JSON object per WebSocket frame or per line on a unix
-// socket. Messages that expect an answer carry an `id`; the answer is a
-// `reply` (or `token`) with the same id. Unknown `t` values are ignored, so
-// either side can be newer (risk R4).
+// What all three say of a session is contracts/host/shapes.ts. Every message is one JSON object per WebSocket frame or
+// per line on a unix socket. Messages that expect an answer carry an `id`; the answer is a `reply` (or `token`) with the
+// same id. Unknown `t` values are ignored.
 //
-// Changing this file changes the contract for every work item; coordinate in
-// work 045 before editing it.
+// This file, protocol-*.ts, ipc.ts and shapes.ts are hashed into `runnerWire` (host/release.ts): any edit, a comment
+// included, stops every runner at rollout. What only the gateway and the host say belongs in frames.ts, which is not.
 
-import type { Tier } from './tiers.js';
-import type { Linked } from './links.js';
 import type { Batch } from './telemetry/emitter.js';
-import type { GatewayToHostV4, HostToGatewayV4, HostToRunnerV4, JournalReport, RunnerApi, WireConfig } from './protocol-api.js';
-import type { GatewayToHostCi, HostToGatewayCi } from './protocol-ci.js';
-import type { GatewayToHostModel, HostToGatewayModel, ModelProfile, ModelRoute, ModelRoutes, RunnerModel, RunnerRefused } from './protocol-model.js';
-import type { WorkspaceDefinition } from './protocol-workspace.js';
+import type { Home9, HostCredentials9, Owner9, SessionReport9, SessionSpec9 } from '../contracts/host/shapes.js';
+import type { HostToRunnerV4, RunnerApi } from './protocol-api.js';
+import type { RunnerModel, RunnerRefused } from './protocol-model.js';
 
 export * from './protocol-api.js';
-export * from './protocol-ci.js';
 export * from './protocol-model.js';
 export * from './protocol-workspace.js';
 
-// 2 (work 077): the hello carries `features`; `deliver.model`, `model`, `probe`/`probed`,
-// `model-bound`/`model-health`/`model-denied`. The gateway routes a host below 2 managed only.
-// 3 (work 082): subscription routes carry `provider` and `accountId`, sessions a `harness`,
-// `model-health` a `provider`, `probe` a `provider` and `accountId`; the hello's `features` add
-// `model-proxy/chatgpt`. Every field is optional and absent means what it meant at 2 (anthropic,
-// claude), so a v2 frame reads unchanged; the gateway sends chatgpt routes only to a host that
-// says 3 and lists `model-proxy/chatgpt`.
-// 4 (work 084): the streaming session API (protocol-api.ts); a session may have no Slack thread and
-// carries its `cs_` id; a person may have no Slack id. All optional: a v3 frame reads unchanged, and
-// the gateway sends v4 frames only to a host that says 4.
-// 5 (work 097): model routes are profiles of the host's model proxy (protocol-model.ts). The hello
-// lists `profiles` in place of `features`; the earlier route modes, `probe`/`probed` and
-// `model-health` are gone. A host at 5 speaks nothing older about models.
-// 6 (work 118, tracks and threads): one number on both sides and nothing older spoken. Work reaches a
-// host only as `api` frames, with the session's `secrets` and `model`; `watch` and `block`
-// come in and `delta` goes out (protocol-api.ts); `start` carries the session's `role`. A host whose
-// `welcome` says another number closes the link and asks for its self-update (host/release.ts).
-// Still 6 (work 126): an `api` frame's `call` may carry `attachments` (ApiAttachment[], metadata only).
-// Still 6 (design 022 3.1): it may carry `surfaceId` and `surfaces` (ApiSurface[]) too, for the same reason.
-// Optional and additive, so a 6 without it reads unchanged and no field changed meaning; a bump
-// would force the gateway and every host to update in lockstep for a field either side may omit.
-// Work 080: `connection-request` up and `connection-asked` down are new frames with no bump, as the
-// gateway already speaks them (managed-agents host-protocol/frames.ts); no field changed meaning.
-// 7 (work 168 PR 4, CI runners): `ci-assign`, `ci-status`, `ci-drain`, `ci-marker` in and `ci-result`
-// out (protocol-ci.ts). Nothing at 6 changed, so the two numbers are spoken together: the gateway
-// welcomes a host with the lower of its own and the host's, and sends the CI frames only to a host at
-// 7; a host takes any welcome from PROTOCOL_MIN to its own (host/release.ts), so neither side has to
-// update first.
-// 8 (work 182): a session's role may be `actor`, a person's actor, which this host runs with its own tools
-// only. No frame changed; the gateway starts one only on a host at 8, as an older one would give it a shell.
-export const PROTOCOL_VERSION = 8;
-/** The oldest protocol this release still speaks: the gateway's welcome may say any number from here to PROTOCOL_VERSION. */
-export const PROTOCOL_MIN = 6;
+// 9 (design 029, W1): a session is its `cs_` id, in every frame that names one; the spec says apart where its files are
+// (`storage`), whose it is (`owner`) and who writes its output (`delivery`). A host at 9 speaks 9 and nothing else.
+export const PROTOCOL_VERSION = 9;
 
 /** Which agent runs a session's turns (work 082). Absent: claude. */
 export type HarnessName = 'claude' | 'codex';
@@ -89,58 +54,14 @@ export interface SlackFile {
   permalink?: string;
 }
 
-/** A row of the gateway's people table: who may use the instance. */
-export interface Person {
-  /** Work 084: absent for a person with no Slack identity (an `opc` user); `userId` is then set. */
-  slackUserId?: string;
-  /** Work 084: the member, `usr_…`: the API's `Person.id`, the wire's `member`; `name`/`email` for the API. */
-  userId?: string;
-  name?: string;
-  email?: string;
-  /** Directory name on the host: /data/people/<dir> (046). Work 084: `user-<id>` for a person with no Slack id. */
-  dir: string;
-  /** Git author for commits made in this person's sessions. */
-  gitName: string;
-  gitEmail: string;
-  /** May set and remove workspace-wide secrets (work 046). */
-  admin?: boolean;
-}
-
+export type { DeliveryReport, SessionDelivery, SessionStorage, SessionRole9 as RoleSpec, SessionStatus9 as SessionStatus } from '../contracts/host/shapes.js';
+/** A person's folder and how their commits are signed. */
+export type Person = Home9;
+export type Owner = Owner9;
 /** Everything a host needs to start or resume a session's runner. */
-export interface SessionSpec {
-  /** `<channel>:<threadTs>` for threads, `<channel>` for code channels; work 084: the `cs_` id for a session with no Slack thread. Internal: never on the API. */
-  key: string;
-  /** Work 084: `api` for a session with no Slack binding (created over the API). */
-  kind: 'thread' | 'channel' | 'api';
-  /** Work 084: absent for a session with no Slack binding; it then renders nowhere (NullSurface) and is read through the API. */
-  channel?: string;
-  /** Work 084: the public id, `cs_` + 16 (session-ids.ts); `origin` (`slack|opc|dashboard|api`) and `metadata` for the API. */
-  sessionId?: string;
-  origin?: { type: string; client?: string };
-  metadata?: Record<string, string>;
-  threadTs?: string;
-  /** The initiator; owns the session (thesis: a thread runs as who started it). */
-  owner: Person;
-  teamId?: string;
-  title: string;
-  mode: PermissionMode;
-  model?: string;
-  /** Reasoning effort set with `!effort`; the default without. */
-  effort?: EffortLevel;
-  /** Output speed set with `!speed` or the API; absent = fast. */
-  speed?: Speed;
-  /** Set once the runner reported it; present means resume. */
-  sdkSessionId?: string;
-  /** Set once the host forked; present means the fork exists. */
-  forkPath?: string;
-  /** Work 082: the agent that runs its turns; absent = claude. `codex` needs a route whose profile serves Codex. */
-  harness?: HarnessName;
-  /** Work 118: what the session is in the work it belongs to (the `start` frame's); absent or null: a thread like any other. */
-  role?: RoleSpec | null;
-}
-
-/** A session's role (work 118): a track's own session, the one a person's start box opened, or a person's actor (work 182). */
-export type RoleSpec = { name: 'track'; trackId: string } | { name: 'start' } | { name: 'actor' };
+export type SessionSpec = SessionSpec9;
+/** What a runner reports; `forkPath` is for its host only. */
+export type SessionReport = SessionReport9 & { forkPath?: string };
 
 /**
  * Telemetry trace context (work 054): minted by the gateway per message and
@@ -171,75 +92,19 @@ export interface TraceContext {
   path?: 'warm' | 'new' | 'resume' | 'prewarmed';
 }
 
-export type SessionStatus = 'starting' | 'idle' | 'busy' | 'stopped' | 'error';
-
-/** What a host reports about a session; the gateway stores it in the session table. */
-export interface SessionReport {
-  key: string;
-  /** Work 084: the `cs_` id, when the session has one. */
-  sessionId?: string;
-  status: SessionStatus;
-  sdkSessionId?: string;
-  forkPath?: string;
-  runnerVersion?: string;
-  /** The hash of the host-runner frames of the runner's release (host/release.ts `runnerWire`); absent: unknown. */
-  runnerWire?: string;
-  model?: string;
-  effort?: EffortLevel;
-  speed?: Speed;
-  mode?: PermissionMode;
-  error?: string;
-  /** Work 082: the harness the runner runs; absent = claude (so a Claude runner's report is unchanged). */
-  harness?: HarnessName;
-  subagents?: number; // work 084: running subagents (absent = 0); the host never idle-exits a runner with any
-  uploads?: number; // design 022 5.1: a shared file's uploads running (absent = 0); the same
-}
-
 export interface WorkspaceStatus {
   person: string;
   repos: { name: string; fetchedAt?: string; head?: string; problem?: string }[];
 }
 
-/** Credentials the gateway hands to a host at connect; held in memory only. */
-export interface HostCredentials {
-  slackBotToken: string;
-  slackBotUserId: string;
-  teamId?: string;
+/** What a host tells its runners of the credentials it holds, and the session's model. */
+export type HostCredentials = HostCredentials9 & {
   /**
-   * Host → runner only (work 097, C4): the session's route as its runner knows it, or why there is none it can run on.
+   * The session's route as its runner knows it, or why there is none it can run on (work 097, C4).
    * Absent: no change (the host does not know the route yet, or the proxy is down).
    */
   model?: RunnerModel | RunnerRefused;
-}
-
-/** A session asks for a new thread to run work in parallel (work 047). */
-export interface SpawnRequest {
-  /** One line: what the new thread should do. */
-  task: string;
-  /** Workspace-relative path of the Markdown brief (optional #anchor), already on its repository's default branch. */
-  brief: string;
-  /** The brief on GitHub, for the posted message. */
-  briefUrl?: string;
-  /** Model tier for the new thread (`smart`, `fast`, `default`); without one it keeps the parent's model. */
-  tier?: Tier;
-}
-
-export interface SpawnResult {
-  key: string;
-  url?: string;
-}
-
-/**
- * Preview URLs (work 074): the host runs `cloudflared tunnel run` with
- * `tunnelToken` in TUNNEL_TOKEN, and its preview proxy (host/preview-proxy.ts)
- * forwards only `ports`, only requests signed with `key` (base64url, 32 bytes;
- * src/signed-header.ts). Held in memory only, like credentials.
- */
-export interface PreviewConfig {
-  tunnelToken: string;
-  key: string;
-  ports: number[];
-}
+};
 
 /** A session asks for a public URL to one of its ports (the `preview` tool). */
 export interface PreviewRequest {
@@ -280,8 +145,8 @@ export interface PostThreadResult {
   url: string;
 }
 
-/** Where a secret applies (work 046): one session, every session of a person, or every session. */
-export type SecretScope = 'session' | 'user' | 'workspace';
+/** Where a secret applies (work 046): one session, every session of a person, every session, or every session of one published bot. */
+export type SecretScope = 'session' | 'user' | 'workspace' | 'bot';
 
 /** A secret a session gets: an environment variable, or a file whose path is in the variable. */
 export interface SessionSecret {
@@ -329,97 +194,12 @@ export interface GitHubToken {
  */
 export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo' | 'thread-mirror' | 'thread-history';
 
-// ---------------------------------------------------------------- gateway ⇄ host
-
-/** Sent by the host. The host authenticates with `Authorization: Bearer <host token>` on the upgrade. */
-export type HostToGateway =
-  /** `profiles` (work 097): the model proxy's, while the host is connected to it; a change re-sends the hello. */
-  | { t: 'hello'; protocol: number; hostId: string; version: string; sessions: SessionReport[]; profiles?: ModelProfile[]; journals?: JournalReport[] }
-  | { t: 'session'; report: SessionReport }
-  | { t: 'workspace'; status: WorkspaceStatus }
-  /**
-   * The data volume's size and free space (work 071), every 5 minutes:
-   * a managed gateway grows the disk when it nears capacity. Older gateways ignore it.
-   */
-  | { t: 'disk'; totalBytes: number; freeBytes: number }
-  /** A GitHub token for git/gh inside a session (credential helper → host → gateway). */
-  | { t: 'token'; id: string; sessionKey?: string; repos?: string[]; kind?: TokenKind; history?: string }
-  /** Session `from` asks its person for a secret; answered by `secret-asked`. */
-  | { t: 'secret-request'; id: string; from: string; req: SecretRequest }
-  /** Session `from` asks its person to grant it a connection (work 080); answered by `connection-asked`. */
-  | { t: 'connection-request'; id: string; from: string; req: ConnectionRequest }
-  /** Session `from` registers a port's public URL, or releases a name (work 074); both answered by `previewed`. */
-  | { t: 'preview'; id: string; from: string; req: PreviewRequest }
-  | { t: 'unpreview'; id: string; from: string; req: { name: string } }
-  /** The model provider refused session `sessionKey`'s turn for credits (a 402): the gateway tells the thread how to get more. */
-  | { t: 'out-of-credits'; sessionKey: string }
-  | HostToGatewayModel
-  | HostToGatewayV4
-  | HostToGatewayCi;
-
-export type GatewayToHost =
-  /**
-   * `definition` (work 052): the organization's workspace definition, used instead of
-   * SP_DEFINITION and kept on disk until a later welcome changes it. Absent: no change.
-   */
-  /** `telemetryCredential` (work 054): a renewed signed credential for the telemetry collector. Absent: keep the current one. */
-  | {
-      t: 'welcome';
-      protocol: number;
-      credentials: HostCredentials;
-      /** Work 097: the route of a session whose own delivery carries none, by harness. */
-      models?: ModelRoutes;
-      people: Person[];
-      definition?: WorkspaceDefinition;
-      telemetryCredential?: string;
-      /** The collector base URL, for a host whose host.env has no SP_TELEMETRY_URL. Ignored when it has one. */
-      telemetryUrl?: string;
-      /** Work 074: this computer's previews. Absent: its tunnel is not provisioned yet; cloudflared stays stopped. */
-      preview?: PreviewConfig;
-      /** Work 084: the relay's edge key. Absent: the wire is off on this computer (the relay refuses every upgrade). */
-      wire?: WireConfig;
-    }
-  /** Work 074: the previews config changed (tunnel provisioned, a port registered or released); sent before the `previewed` it causes. */
-  | { t: 'previews'; preview: PreviewConfig }
-  | { t: 'people'; people: Person[] }
-  /**
-   * A warm-pool host (id `pool-…`) was claimed by an organization (work 052):
-   * keep this identity and reconnect as it. Refused by any other host.
-   */
-  | { t: 'assign'; organizationId: string; hostToken: string; gatewayUrl: string }
-  /** Credentials changed (fresh Slack install, a new model credential): replaces the welcome's; the host forwards the Slack ones to runners and rebinds sessions on changed `models`. */
-  | { t: 'credentials'; credentials: HostCredentials; models?: ModelRoutes }
-  /** A session's secrets changed: the host passes them to its runner, if one is running. */
-  | { t: 'secrets'; sessionKey: string; secrets: SessionSecret[] }
-  /** A connection was granted to a session (work 080, from the app): its runner closes the matching connection ask. */
-  | { t: 'connection-granted'; sessionKey: string; service: string }
-  /** A push to a repository: fetch it in every workspace that has it (D4). */
-  | { t: 'pushed'; repo: string; ref: string }
-  /**
-   * Someone is typing a new thread's first message (work 184): fetch their clones now. `person` is the directory the
-   * thread will run under (`owner.dir`). A hint, answered by nothing; hosts from before it ignore it.
-   */
-  | { t: 'refresh-clones'; person: string }
-  | { t: 'token'; id: string; result?: GitHubToken; error?: string }
-  /** Answers `preview` and `unpreview`; `error` is a sentence for the model. */
-  | { t: 'previewed'; id: string; result?: PreviewResult; error?: string }
-  | { t: 'secret-asked'; id: string; error?: string }
-  /** Work 080: answers `connection-request` once the button is posted. */
-  | { t: 'connection-asked'; id: string; error?: string }
-  | GatewayToHostModel
-  | GatewayToHostV4
-  | GatewayToHostCi;
-
 // ---------------------------------------------------------------- host ⇄ runner
 
 /** The runner's start-up input: JSON in the RUNNER_SPEC environment variable. */
 export interface RunnerSpec {
-  /**
-   * The runner's own id (work 069), minted by the host: names its socket, unit
-   * and secrets directory for its life. Absent from hosts before 069, whose
-   * runners are named by their session key.
-   */
-  id?: string;
+  /** The runner's own id (work 069), minted by the host: names its socket, unit and secrets directory for its life. */
+  id: string;
   /** The session; absent for a spare, which gets it with `claim`. */
   session?: SessionSpec & { forkPath: string };
   /** Unix socket path the runner listens on. */
@@ -462,9 +242,15 @@ export type HostToRunner =
    */
   | { t: 'claim'; id: string; session: SessionSpec & { forkPath: string }; api?: RunnerApi }
   /** The session's owner changed (their name or email became known): commits from now on carry it. */
-  | { t: 'owner'; owner: Person }
+  | { t: 'owner'; owner: Owner }
   /** Work 103: the previews a thread's container had before it stopped; once per start of the container, after `secrets` and before the first `deliver`. */
-  | { t: 'preview-ports'; ports: { port: number; name: string }[] } | HostToRunnerV4;
+  | { t: 'preview-ports'; ports: { port: number; name: string }[] }
+  /**
+   * One question whose method and body this contract does not know, so a new one stops no runner: answered by `reply` with
+   * `result`. A runner that has no such method answers `ok: false`. `delivery.drain`: `{ generation }` → `DrainState` (frames.ts).
+   */
+  | { t: 'ask'; id: string; method: string; body: unknown }
+  | HostToRunnerV4;
 
 /** A repository checked out into a running session's fork (`checkout_repo`), cloned first if needed. */
 export interface CheckoutResult {
@@ -513,7 +299,7 @@ export type RunnerToHost =
   | { t: 'out-of-credits' }
   /** Work 077: the subscription refused `model`; the runner switched to `fallbackTo`. Forwarded as `model-denied`. */
   | { t: 'model-denied'; model: string; fallbackTo: string }
-  | { t: 'reply'; id: string; ok: boolean; error?: string };
+  | { t: 'reply'; id: string; ok: boolean; result?: unknown; error?: string };
 
 /** The `reply` error of an `action` whose clicker may not answer that prompt (work 112): the gateway answers it with S6. */
 export const NOT_ASKED = 'not-asked';

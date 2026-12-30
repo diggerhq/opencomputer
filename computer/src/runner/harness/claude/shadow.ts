@@ -315,7 +315,12 @@ export class ShadowCompaction {
   private async kept(a: Attempt, turn: DocTurn): Promise<boolean> {
     const why = await this.write(a, turn);
     if (a.cancelled) return this.drop(a, 'discarded'), false;
-    if (why) {
+    if (turn.proposed) {
+      // As a published bot's always is: its owner has the change to decide on, and the session goes on from its summary.
+      log.info(`fork compaction ${a.id}: the Doc's change was offered to its owner, compacting`);
+      this.report(a, 'proposed');
+      a.started = this.now();
+    } else if (why) {
       log.warn(`fork compaction ${a.id}: the Doc was not written, compacting instead: ${why.slice(0, 300)}`);
       this.report(a, 'failed', undefined, undefined, undefined, { error_type: 'harness_error', error_code: 'doc_not_written' });
       a.started = this.now();

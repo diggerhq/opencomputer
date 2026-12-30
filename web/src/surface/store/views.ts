@@ -2,6 +2,7 @@ import { plain } from '../ui/find-text'
 import {
   derive,
   type Ask,
+  type Bot,
   type NeedRow,
   type NoteRow,
   type ProposalRow,
@@ -50,6 +51,8 @@ export interface ThreadView {
   standIn: boolean
   // For a thing: "2 working · 1 needs you", over its open threads.
   under: string
+  // A conversation with a published bot between its owner and another member: neither one's to end, name or delete.
+  shared: boolean
   done: boolean
   outcome: string | null
   earlier: boolean
@@ -128,7 +131,7 @@ export const askLine = (ask: Ask): string => {
 export const nameOf = (s: SessionRow | undefined): string => s?.title || (s?.bot ? 'New bot' : 'New thread')
 
 // What a bot looks after: the first paragraph of the summary it keeps.
-function looksAfter(s: SessionRow): string | null {
+export function looksAfter(s: SessionRow): string | null {
   const first = parseSummary(s.page?.summary ?? '').find((b) => b.kind === 'text')
   return first ? summaryText(first.text) : null
 }
@@ -209,6 +212,66 @@ function markOf(ix: Ix, t: SessionRow, state: derive.ThreadState): Mark {
   return null
 }
 
+// A bot is unread by the caller's conversation with it alone (design 028 8.3): its own log is not theirs to read.
+const unreadIn = (ix: Ix, me: string, s: SessionRow | null): boolean => !!s && (s.lastAgentSeq ?? 0) > derive.readSeq(ix, me, s.id)
+
+/** The session a page talks in (design 028 8.3): a bot's is the caller's conversation with it, null until there is one; any other page's is its own. */
+export function chatOf(rows: Rows, me: string, sid: string): string | null {
+  const ix = ixOf(rows)
+  return derive.isBot(ix, sid) ? (derive.conversationOf(ix, sid, me)?.id ?? null) : sid
+}
+
+/**
+ * The thread the open page talks to and shows: a bot's page talks to the reader's conversation with it, every other
+ * page to its own thread. The bot itself while its own turns are shown, or while the reader has no conversation yet.
+ * What acts on "the open thread's conversation" (find, the box's keys, stop) asks here, never `loc.thread`.
+ */
+export function talkOf(s: { rows: Rows; me: string; loc: { thread: string | null }; own: string | null }): string | null {
+  const sid = s.loc.thread
+  if (!sid || s.own === sid) return sid
+  return chatOf(s.rows, s.me, sid) ?? sid
+}
+
+/** The page a thread is read on: the caller's own conversation with a bot is on the bot's page, every other thread on its own. */
+export function pageOf(rows: Rows, me: string, sid: string): string {
+  const ix = ixOf(rows)
+  const t = ix.threads.get(sid)
+  return t?.parentSession && t.conversation === `user:${me}` && derive.isConversation(ix, sid) ? t.parentSession : sid
+}
+
+/**
+ * The teammate's published bot whose conversation with the caller this is, else null: they are never sent a row of the
+ * bot. Not a direct message in Slack: the bot's page shows their chat with it here, and that one is read on its own.
+ */
+export function theirBotOf(rows: Rows, me: string, sid: string): string | null {
+  return rows.session.get(sid)?.conversation?.startsWith('slack:') ? null : withTheirs(rows, me, sid)
+}
+
+/** The same, wherever they talk. */
+function withTheirs(rows: Rows, me: string, sid: string): string | null {
+  const t = rows.session.get(sid)
+  return t?.parentSession && t.owner.id !== me && !rows.session.has(t.parentSession) && derive.holderOf(ixOf(rows), t) === me ? t.parentSession : null
+}
+
+/** The caller's conversation with a teammate's bot, where the rows hold it. */
+export function talkWithTheirs(rows: Rows, me: string, bot: string): SessionRow | null {
+  for (const t of rows.session.values()) if (t.parentSession === bot && theirBotOf(rows, me, t.id)) return t
+  return null
+}
+
+/** Whose conversation with the caller's bot this is, where it is another member's; else null. */
+export function visitorOf(rows: Rows, me: string, sid: string): string | null {
+  const t = rows.session.get(sid)
+  const holder = t && derive.holderOf(ixOf(rows), t)
+  return t && holder && holder !== me && holder !== t.owner.id ? holder : null
+}
+
+/** What a thread is called where it is named: a bot's conversation goes by the bot's name. */
+export function nameIn(rows: Rows, sid: string): string {
+  const s = rows.session.get(sid)
+  return nameOf(s?.parentSession && derive.isConversation(ixOf(rows), sid) ? rows.session.get(s.parentSession) : s)
+}
+
 export function threadView(rows: Rows, me: string, sid: string): ThreadView | undefined {
   const c = cacheOf(rows, me)
   const hit = c.views.get(sid)
@@ -245,7 +308,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     title: nameOf(session),
     state,
     mark,
-    unread: (session.lastAgentSeq ?? 0) > derive.readSeq(ix, me, sid),
+    unread: unreadIn(ix, me, bot ? derive.conversationOf(ix, sid, me) : session),
     line: readLine(
       needs[0]?.what ??
       (ask ? askLine(ask) : null) ??
@@ -266,6 +329,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     bot,
     standIn: session.wasTrack != null && session.machine === '',
     under,
+    shared: withTheirs(rows, me, sid) !== null || visitorOf(rows, me, sid) !== null,
     done,
     outcome: done ? (session.outcome ?? 'done') : null,
     earlier: state === 'earlier',
@@ -329,6 +393,33 @@ export function listView(rows: Rows, me: string, more: { earlier: number; done: 
     needsYou: homeView(rows, me).needsYou.length,
   }
   lists.set(rows, { me, more, view })
+  return view
+}
+
+/** A person's bots, newest activity first (theirs or a thread's under them), each published one next to the one it was published from. */
+export function botsByActivity(rows: Rows, bots: readonly ThreadView[], about: Record<string, Bot>): ThreadView[] {
+  const ix = ixOf(rows)
+  const at = new Map(bots.map((t) => [t.id, [t.session, ...derive.descendantsOf(ix, t.id)].reduce((m, s) => (s.lastActiveAt > m ? s.lastActiveAt : m), '')]))
+  const root = (t: ThreadView) => about[t.id]?.publishedFrom ?? t.id
+  const newest = [...bots].sort((a, b) => at.get(b.id)!.localeCompare(at.get(a.id)!))
+  return [...new Set(newest.map(root))].flatMap((id) => newest.filter((t) => root(t) === id))
+}
+
+/** How many questions a bot, or a thread under it, waits on the person for. */
+export const asksOf = (needs: readonly derive.NeedsYouRow[], bot: string): number =>
+  needs.filter((n) => n.topId === bot && (n.kind === 'need' || n.kind === 'ask')).length
+
+const teams = new WeakMap<Rows, { me: string; view: ThreadView[] }>()
+
+// Team (work 221): teammates' open top-level threads the person may open, newest activity first. Access, not
+// presence: they never reach Home, the needs or the badge, and only show in the list in Team mode.
+export function teamView(rows: Rows, me: string): ThreadView[] {
+  const hit = teams.get(rows)
+  if (hit && hit.me === me) return hit.view
+  const ix = ixOf(rows)
+  const theirs = ix.top.filter((t) => t.owner.id !== me && !t.bot && !derive.isDone(t) && !derive.isConversation(ix, t.id))
+  const view = views(rows, me, [...theirs].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt)).slice(0, 30))
+  teams.set(rows, { me, view })
   return view
 }
 
@@ -410,4 +501,16 @@ export function homeView(rows: Rows, me: string): derive.HomeView {
   const view = derive.homeOf(ixOf(rows), me)
   homes.set(rows, { me, view })
   return view
+}
+
+const names = new WeakMap<Rows, Map<string, string>>()
+
+// The members the rows name, by id: each thread's owner. Messages from the app carry only their author's id.
+export function namesOf(rows: Rows): Map<string, string> {
+  const hit = names.get(rows)
+  if (hit) return hit
+  const m = new Map<string, string>()
+  for (const s of rows.session.values()) if (s.owner.name) m.set(s.owner.id, s.owner.name)
+  names.set(rows, m)
+  return m
 }

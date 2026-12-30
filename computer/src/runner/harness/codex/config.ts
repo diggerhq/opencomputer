@@ -5,7 +5,7 @@
 // host's, in the session's route: work 097 C4).
 //
 // Invariants:
-// - one CODEX_HOME per session, named by a hash of its key, mode 0700, under
+// - one CODEX_HOME per session, named by the spec (`storage.codexName`), mode 0700, under
 //   a root the runner's user owns (its HOME: runner/main.ts): its threads
 //   survive a runner restart, and no session reads another's;
 // - HOME stays the runner user's own (git, gh and the shell read it); only

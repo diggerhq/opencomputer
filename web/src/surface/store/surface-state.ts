@@ -1,4 +1,4 @@
-import type { ApiEvent, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Bot, NeedRow, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
 import type { Host, Location } from '../host'
 import type { Refusal } from './pulls'
 import type { Rows } from './rows'
@@ -26,6 +26,13 @@ export interface Toast {
   action?: { label: string; run: () => void }
 }
 
+// What a bot's page shows above its line (store/above.ts): the bot's own log before it was a bot.
+export interface Above {
+  events: ApiEvent[]
+  // Events exist before the first one held.
+  hasEarlier: boolean
+}
+
 export interface Convo {
   // The end of the session's log: a window with no gaps (work 139).
   events: ApiEvent[]
@@ -36,6 +43,8 @@ export interface Convo {
   // Text still streaming; never stored (spec 26.4).
   open: OpenBlock | null
 }
+
+export type ListMode = 'mine' | 'team'
 
 // What is kept across reloads, beside the rows.
 export interface Kept {
@@ -62,6 +71,10 @@ export interface Kept {
   startSession: string | null
   // The model and effort picked in home's box: they stay with its words until those are sent.
   startSettings: SettingsPatch
+  // Home's box starts a thread only its owner can open (`access: owner`); unset, the whole organization can (work 221).
+  startPersonal: boolean
+  // The list shows the person's threads, or theirs and then their teammates' (work 221). Per device.
+  listMode: ListMode
   theme: Theme
   reviewMode: 'summary' | 'full'
   // The thread's strip of image and page previews is folded away.
@@ -72,6 +85,13 @@ export interface Kept {
 
 // What stands above the box of the thread the person lands in: this question, of several.
 export type Landing = { need?: string }
+
+/** An ask whose last answer was not taken. `over`: refused as it stood, so there is nothing left to answer. */
+export interface RefusedAsk<Ask extends NeedRow = NeedRow> {
+  ask: Ask
+  why: string
+  over: boolean
+}
 
 export interface State extends Kept {
   me: string
@@ -91,7 +111,15 @@ export interface State extends Kept {
   // or pasted file is ignored.
   canAttach: boolean
   counts: Counts
+  // By id: the bots the API was asked about (bot-calls.ts).
+  bots: Record<string, Bot>
+  // By need: what came of answering a published bot's ask here, which the feed says later or not at all.
+  asks: Record<string, 'answered' | RefusedAsk>
   convos: Record<string, Convo>
+  // By bot: what its page shows above the line, read so far (design 028 8.3).
+  above: Record<string, Above>
+  // The bot whose page shows what it did on its own, in place of the reader's conversation with it.
+  own: string | null
   toasts: Toast[]
   // Why a result's pull request was not merged, and at which head: read with `refusalOf`, which drops it once the pull request moves (work 118).
   unmerged: Record<string, Refusal>
@@ -138,6 +166,8 @@ export const KEPT: (keyof Kept)[] = [
   'draftAttachments',
   'startSession',
   'startSettings',
+  'startPersonal',
+  'listMode',
   'theme',
   'reviewMode',
   'previewsHidden',

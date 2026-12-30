@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { Waiting } from './api/person-files.js';
 import { type CloudApi, CloudError } from './cloud.js';
 import { sentDir } from './sent-copy.js';
-import { copyPersonFiles, personFiles } from './slack-files.js';
+import { copyPersonFiles, heldFiles, keptInSlack, personFiles } from './slack-files.js';
 
 const SF = 'sf_cccccccccccccccc';
 const file = (id: string, over: Record<string, unknown> = {}) => ({
@@ -44,6 +44,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 function fakeApi(put: () => unknown, down = false) {
   const calls: { method: string; route: string; body?: any }[] = [];
+  const streamed: unknown[] = [];
   const api: CloudApi = {
     call: async (method, route, o) => {
       calls.push({ method, route, body: o?.body });
@@ -55,13 +56,28 @@ function fakeApi(put: () => unknown, down = false) {
       if (down) throw new CloudError(503, 'unavailable', 'down');
       return {};
     },
+    stream: async (route, body) => (streamed.push([route, body]), new Response(PNG)),
   };
-  return { api, calls };
+  return { api, calls, streamed };
 }
+
+describe('heldFiles', () => {
+  it('are the newest that fit the room together, a file of no stated size counting as the largest', () => {
+    const held = (id: string, size?: number) => ({ id, name: id, ...(size !== undefined && { size }) });
+    const m = { context: [{ url: '', ok: true, where: '', context: true, messages: [{ name: 'a', ts: '1', text: '', slackFiles: [held('F1', 60), held('F2', 30)] }, { name: 'b', ts: '2', text: '', slackFiles: [held('F3', 50), held('F4', 20)] }] }] };
+    expect(heldFiles(m as never, [], 1000).map((f) => f.id)).toEqual(['F1', 'F2', 'F3', 'F4']);
+    // Newest first for the room: F4, F3, then F2 fits where F1 does not.
+    expect(heldFiles(m as never, [], 100).map((f) => f.id)).toEqual(['F2', 'F3', 'F4']);
+    expect(heldFiles({ context: [{ ...m.context[0]!, messages: [{ name: 'a', ts: '1', text: '', slackFiles: [held('F5')] }] }] } as never, [], 100)).toEqual([]);
+    // What the message's own files take is not theirs: 100 less 45 leaves room for F4 alone.
+    expect(heldFiles(m as never, [held('F9', 45)], 100).map((f) => f.id)).toEqual(['F4']);
+    expect(heldFiles({ context: [{ ...m.context[0]!, ok: false }] } as never)).toEqual([]);
+  });
+});
 
 describe('copyPersonFiles', () => {
   const taken = (cwd: string): Waiting[] => {
-    const [f] = personFiles({ ts: '10.1', files: [file('F1')] }, SF, 'user:usr_ann');
+    const [f] = personFiles({ ts: '10.1', files: [file('F1', { pass: 'p1' })] }, SF, 'user:usr_ann');
     return [{ file: f!, eventId: 'ev_1', turnId: 'tn_1' }];
   };
   const deps = (cwd: string, api: CloudApi, counts: number[], sleep?: (ms: number) => Promise<void>) => ({
@@ -69,7 +85,6 @@ describe('copyPersonFiles', () => {
     cwd: () => cwd,
     sessionId: () => 'cs_x',
     api: () => api,
-    slackToken: () => 'xoxb-test',
     dir: () => path.join(cwd, 'att'),
     uploading: (d: 1 | -1) => void counts.push(d),
   });
@@ -82,7 +97,7 @@ describe('copyPersonFiles', () => {
   it('downloads the file, creates the row with author, external and Slack ids, uploads it and drops the copy', async () => {
     const cwd = mkdtempSync(path.join(HOME, 'ok-'));
     const urls = stubFetch();
-    const { api, calls } = fakeApi(() => ({ attachment: { state: 'uploading' }, upload: { url: 'https://store.test/put', method: 'PUT', headers: {} } }));
+    const { api, calls, streamed } = fakeApi(() => ({ attachment: { state: 'uploading' }, upload: { url: 'https://store.test/put', method: 'PUT', headers: {} } }));
     const counts: number[] = [];
     const w = taken(cwd);
     await copyPersonFiles(w, deps(cwd, api, counts));
@@ -98,9 +113,31 @@ describe('copyPersonFiles', () => {
       slack: { fileId: 'F1', messageTs: '10.1' },
     });
     expect(calls[1]!.route).toMatch(/\/complete$/);
-    expect(urls).toEqual(['https://files.slack.com/files-pri/T1-F1/x.png', 'https://store.test/put']);
+    // The file by its pass, through the API; nothing here asks Slack.
+    expect(streamed).toEqual([['/sessions/cs_x/slack-file', { pass: 'p1' }]]);
+    expect(urls).toEqual(['https://store.test/put']);
     expect(counts).toEqual([1, -1]);
     expect(existsSync(sentDir(cwd)) ? readdirSync(sentDir(cwd)).filter((n) => n.startsWith('at_')) : []).toEqual([]);
+  });
+
+  it('once the store says the organization keeps files in Slack, downloads none for a copy, until a copy is taken again', async () => {
+    const cwd = mkdtempSync(path.join(HOME, 'link-'));
+    stubFetch();
+    const refused = Object.assign(new CloudError(403, 'forbidden', 'kept in Slack'), { reason: 'slack_files_link' });
+    const link = fakeApi(() => refused);
+    await copyPersonFiles(taken(cwd), deps(cwd, link.api, []));
+    expect(link.streamed.length).toBe(1);
+    expect(keptInSlack()).toBe(true);
+    // A held message's file, not here yet: not downloaded, and no held file is staged at arrival.
+    const [held] = personFiles({ ts: '10.2', files: [file('F2', { pass: 'p2' })] }, SF, 'user:usr_ann');
+    await copyPersonFiles([{ file: held!, eventId: 'ev_2', turnId: 'tn_2' }], deps(cwd, link.api, []));
+    expect(link.streamed.length).toBe(1);
+    expect(heldFiles({ context: [{ url: '', ok: true, where: '', context: true, messages: [{ name: 'a', ts: '1', text: '', slackFiles: [file('F3')] }] }] } as never)).toEqual([]);
+    // The message's own file is here already: offered again, and taken once the setting is `copy`.
+    const copy = fakeApi(() => ({ attachment: { state: 'uploading' }, upload: { url: 'https://store.test/put', method: 'PUT', headers: {} } }));
+    await copyPersonFiles(taken(cwd), deps(cwd, copy.api, []));
+    expect(copy.streamed).toEqual([]);
+    expect(keptInSlack()).toBe(false);
   });
 
   it('a copy whose row is left uploading (its fail not landed) stays in .sent/ for the re-drive', async () => {

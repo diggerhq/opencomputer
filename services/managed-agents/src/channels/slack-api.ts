@@ -84,7 +84,8 @@ export interface SlackConversation {
   isArchived: boolean;
 }
 
-async function slackRequest(
+/** One Slack call. Throws a classified `SlackApiError`, or a plain error when the transport failed or timed out. */
+export async function slackRequest(
   token: string,
   method: string,
   body: Record<string, unknown>,
@@ -240,6 +241,13 @@ export interface SlackCreatedApp {
  * exist without OpenComputer ever being able to install it, which is the
  * uncertain outcome, not a rejection.
  */
+/** The workspace a token is for, as far as Slack says. */
+export async function slackTokenTeam(token: string): Promise<string | null> {
+  const { team_id } = await slackFormRequest("auth.test", {}, token).catch((): Record<string, unknown> => ({}));
+  // `E…` is a whole Slack organization, which says nothing of the workspace.
+  return typeof team_id === "string" && team_id.startsWith("T") ? team_id : null;
+}
+
 export async function createSlackAppFromManifest(
   configurationToken: string,
   manifest: Record<string, unknown>,
@@ -336,6 +344,11 @@ export async function exchangeSlackOAuthCode(input: {
       : {}),
     isEnterpriseInstall: result.is_enterprise_install === true,
   };
+}
+
+/** Take the app out of the workspace `botToken` is for: every token of that installation ends. */
+export async function uninstallSlackApp(botToken: string, app: { clientId: string; clientSecret: string }): Promise<void> {
+  await slackFormRequest("apps.uninstall", { client_id: app.clientId, client_secret: app.clientSecret }, botToken);
 }
 
 /**

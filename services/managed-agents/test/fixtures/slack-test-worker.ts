@@ -10,6 +10,8 @@ import type { SlackCarry } from "../../src/actors/computer/contract.js";
 
 export { SlackDurableObject } from "../../src/actors/slack/durable-object.js";
 
+export { ThreadWriterDurableObject } from "../../src/actors/thread-writer/durable-object.js";
+
 export type Call = { method: string; args: unknown[] };
 
 class Recorder extends DurableObject {

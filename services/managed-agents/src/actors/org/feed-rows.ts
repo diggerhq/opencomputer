@@ -4,11 +4,13 @@ import type { Origin, Person } from "../../api-objects/objects.js";
 import type { Row, SessionRow } from "./contract.js";
 import type { Sql } from "../../durable/sql.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
-import type { Raw, SessionRec } from "./records.js";
+import { isPublished } from "./bot-state.js";
+import { isConversation, type Raw, type SessionRec } from "./records.js";
 import { nextCheckIn } from "./check-in.js";
 import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";
 import { accessView } from "./audience.js";
+import { holderOf } from "./conversations.js";
 import { attentionRef, emptySummary, statusOf, summaryOf } from "./summary.js";
 import { surfacesOf } from "./surfaces.js";
 import { runOf, scheduleRow, type ScheduleRec } from "./schedule-rows.js";
@@ -21,7 +23,7 @@ const JSONS: Partial<Record<FeedTable, string[]>> = {
   doc: ["spans"],
   pref: ["value"],
   op: ["args", "inverse", "fields"],
-  need: ["options", "answer"],
+  need: ["options", "answer", "proposal"],
 };
 const camel = (column: string): string => column.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 
@@ -42,6 +44,8 @@ export function feedRow(table: Exclude<FeedTable, "session" | "schedule">, raw: 
     else if (jsons.includes(column)) out[name] = parse<unknown>(value as string | null, null);
     else out[name] = value;
   }
+  // The one member it asks, for who is sent it without its thread: a published bot's conversation asks its person (design 031 2).
+  if (table === "need") out.asks = raw.audience.startsWith("member:") ? raw.audience.slice("member:".length) : null;
   return out;
 }
 
@@ -102,6 +106,11 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     outcome: s.outcome,
     keep: s.keep === 1,
     bot: s.bot === 1,
+    published: isPublished(s),
+    // Only while it is one: a thread that kept its key beneath a thread that is no bot now says nothing of it.
+    conversation: isConversation(sql, s) ? s.conversation_key : null,
+    holder: holderOf(s),
+    botFromSeq: s.bot_from_seq,
     checkAt: isoOrNull(nextCheckIn(sql, s)),
     broughtBackAt: isoOrNull(s.brought_back_at),
     earlierAt: isoOrNull(s.earlier_at),

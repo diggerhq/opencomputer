@@ -11,15 +11,22 @@ import { createTelemetry } from '../telemetry/emitter.js';
 import type { TelemetryEvent } from '../telemetry/envelope.js';
 import type { Bound, SandboxSpares } from './sandbox/spares.js';
 import type { SandboxStarts, Started } from './sandbox/start.js';
+import { storageNames } from '../workspaces/clones.js';
 import { type Runner, type StartDeps, runnerStarts } from './start-runner.js';
 
 vi.mock('../workspaces/index.js', async (orig) => ({ ...(await orig<typeof import('../workspaces/index.js')>()), workspacesEnabled: () => true, workspacePrepared: () => true }));
 
-const owner = { dir: 'pat', gitName: 'Pat', gitEmail: 'pat@example.com' };
-const spec: SessionSpec = { key: 'C1:1.1', kind: 'thread', owner, title: 't', mode: 'default', sdkSessionId: 'old' };
+const owner = { id: 'usr_pat', dir: 'pat', gitName: 'Pat', gitEmail: 'pat@example.com' };
+const S = 'cs_0000000000000001';
+const thread = (key: string, sessionId: string): SessionSpec => ({
+  sessionId, storage: storageNames({ key }), owner, title: 't', mode: 'default', sdkSessionId: 'old',
+  origin: { type: 'slack', slack: { teamId: 'T1', channelId: 'C1', channelName: null, threadTs: '1.1', url: null } },
+  delivery: { generation: 1, mode: 'slack', team: 'T1', channel: 'C1', threadTs: '1.1', buttonAddress: key },
+});
+const spec = thread('C1:1.1', S);
 const ID = 'aaaaaaaaaaaaaaaa';
-const record = { id: ID, person: 'pat', key: 'C1:1.1', createdAt: '', usedAt: '', repos: {} };
-const creds = { slackBotToken: 'x', slackBotUserId: 'U', anthropicApiKey: 'k' };
+const record = { id: ID, person: 'pat', key: 'C1:1.1', sessionId: S, createdAt: '', usedAt: '', repos: {} };
+const creds = { slack: { botToken: 'x', botUserId: 'U' } };
 const open: (net.Socket | net.Server)[] = [];
 afterEach(() => {
   for (const s of open.splice(0)) 'destroy' in s ? s.destroy() : s.close();
@@ -46,7 +53,7 @@ async function pair(answer: (m: HostToRunner & { id?: string }) => RunnerToHost 
   return { sock, got, say: (m: RunnerToHost) => send(runner, m) };
 }
 
-async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: Parameters<typeof pair>[0]; noSpares?: boolean; unbound?: boolean } = {}) {
+async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: Parameters<typeof pair>[0]; noSpares?: boolean; unbound?: boolean; creds?: object } = {}) {
   const log: string[] = [];
   /** What the model proxy was asked for a claim, and after which step. */
   const proxy: string[] = [];
@@ -59,7 +66,7 @@ async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: P
     launch: async () => ({ id: ID, run: `/run/sp/sandbox/${ID}`, sock: spare.sock, createMs: 1, startMs: 2 }),
     known: () => !!o.known,
     bind: async (id, s) => {
-      log.push(`bind ${id} ${s.key}`);
+      log.push(`bind ${id} ${s.sessionId}`);
       if (o.bind) return o.bind();
       const { sdkSessionId: _s, ...session } = s;
       return { record, run: `/run/sp/sandbox/${ID}`, session, api: undefined, readyMs: 2, mountMs: 3, addMs: 4 };
@@ -87,14 +94,14 @@ async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: P
     serveTokens: (run: string, id: string) => (log.push(`tokens ${run} ${id}`), { close: () => void log.push('tokens closed') }),
     creds: () => undefined,
     models: {
-      up: true, canSpare: () => !o.noSpares, kind: (key: string) => `kind-of-${key}`, forRunner: () => undefined,
-      claim: async (id: string, key: string, harness: string) => {
-        proxy.push(`claim ${id} ${key} ${harness} after ${log.at(-1)}`);
+      up: true, canSpare: () => !o.noSpares, kind: (s: { sessionId: string }) => `kind-of-${s.sessionId}`, forRunner: () => o.creds,
+      claim: async (id: string, { sessionId }: { sessionId: string }, harness: string) => {
+        proxy.push(`claim ${id} ${sessionId} ${harness} after ${log.at(-1)}`);
         if (o.unbound) throw new Error('the model proxy did not bind it');
       },
     },
-    register: (r: Runner) => void log.push(`registered ${r.key}`), closed: () => {}, exit: (s: net.Socket) => (send(s, { t: 'exit' }), log.push('exit sent'), s.end()),
-    message: (r: Runner, m: RunnerToHost) => (m.t === 'reply' ? r.calls.get(m.id)?.(m) : m.t === 'report' ? void (r.report = m.report) : void log.push(`${m.t} handled for '${r.key}'`)),
+    register: (r: Runner) => void log.push(`registered ${r.sessionId}`), closed: () => {}, exit: (s: net.Socket) => (send(s, { t: 'exit' }), log.push('exit sent'), s.end()),
+    message: (r: Runner, m: RunnerToHost) => (m.t === 'reply' ? r.calls.get(m.id)?.(m) : m.t === 'report' ? void (r.report = m.report) : void log.push(`${m.t} handled for '${r.sessionId}'`)),
     stopSandbox: async (id: string) => void log.push(`stopped ${id}`),
     toGateway: (m: { t: string }) => void log.push(`gateway ${m.t}`), fillPool: () => void log.push('fill'),
   } as unknown as StartDeps;
@@ -113,8 +120,8 @@ describe('a new thread on a podman host with a spare', () => {
     const t = await rig(o);
     t.log.length = 0;
     const r = await t.starts.startRunner(spec, {}, creds);
-    expect(r).toMatchObject({ id: ID, key: 'C1:1.1', sock: t.cold.sock });
-    expect(t.log).toEqual(['take of kind kind-of-C1:1.1', `bind ${ID} C1:1.1`, 'exit sent', `removed ${ID}`, 'tokens closed', 'cold start', `tokens /run/sp/sandbox/${ID} ${ID}`, 'registered C1:1.1', 'fill']);
+    expect(r).toMatchObject({ id: ID, sessionId: S, sock: t.cold.sock });
+    expect(t.log).toEqual([`take of kind kind-of-${S}`, `bind ${ID} ${S}`, 'exit sent', `removed ${ID}`, 'tokens closed', 'cold start', `tokens /run/sp/sandbox/${ID} ${ID}`, `registered ${S}`, 'fill']);
     await vi.waitFor(() => expect(t.spare.got.at(-1)).toEqual({ t: 'exit' }));
     expect((await t.events()).find((e) => e.event_name === 'pool.spare_missed')).toMatchObject({ data: { reason } });
     expect(t.tm.dropped).toEqual({});
@@ -124,8 +131,23 @@ describe('a new thread on a podman host with a spare', () => {
     const t = await rig({ known: true });
     t.log.length = 0;
     await t.starts.startRunner(spec, {}, creds);
-    expect(t.log).toEqual(['cold start', `tokens /run/sp/sandbox/${ID} ${ID}`, 'registered C1:1.1', 'fill']);
+    expect(t.log).toEqual(['cold start', `tokens /run/sp/sandbox/${ID} ${ID}`, `registered ${S}`, 'fill']);
     expect(t.pool.size).toBe(1);
+  });
+
+  it.each(['claude', 'codex'] as const)("a published bot's %s thread takes one like a person's, and is never sent the Slack token", async (harness) => {
+    const dir = 'bot-cs_abcdefgh12345678';
+    const bound = { ...record, person: dir };
+    const session = { ...spec, harness, owner: { ...owner, dir } };
+    const t = await rig({ creds, bind: async () => ({ record: bound, run: `/run/sp/sandbox/${ID}`, session, readyMs: 2, mountMs: 3, addMs: 4 }) });
+    t.log.length = 0;
+    await t.starts.startRunner(session, {}, creds);
+    expect(t.log).toContain(`claimed ${ID}`);
+    expect(t.log).not.toContain('cold start');
+    expect(t.pool.size).toBe(0);
+    const sent = t.spare.got.flatMap((m) => (m.t === 'credentials' ? [m.credentials.slack] : []));
+    expect(sent.length).toBeGreaterThan(1);
+    expect(sent.every((x) => x === null)).toBe(true);
   });
 
   // A frame handled for the session '' would be asked of the gateway, the token broker and the previews under no thread's name.
@@ -146,7 +168,7 @@ describe('a new thread on a podman host with a spare', () => {
     const t = await rig({ bind: () => new Promise<Bound>((r) => (bound = r)) });
     t.log.length = 0;
     const starting = t.starts.startRunner(spec, {}, creds);
-    await vi.waitFor(() => expect(t.log).toContain(`bind ${ID} C1:1.1`));
+    await vi.waitFor(() => expect(t.log).toContain(`bind ${ID} ${S}`));
     for (const m of asks) t.spare.say(m);
     await vi.waitFor(() => expect(t.spare.got).toEqual(refusals));
     bound({ record, run: `/run/sp/sandbox/${ID}`, session: spec, api: undefined, readyMs: 2, mountMs: 3, addMs: 4 });
@@ -159,7 +181,15 @@ describe('a new thread on a podman host with a spare', () => {
     t.log.length = 0;
     const r = await t.starts.startRunner(spec, {}, creds);
     expect(r.sock).toBe(t.cold.sock);
-    expect(t.log.filter((l) => l.includes('handled'))).toEqual(["token handled for 'C1:1.1'"]);
+    expect(t.log.filter((l) => l.includes('handled'))).toEqual([`token handled for '${S}'`]);
     expect(t.pool.size).toBe(0);
+  });
+
+  it.each(['claude', 'codex'] as const)('a spare waits without the Slack token, and a %s thread that takes it has it before the claim', async (harness) => {
+    const t = await rig({ creds: { ...creds, model: { refused: 'x' } } });
+    await vi.waitFor(() => expect(t.spare.got).toEqual([{ t: 'credentials', credentials: { slack: null, model: { refused: 'x' } } }]));
+    await t.starts.startRunner({ ...spec, harness }, {}, creds);
+    const claim = t.spare.got.findIndex((m) => m.t === 'claim');
+    expect(t.spare.got.slice(1, claim)).toEqual([{ t: 'credentials', credentials: creds }]);
   });
 });

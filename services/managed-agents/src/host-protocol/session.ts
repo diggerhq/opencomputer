@@ -62,6 +62,8 @@ export interface CalvinSessionReport {
   error?: string;
   /** Work 084: running subagents (absent = 0); the host never idle-exits a runner with any. */
   subagents?: number;
+  /** From a host at 9: what this runner takes, by the names in `FEATURES_9`; it may be older than its host. */
+  features?: string[];
 }
 
 /** Who may attach to a session; `members: null` is every member of the organization. */

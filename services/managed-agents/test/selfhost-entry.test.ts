@@ -13,6 +13,17 @@ describe("self-hosted gateway: GitHub on the dashboard", () => {
     expect(await account.getGitHubApp()).toBeNull();
   });
 
+  it("holds no connection a published bot could be given, and says so rather than failing", async () => {
+    const account = (env as unknown as { ACCOUNTS: DurableObjectNamespace }).ACCOUNTS.getByName("org_selfhost") as unknown as {
+      connectionsOfBots(bots: string[]): Promise<unknown>;
+      giveConnectionToBot(give: unknown): Promise<unknown>;
+      takeConnectionFromBot(bot: string, connectionId: string): Promise<unknown>;
+    };
+    expect(await account.connectionsOfBots(["cs_bot"])).toEqual({});
+    expect(await account.giveConnectionToBot({ connectionId: "conn_1", owners: ["user_1"], bot: "cs_bot", grantedBy: "m_1" })).toBe("not_found");
+    expect(await account.takeConnectionFromBot("cs_bot", "conn_1")).toBeUndefined();
+  });
+
   it("answers GET /v1/github as not connected", async () => {
     const res = await call("GET", "/v1/github");
     expect(res.status).toBe(200);
@@ -30,6 +41,7 @@ describe("self-hosted gateway: GitHub on the dashboard", () => {
       const res = await call("GET", path);
       expect(res.status, path).toBe(200);
     }
+    expect((await call("GET", `/v1/connections?connector=cn_${"a".repeat(32)}`)).status).toBe(404);
   });
 
   it("still answers other hosted routes 404", async () => {

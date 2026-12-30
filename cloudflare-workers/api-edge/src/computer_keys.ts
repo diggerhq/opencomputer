@@ -124,7 +124,7 @@ export function revokeLiveCredential(
   return post(env, orgID, null, "/v1/internal/live/revoke", { org: orgID, credentialId }).then(() => {});
 }
 
-/** The sync shape of a key just created, from what createAPIKey returned. */
+/** The sync shape of a key just created, from what createAPIKeyWithHash returned. */
 export function createdKeyForSync(
   created: {
     id: string;

@@ -39,6 +39,7 @@ export const COMPUTER_ERROR_MESSAGES: Record<string, string> = {
     "That's not a setup token. It starts with sk-ant-oat01-.",
   computer_agent_token_rejected:
     "That token didn't work. Run claude setup-token again and paste the new one.",
+  computer_agent_plan_conflict: "Use a different name and token for each Claude plan. Refresh if the list changed.",
   computer_agent_rate_limited: "Too many tries. Wait a few minutes.",
   computer_agent_already_connected:
     "Someone else already connected a subscription for this organization.",
@@ -149,6 +150,16 @@ function publicSubscription(
   return {
     provider: subscription.provider,
     health: subscription.health,
+    ...(subscription.provider === "claude" && Array.isArray(subscription.plans)
+      ? { plans: subscription.plans.flatMap((value) => {
+          const plan = record(value);
+          if (!plan || typeof plan.id !== "string" || !/^(initial|[a-f0-9-]{36})$/.test(plan.id) ||
+              typeof plan.label !== "string" || plan.label.length > 48 ||
+              typeof plan.health !== "string" || !SUBSCRIPTION_HEALTH.has(plan.health)) return [];
+          return [{ id: plan.id, label: plan.label, health: plan.health, active: plan.active === true,
+            ...(typeof plan.limitedUntil === "string" ? { limitedUntil: plan.limitedUntil } : {}) }];
+        }) }
+      : {}),
     ...(typeof subscription.limitedUntil === "string"
       ? { limitedUntil: subscription.limitedUntil }
       : {}),
@@ -195,12 +206,17 @@ export function publicComputerAgent(
   if (typeof agent.managedModel !== "string" || !agent.managedModel) {
     return null;
   }
+  // Connections manages both plans even when the other harness is selected.
+  const plans = record(agent.subscriptions);
+  const claude = publicSubscription(plans?.claude);
+  const codex = publicSubscription(plans?.codex);
   const linkedSlackUser = publicSlackUser(agent.linkedSlackUser);
   return {
     choice,
     linked: agent.linked === true,
     ...(linkedSlackUser ? { linkedSlackUser } : {}),
     subscription,
+    ...(claude !== undefined && codex !== undefined ? { subscriptions: { claude, codex } } : {}),
     managedModel: agent.managedModel,
     // The harnesses this computer can run (work 082): the rollout gate and
     // kill switch. Absent from an older blue, so absent here too, and the
@@ -394,6 +410,45 @@ interface ComputerRoute {
   shape: ((body: Record<string, unknown>) => unknown) | null;
 }
 
+const SERVICE_CONNECTIONS = "/computer/service-connections";
+/** Said on that route only: elsewhere these codes are about something else. */
+const SERVICE_CONNECTION_MESSAGES: Record<string, string> = {
+  forbidden: "Only an organization admin can turn this on for everyone.",
+  connection_not_found: "This account is no longer connected, or isn't yours.",
+  connection_not_attachable: "This account can't be used here. Connect it again.",
+  attachment_not_found: "It no longer worked there. Read the page again.",
+};
+
+/** One place an account at a built-in service works (work 218). */
+function publicServiceAttachment(value: unknown) {
+  const attachment = record(value);
+  if (
+    !attachment ||
+    typeof attachment.service !== "string" ||
+    typeof attachment.connectionId !== "string" ||
+    typeof attachment.scope !== "string" ||
+    typeof attachment.subject !== "string"
+  ) {
+    throw new Error("Invalid computer service connection response");
+  }
+  return {
+    service: attachment.service,
+    label: optionalString(attachment.label),
+    connectionId: attachment.connectionId,
+    scope: attachment.scope,
+    subject: attachment.subject,
+    createdAt: optionalString(attachment.createdAt),
+  };
+}
+
+function publicServiceAttachments(body: Record<string, unknown>) {
+  // Nothing said is not nothing granted: a person reads this to see what agents can reach.
+  if (!Array.isArray(body.attachments)) {
+    throw new Error("Invalid computer service connections response");
+  }
+  return { attachments: body.attachments.map(publicServiceAttachment) };
+}
+
 const COMPUTER_ROUTES: ReadonlyArray<ComputerRoute> = [
   { method: "GET", suffix: "/computer", shape: publicComputerStatus },
   { method: "POST", suffix: "/computer", shape: publicComputerStatus },
@@ -414,6 +469,8 @@ const COMPUTER_ROUTES: ReadonlyArray<ComputerRoute> = [
     suffix: "/computer/agent/claude",
     shape: publicAgentConnect,
   },
+  { method: "PUT", suffix: "/computer/agent/claude/plans", shape: publicAgentConnect },
+  { method: "POST", suffix: "/computer/agent/claude/plans", shape: publicAgentOnly },
   { method: "DELETE", suffix: "/computer/agent/claude", shape: null },
   {
     method: "POST",
@@ -440,6 +497,22 @@ const COMPUTER_ROUTES: ReadonlyArray<ComputerRoute> = [
     method: "POST",
     suffix: "/computer/connection-link/grant",
     shape: publicConnectionGrant,
+  },
+  // Work 218: where each built-in account works, on the dashboard's Connections page.
+  {
+    method: "GET",
+    suffix: SERVICE_CONNECTIONS,
+    shape: publicServiceAttachments,
+  },
+  {
+    method: "POST",
+    suffix: SERVICE_CONNECTIONS,
+    shape: publicServiceAttachment,
+  },
+  {
+    method: "DELETE",
+    suffix: SERVICE_CONNECTIONS,
+    shape: null,
   },
 ];
 
@@ -480,7 +553,9 @@ export const computerFamily: RouteFamily = {
     });
   },
   errorMessage: (code, status, suffix, backendMessage) =>
-    BACKEND_WORDED_CODES.has(code) && PERSON_READABLE.test(backendMessage)
+    suffix === SERVICE_CONNECTIONS && Object.hasOwn(SERVICE_CONNECTION_MESSAGES, code)
+      ? SERVICE_CONNECTION_MESSAGES[code]
+      : BACKEND_WORDED_CODES.has(code) && PERSON_READABLE.test(backendMessage)
       ? backendMessage
       : Object.hasOwn(COMPUTER_ERROR_MESSAGES, code)
         ? COMPUTER_ERROR_MESSAGES[code]

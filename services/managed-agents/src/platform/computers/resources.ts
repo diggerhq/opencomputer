@@ -4,7 +4,8 @@
 // customData. Pure. Only the platform Worker uses this module; the edge never
 // sees a resource id, region or VM size beyond the size it asked for.
 //
-// Parking (decision 10) deletes the VM and NIC and keeps both disks, so the
+// Parking (decision 10) deletes the VM and NIC and keeps both disks (for a
+// day: after that the computer's lifecycle deletes them too), so the
 // OS disk's deleteOption is Detach; waking PUTs the VM again attaching the
 // kept OS disk (createOption Attach: no image, no osProfile, no customData).
 //

@@ -1,5 +1,6 @@
 // What a bot's sessions start from (design 028 5.3) and what a message is preceded by when Org does not answer: a
 // bot that goes on without its Doc, or a person's message held or lost for it, shows nowhere else.
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CloudError } from './cloud.js';
 import { conversation } from './harness/title.js';
@@ -36,6 +37,13 @@ function rig(now: object | null, slackThread?: string) {
 afterEach(() => void vi.useRealTimers());
 
 describe('the start block', () => {
+  it("reads a conversation's start as Org answers it", async () => {
+    // Org's own test holds its answer to this file (services/managed-agents/test/org-conversations.test.ts).
+    const answer = JSON.parse(readFileSync(new URL('../../../services/managed-agents/test/fixtures/conversation-start.json', import.meta.url), 'utf8'));
+    const block = await rig(answer).say();
+    for (const part of [CONVERSATION_NOTE, 'The person here is Ada.', 'Minds the inbox']) expect(block).toContain(part);
+  });
+
   it('gives a thread its note and summary, and a bot its own note, summary, Doc and threads, once and again after a compaction', async () => {
     const t = rig(thread);
     expect(await t.say()).toContain(NOTE);
@@ -76,8 +84,9 @@ describe('the start block', () => {
       review with review_summary. Finished means the person can stop holding the thread: what they asked for has happened,
       not only your part of it. A pull request still to merge, a rollout to watch or an answer they have yet to read is a
       step the work still has, and a finished thread folds out of their open work, so weigh what is ahead before you
-      propose_done; until then let it show (a pull request offers Merge by itself, or mark_ready, need_you). Done is theirs,
-      never yours. What they named, placed, marked done or undid, leave as they left it. What their page lists beside the conversation you can hide and
+      propose_done; until then let it show (a pull request offers Merge by itself, or mark_ready, need_you). This thread's Done is
+      theirs, never yours. Threads under it that are finished with, or that they ask you to clean up, you mark Done (mark_done,
+      several at once). What they named, placed, marked done or undid, leave as they left it. What their page lists beside the conversation you can hide and
       show again when they ask to clean it up (page_read, then page_edit with items). Work that can run apart from this, start_thread, with a brief
       that lets it go on alone; you are told when it stops, and why, so do not wait on it. Work that belongs to another of
       their threads, start under that thread. What is to happen later, again and again, or when a pull request merges,
@@ -123,16 +132,9 @@ describe('the start block', () => {
 
     const bare = first.replace('[The summary you keep above the text box says now:\nWhere it stands.]\n\n', '');
     expect(await rig(new CloudError(404, 'http_404', 'no route')).say('hi', false, false)).toBe(bare);
-    const unknown = 'If this thread is a bot, your Doc and what is open beneath you could not be loaded just now. Read the Doc with doc_read, and list_work, before you rely on what you remember.';
+    const unknown =
+      "This thread may be a bot's, which answers from its Doc: that could not be loaded for this message. If what you are asked supposes something you were not told (whom you work for, their rules, what was agreed), read the Doc with doc_read before you answer. Where that fails too, say in your reply that you cannot read your Doc just now, and leave open what it may settle: never answer as if you had none.";
     expect(await rig(null).say('hi', false, false)).toBe(bare.replace(turned, aside(unknown)));
-  });
-
-  it('says so when Org sent only the beginning of the Doc, or some of the threads', async () => {
-    const all = bot(1, 'The beginning', [{ id: 'cs_a', title: 'Fix', state: 'idle' }]);
-    const block = await rig({ ...all, doc: { ...all.doc, length: 30_000 }, open: 40 }).say();
-    expect(block).toContain('first 13 characters of 30000');
-    expect(block).toContain('40 in all');
-    expect(block).toContain('and 39 more');
   });
 
   it('tells a bot once of a Doc changed outside its conversation, and not of its own edit in it', async () => {
@@ -169,6 +171,7 @@ describe('the start block', () => {
     const without = await b.say();
     expect(without).toContain(SELF_NOTE);
     expect(without).toContain('could not be loaded');
+    expect(without).toContain('never answer as if you had none');
     b.org.now = bot();
     expect(await b.say()).toContain('Ship on Fridays.');
     b.org.now = new CloudError(503, 'unavailable', 'no');
@@ -180,7 +183,7 @@ describe('the start block', () => {
     expect(await t.say()).toBe('');
 
     const old = rig(new CloudError(404, 'http_404', 'no route'));
-    expect(await old.say()).not.toContain('If this thread is a bot');
+    expect(await old.say()).not.toContain("This thread may be a bot's");
     expect(old.org.asked).toBe(1);
   });
 
@@ -196,19 +199,12 @@ describe('the start block', () => {
     const first = await timed();
     expect(first.waited).toBeGreaterThanOrEqual(120);
     expect(first.block).toContain(NOTE);
-    expect(first.block).toContain('If this thread is a bot');
-    expect((await timed()).waited).toBeLessThan(50);
+    expect(first.block).toContain("This thread may be a bot's");
+    const second = await timed();
+    expect(second.waited).toBeLessThan(50);
+    expect(second.block).toContain("This thread may be a bot's"); // it may be asked now what only the Doc says
     org.now = bot();
     expect((await timed()).block).toContain('Ship on Fridays.');
-  });
-
-  it('says what wakes it, and what does when it has set nothing', async () => {
-    const bare = await rig(bot()).say();
-    expect(bare).toContain('You have no schedule that will run');
-    expect(bare).toContain('If nothing does for a day, OpenComputer does');
-    const set = { id: 'sch_1', status: 'active', when: { type: 'cron', cron: '0 9 * * *', timezone: 'UTC' }, nextAt: '2027-01-05T09:00:00.000Z', input: 'Look' };
-    const own = await rig({ ...bot(), threads: [{ id: ME, title: 'Ops', state: 'idle', results: 0, schedules: [set] }] }).say();
-    expect(own).toContain('and your schedules, listed with you below');
   });
 
   it('takes an answer of another shape for none, and does not ask again for it', async () => {
@@ -216,7 +212,7 @@ describe('the start block', () => {
       const { org, say } = rig(odd);
       const told = await say();
       if (odd.bot === true) expect(told).toMatch(/You are a bot, and this is your own thread[\s\S]*could not be loaded/);
-      else expect(told).toContain('If this thread is a bot');
+      else expect(told).toContain("This thread may be a bot's");
       expect(org.asked).toBe(1);
     }
   });

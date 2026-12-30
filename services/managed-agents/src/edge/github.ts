@@ -1,4 +1,4 @@
-import type { GitHubAppPermission } from "../protocol.js";
+import type { GitHubAppPermission, MintedRepository } from "../protocol.js";
 
 export const GITHUB_API = "https://api.github.com";
 const GITHUB_API_VERSION = "2026-03-10";
@@ -239,6 +239,8 @@ function retryAfterSeconds(response: Response): number | undefined {
 export interface MintedInstallationToken {
   token: string;
   expiresAt: string;
+  /** What a token narrowed to repositories is for, as GitHub resolved the names. Absent for one that is not narrowed. */
+  repositories?: MintedRepository[];
 }
 
 export interface GitHubInstallationSummary {
@@ -298,6 +300,26 @@ export function gitHubHeaders(authorization: string): Record<string, string> {
     "user-agent": GITHUB_USER_AGENT,
     "x-github-api-version": GITHUB_API_VERSION,
   };
+}
+
+/** How long a token's end is waited for: a person is waiting for what they took away. */
+const REVOKE_TIMEOUT_MS = 5_000;
+
+/** Ends an installation token before its hour. True when it no longer works, also when it had ended before; never throws. Asked once more when GitHub fails or does not answer. */
+export async function revokeInstallationToken(token: string): Promise<boolean> {
+  return (await revokeOnce(token)) ?? (await revokeOnce(token)) ?? false;
+}
+
+/** Null when asking again may help. */
+async function revokeOnce(token: string): Promise<boolean | null> {
+  try {
+    const response = await fetch(`${GITHUB_API}/installation/token`, { method: "DELETE", headers: gitHubHeaders(`Bearer ${token}`), signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS) });
+    await response.body?.cancel();
+    if (response.status >= 500) return null;
+    return response.status === 204 || response.status === 401;
+  } catch {
+    return null;
+  }
 }
 
 export async function getGitHubInstallation(
@@ -511,6 +533,13 @@ export async function waitForGitHubUserInstallation(
   );
 }
 
+function mintedRepositories(answered: unknown): MintedRepository[] {
+  if (!Array.isArray(answered)) return [];
+  return answered.flatMap((r: { id?: unknown; full_name?: unknown } | null) =>
+    typeof r?.id === "number" && typeof r.full_name === "string" ? [{ id: r.id, fullName: r.full_name }] : [],
+  );
+}
+
 export async function mintGitHubInstallationToken(input: {
   appJwt: string;
   installationId: number;
@@ -518,7 +547,11 @@ export async function mintGitHubInstallationToken(input: {
   permissions?: GitHubPermissions;
   /** Bare repository names within the installation's account; omitted: all it grants. */
   repositories?: string[];
+  /** The same by GitHub's ids, which stay when a repository is renamed and are never another's. */
+  repositoryIds?: number[];
 }): Promise<MintedInstallationToken> {
+  // GitHub reads an empty list as every repository the installation grants.
+  if (input.repositoryIds?.length === 0) throw new GitHubMintError("mint_failed", "A token for named repositories needs at least one");
   let response: Response;
   try {
     response = await fetch(
@@ -535,6 +568,7 @@ export async function mintGitHubInstallationToken(input: {
         body: JSON.stringify({
           ...(input.permissions ? { permissions: input.permissions } : {}),
           ...(input.repositories?.length ? { repositories: input.repositories } : {}),
+          ...(input.repositoryIds ? { repository_ids: input.repositoryIds } : {}),
         }),
       },
     );
@@ -547,6 +581,7 @@ export async function mintGitHubInstallationToken(input: {
     const body = (await response.json()) as {
       token?: unknown;
       expires_at?: unknown;
+      repositories?: unknown;
     };
     if (typeof body.token !== "string" || typeof body.expires_at !== "string") {
       throw new GitHubMintError(
@@ -554,7 +589,8 @@ export async function mintGitHubInstallationToken(input: {
         "GitHub returned an invalid installation token response",
       );
     }
-    return { token: body.token, expiresAt: body.expires_at };
+    const repositories = input.repositories?.length || input.repositoryIds ? mintedRepositories(body.repositories) : [];
+    return { token: body.token, expiresAt: body.expires_at, ...(repositories.length ? { repositories } : {}) };
   }
   if (response.status === 401) {
     throw new GitHubMintError(

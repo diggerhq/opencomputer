@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Actor } from "../src/api-objects/objects.js";
-import { SLOT_REFRESH_MS, SUMMARY_OCCURRENCES, SUMMARY_WORDS_CHARS } from "../src/actors/session-log/durable-object.js";
+import { SLOT_REFRESH_MS, SUMMARY_OCCURRENCES, SUMMARY_WORDS_BYTES } from "../src/actors/session-log/durable-object.js";
 import { FEED_TEXT_CHARS } from "../src/actors/org/contract.js";
 import { member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 
@@ -92,6 +92,14 @@ describe("the summary slot", () => {
     await log.stub.accept(member(), { id: "ds_1", kind: "dismiss", body: { entryId: "tn_a" } });
     await log.flush();
     expect(log.fakes.summaries.at(-1)!.summary).toMatchObject({ revision: 7, inbox: [{ id: "in_c" }, { id: "tn_d" }] });
+    // Its row goes with the day's sweep, which a reader does not hear of: they were told when it was cleared.
+    await log.inside(async (instance, state) => {
+      state.storage.sql.exec("UPDATE inbox SET done_at = 0 WHERE state != 'waiting'");
+      state.storage.sql.exec("UPDATE _alarm SET at = 0 WHERE purpose = 'sweep'");
+      await instance.alarm();
+      expect(state.storage.sql.exec("SELECT id FROM inbox ORDER BY n").toArray()).toEqual([{ id: "in_c" }, { id: "tn_d" }]);
+    });
+    expect(await revision(log)).toBe(7);
   });
 
   it("says of a person's message why it came: an answer to one need keeps that cause, any other claim does not", async () => {
@@ -304,10 +312,28 @@ describe("the summary slot", () => {
       expect(o.truncated).toBe(1);
     });
 
+    it("counts the words that begin with a NUL, which SQL's length of text would count as none", async () => {
+      const log = await openLog();
+      const long = "\u0000" + "y".repeat(FEED_TEXT_CHARS - 1);
+      const turns = Math.ceil(SUMMARY_WORDS_BYTES / FEED_TEXT_CHARS) + 2;
+      const events = running(log);
+      let seq = 4;
+      events.push(log.ev(++seq, "turn.completed", T1, { text: long }));
+      for (let i = 1; i < turns; i++) {
+        const id = `tn_nul${String(i).padStart(7, "0")}`;
+        events.push(log.ev(++seq, "message.received", id, received("next"), OWNER), log.ev(++seq, "turn.started", id, started), log.ev(++seq, "turn.completed", id, { text: long }));
+      }
+      await log.stub.append(log.identity, 1, events);
+      await log.flush();
+      expect(log.fakes.summaries.length).toBeGreaterThan(1);
+      for (const s of log.fakes.summaries) expect(s.occurrences.reduce((n, o) => n + (o.text?.length ?? 0), 0)).toBeLessThanOrEqual(SUMMARY_WORDS_BYTES);
+      expect(log.fakes.summaries.flatMap((s) => s.occurrences).filter((o) => o.text === long)).toHaveLength(turns);
+    });
+
     it("sends more words than one summary carries in several, in order, each under a revision of its own", async () => {
       const log = await openLog();
       const long = "y".repeat(FEED_TEXT_CHARS);
-      const turns = Math.ceil(SUMMARY_WORDS_CHARS / FEED_TEXT_CHARS) + 2;
+      const turns = Math.ceil(SUMMARY_WORDS_BYTES / FEED_TEXT_CHARS) + 2;
       const events = running(log);
       let seq = 4;
       events.push(log.ev(++seq, "turn.completed", T1, { text: long }));
@@ -320,7 +346,7 @@ describe("the summary slot", () => {
       expect(log.fakes.summaries.length).toBeGreaterThan(1);
       const revisions = log.fakes.summaries.map((s) => s.revision);
       expect(new Set(revisions).size).toBe(revisions.length);
-      for (const s of log.fakes.summaries) expect(s.occurrences.reduce((n, o) => n + (o.text?.length ?? 0), 0)).toBeLessThanOrEqual(SUMMARY_WORDS_CHARS);
+      for (const s of log.fakes.summaries) expect(s.occurrences.reduce((n, o) => n + (o.text?.length ?? 0), 0)).toBeLessThanOrEqual(SUMMARY_WORDS_BYTES);
       const seqs = log.fakes.summaries.flatMap((s) => s.occurrences.map((o) => o.seq));
       expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
       expect(seqs.filter((n, i) => seqs.indexOf(n) !== i)).toEqual([]);

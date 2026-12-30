@@ -9,6 +9,7 @@ import type { EffortLevel, Speed } from '../protocol.js';
 import type { Harness } from './harness/types.js';
 import { DEFAULT_EFFORT, TIERS, modelLabel, type Tier } from '../tiers.js';
 import { aboveCeiling, deniedLine } from './model-downgrade.js';
+import type { By } from './api/tap.js';
 
 /** What a switch needs from its session. */
 export interface ModelHost {
@@ -21,13 +22,13 @@ export interface ModelHost {
   say(text: string): Promise<void>;
   /** The session's harness, started if it is not up. */
   ensureHarness(): Harness;
-  persist(): void;
+  persist(by?: By): void;
   updateContextBar(): Promise<void>;
 }
 
 const isTier = (v: string): v is Tier => v === 'smart' || v === 'fast' || v === 'default';
 
-export async function switchModel(s: ModelHost, arg: string) {
+export async function switchModel(s: ModelHost, arg: string, by?: By) {
   if (!arg) return s.say(`model: ${modelLabel(s.model)}\n${await choices(s)}`);
   // A tier (`smart`, `fast`, `default`) is ours to map to a model id, the running harness's.
   const tier = arg.toLowerCase();
@@ -41,7 +42,7 @@ export async function switchModel(s: ModelHost, arg: string) {
   }
   // An alias (`opus`) becomes the full id at the next turn's init.
   s.info.model = id;
-  s.persist();
+  s.persist(by);
   if (s.info.kind === 'channel') void s.updateContextBar();
   return s.say(`model → ${modelLabel(id)}${s.isBusy ? ' (from the next step of this turn)' : ''}`);
 }
@@ -58,14 +59,14 @@ async function choices(s: ModelHost) {
 export const effortOf = (info: { effort?: EffortLevel }) => info.effort ?? DEFAULT_EFFORT;
 
 /** `!effort <level>`: from the next request, mid-turn too, and every later start. */
-export async function switchEffort(s: Pick<ModelHost, 'info' | 'isBusy' | 'say' | 'ensureHarness' | 'persist'>, arg: string) {
+export async function switchEffort(s: Pick<ModelHost, 'info' | 'isBusy' | 'say' | 'ensureHarness' | 'persist'>, arg: string, by?: By) {
   const effort = arg.toLowerCase() as EffortLevel;
   const h = s.ensureHarness();
   // The efforts are the running harness's (`ultra` is Codex's alone).
   if (!h.caps.effort.includes(effort)) return s.say(`effort: \`${effortOf(s.info)}\`\nchoices: ${h.caps.effort.map((e) => `\`${e}\``).join(', ')}`);
   await Effect.runPromise(h.setEffort(effort));
   s.info.effort = effort;
-  s.persist();
+  s.persist(by);
   return s.say(`effort → \`${effort}\`${s.isBusy ? ' (from the next step of this turn)' : ''}`);
 }
 
@@ -73,11 +74,11 @@ export const speedOf = (info: { speed?: Speed }): Speed => info.speed ?? 'fast';
 const SPEEDS: Speed[] = ['fast', 'standard'];
 
 /** `!speed <fast|standard>`: from the next request, mid-turn too, and every later start. */
-export async function switchSpeed(s: Pick<ModelHost, 'info' | 'isBusy' | 'say' | 'ensureHarness' | 'persist'>, arg: string) {
+export async function switchSpeed(s: Pick<ModelHost, 'info' | 'isBusy' | 'say' | 'ensureHarness' | 'persist'>, arg: string, by?: By) {
   const speed = arg.toLowerCase() as Speed;
   if (!SPEEDS.includes(speed)) return s.say(`speed: \`${speedOf(s.info)}\`\nchoices: ${SPEEDS.map((v) => `\`${v}\``).join(', ')}`);
   await Effect.runPromise(s.ensureHarness().setSpeed(speed));
   s.info.speed = speed;
-  s.persist();
+  s.persist(by);
   return s.say(`speed → \`${speed}\`${s.isBusy ? ' (from the next step of this turn)' : ''}`);
 }

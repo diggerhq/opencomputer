@@ -6,12 +6,18 @@ import { describe, expect, it } from 'vitest';
 import type { RunnerSpec, SessionSpec } from '../../protocol.js';
 import type { RunnerApi } from '../../protocol-api.js';
 import { createTelemetry } from '../../telemetry/emitter.js';
+import { storageNames } from '../../workspaces/clones.js';
 import { sandboxRecords } from './records.js';
 import { type SpareDeps, sandboxSpares } from './spares.js';
 import { threadLocks } from './thread-lock.js';
 
-const owner = { dir: 'pat', gitName: 'Pat', gitEmail: 'pat@example.com' };
-const spec: SessionSpec = { key: 'C1:1.1', kind: 'thread', owner, title: 't', mode: 'default', sdkSessionId: 'old', forkPath: '/data/people/pat/sessions/C1-1.1' };
+const owner = { id: 'usr_pat', dir: 'pat', gitName: 'Pat', gitEmail: 'pat@example.com' };
+const thread = (key: string, sessionId: string): SessionSpec => ({
+  sessionId, storage: storageNames({ key }), owner, title: 't', mode: 'default', sdkSessionId: 'old',
+  origin: { type: 'slack', slack: { teamId: 'T1', channelId: 'C1', channelName: null, threadTs: '1.1', url: null } },
+  delivery: { generation: 1, mode: 'slack', team: 'T1', channel: 'C1', threadTs: '1.1', buttonAddress: key },
+});
+const spec = thread('C1:1.1', 'cs_0000000000000001');
 const sock = { destroyed: false, destroy: () => {} } as unknown as net.Socket;
 
 function rig(o: { settleMs?: number; deferMs?: number; fail?: Partial<Record<'create' | 'up' | 'pid' | 'mount' | 'prepare' | 'mint', Error>>; dial?: () => Promise<net.Socket | undefined>; api?: boolean; stays?: boolean; unbound?: boolean } = {}) {
@@ -37,7 +43,7 @@ function rig(o: { settleMs?: number; deferMs?: number; fail?: Partial<Record<'cr
         proxy.push(`spare ${id} after ${log.length}`);
         if (o.unbound) throw new Error('not bound');
       },
-      closed: (key, id) => void proxy.push(`closed '${key}' ${id}`),
+      closed: (id) => void proxy.push(`closed ${id}`),
     },
     deleteRun: async (id) => (rmSync(runRoot(id), { recursive: true, force: true }), step(`deleteRun ${id}`, true)),
     containers: {
@@ -47,14 +53,15 @@ function rig(o: { settleMs?: number; deferMs?: number; fail?: Partial<Record<'cr
         return step(`up ${id}`, { pid: 5, startMs: 33, tokens: { close: () => void log.push('tokens closed') } });
       },
       pid: (id) => step(`pid ${id}`, 7),
+      rewriteDefinition: (id) => void log.push(`definition ${id} of ${records.get(id)?.person}`),
       remove: (id) => step(`remove ${id}`, !o.stays),
       stop: (id, seconds) => step(`stop ${id} ${seconds}`, undefined),
       diagnose: async () => 'boom',
     },
-    mint: async (s, id, run) => (await step(`mint ${id} ${run} sdk=${s.sdkSessionId ?? '-'} fork=${s.forkPath ?? '-'}`, 0), o.api ? ({ journal: '/data/journals/s1/journal.jsonl', token: 'tok' } as RunnerApi) : undefined),
+    mint: async (s, id, run) => (await step(`mint ${id} ${run} sdk=${s.sdkSessionId ?? '-'}`, 0), o.api ? ({ journal: '/data/journals/s1/journal.jsonl', token: 'tok' } as RunnerApi) : undefined),
     workspace: {
       repos: () => ['hello'],
-      there: (_person, key) => key === 'C9:legacy', // ONE-TIME systemd->podman migration (work 103): a `systemd` fork
+      there: (_person, dir) => dir === 'C9-legacy', // ONE-TIME systemd->podman migration (work 103): a `systemd` fork
       dirs: async (r, names) => void log.push(`dirs ${r.key} ${names.join(',')}`),
       binds: (r, names, journal) => [{ src: `ws:${r.key}`, dst: '/workspace' }, ...names.map((n) => ({ src: n, dst: `/clones/${n}` })), ...(journal ? [{ src: journal, dst: journal }] : [])],
       mount: (id, pid, person, b) => step(`mount ${id} ${pid} ${person} ${b.map((x) => x.dst).join(' ')}`, undefined),
@@ -79,27 +86,27 @@ describe('a spare container', () => {
     t.log.length = 0;
     const b = await t.bind(id, spec, {});
     expect(t.log).toEqual([
+      `definition ${id} of pat`, // the folder's own: a spare had none
       'dirs C1:1.1 hello',
-      `mint ${id} RUN/${id} sdk=- fork=-`, // a new thread: no transcript, no host path
+      `mint ${id} RUN/${id} sdk=-`, // a new thread: no transcript
       `pid ${id}`,
       `mount ${id} 7 pat /workspace /clones/hello /data/journals/s1`,
       `prepare ${id} hello`,
     ]);
     // Until its claim is answered the record says so: whatever is found under this id is not known to be the thread's runner.
-    expect(t.records.find('pat', 'C1:1.1')).toMatchObject({ id, person: 'pat', key: 'C1:1.1', repos: { hello: {} }, unclaimed: true });
+    expect(t.records.find(spec)).toMatchObject({ id, person: 'pat', key: 'C1:1.1', repos: { hello: {} }, unclaimed: true });
     expect(b.record.unclaimed).toBe(true);
     expect(t.claimed(id)).not.toHaveProperty('unclaimed');
     expect(t.records.get(id)).not.toHaveProperty('unclaimed');
     expect(t.records.get(id)).toMatchObject({ id, key: 'C1:1.1', repos: { hello: {} } });
     expect(b).toMatchObject({ record: { id, key: 'C1:1.1' }, run: t.runRoot(id), api: { token: 'tok' }, addMs: 7 });
     expect(b.session).not.toHaveProperty('sdkSessionId');
-    expect(b.session).not.toHaveProperty('forkPath');
     expect(t.ids()).toEqual([]);
     // Bound once: not to a second thread. And its thread is known from now on: it takes no second spare (start-runner.ts asks).
-    await expect(t.bind(id, { ...spec, key: 'C1:2.2' }, {})).rejects.toThrow(/not a spare/);
+    await expect(t.bind(id, thread('C1:2.2', 'cs_0000000000000002'), {})).rejects.toThrow(/not a spare/);
     expect(t.known(spec)).toBe(true);
-    expect(t.known({ ...spec, key: 'C1:2.2' })).toBe(false);
-    expect(t.known({ ...spec, key: 'C9:legacy' })).toBe(true); // ONE-TIME systemd->podman migration (work 103): a fork with no record takes no spare
+    expect(t.known(thread('C1:2.2', 'cs_0000000000000002'))).toBe(false);
+    expect(t.known(thread('C9:legacy', 'cs_0000000000000003'))).toBe(true); // ONE-TIME systemd->podman migration (work 103): a fork with no record takes no spare
     expect(t.records.all().map((r) => r.id)).toEqual([id]);
   });
 

@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env, safeReturnTo } from "./index";
+import { verifySessionKey } from "./session_key";
+import { memberId } from "./principal";
+import { d1Of, schemaDB } from "./test_sqlite_d1";
 
 const orgID = "org-1";
 const userID = "user-1";
@@ -134,46 +137,60 @@ describe("/internal/computer-keys", () => {
     expect((await post("admin", "org-x", authEnv)).status).toBe(401);
   });
 
-  it("mints a one-hour key for an existing org", async () => {
-    const runs: unknown[][] = [];
-    const db = {
-      prepare: (sql: string) => ({
-        bind: (...args: unknown[]) => ({
-          first: async () => (sql.includes("FROM orgs") && args[0] === "org-x" ? { id: "org-x" } : null),
-          run: async () => { runs.push(args); return {}; },
-        }),
-      }),
-    };
-    const authEnv = { ...env, OC_MANAGED_CRED_HMAC_SECRET: MANAGED, OPENCOMPUTER_DB: db } as unknown as Env;
-    expect((await post(MANAGED, "org-missing", authEnv, { session_key: SESSION })).status).toBe(404);
+  it("mints a one-hour key and touches no database for it", async () => {
+    const authEnv = { ...env, SESSION_JWT_SECRET: "test-secret", OC_MANAGED_CRED_HMAC_SECRET: MANAGED, OPENCOMPUTER_DB: { prepare: () => { throw new Error("asked the database"); } } } as unknown as Env;
     const res = await post(MANAGED, "org-x", authEnv, { session_key: SESSION });
     expect(res.status).toBe(200);
     const out = (await res.json()) as { key: string; expiresAt: string };
-    expect(out.key).toMatch(/^osb_/);
+    expect(out.key).toMatch(/^osb_s1_[\w-]+\.[\w-]+\.[\w-]+$/);
     const ttl = Date.parse(out.expiresAt) - Date.now();
     expect(ttl).toBeGreaterThan(3500_000);
     expect(ttl).toBeLessThanOrEqual(3600_000);
-    expect(runs[0][1]).toBe("org-x");
-    expect(runs[0][2]).toBe("computer");
-    expect(runs[0][8]).toBe(SESSION);
-    // Work 095: an explicit list, never a wildcard, never secrets:write; spec 34.3: never terminals.
-    expect(runs[0][9]).toBe("sessions:read,sessions:write,asks:answer");
+  });
+
+  it("signs that a session is a person's only when told exactly so", async () => {
+    const authEnv = { ...env, SESSION_JWT_SECRET: "test-secret", OC_MANAGED_CRED_HMAC_SECRET: MANAGED } as unknown as Env;
+    const person = async (extra: Record<string, unknown>) => {
+      const { key } = (await (await post(MANAGED, "org-x", authEnv, { session_key: SESSION, ...extra })).json()) as { key: string };
+      return (await verifySessionKey("test-secret", key))?.person;
+    };
+    expect(await person({ person: true })).toBe(true);
+    for (const extra of [{}, { person: false }, { person: "true" }, { person: 1 }]) expect(await person(extra)).toBe(false);
   });
 
   it("refuses a key without a cs_ session: none reaches the whole organization", async () => {
-    const runs: unknown[][] = [];
-    const db = {
-      prepare: (sql: string) => ({
-        bind: (...args: unknown[]) => ({
-          first: async () => (sql.includes("FROM orgs") ? { id: "org-x" } : null),
-          run: async () => { runs.push(args); return {}; },
-        }),
-      }),
-    };
-    const authEnv = { ...env, OC_MANAGED_CRED_HMAC_SECRET: MANAGED, OPENCOMPUTER_DB: db } as unknown as Env;
+    const authEnv = { ...env, SESSION_JWT_SECRET: "test-secret", OC_MANAGED_CRED_HMAC_SECRET: MANAGED } as unknown as Env;
     expect((await post(MANAGED, "org-x", authEnv)).status).toBe(400);
     expect((await post(MANAGED, "org-x", authEnv, { session_key: "T1:C1:1.2" })).status).toBe(400);
     expect((await post(MANAGED, "org-x", authEnv, { session_key: 7 })).status).toBe(400);
-    expect(runs).toHaveLength(0);
+  });
+});
+
+describe("/internal/members", () => {
+  const SECRET = "managed-secret";
+  const [ANA, BEN] = ["user_01ARZ3NDEKTSV4RRFFQ69G5FAV", "11111111-1111-4111-8111-111111111111"];
+  const db = schemaDB();
+  for (const [org, user] of [["org-x", ANA], ["org-y", BEN]]) db.prepare("INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'member', 1)").run(org, user);
+  const authEnv = { ...env, CF_ADMIN_SECRET: "admin", OC_MANAGED_CRED_HMAC_SECRET: SECRET, OPENCOMPUTER_DB: d1Of(db) } as unknown as Env;
+  const ask = async (org: string, members: unknown, { secret = SECRET, ts = String(Math.floor(Date.now() / 1000)) } = {}) => {
+    const body = JSON.stringify({ org_id: org, members });
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${ts}.${body}`)));
+    const headers = { "X-Timestamp": ts, "X-Signature": [...mac].map((b) => b.toString(16).padStart(2, "0")).join("") };
+    const res = await worker.fetch(new Request("https://app.opencomputer.dev/internal/members", { method: "POST", headers, body }), authEnv, ctx);
+    return { status: res.status, body: (await res.json()) as { members?: string[] } };
+  };
+
+  it("answers with those asked about who are members of that organization, and with nobody else", async () => {
+    const [ana, ben] = [await memberId(ANA), await memberId(BEN)];
+    expect(await ask("org-x", [ana, ben, "usr_zzz"])).toEqual({ status: 200, body: { members: [ana] } });
+    expect((await ask("org-y", [ana, ben])).body.members).toEqual([ben]);
+    expect((await ask("org-x", [])).body.members).toEqual([]);
+  });
+
+  it("is for the managed secret alone, and for a request of now", async () => {
+    expect((await ask("org-x", [], { secret: "admin" })).status).toBe(401);
+    for (const ts of ["1", "soon"]) expect((await ask("org-x", [], { ts })).status).toBe(401);
+    expect((await ask("org-x", "usr_a")).status).toBe(400);
   });
 });

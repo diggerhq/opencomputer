@@ -20,7 +20,7 @@ interface RateLimit {
 export interface Env {
   /** Tinybird regional API base, e.g. `https://api.us-west-2.aws.tinybird.co`. */
   TINYBIRD_API_URL?: string;
-  /** `calvin_append_collector`. Unset: accept and discard (telemetry off). */
+  /** `calvin_append_collector`. Unset, like every secret here: 503, so hosts keep their spool. */
   TINYBIRD_APPEND_TOKEN?: string;
   /** Secret for repository-name digests. */
   REPO_DIGEST_KEY?: string;
@@ -31,6 +31,8 @@ export interface Env {
   /** Set at deploy (`--var VERSION:<sha>`). */
   VERSION?: string;
   RATE_LIMITER?: RateLimit;
+  /** Cloudflare's id of the running version, so a deploy can tell its own version is the one answering. */
+  CF_VERSION_METADATA?: { id: string };
 }
 
 export const MAX_BODY_BYTES = 1 << 20;
@@ -40,13 +42,18 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 
 export async function handle(req: Request, env: Env, fetcher: typeof fetch = fetch, now = Date.now()): Promise<Response> {
   const url = new URL(req.url);
-  if (url.pathname === '/healthz') return json(200, { ok: true });
+  // A collector that cannot forward is unhealthy, so an outside check sees what hosts would otherwise only spool.
+  const missing = (['TINYBIRD_APPEND_TOKEN', 'TINYBIRD_API_URL', 'REPO_DIGEST_KEY', 'CREDENTIAL_PUBLIC_KEY'] as const).filter((k) => !env[k]);
+  if (url.pathname === '/healthz') {
+    const version = env.CF_VERSION_METADATA?.id ?? null;
+    return missing.length ? json(503, { ok: false, missing, version }) : json(200, { ok: true, version });
+  }
   if (url.pathname !== '/v1/events') return json(404, { error: 'not found' });
   if (req.method !== 'POST') return json(405, { error: 'POST only' });
 
-  // Telemetry off: accept and discard, so hosts never build up a spool against it.
-  if (!env.TINYBIRD_APPEND_TOKEN) return json(202, { discarded: true });
-  if (!env.CREDENTIAL_PUBLIC_KEY || !env.TINYBIRD_API_URL || !env.REPO_DIGEST_KEY) return json(503, { error: 'collector not configured' });
+  // Never accept what cannot be forwarded: a missing secret answered 2xx would have hosts delete their data and look healthy.
+  // Telemetry is off on the host (no `SP_TELEMETRY_URL`), never here.
+  if (!env.TINYBIRD_APPEND_TOKEN || !env.TINYBIRD_API_URL || !env.REPO_DIGEST_KEY || !env.CREDENTIAL_PUBLIC_KEY) return json(503, { error: 'collector not configured', missing });
 
   const auth = req.headers.get('Authorization') ?? '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';

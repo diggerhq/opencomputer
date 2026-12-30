@@ -6,21 +6,25 @@
 
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import path from 'node:path';
 import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { log } from '../log.js';
+import { statusCall } from '../../contracts/slack/slack-call.js';
 import type { Target } from './segment.js';
 import type { FileUpload } from './send-file.js';
-import { fileCalls } from './file-calls.js';
+import { fileCalls } from '../../contracts/slack/file-calls.js';
 import { describeChannel, type Names } from './names.js';
 import { gitBranch } from '../workspace.js';
-import { fmtTokens } from './format.js';
+import { barCall, contextBar, type ContextBarItem } from '../../contracts/slack/context-bar.js';
 import { accessButtonBlock } from '../access-views.js';
 
 /** A name lookup never holds a message longer than this; the id stands in (p90 is ~240 ms). */
 const LOOKUP_MS = 800;
+/** Slack's limit on a diff view, with room. */
+const DIFF_MAX = 990_000;
 const MISS_TTL_MS = 10 * 60_000;
+/** What the session posts waits this long for an echo, then goes first: Slack's client has no time limit and retries for half an hour. */
+const ECHO_HOLD_MS = 5_000;
 const within = async <T>(call: () => Promise<T>): Promise<T | undefined> =>
   Promise.race([call(), new Promise<undefined>((r) => setTimeout(r, LOOKUP_MS))]);
 
@@ -36,18 +40,20 @@ export interface ThreadInfo {
 
 export type SessionStatus = 'processing' | 'active' | 'suspended' | 'closed';
 
-export interface ContextBarItem {
-  key: string;
-  label: string;
-  icon: string;
-}
+export type { ContextBarItem };
 
 export class SlackThread implements Names {
   private warned = new Set<string>();
   private static names = new Map<string, { name?: string; image?: string; at: number }>();
+  /** Names the platform sent with what people said; apart from `names`, whose entries have a photo as well. */
+  private readonly told = new Map<string, string>();
   /** Whether the app may post under another name and photo (`chat:write.customize`), asked once per process. */
   private static customize?: Promise<boolean>;
   private channelName?: string;
+  /** The echoes (`echo`), one after another; never rejects. */
+  private echoing: Promise<void> = Promise.resolve();
+  /** Set while what the session posts waits for an echo, to go below it: until the last one is in, or `ECHO_HOLD_MS` after it was sent. Never rejects. */
+  echoed?: Promise<void>;
 
   constructor(
     public client: WebClient,
@@ -72,11 +78,17 @@ export class SlackThread implements Names {
 
   /** A plain message; a failure is logged, never thrown. */
   async say(text: string) {
+    if (this.echoed) await this.echoed;
+    await this.sayNow(text);
+  }
+
+  private async sayNow(text: string) {
     await this.client.chat.postMessage({ channel: this.info.channel, ...this.thread, text }).catch((e) => this.warn('say', e));
   }
 
   /** A message with blocks; returns its ts. Throws when Slack refuses, for callers that need the message. */
   async post(text: string, blocks: KnownBlock[]): Promise<string> {
+    if (this.echoed) await this.echoed;
     const r = await this.client.chat.postMessage({ channel: this.info.channel, ...this.thread, text, blocks });
     return r.ts!;
   }
@@ -130,14 +142,9 @@ export class SlackThread implements Names {
 
   /** The agent session status Slack shows (`is thinking…`, the stop button). */
   async setStatus(status: SessionStatus) {
+    const { args } = statusCall({ channel: this.info.channel, threadTs: this.target.threadTs, title: this.info.title, userId: this.info.userId }, status);
     await this.client.agents.sessions
-      .setStatus({
-        channel_id: this.info.channel,
-        status,
-        ...this.thread,
-        title: this.info.title.slice(0, 200),
-        initiator_user_id: this.info.userId,
-      })
+      .setStatus(args as unknown as Parameters<WebClient['agents']['sessions']['setStatus']>[0])
       .catch((e) => this.warn('agents.sessions.setStatus', e));
   }
 
@@ -152,20 +159,13 @@ export class SlackThread implements Names {
   /** A code channel's context bar from the session's state: folder, branch, model, mode, cost and context. */
   async showContext(s: { cwd: string; model?: string; mode: string; costUsd: number; ctxTokens: number }) {
     const branch = await gitBranch(s.cwd);
-    await this.setContextBar([
-      { key: 'cwd', label: path.basename(s.cwd), icon: 'folder' },
-      ...(branch ? [{ key: 'branch', label: branch, icon: 'branch' }] : []),
-      { key: 'model', label: (s.model ?? 'default').replace(/^claude-/, ''), icon: 'code' },
-      // Bypass is the default and not something users need to see; other modes change behavior, so they show.
-      ...(s.mode !== 'bypassPermissions' ? [{ key: 'mode', label: s.mode, icon: 'terminal' }] : []),
-      { key: 'cost', label: `$${s.costUsd.toFixed(2)} · ctx ${fmtTokens(s.ctxTokens)}`, icon: 'hierarchy' },
-    ]);
+    await this.setContextBar(contextBar({ ...s, ...(branch ? { branch } : {}) }));
   }
 
   /** A code channel's context bar. */
   async setContextBar(items: ContextBarItem[]) {
     await this.client.agents.conversations
-      .setProperties({ channel_id: this.info.channel, code_channel: { context_bar_items: items } })
+      .setProperties(barCall(this.info.channel, items).args as unknown as Parameters<WebClient['agents']['conversations']['setProperties']>[0])
       .catch((e) => this.warn('agents.conversations.setProperties', e));
   }
 
@@ -183,8 +183,10 @@ export class SlackThread implements Names {
   }
 
   async setDiffView(diff: string) {
+    // Cut at a line's end: the client filters what is sent, and a cut inside a line could fall inside a value.
+    const content = diff.length > DIFF_MAX ? diff.slice(0, diff.lastIndexOf('\n', DIFF_MAX) + 1 || DIFF_MAX) : diff;
     await this.client.agents.conversations
-      .setView({ channel_id: this.info.channel, type: 'diff', content: diff.slice(0, 990_000) })
+      .setView({ channel_id: this.info.channel, type: 'diff', content })
       .catch((e) => this.warn('agents.conversations.setView', e));
   }
 
@@ -195,7 +197,13 @@ export class SlackThread implements Names {
 
   /** A person's display name, or the id when Slack can't say. */
   async userName(id: string) {
-    return (await this.nameOf(id)) ?? id;
+    return this.told.get(id) ?? (await this.nameOf(id)) ?? id;
+  }
+
+  /** Use the platform name or id on typed replies. Clear it when the next input is legacy. */
+  called(id: string, name: string | undefined) {
+    if (name) this.told.set(id, name);
+    else this.told.delete(id);
   }
 
   /** A person's display name (falling back to real name), cached for the process; misses for ten minutes. */
@@ -216,8 +224,29 @@ export class SlackThread implements Names {
     return { name, image };
   }
 
+  /**
+   * A message sent from outside Slack, shown here: under Slack user `as.id`'s name and photo when Slack allows it, else
+   * `quoted`. The turn never waits for it (029 S5); what the session posts does (`echoed`), so the thread reads in order.
+   * Settles once it is in, or Slack refused it.
+   */
+  echo(quoted: string, as?: { id: string; text: string }): Promise<void> {
+    const post = async () => {
+      if (!as || !(await this.sayAs(as.id, as.text))) await this.sayNow(quoted);
+    };
+    const posted = (this.echoing = this.echoing.then(post).catch((e) => void this.warn('echo', e)));
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const held = new Promise<void>((r) => (late = setTimeout(() => (this.warn('echo', new Error(`not in after ${ECHO_HOLD_MS} ms; the session's output goes first`)), r()), ECHO_HOLD_MS)));
+    late?.unref?.();
+    const mine: Promise<void> = Promise.race([posted, held]).then(() => {
+      clearTimeout(late);
+      if (this.echoed === mine) this.echoed = undefined;
+    });
+    this.echoed = mine;
+    return posted;
+  }
+
   /** `text` posted under Slack user `id`'s name and photo, as Devin does; false (nothing posted) when the app lacks `chat:write.customize` or Slack can't name them. */
-  async sayAs(id: string, text: string): Promise<boolean> {
+  private async sayAs(id: string, text: string): Promise<boolean> {
     SlackThread.customize ??= within(() => this.client.auth.test())
       .then((r) => !!r?.response_metadata?.scopes?.includes('chat:write.customize'))
       .catch((e) => (this.warn('auth.test', e), false));

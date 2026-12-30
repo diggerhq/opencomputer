@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { cursor } from "../src/durable/cursor.js";
-import type { Blobs } from "../src/actors/session-log/durable-object.js";
+import { type Blobs, PUSH_EVENTS_MOST } from "../src/actors/session-log/durable-object.js";
 import { accessOf, agent, MATE_ID, member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 
 /** Tracks and threads, spec 36.2, 37.1, 40.4, 40.10: who may read a log, the events cursor and `reset`, the publish to Live. */
@@ -142,6 +142,44 @@ describe("watch and the publish to Live", () => {
     await log.stub.append(log.identity, 1, fill(log, 5, 5));
     await log.flush();
     expect(log.fakes.published.length).toBe(1);
+  });
+
+  it("appends stored while Live is being told join in one push: a reader of a burst is sent all of it", async () => {
+    const log = await openLog({ publishMs: 20 });
+    await log.stub.watch(member(), Date.now() + 600_000);
+    const batches = [1, 2, 3, 4].map((n) => fill(log, n, n));
+    // As the Computer sends a burst: each before the one ahead of it is answered.
+    const results = await Promise.all(batches.map((events) => log.stub.append(log.identity, 1, events)));
+    expect(results.map((r) => r.ok && r.ack)).toEqual([1, 2, 3, 4]);
+    await new Promise((r) => setTimeout(r, 60));
+    await log.flush();
+    const ranges = log.fakes.published.map(({ value }) => ("head" in value ? value : { from: value.from, to: value.to, seqs: value.events.map((e) => e.seq) }));
+    // Every event once, each push from where the one before it ended.
+    expect(ranges.flatMap((r) => ("seqs" in r ? r.seqs : []))).toEqual([1, 2, 3, 4]);
+    expect(ranges[0]).toMatchObject({ from: at(0, 0) });
+    for (let i = 1; i < ranges.length; i++) expect(ranges[i]).toMatchObject({ from: (ranges[i - 1] as { to: string }).to });
+    expect(ranges.at(-1)).toMatchObject({ to: at(1, 4) });
+  });
+
+  it("a new epoch's append does not join the push before it, nor does one past the bound", async () => {
+    const log = await openLog({ publishMs: 20 });
+    await log.stub.watch(member(), Date.now() + 600_000);
+    await Promise.all([log.stub.append(log.identity, 1, fill(log, 1, 1)), log.stub.append(log.identity, 1, fill(log, 2, 2)), log.stub.append(log.identity, 2, fill(log, 2, 2))]);
+    await new Promise((r) => setTimeout(r, 60));
+    await log.flush();
+    // The second is replaced by the truncating one, which says its own range alone: a reader at the first reads.
+    expect(log.fakes.published.map(({ value }) => ("head" in value ? value : [value.from, value.to]))).toEqual([
+      [at(0, 0), at(1, 1)],
+      [at(1, 2), at(2, 2)],
+    ]);
+    log.fakes.published.length = 0;
+    await Promise.all([log.stub.append(log.identity, 2, fill(log, 3, 3)), log.stub.append(log.identity, 2, fill(log, 4, 3 + PUSH_EVENTS_MOST)), log.stub.append(log.identity, 2, fill(log, 4 + PUSH_EVENTS_MOST, 4 + PUSH_EVENTS_MOST))]);
+    await new Promise((r) => setTimeout(r, 60));
+    await log.flush();
+    expect(log.fakes.published.map(({ value }) => ("head" in value ? value : [value.from, value.to]))).toEqual([
+      [at(2, 2), at(2, 3)],
+      [at(2, 3 + PUSH_EVENTS_MOST), at(2, 4 + PUSH_EVENTS_MOST)],
+    ]);
   });
 
   it("retries with the head alone", async () => {

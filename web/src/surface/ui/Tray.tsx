@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { ResultRow } from '@opencomputer/sdk/computer'
+import type { NeedRow, ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
@@ -10,11 +10,14 @@ import { useAnswerNeed, useMerge } from '../held'
 import { agedSummary, summaryBehind, summaryWaits, type NextStep } from '../store/next-step'
 import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { threadView, type ThreadView } from '../store/views'
+import { docChange, editLabel, isEdit } from '../store/doc-change'
 import { ago } from './day-label'
+import { DocChangeView } from './DocChangeView'
 import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
 import { TRAY } from './pane-classes'
 import { keepFocus, once, usePress } from './press'
+import { NeedAsk } from './NeedAsk'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalBrief } from './ApprovalDetail'
@@ -182,6 +185,24 @@ function BlockView({ block }: { block: Block }) {
   )
 }
 
+// A summary alone, where the tray is another thread's: a bot's, beside the conversation (design 028 8.3).
+export function Summary({ text }: { text: string }) {
+  const blocks = useMemo(() => parseSummary(text), [text])
+  return (
+    <div className="@container grid gap-3 select-text">
+      {blocks.map((b, i) => (
+        <BlockView key={i} block={b} />
+      ))}
+    </div>
+  )
+}
+
+// Its first paragraph, which is enough alone: under a bot's name on its Settings.
+export function SummaryLead({ text }: { text: string }) {
+  const lead = useMemo(() => parseSummary(text).find((b) => b.kind === 'text'), [text])
+  return lead ? <Text text={lead.text} /> : null
+}
+
 // ---- the next step ----
 
 const KEY = 'phone:hidden pointer-coarse:hidden'
@@ -204,9 +225,10 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   const answer = useAnswerNeed()
   const press = usePress()
   const mine = useS((s) => s.me === thread.session.owner.id)
-  const dismiss = (needId: string) => {
+  const dismiss = (need: NeedRow) => {
     const go = (e: React.MouseEvent) => {
-      surface.dismissStep(thread.id, { needId })
+      // On a bot's page it may be the bot's own, whose thread is not this one.
+      surface.dismissStep(need.sessionId, { needId: need.id })
       // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
       if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
     }
@@ -223,6 +245,10 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     )
   }
   const pull = step.kind === 'merge' ? step.pull : null
+  const edit = step.kind === 'proposal' && isEdit(step.proposal) ? step.proposal : null
+  const doc = useS((s) => (edit ? s.rows.doc.get(edit.target) : undefined))
+  const change = useMemo(() => (edit ? docChange(edit, doc) : null), [edit, doc])
+  const bot = useS((s) => !!edit && !!s.rows.session.get(edit.target)?.bot)
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   let ask: ReactNode = null
   let more: ReactNode = null
@@ -291,8 +317,8 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
       </>
     )
   } else if (step.kind === 'need') {
-    const { need, at, of } = step
-    ask = <Rich text={need.what} />
+    const { need, at, of, next } = step
+    ask = <NeedAsk need={need} />
     if (need.holds) more = `Waiting on this: ${need.holds}`
     acts = (
       <>
@@ -316,25 +342,28 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
                 tone="faint"
                 className="gap-0.5 tabular-nums"
                 aria-label={`Question ${at + 1} of ${of}. Show the next`}
-                onClick={() => onTurn(thread.needs[(at + 1) % of].id)}
+                onClick={() => onTurn(next)}
               >
                 {at + 1} of {of}
                 {I.chevR}
               </Button>
             </Tip>
           )}
-          {dismiss(need.id)}
+          {dismiss(need)}
         </div>
       </>
     )
   } else if (step.kind === 'proposal') {
     const p = step.proposal
-    ask = <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
-    acts = (
+    ask = change ? editLabel(bot) : <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
+    // Another's to answer: the change is there to read.
+    acts = (!change || mine) && (
       <>
-        <Button size="choice" variant="secondary" onClick={() => press(() => surface.accept(p.id))}>
-          {p.type === 'move' ? 'Move' : 'Accept'}
-        </Button>
+        {!change?.stale && !change?.large && (
+          <Button size="choice" variant="secondary" onClick={() => press(() => surface.accept(p.id))}>
+            {p.type === 'move' ? 'Move' : 'Accept'}
+          </Button>
+        )}
         <Button size="choice" variant="outline" onClick={() => press(() => surface.dismissProposal(p.id))}>
           {p.type === 'move' ? 'Leave it' : 'Dismiss'}
         </Button>
@@ -362,9 +391,14 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3" data-next={step.kind} data-need={step.kind === 'need' ? step.need.id : undefined}>
       {(ask || more) && (
         // Said when it changes: a question can come while the person is in the box.
-        <div aria-live="polite" className={cn('min-w-0 break-words', step.kind === 'approval' && 'w-full', inset && 'pr-8')}>
+        <div aria-live="polite" className={cn('min-w-0 break-words', (step.kind === 'approval' || change) && 'w-full', inset && 'pr-8')}>
           {ask && <div className={cn(step.kind !== 'approval' && 'text-reading font-medium text-pretty')}>{ask}</div>}
           {more && <div className="text-muted-foreground text-meta mt-0.5">{more}</div>}
+        </div>
+      )}
+      {change && (
+        <div className="-mt-3 w-full">
+          <DocChangeView change={change} />
         </div>
       )}
       {acts && <div className="flex max-w-full flex-wrap items-center gap-2 empty:hidden">{acts}</div>}
@@ -427,6 +461,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   // With little room a long one shows its opening until asked.
   const [all, setAll] = useState(false)
   const id = useId()
+  const offeredToBot = useS((s) => step?.kind === 'proposal' && !!s.rows.session.get(step.proposal.target)?.bot)
 
   const summary = page && !waits && !alone ? page.summary : null
   const blocks = useMemo(() => (summary ? parseSummary(summary) : []), [summary])
@@ -441,7 +476,9 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
         ? headline(step.ask)
         : unsent
           ? `Not sent: ${unsent[unsent.length - 1].text}`
-          : null
+          : step?.kind === 'proposal' && isEdit(step.proposal)
+            ? editLabel(offeredToBot)
+            : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
   // The keyboard leaves room for what is written and what it answers.
   const frame = cn(TRAY, phone && 'flex min-h-0 flex-col rounded-t-[calc(var(--radius-2xl)-1px)]', step?.kind !== 'need' && 'in-data-[keyboard]:hidden')

@@ -10,6 +10,7 @@ import type { CalvinApiAttachment, CalvinGatewayToHost, CalvinHostToGateway } fr
 import type { ModelObserved, ModelProfile, ModelRoute } from "../../src/host-protocol/model.js";
 import type { CalvinPerson } from "../../src/host-protocol/person.js";
 import type { CalvinPreviewRequest } from "../../src/host-protocol/previews.js";
+import type { PublishedBot } from "../../src/host-protocol/workspace.js";
 import type { SecretRequest, SessionSecret } from "../../src/host-protocol/secrets.js";
 import type { CalvinHarness, CalvinRoleSpec, CalvinSessionSpec, CalvinSessionStatus } from "../../src/host-protocol/session.js";
 
@@ -56,7 +57,8 @@ type Carried = {
   profileRoute: Same<Nine.ProfileRoute9, Omit<Extract<ModelRoute, { mode: "profile" }>, "owner">>;
   refuseRoute: Same<Nine.RefuseRoute9, Extract<ModelRoute, { mode: "refuse" }>>;
   observed: Same<Omit<Nine.ModelObserved9, "sessionId">, Omit<ModelObserved, "sessionKey">>;
-  delta: Same<Omit<Nine.Delta9, "afterSeq">, CalvinDelta>;
+  delta: Same<Nine.Delta9, CalvinDelta>;
+  checkedOut: Same<From9<"checked-out">, Extract<CalvinHostToGateway, { t: "checked-out" }>>;
   token: Same<Omit<From9<"token">, "sessionId">, Omit<Extract<CalvinHostToGateway, { t: "token" }>, "sessionKey">>;
   previewRequest: Same<From9<"preview">["req"], CalvinPreviewRequest>;
   harness: Same<Harness9, CalvinHarness>;
@@ -77,8 +79,11 @@ const member9: Home9 = { name: "Cy", email: "cy@example.com", dir: "user-usr_cy"
 
 const slackOrigin: SessionSpec9["origin"] = { type: "slack", slack: { teamId: "T01ACME", channelId: "C0GENERAL1", channelName: null, threadTs: "1791000000.000100", url: null } };
 
-/** Every kind of spec: a linked owner's thread, an unlinked owner's, a session with none, and a Slack thread's child, which has its origin and no thread. */
-export const specs: Record<"slack" | "unlinked" | "plain" | "child", Pair<CalvinSessionSpec, SessionSpec9>> = {
+export const bot: PublishedBot = { id: "cs_2b5d8f1g4h7j0k3m", revision: 4, repos: [{ name: "web", remote: "https://github.com/acme/web.git" }] };
+const botHome: Home9 = { name: "Triage", dir: `bot-${bot.id}`, gitName: "Triage via Computer", gitEmail: "triage@users.noreply.opencomputer.dev" };
+
+/** Every kind of spec: a linked owner's thread, an unlinked owner's, a session with none, a Slack thread's child, which has its origin and no thread, and one beneath a published bot. */
+export const specs: Record<"slack" | "unlinked" | "plain" | "child" | "bot", Pair<CalvinSessionSpec, SessionSpec9>> = {
   slack: {
     eight: { key: SLACK_KEY, kind: "thread", channel: "C0GENERAL1", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: linked, title: "Fix login", mode: "bypassPermissions", metadata: {}, sdkSessionId: "sdk-1" },
     nine: {
@@ -102,6 +107,10 @@ export const specs: Record<"slack" | "unlinked" | "plain" | "child", Pair<Calvin
   child: {
     eight: { key: PLAIN_ID, kind: "api", sessionId: PLAIN_ID, origin: { type: "slack" }, owner: linked, title: "Child", mode: "bypassPermissions" },
     nine: { sessionId: PLAIN_ID, storage: { dir: "cs-8h3j6n2w7x4y9z5b", codexName: "94973c3b725c2d3bae3405f9" }, origin: { type: "slack" }, owner: { id: "usr_ana", ...linked9 }, delivery: { mode: "plain", generation: 0 }, title: "Child", mode: "bypassPermissions" },
+  },
+  bot: {
+    eight: { key: PLAIN_ID, kind: "api", sessionId: PLAIN_ID, origin: { type: "opc" }, owner: { slackUserId: "", userId: `bot:${bot.id}`, ...botHome }, title: "Triage", mode: "bypassPermissions" },
+    nine: { sessionId: PLAIN_ID, storage: { dir: "cs-8h3j6n2w7x4y9z5b", codexName: "94973c3b725c2d3bae3405f9" }, origin: { type: "opc" }, owner: { id: `bot:${bot.id}`, ...botHome }, delivery: { mode: "plain", generation: 0 }, title: "Triage", mode: "bypassPermissions" },
   },
 };
 
@@ -130,20 +139,21 @@ export const toHost: { [T in ToHost]: Array<Pair<Extract<CalvinGatewayToHost, { 
   credentials: [
     { eight: { t: "credentials", credentials: { slackBotToken: "xoxb-fixture", slackBotUserId: "U0BOT" }, models: { codex: { mode: "refuse", reason: "Connect ChatGPT." } } }, nine: { t: "credentials", credentials: { slack: { botToken: "xoxb-fixture", botUserId: "U0BOT" } }, models: { claude: noRoute, codex: { mode: "refuse", reason: "Connect ChatGPT." } } } },
   ],
-  secrets: [{ eight: { t: "secrets", sessionKey: SLACK_KEY, secrets }, nine: { t: "secrets", sessionId: SLACK_ID, secrets } }],
+  secrets: [{ eight: { t: "secrets", sessionKey: SLACK_KEY, secrets, secretsRev: 7 }, nine: { t: "secrets", sessionId: SLACK_ID, secrets, secretsRev: 7 } }],
   "connection-granted": [{ eight: { t: "connection-granted", sessionKey: SLACK_KEY, service: "linear" }, nine: { t: "connection-granted", sessionId: SLACK_ID, service: "linear" } }],
   model: [
     { eight: { t: "model", sessionKey: SLACK_KEY, model: { ...route, owner: "U03ANA" } }, nine: { t: "model", sessionId: SLACK_ID, model: route } },
     { eight: { t: "model", sessionKey: SLACK_KEY, model: { mode: "managed" } }, nine: { t: "model", sessionId: SLACK_ID, model: { mode: "default" } } },
   ],
   start: [
-    { eight: { t: "start", id: "r1", session: specs.plain.eight, role: { name: "track", trackId: "tk_1" }, epoch: 2, lastSeq: 14, secrets }, nine: { t: "start", id: "r1", session: specs.plain.nine, epoch: 2, lastSeq: 14, secrets } },
+    { eight: { t: "start", id: "r1", session: specs.plain.eight, role: { name: "track", trackId: "tk_1" }, epoch: 2, lastSeq: 14, secrets, secretsRev: 7 }, nine: { t: "start", id: "r1", session: specs.plain.nine, epoch: 2, lastSeq: 14, secrets, secretsRev: 7 } },
     { eight: { t: "start", id: "r2", session: specs.slack.eight, role: null, epoch: 1, lastSeq: 0 }, nine: { t: "start", id: "r2", session: specs.slack.nine, epoch: 1, lastSeq: 0 } },
+    { eight: { t: "start", id: "r14", session: specs.bot.eight, bot, epoch: 1, lastSeq: 0 }, nine: { t: "start", id: "r14", session: specs.bot.nine, bot, epoch: 1, lastSeq: 0 } },
   ],
   api: [
     {
-      eight: { t: "api", id: "r3", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "hi" }, actor, member: "usr_cy", idempotencyKey: "tn_1", session: specs.slack.eight, epoch: 1, lastSeq: 3, secrets, model: route },
-      nine: { t: "api", id: "r3", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "hi" }, actor, member: "usr_cy", idempotencyKey: "tn_1", session: specs.slack.nine, epoch: 1, lastSeq: 3, secrets, model: route },
+      eight: { t: "api", id: "r3", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "hi" }, actor, member: "usr_cy", idempotencyKey: "tn_1", session: specs.slack.eight, epoch: 1, lastSeq: 3, secrets, secretsRev: 7, model: route },
+      nine: { t: "api", id: "r3", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "hi" }, actor, member: "usr_cy", idempotencyKey: "tn_1", session: specs.slack.nine, epoch: 1, lastSeq: 3, secrets, secretsRev: 7, model: route },
     },
     // From Slack: what the message was is beside the params, with whose rights it has. The surfaces are in the spec's delivery.
     {
@@ -154,6 +164,10 @@ export const toHost: { [T in ToHost]: Array<Pair<Extract<CalvinGatewayToHost, { 
       eight: { t: "api", id: "r13", sessionId: SLACK_ID, method: "asks.answer", params: { sessionId: SLACK_ID, askId: "ask_1", slack: { userId: "U04BO", value: "allow" } }, actor: { ...slackActor, id: "slack:T01ACME:U04BO" }, member: "slack:T01ACME:U04BO", session: specs.slack.eight },
       nine: { t: "api", id: "r13", sessionId: SLACK_ID, method: "asks.answer", params: { sessionId: SLACK_ID, askId: "ask_1" }, input: { authority: "driver", as: "slack-press", press: { userId: "U04BO", value: "allow" } } satisfies ApiInput9, actor: { ...slackActor, id: "slack:T01ACME:U04BO" }, member: "slack:T01ACME:U04BO", session: specs.slack.nine },
     },
+    {
+      eight: { t: "api", id: "r15", sessionId: PLAIN_ID, method: "turns.send", params: { sessionId: PLAIN_ID, input: "hi" }, actor, member: "usr_cy", session: specs.bot.eight, bot },
+      nine: { t: "api", id: "r15", sessionId: PLAIN_ID, method: "turns.send", params: { sessionId: PLAIN_ID, input: "hi" }, actor, member: "usr_cy", session: specs.bot.nine, bot },
+    },
     // No spec: the host knows the session.
     { eight: { t: "api", id: "r4", sessionId: PLAIN_ID, method: "sessions.suspend", params: { sessionId: PLAIN_ID }, actor, member: "platform" }, nine: { t: "api", id: "r4", sessionId: PLAIN_ID, method: "sessions.suspend", params: { sessionId: PLAIN_ID }, actor, member: "platform" } },
   ],
@@ -161,7 +175,7 @@ export const toHost: { [T in ToHost]: Array<Pair<Extract<CalvinGatewayToHost, { 
 
 const observed = { key: "k1", profile: "openrouter", status: 429, headers: { "retry-after": "5" } };
 
-/** `nine` may say more than `eight` can: a report's `delivery` and `features` stay on it, unread; a delta's `afterSeq` is dropped. */
+/** `nine` may say more than `eight` can: a report's `delivery` and `features` stay on it, unread; a delta's `afterSeq` is carried as it is, for the thread writer. */
 export const toGateway: { [T in ToGateway]: Array<Pair<Extract<CalvinHostToGateway, { t: T }>, Extract<HostToGateway9, { t: T }>>> } = {
   hello: [
     {
@@ -178,6 +192,7 @@ export const toGateway: { [T in ToGateway]: Array<Pair<Extract<CalvinHostToGatew
     { eight: { t: "token", id: "r6", repos: ["acme/web"] }, nine: { t: "token", id: "r6", repos: ["acme/web"] } },
     { eight: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C0GENERAL1-1791000000-000100/turns.json" }, nine: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C0GENERAL1-1791000000-000100/turns.json" } },
   ],
+  "checked-out": [{ eight: { t: "checked-out", sessionId: SLACK_ID, repos: ["acme/web"] }, nine: { t: "checked-out", sessionId: SLACK_ID, repos: ["acme/web"] } }],
   preview: [{ eight: { t: "preview", id: "r8", from: PLAIN_ID, req: { port: 3000 } }, nine: { t: "preview", id: "r8", sessionId: PLAIN_ID, req: { port: 3000 } } }],
   unpreview: [{ eight: { t: "unpreview", id: "r9", from: SLACK_KEY, req: { name: "demo" } }, nine: { t: "unpreview", id: "r9", sessionId: SLACK_ID, req: { name: "demo" } } }],
   "secret-request": [{ eight: { t: "secret-request", id: "r10", from: SLACK_KEY, req: { name: "NPM_TOKEN", reason: "publish" } }, nine: { t: "secret-request", id: "r10", sessionId: SLACK_ID, req: { name: "NPM_TOKEN", reason: "publish" } } }],
@@ -188,7 +203,7 @@ export const toGateway: { [T in ToGateway]: Array<Pair<Extract<CalvinHostToGatew
   "model-denied": [{ eight: { t: "model-denied", sessionKey: SLACK_KEY, model: "claude-opus-5-6", fallbackTo: "claude-sonnet-5-6" }, nine: { t: "model-denied", sessionId: SLACK_ID, model: "claude-opus-5-6", fallbackTo: "claude-sonnet-5-6" } }],
   delta: [
     {
-      eight: { t: "delta", sessionId: PLAIN_ID, epoch: 1, deltas: [{ type: "message.delta", sessionId: PLAIN_ID, turnId: "tn_1", data: { blockId: "blk_1", text: "Hel" }, offset: 0 }] },
+      eight: { t: "delta", sessionId: PLAIN_ID, epoch: 1, deltas: [{ type: "message.delta", sessionId: PLAIN_ID, turnId: "tn_1", data: { blockId: "blk_1", text: "Hel" }, offset: 0, afterSeq: 4 }] },
       nine: { t: "delta", sessionId: PLAIN_ID, epoch: 1, deltas: [{ type: "message.delta", sessionId: PLAIN_ID, turnId: "tn_1", data: { blockId: "blk_1", text: "Hel" }, offset: 0, afterSeq: 4 }] },
     },
   ],

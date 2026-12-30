@@ -19,6 +19,8 @@ export interface SetupOptions {
   fresh?: boolean;
   /** The bot token's scopes, as `auth.test` reports them. */
   scopes?: string[];
+  /** The Slack client, instead of the one that logs into `rec`. */
+  slack?: WebClient;
 }
 
 /** A Slack client that logs every call and answers like Slack does, with counter timestamps. */
@@ -113,7 +115,7 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
     mode: 'default' as const,
     ...(o.fresh ? {} : { sdkSessionId: 'sdk-0' }),
   };
-  const sess = new Session(info, slack(rec, o.scopes), () => rec.push({ persist: { mode: sess.info.mode, sdk: sess.info.sdkSessionId ?? null } }), {
+  const sess = new Session(info, o.slack ?? slack(rec, o.scopes), () => rec.push({ persist: { mode: sess.info.mode, sdk: sess.info.sdkSessionId ?? null } }), {
     busy: (b) => void rec.push({ busy: b }),
   }, kind);
   /** Let the session run: fake time forward in steps, real immediates (Effect's scheduler) in between. */
@@ -145,9 +147,9 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
       await settle();
     },
     /** A gated call: its decision lands in the log when it is made. */
-    gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind, canRemember = true) {
+    gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind, canRemember = true, description?: string) {
       step(`gate ${name}`);
-      const ask: GateAsk = { id, kind, signal: new AbortController().signal, canRemember };
+      const ask: GateAsk = { id, kind, signal: new AbortController().signal, canRemember, description };
       void st.gate!(name, input, ask).then((d) => rec.push({ decision: id, d }));
     },
     /** A button on the newest open prompt. */

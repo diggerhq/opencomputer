@@ -9,6 +9,7 @@ import { STEPS } from "../src/actors/org/schema.js";
 import { sessionRow } from "../src/actors/org/feed-rows.js";
 import { readSession } from "../src/actors/org/records.js";
 import { emptySummary } from "../src/actors/org/summary.js";
+import type { ComputerRpc } from "../src/actors/computer/contract.js";
 import type { SessionLogRpc } from "../src/actors/session-log/contract.js";
 import { agent, openLog, ORG } from "./session-log-kit.js";
 import { changesAt, transact } from "../src/actors/org/tx.js";
@@ -107,9 +108,13 @@ export type Fakes = {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** The attachments' store (work 126); absent: none is bound. */
   attachments?: Attachments;
+  /** What published bots can use, as the Computer keeps it; absent: nothing. */
+  canUse?: Pick<ComputerRpc, "botGrants" | "grantsOfBots" | "repositoryForBot" | "givableToBot" | "putBotGrant" | "removeBotGrant" | "endBot">;
   /** A session's events; absent: it has no log. */
   events?: (sessionId: string, query: EventsQuery) => Promise<EventsPage>;
 };
+
+export const noGrants: NonNullable<Fakes["canUse"]> = { botGrants: async () => [], grantsOfBots: async () => ({}), repositoryForBot: async () => null, givableToBot: async () => null, putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }), endBot: async () => undefined };
 
 /** Run `fn` on the Org named `name`, every call out replaced by a recorder. */
 export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fakes: Fakes, sql: Sql) => Promise<T>, fakes: Fakes = { calls: [] }): Promise<T> {
@@ -117,15 +122,16 @@ export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fak
     const org = instance as unknown as OrgDurableObject;
     const rec = (call: string) => async (...args: unknown[]) => void fakes.calls.push([call, ...args]);
     const out: OrgOut = {
-      computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
+      computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null }, ...(fakes.canUse ?? noGrants) }),
       log: (id) => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
-      slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify") }),
+      slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify"), sessionGone: rec("Slack.sessionGone"), dropBotApp: async () => ({ ok: true }), botsInSlack: async () => ({}), askOwner: rec("Slack.askOwner") }),
       live: () => ({ publish: async (stream, frame) => (fakes.calls.push(["Live.publish", stream, frame]), { head: "" }) }),
       created: rec("usage.created"),
       installationIndexed: rec("installation.indexed"),
       boardRepository: async () => fakes.boardRepository ?? null,
       account: () => fakes.account ?? null,
       attachments: () => fakes.attachments ?? null,
+      members: async (people) => people,
       fetch: (url, init) => (fakes.fetch ?? fetch)(url, init),
     };
     org.out = out;
@@ -152,7 +158,7 @@ describe("Org.createSession", () => {
       const names = fakes.calls.map((c) => c[0]);
       expect(names).toEqual(expect.arrayContaining(["Computer.start", "Computer.setAccess", "SessionLog.setAccess", "usage.created", "Live.publish"]));
       const start = fakes.calls.find((c) => c[0] === "Computer.start")![1] as { session: { id: string }; role: unknown };
-      expect(start).toMatchObject({ session: { id: body.id }, role: null });
+      expect(start).toMatchObject({ session: { id: body.id }, role: null, bot: null });
       const push = fakes.calls.find((c) => c[0] === "Live.publish")![2] as FeedPush;
       // The organization's default access is `owner`: the owner's audience, written by the owner.
       expect(push.rows.map((r) => `${r.kind}:${r.audience}`).sort()).toEqual(["session:member:usr_a"]);
@@ -443,26 +449,6 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
-  it("creates, lists and changes bots, for a key too; an agent's is at the top level", async () => {
-    await withActor("bots", async (org) => {
-      const key: Principal = { ...member("usr_a", "bots"), kind: "key", via: "api", scopes: ["sessions:read", "sessions:write"], credential: { id: "key_a", expiresAt: null } };
-      const [bot, plain, fromAgent] = ["cs_0000000000000041", "cs_0000000000000042", "cs_0000000000000043"] as const;
-      expect(await org.createSession(key, { id: bot, bot: true })).toMatchObject({ ok: true, session: { bot: true } });
-      expect(await org.createSession(key, { id: plain })).toMatchObject({ ok: true, session: { bot: false } });
-      const agent: Principal = { ...key, subject: plain, kind: "agent", via: "agent", audiences: [], session: plain };
-      expect(await org.createSession(agent, { id: fromAgent, bot: true, input: "Mind the inbox" })).toMatchObject({ ok: true, session: { bot: true, parentSession: null } });
-      expect(await org.createSession(key, { id: "cs_0000000000000044", bot: true, parent: plain })).toMatchObject({ ok: false, code: "refused", reason: "not_top" });
-      const ids = async (q: { bot?: boolean }) => {
-        const r = await org.listSessions(key, q);
-        return r.ok ? r.sessions.map((s) => s.id).sort() : r;
-      };
-      expect([await ids({ bot: true }), await ids({ bot: false })]).toEqual([[bot, fromAgent], [plain]]);
-      expect(await org.patchSession(key, plain, { bot: true })).toMatchObject({ ok: true, session: { bot: true } });
-      expect(await org.patchSession(key, bot, { bot: false })).toMatchObject({ ok: true, session: { bot: false } });
-      expect(await ids({})).toEqual([bot, plain, fromAgent]);
-    });
-  });
-
   const started = (s: Start | null) => {
     if (!s?.bot) throw new Error("not a bot's start");
     return s;
@@ -483,7 +469,7 @@ describe("Org: session access (spec 36.2)", () => {
 
       expect(await org.start(agentOf(SID), SID)).toEqual({ bot: false, summary: "Minds the inbox" });
       await org.mutate(a, { name: "thread.bot", args: { sid: SID, bot: true }, idem: "b1" });
-      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, by: `agent:${SID}`, text: "Kept", length: 4 }, open: 2 });
+      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, by: `agent:${SID}`, text: "Kept", length: 4 }, open: 3 });
       expect(started(await org.start(agentOf(SID), SID)).threads.map((t) => [t.id, t.parent])).toEqual(expect.arrayContaining([[SID, null], [open, SID], [below, open]]));
       const long = `${"a".repeat(24_000)}TAIL`;
       await org.mutate(a, { name: "doc.save", args: { sid: SID, baseRev: 1, text: long, spans: [] }, idem: "s2" });
@@ -1066,6 +1052,15 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       await org.acceptMachine({ machine: "echo", state: "ready", revision: 1, previews: [] });
       await org.drain();
       expect(fakes.calls.filter((c) => c[0] === "Slack.notify")).toEqual([["Slack.notify", { kind: "machine", state: "ready", threadKeys: ["T1:C1:1.2"] }]]);
+      // A published bot's conversation there, by its session: one with a turn, and not one that is idle.
+      const [busy, idle] = ["cs_0000000000000071", "cs_0000000000000072"];
+      for (const id of [busy, idle]) await org.createSession(a, { id, input: "Hello" });
+      sql.exec("UPDATE session SET conversation_key = 'slack:T1:C1:' || id WHERE id IN (?, ?)", busy, idle);
+      await org.acceptSummary(pub(busy!, 1, { status: "running" }));
+      await org.acceptSummary(pub(idle!, 1, { status: "idle", inbox: [] }));
+      await org.acceptMachine({ machine: "echo", state: "waking", revision: 2, previews: [] });
+      await org.drain();
+      expect(fakes.calls.filter((c) => c[0] === "Slack.notify").at(-1)).toEqual(["Slack.notify", { kind: "machine", state: "waking", threadKeys: ["T1:C1:1.2"], conversations: [busy] }]);
     });
   });
 });

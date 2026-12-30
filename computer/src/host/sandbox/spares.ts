@@ -8,7 +8,7 @@
 // - A spare holds nothing of anyone until it is bound: no record, no mount
 //   besides those of Create (its own empty home and run directory, the model
 //   proxy's API socket, the releases read-only), a boot spec with no
-//   session and no API, no journal, and a token socket that answers nobody
+//   session and no API, no journal, no definition, and a token socket that answers nobody
 //   (host.ts: a container with no record has no session to ask for).
 // - A spare is bound at the model proxy under its id before its container is
 //   created (work 097, model-access.ts `spare`), as a spare outside a
@@ -25,6 +25,9 @@
 //   looked for until the spare is claimed or discarded: nothing removes the
 //   thread's things under a bind, and the cold start after a failed claim
 //   takes the turn after it.
+// - The definition of the thread's folder is written right after the record,
+//   before any mount: so a person's thread and a published bot's take the
+//   same spares, and a bot's never held the organization's repository list.
 // - The record is written before anything of the person is mounted, so a
 //   container that holds a person's files always has a record saying whose.
 // - The journal directory is among the mounts, so the API is minted before
@@ -70,6 +73,7 @@ import type net from 'node:net';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { RunnerSpec, SessionSpec } from '../../protocol.js';
+import { diskKey } from '../../workspaces/clones.js';
 import type { RunnerApi } from '../../protocol-api.js';
 import { type RunRoot, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
@@ -87,14 +91,14 @@ export interface SpareDeps {
   records: Records;
   /** The threads' turns, shared with the starts and prune. */
   locks: ThreadLocks;
-  containers: Pick<Containers, 'create' | 'up' | 'pid' | 'stop' | 'remove' | 'diagnose'>;
+  containers: Pick<Containers, 'create' | 'up' | 'pid' | 'rewriteDefinition' | 'stop' | 'remove' | 'diagnose'>;
   /** Delete a run directory (sweep.ts); never rejects. */
   deleteRun(id: string): Promise<unknown>;
   /** True when the thread was snapshotted before (work 183): one whose sandbox was pruned comes back cold, so its saved transcripts reach the home before its harness starts. */
   saved?(person: string, key: string): boolean;
   runRoot(id: string): RunRoot;
   /** The model proxy's binding of a spare (model-access.ts): `spare` before it is made, rejecting when it was not bound; `closed` when it did not come up. */
-  models: { spare(id: string): Promise<void>; closed(key: string, id: string): void };
+  models: { spare(id: string): Promise<void>; closed(id: string): void };
   version: string;
   /** The session's journal, socket (below `run`) and token for this runner; undefined off the API. */
   mint(spec: SessionSpec, runnerId: string, run: RunRoot): Promise<RunnerApi | undefined>;
@@ -246,7 +250,7 @@ export function sandboxSpares(d: SpareDeps) {
         throw e;
       }
     } catch (e) {
-      if (bound) d.models.closed('', id); // never adopted: no closing connection releases it
+      if (bound) d.models.closed(id); // never adopted: no closing connection releases it
       await drop(id);
       throw e;
     } finally {
@@ -269,11 +273,12 @@ export function sandboxSpares(d: SpareDeps) {
   async function bind(id: string, spec: SessionSpec, f: Dimensions): Promise<Bound> {
     if (!mine.delete(id)) throw new Error(`${id} is not a spare of this host`);
     wake(); // the pool has one fewer: a refill that waited for the settle may not have to
-    const { sdkSessionId: _transcript, forkPath: _fork, ...session } = spec; // a new home has no transcript; the runner's fork is /workspace
+    const { sdkSessionId: _transcript, ...session } = spec; // a new home has no transcript; the runner's fork is /workspace
     const now = new Date().toISOString();
-    const record: SandboxRecord = { id, person: spec.owner.dir, key: spec.key, ...(spec.sessionId && { sessionId: spec.sessionId }), createdAt: now, usedAt: now, unclaimed: true };
+    const record: SandboxRecord = { id, person: spec.owner.dir, ...diskKey(spec), sessionId: spec.sessionId, createdAt: now, usedAt: now, unclaimed: true };
     const t00 = Date.now();
     d.records.write(record);
+    c.rewriteDefinition(id);
     const run = d.runRoot(id);
     const names = d.workspace.repos(record);
     await d.workspace.dirs(record, names);
@@ -284,7 +289,7 @@ export function sandboxSpares(d: SpareDeps) {
     const mountMs = Date.now() - t0;
     const done = tm.start('fork.done', f);
     try {
-      const p = await d.workspace.prepare(id, names);
+      const p = await d.workspace.prepare(id, names, { failOnTimeout: true });
       done.end({ outcome: 'completed', data: forkData(p) });
       return { record: p.record, run, session, api, readyMs, mountMs, addMs: p.times.addMs };
     } catch (e) {
@@ -305,10 +310,10 @@ export function sandboxSpares(d: SpareDeps) {
     },
     during,
     /** `fn` in the thread's turn: a claim, from the look for its record to the spare claimed or discarded. */
-    turn: <T>(spec: SessionSpec, fn: () => Promise<T>): Promise<T> => d.locks.run(spec.owner.dir, spec.key, fn),
+    turn: <T>(spec: SessionSpec, fn: () => Promise<T>): Promise<T> => d.locks.run(spec.owner.dir, spec.storage.dir, fn),
     /** True when the thread has a record: it resumes, and never takes a spare. */
     // ONE-TIME systemd->podman migration (work 103): a `systemd` fork with no record is migrated by its start, never given a spare. Delete `there` in step 11.
-    known: (spec: SessionSpec) => !!d.records.find(spec.owner.dir, spec.key) || d.workspace.there(spec.owner.dir, spec.key) || !!d.saved?.(spec.owner.dir, spec.key),
+    known: (spec: SessionSpec) => !!d.records.find(spec) || d.workspace.there(spec.owner.dir, spec.storage.dir) || !!d.saved?.(spec.owner.dir, spec.storage.dir),
     /** A spare's connection closed (it exited, was evicted, the host told it to go): Remove. Nothing for a container that is a thread's. */
     gone: (id: string): Promise<void> => (mine.has(id) || leaving.has(id) ? drop(id) : Promise.resolve()),
     /** A spare that was taken and not claimed: Remove; its record, if written, stays. */

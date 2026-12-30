@@ -1,0 +1,16 @@
+DESCRIPTION >
+    The gateway's `dispatch.sent` by public turn id (`tn_…`), kept apart from `calvin_events` so `turns` can join it without reading `data` across every event (work 216 gap 2). Filled by `turn_dispatches_mv` on insert. At least once like its source: read with `LIMIT 1 BY event_id` or take the earliest per `dispatch_id`.
+
+TOKEN "calvin_read" READ
+
+SCHEMA >
+    `dispatch_id` String,
+    `event_id` String,
+    `dispatched_at` DateTime64(3),
+    `wait_ms` Nullable(UInt64),
+    `gateway_version` LowCardinality(String)
+
+ENGINE MergeTree
+ENGINE_PARTITION_KEY toYYYYMM(dispatched_at)
+ENGINE_SORTING_KEY dispatch_id, dispatched_at
+ENGINE_TTL toDateTime(dispatched_at) + toIntervalDay(90)

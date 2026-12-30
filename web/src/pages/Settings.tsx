@@ -3,10 +3,8 @@ import { SELFHOST } from '@/lib/selfhost'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy, Mail, MoreHorizontal, UserPlus } from 'lucide-react'
+import { Mail, MoreHorizontal, UserPlus } from 'lucide-react'
 import { notifyError } from '@/lib/errors'
-import { useTransientFlag } from '@/lib/use-transient-flag'
-import { useCopy } from '@/lib/use-copy'
 import { useAuth } from '@/hooks/useAuth'
 import { organizationPlanLabel } from '@/lib/plan-label'
 import {
@@ -24,9 +22,11 @@ import {
 } from '@/api/client'
 import { PageHeader } from '@/components/page-header'
 import {
+  CopyAction,
   SettingsAction,
   SettingsRow,
   SettingsSection,
+  SettingsTextRow,
 } from '@/components/settings'
 import {
   DropdownMenu,
@@ -36,7 +36,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Input } from '@/components/form'
+import { Input, Select } from '@/components/form'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { KnowledgeRepositorySection } from '@/managed-agents/work/KnowledgeRepository'
 
@@ -85,25 +85,13 @@ function Organization() {
     enabled: usesAutumnBilling,
   })
 
-  // Local edits override the fetched name; null = "not edited" (avoids an
-  // effect to sync the field with the query).
-  const [draftName, setDraftName] = useState<string | null>(null)
-  const [saved, markSaved] = useTransientFlag(2000)
-  const name = draftName ?? org?.name ?? ''
-
   const saveMutation = useMutation({
     mutationFn: (n: string) => updateOrg({ name: n }),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(['org'], updated)
-      setDraftName(null)
-      markSaved()
-    },
-    onError: (e) => notifyError("Couldn't save organization settings.", e),
+    onSuccess: (updated) => queryClient.setQueryData(['org'], updated),
   })
 
   const loading =
     isLoading || isBillingLoading || (usesAutumnBilling && isAutumnLoading)
-  const changed = name.trim() !== '' && name !== (org?.name ?? '')
 
   return (
     <SettingsSection
@@ -134,54 +122,12 @@ function Organization() {
         </div>
       ) : (
         <>
-          <SettingsRow
+          <SettingsTextRow
+            id="org-name"
             label="Name"
-            htmlFor="org-name"
-            action={
-              changed || saveMutation.isPending ? (
-                <>
-                  <SettingsAction
-                    type="button"
-                    onClick={() => setDraftName(null)}
-                    disabled={saveMutation.isPending}
-                  >
-                    Cancel
-                  </SettingsAction>
-                  <Button
-                    type="submit"
-                    form="org-name-form"
-                    size="sm"
-                    disabled={saveMutation.isPending}
-                  >
-                    {saveMutation.isPending ? <Spinner /> : null}
-                    Save
-                  </Button>
-                </>
-              ) : saved ? (
-                <span className="text-muted-foreground inline-flex items-center gap-1.5 px-2.5">
-                  <Check className="size-3.5" aria-hidden />
-                  Saved
-                </span>
-              ) : null
-            }
-          >
-            <form
-              id="org-name-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (changed) saveMutation.mutate(name)
-              }}
-            >
-              <Input
-                id="org-name"
-                value={name}
-                onChange={(e) => setDraftName(e.target.value)}
-                onKeyDown={(e) => e.key === 'Escape' && setDraftName(null)}
-                className="max-w-80"
-                autoComplete="off"
-              />
-            </form>
-          </SettingsRow>
+            value={org?.name ?? ''}
+            onSave={(name) => saveMutation.mutateAsync(name)}
+          />
           {!SELFHOST && (
             <SettingsRow
               label="Plan"
@@ -198,7 +144,7 @@ function Organization() {
           )}
           <SettingsRow
             label="Organization ID"
-            action={org?.id ? <CopyButton value={org.id} /> : null}
+            action={org?.id ? <CopyAction value={org.id} /> : null}
           >
             <code className="text-mono block truncate font-mono [font-variant-ligatures:none]">
               {org?.id ?? '—'}
@@ -207,17 +153,6 @@ function Organization() {
         </>
       )}
     </SettingsSection>
-  )
-}
-
-/** Copy, then "Copied" with a check for a moment once the clipboard has it. */
-function CopyButton({ value }: { value: string }) {
-  const [copied, copy] = useCopy(value)
-  return (
-    <SettingsAction type="button" onClick={copy}>
-      {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-      {copied ? 'Copied' : 'Copy'}
-    </SettingsAction>
   )
 }
 
@@ -239,7 +174,8 @@ function Members() {
   const [toRevoke, setToRevoke] = useState<OrgInvitation | null>(null)
 
   const inviteMutation = useMutation({
-    mutationFn: (email: string) => sendInvitation(email),
+    mutationFn: ({ email, role }: { email: string; role: InviteRole }) =>
+      sendInvitation(email, role),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['org-members'] })
       void queryClient.invalidateQueries({ queryKey: ['org-invitations'] })
@@ -268,6 +204,10 @@ function Members() {
   const isMe = (m: OrgMember) =>
     !!user &&
     (m.id === user.id || m.email.toLowerCase() === user.email.toLowerCase())
+  // No one grants more than they hold (the API enforces it): only owners and
+  // admins may invite an admin.
+  const myRole = (members.data ?? []).find(isMe)?.role
+  const canInviteAdmin = myRole === 'owner' || myRole === 'admin'
 
   return (
     <SettingsSection
@@ -288,7 +228,8 @@ function Members() {
       {showInvite ? (
         <InviteRow
           sending={inviteMutation.isPending}
-          onSend={(email) => inviteMutation.mutate(email)}
+          canInviteAdmin={canInviteAdmin}
+          onSend={(email, role) => inviteMutation.mutate({ email, role })}
           onCancel={() => setShowInvite(false)}
         />
       ) : null}
@@ -391,17 +332,30 @@ function Members() {
   )
 }
 
-/** The email to invite, focused as it opens; Escape or Cancel closes it. */
+type InviteRole = 'member' | 'admin'
+
+const INVITE_ROLES: { value: InviteRole; label: string }[] = [
+  { value: 'member', label: 'Member' },
+  { value: 'admin', label: 'Admin' },
+]
+
+/**
+ * The email to invite, focused as it opens; Escape or Cancel closes it. Owners
+ * and admins also pick the role, Member unless they choose Admin.
+ */
 function InviteRow({
   sending,
+  canInviteAdmin,
   onSend,
   onCancel,
 }: {
   sending: boolean
-  onSend: (email: string) => void
+  canInviteAdmin: boolean
+  onSend: (email: string, role: InviteRole) => void
   onCancel: () => void
 }) {
   const [email, setEmail] = useState('')
+  const [role, setRole] = useState<InviteRole>('member')
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => input.current?.focus(), [])
   return (
@@ -429,8 +383,10 @@ function InviteRow({
         id="invite-form"
         onSubmit={(e) => {
           e.preventDefault()
-          if (email.trim()) onSend(email.trim())
+          if (email.trim())
+            onSend(email.trim(), canInviteAdmin ? role : 'member')
         }}
+        className="flex max-w-[26rem] gap-2"
       >
         <Input
           ref={input}
@@ -442,6 +398,16 @@ function InviteRow({
           placeholder="name@example.com"
           className="max-w-80"
         />
+        {canInviteAdmin ? (
+          <Select
+            id="invite-role"
+            aria-label="Role"
+            value={role}
+            onValueChange={(v) => setRole(v as InviteRole)}
+            options={INVITE_ROLES}
+            className="w-28 shrink-0"
+          />
+        ) : null}
       </form>
     </SettingsRow>
   )

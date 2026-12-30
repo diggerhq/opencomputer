@@ -48,8 +48,8 @@ const OPS = new Set([
   "turns.send", "turns.list", "turns.get", "turns.cancel", "events.list",
   "asks.list", "asks.get", "asks.answer", "asks.dismiss", "subagents.list", "subagents.get", "subagents.stop",
   "work.repository.get", "work.repository.put", "work.repositories",
-  "feed", "occurrences", "telemetry", "mutate", "work.threads", "work.thread", "work.overview", "work.page", "work.start", "work.links", "work.doc", "work.doc.revisions", "work.review", "work.search",
-  "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
+  "feed", "occurrences", "telemetry", "mutate", "work.ask", "work.threads", "work.thread", "work.overview", "work.page", "work.start", "work.links", "work.doc", "work.doc.revisions", "work.review", "work.search",
+  "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url", "attachments.slack",
   "schedules.create", "schedules.list", "schedules.listAll", "schedules.get", "schedules.update", "schedules.end", "schedules.runs.create", "schedules.runs.list", "schedules.runs.get",
 ]);
 
@@ -75,6 +75,8 @@ export function requestFact(env: TelemetryEnv, identity: RequestIdentity, method
         status,
         do_ms: Math.round(f.doMs),
         log_ms: Math.round(f.logMs),
+        // Before `duration_ms` begins: the door's time for a session's key (edge/session-key-door.ts).
+        ...(identity.doorMs !== undefined ? { door_ms: Math.round(identity.doorMs) } : {}),
         ...(f.events !== undefined ? { events: f.events, empty: f.events === 0 } : {}),
         ...(f.oldestAgeMs !== undefined ? { oldest_age_ms: f.oldestAgeMs } : {}),
         ...(f.newestAgeMs !== undefined ? { newest_age_ms: f.newestAgeMs } : {}),
@@ -100,7 +102,13 @@ export function timedActors<E extends object, C extends object>(bindings: E, com
   const env = { ...bindings } as Record<string, unknown>;
   for (const [key, clock] of [["ORGS", actor], ["COMPUTERS", actor], ["SLACK", actor], ["ACCOUNTS", actor], ["CI_QUEUE", actor], ["SESSION_LOG", log]] as const) {
     const namespace = env[key] as DurableObjectNamespace | undefined;
-    if (namespace) env[key] = { getByName: (name: string) => timedStub(namespace.getByName(name), clock) };
+    // A moved Computer or log is reached by id after the named call. Time both stubs
+    // and keep the placement options and the native namespace receiver on each hop.
+    if (namespace) env[key] = {
+      getByName: (name, options) => timedStub(options ? namespace.getByName(name, options) : namespace.getByName(name), clock),
+      idFromString: (id) => namespace.idFromString(id),
+      get: (id, options) => timedStub(options ? namespace.get(id, options) : namespace.get(id), clock),
+    } satisfies Pick<DurableObjectNamespace, "getByName" | "idFromString" | "get">;
   }
   return { env: env as E, computer: timedStub(computer, actor) };
 }

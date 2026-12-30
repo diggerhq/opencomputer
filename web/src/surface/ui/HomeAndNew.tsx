@@ -1,6 +1,7 @@
 import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
+import { atHome } from '../host'
 import { useList, useS, useSurface } from '../hooks'
 import { I } from './icons'
 import { startThread } from './start-thread'
@@ -13,7 +14,7 @@ const HALF =
 // open and holding the count of what waits; New is what to do there, so it never lights.
 export function HomeAndNew() {
   const surface = useSurface()
-  const home = useS((s) => !s.loc.thread && !s.loc.scheduled)
+  const home = useS((s) => atHome(s.loc))
   const needsYou = useList().needsYou
   return (
     <div className="bg-background mx-2 mb-2 flex h-9 flex-none overflow-hidden rounded-lg border">

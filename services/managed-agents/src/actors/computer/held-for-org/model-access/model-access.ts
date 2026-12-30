@@ -205,7 +205,7 @@ export type AgentChoice = (typeof AGENT_CHOICES)[number];
 export type AgentHealth = ModelHealth | "unchecked";
 
 /** `agent` in GET /v1/computer (work 081, API). Usage figures stay off this org-scoped body. */
-export type AgentSubscriptionView = { provider: "claude" | "codex"; health: AgentHealth; limitedUntil?: string; setAt: string; plan?: string };
+export type AgentSubscriptionView = { provider: "claude" | "codex"; health: AgentHealth; plans?: { id: string; label: string; health: AgentHealth; active: boolean; limitedUntil?: string }[]; limitedUntil?: string; setAt: string; plan?: string };
 
 export interface AgentView {
   choice: AgentChoice | null;
@@ -284,6 +284,8 @@ export interface ModelAccessModels {
   /** A session's harness from its next turn: Codex (on the owner's ChatGPT seat) or null, back to the default. */
   setHarness(sessionKey: string, harness: CalvinHarness | null): void;
   harness(sessionKey: string): CalvinHarness;
+  /** What runs a member's threads when their seat cannot: the platform's models, or nothing but the organization's own. Absent: managed. */
+  policy?(): { fallback: ModelFallback };
   /** Ask the host's proxy whether Anthropic takes `token`; null when no host with the proxy is connected. */
   probe(token: string, timeoutMs?: number): Promise<ProbeOutcome> | null;
   /** `probed` from the host. */
@@ -341,6 +343,8 @@ export interface ModelAccessAgents {
   disconnectCodex(user: string): Promise<void>;
   disconnect(user: string): Promise<void>;
   connectCodex(user: string, authJson: unknown): Promise<CodexConnectResult>;
+  addClaudePlan?(user: string, token: unknown, label: unknown, replaceId?: unknown): Promise<ConnectResult>;
+  editClaudePlan?(user: string, input: Record<string, unknown>): Promise<CodexConnectResult>;
   connect(user: string, rawToken: unknown): Promise<ConnectResult>;
 }
 

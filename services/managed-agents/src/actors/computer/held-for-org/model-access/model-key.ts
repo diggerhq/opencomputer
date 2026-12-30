@@ -90,6 +90,12 @@ export function freePlanRefusal(origin: string): string {
   return `This organization has no Claude or ChatGPT plan connected, and OpenComputer's models need a paid plan. Connect your Claude or ChatGPT plan, or pick a plan at ${origin}/billing.`;
 }
 
+/** The same for a published bot, which runs on what its organization has or on its owner's plan, and on nobody else's. */
+export const BOT_FREE_PLAN_REFUSAL = "This bot has no model to run on: no plan or API key of its organization's can serve it now, its organization has no credits for OpenComputer's models, and no plan of its owner's can serve it either.";
+
+/** To a published bot's turn whose owner's plan stopped serving while it ran. */
+export const BOT_PLAN_ENDED_REFUSAL = "This bot has no model to run on: the plan it ran on cannot serve it now. Send your message again to have it look for another.";
+
 /**
  * A credential's `key` when its author has no better name (design C2): the
  * first 16 hex digits of sha256 over the profile, then every variable as
@@ -121,6 +127,7 @@ export function organizationKeyProfile(key: string): string {
 
 /**
  * Protocol 5's `modelCredentials`: the managed route of a host that lists `profiles`, and whether it is the shared key's.
+ * `freePlan`: why the platform's models are refused, on the free plan.
  * `orgApiKey`, the serving Anthropic fallback an admin connected (org-model-key.ts), an API key or a Claude
  * subscription's token, comes first, on any plan: the organization pays Anthropic for it, so the free plan's
  * refusal of the platform's models does not apply.
@@ -129,11 +136,11 @@ export async function managedModelRoute(
   organizationKey: string | null,
   env: SharedModelEnv,
   profiles: readonly ModelProfile[] | undefined,
-  freePlan?: { origin: string },
+  freePlan?: string,
   orgApiKey?: string | null,
 ): Promise<{ route: ModelRoute; fallback: boolean }> {
   if (orgApiKey) return { route: await profileRoute(profiles, anthropicFallbackProfile(orgApiKey), { token: orgApiKey }), fallback: false };
-  if (freePlan) return { route: { mode: "refuse", reason: freePlanRefusal(freePlan.origin) }, fallback: false };
+  if (freePlan) return { route: { mode: "refuse", reason: freePlan }, fallback: false };
   if (organizationKey) return { route: await profileRoute(profiles, organizationKeyProfile(organizationKey), { token: organizationKey }), fallback: false };
   if (env.COMPUTER_ANTHROPIC_API_KEY) return { route: await profileRoute(profiles, SHARED_KEY_PROFILE, { token: env.COMPUTER_ANTHROPIC_API_KEY }), fallback: true };
   return { route: { mode: "refuse", reason: NO_MODEL_CREDENTIAL }, fallback: true };

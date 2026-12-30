@@ -15,9 +15,10 @@ import { iso } from "./iso.js";
 import { DAY_MS, RETAIN_MS } from "./limits.js";
 import { rank, refWords, wordsOf } from "./match.js";
 import { parse } from "./parse-json.js";
-import { descendantsOf, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
+import { IS_CONVERSATION, descendantsOf, isConversation, nameOfMember, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
+import { ofSeveral, ofSpeaker, personKey, personOf, selfOf, speakersOf } from "./conversations.js";
 import { docOf } from "./mutations/doc.js";
-import { openNeeds, shownNeeds } from "./needs.js";
+import { needsFor, openNeeds, toldTo } from "./needs.js";
 import { arrangementOf, forgetThing } from "./page.js";
 import { IN_TRACK_WHERE, LEGACY_KINDS, project } from "./legacy-projection.js";
 import { linkActor } from "./actor.js";
@@ -81,7 +82,12 @@ export function acceptMachine(sql: Sql, now: number, pub: MachinePub): { accepte
 
 // ------------------------------------------------------------------ pull requests (spec 40.9, rule:pr-merged)
 
-export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
+/** The published bots' threads that name this pull request: whether each may read it is asked before it is told (`acceptPull`). */
+export const pullOnBots = (sql: Sql, url: string): string[] =>
+  sql.exec<{ id: string }>("SELECT DISTINCT s.id FROM result r JOIN session s ON s.id = r.session_id WHERE r.kind = 'pr' AND r.ref = ? AND s.subject IS NOT NULL", url).map((row) => row.id);
+
+/** What GitHub says of a pull request, to the people's threads that name it, or (`bots`) to these threads of published bots, and to no other of theirs. */
+export function acceptPull(sql: Sql, now: number, pub: PullPub, bots: ReadonlySet<string> | null = null): void {
   transact(sql, now, (tx) => {
     const results = sql.exec<PullRec & { title: string | null }>("SELECT id, session_id, kind, ref, state, pull, audience, title FROM result WHERE kind = 'pr' AND ref = ?", pub.url);
     const sessions = new Set<string>();
@@ -89,6 +95,7 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
     const ran = new Set<string>();
     const isRevert = sql.exec("SELECT 1 FROM result WHERE kind = 'pr' AND json_extract(pull, '$.revert.url') = ? LIMIT 1", pub.url).length > 0;
     for (const r of results) {
+      if (bots === null ? readSession(sql, r.session_id)?.subject !== null : !bots.has(r.session_id)) continue;
       const pull = pullOf(r);
       // Absent from the event (`head` and `draft` of an older sender): as it was. Checks are of one head: a new head has none yet.
       const head = pub.head ?? pull.head ?? null;
@@ -111,7 +118,7 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
     for (const sid of sessions) {
       const s = readSession(sql, sid);
       // A merge does not end a bot (design 028 5.7).
-      if (!s || s.done_at !== null || s.bot === 1 || ran.has(sid)) continue;
+      if (!s || s.done_at !== null || s.bot === 1 || isConversation(sql, s) || ran.has(sid)) continue;
       const status = statusOf(summaryOf(s));
       if (status === "running" || status === "starting") continue;
       const unmerged = sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM result WHERE session_id = ? AND kind = 'pr' AND COALESCE(state, '') != 'merged'", sid)[0]!.c;
@@ -209,7 +216,7 @@ export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; done?: b
     found.push(...page.slice(0, limit));
   }
   const rows: (Row & { audience: string })[] = [];
-  for (const s of found) rows.push(sessionRow(sql, s));
+  for (const s of found) rows.push(sessionRow(sql, toldTo(sql, p, s)));
   for (const raw of rawResults(sql, found.map((s) => s.id))) rows.push(feedRow("result", raw));
   for (const s of found) for (const raw of arrangementOf(sql, s.id)) rows.push(feedRow("arrangement", raw));
   const last = found[found.length - 1];
@@ -220,7 +227,7 @@ export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; done?: b
 export function thread(sql: Sql, p: Principal, sessionId: string, legacy?: boolean): { rows: Row[] } | null {
   const s = readSession(sql, sessionId);
   if (!s || !seesSession(sql, p, s)) return null;
-  const rows: (Row & { audience: string })[] = [sessionRow(sql, s)];
+  const rows: (Row & { audience: string })[] = [sessionRow(sql, toldTo(sql, p, s))];
   for (const raw of rawResults(sql, [sessionId])) rows.push(feedRow("result", raw));
   for (const raw of arrangementOf(sql, sessionId)) rows.push(feedRow("arrangement", raw));
   return { rows: shaped(sql, rows, legacy) };
@@ -260,7 +267,7 @@ export function search(sql: Sql, p: Principal, q: { q: string; limit?: number; l
     (s) => rank(words, s.title ?? s.agent ?? s.first ?? "", [s.agent ?? "", s.first ?? "", ...parse<string[]>(s.former, [])].join(" ")),
     ({ id }) => {
       const s = readSession(sql, id);
-      return s && seesSession(sql, p, s) ? sessionRow(sql, s) : null;
+      return s && seesSession(sql, p, s) ? sessionRow(sql, toldTo(sql, p, s)) : null;
     },
   );
   best(
@@ -290,11 +297,12 @@ export function review(sql: Sql, p: Principal, resultId: string): ReviewRow | nu
   return row ? { resultId, head: row.head, parts: parse<unknown>(row.parts, null) } : null;
 }
 
-/** The top-level thread whose Doc `id` names (a thread, or the track one was), if `p` may read it. The Doc is Work proper. */
+/** The top-level thread whose Doc `id` names (a thread, or the track one was), if `p` may read it. The Doc is Work proper. A published bot's is not read by who only reads a conversation with it (design 031 2). */
 function docThread(sql: Sql, p: Principal, id: string): SessionRec | null {
   const named = id.startsWith("trk_") ? threadOfTrack(sql, id) : readSession(sql, id);
   if (!named || !seesSession(sql, p, named) || (p.kind !== "agent" && !readsWork(p))) return null;
-  return topOf(sql, named);
+  const top = topOf(sql, named);
+  return named.subject !== null && p.kind !== "agent" && !seesSession(sql, p, top) ? null : top;
 }
 
 /** doc_read (design 026 6.3): the `doc` row of the top-level thread above `id`, for whoever may see that thread; before its first save, an empty one at `rev` 0. */
@@ -338,19 +346,35 @@ export function stateOf(sql: Sql, s: SessionRec): "done" | "needs_you" | "finish
 }
 export const nameOf = (s: SessionRec): string => s.title ?? summaryOf(s).agentTitle ?? summaryOf(s).title ?? "Untitled";
 
-/** What list_work and the start block say of each of `rows`; `results`, by thread, as the one asking wants them. */
-const lines = <R>(sql: Sql, rows: SessionRec[], results: Map<string, R>, none: R): ThreadLine<R>[] =>
+/** What list_work and the start block say to `p` of each of `rows`; `results`, by thread, as the one asking wants them. */
+const lines = <R>(sql: Sql, p: Principal, rows: SessionRec[], results: Map<string, R>, none: R): ThreadLine<R>[] =>
   rows.map((s) => ({
     id: s.id,
     title: nameOf(s),
     parent: s.parent_session,
-    state: stateOf(sql, s),
+    state: stateOf(sql, toldTo(sql, p, s)),
     outcome: s.outcome,
     status: statusOf(summaryOf(s)),
-    needs: shownNeeds(sql, s.id).map((n) => ({ id: n.id, what: n.what })),
+    needs: needsFor(sql, p, s).map((n) => ({ id: n.id, what: n.what })),
     results: results.get(s.id) ?? none,
     schedules: liveSchedules(sql, s.id).map((l) => scheduleLine(sql, l)),
+    ...(isConversation(sql, s) ? { conversation: { key: s.conversation_key!, spokeAt: s.last_active_at === null || summaryOf(s).lastSeq === 0 ? null : iso(s.last_active_at), waits: waits(sql, s) } } : {}),
   }));
+
+/**
+ * Wrote to its bot, not answered (design 028 3.3): the conversation's latest message to the bot's own thread is later
+ * than the bot's latest to it. An approximation, shown to the bot and to nobody else.
+ */
+function waits(sql: Sql, c: SessionRec): boolean {
+  const bot = c.parent_session!;
+  const latest = sql.exec<{ up: number | null; down: number | null }>(
+    `SELECT MAX(CASE WHEN session_id = ?1 AND by = 'agent:' || ?2 THEN n END) AS up, MAX(CASE WHEN session_id = ?2 AND by = 'agent:' || ?1 THEN n END) AS down
+       FROM occurrence WHERE kind = 'message.received' AND session_id IN (?1, ?2)`,
+    bot,
+    c.id,
+  )[0]!;
+  return (latest.up ?? 0) > (latest.down ?? 0);
+}
 
 /** What one `start` carries at most: of the Doc, in characters, and of the threads open beneath a bot. It says how much there is in all. */
 const START_DOC_MAX = 24_000;
@@ -365,13 +389,17 @@ const START_THREADS_MAX = 100;
  * another member's private thread, which whoever marked the one above Done could not see.
  */
 export function start(sql: Sql, p: Principal, sessionId: string, now: number): Start | null {
-  const s = isOwnSession(p, sessionId) ? readSession(sql, sessionId) : null;
-  if (!s) return null;
-  if (s.bot !== 1) return { bot: false, summary: s.page_summary };
+  const own = isOwnSession(p, sessionId) ? readSession(sql, sessionId) : null;
+  if (!own) return null;
+  // A conversation is answered from its bot's row (5.3).
+  const self = selfOf(sql, own);
+  const s = self ?? own;
+  if (s.bot !== 1) return { bot: false, summary: own.page_summary };
   const { key, rev, text } = docOf(sql, s);
   const by = sql.exec<{ by: string }>("SELECT by FROM doc_rev WHERE track_id = ? AND rev = ?", key, rev)[0]?.by ?? null;
+  // A conversation is told of no other, and its own is not among what is open beneath the bot.
   const open = sql.exec<{ id: string; total: number }>(
-    `WITH RECURSIVE beneath (id) AS (SELECT ? UNION SELECT c.id FROM beneath b JOIN session c ON c.parent_session = b.id WHERE c.done_at IS NULL)
+    `WITH RECURSIVE beneath (id) AS (SELECT ? UNION SELECT c.id FROM beneath b JOIN session c ON c.parent_session = b.id WHERE c.done_at IS NULL${self ? " AND c.conversation_key IS NULL" : ""})
      SELECT s.id, COUNT(*) OVER () AS total FROM beneath JOIN session s USING (id) WHERE s.id <> ?
      ORDER BY s.blocked DESC, COALESCE(s.last_active_at, s.created_at) DESC LIMIT ?`,
     s.id,
@@ -380,14 +408,34 @@ export function start(sql: Sql, p: Principal, sessionId: string, now: number): S
   );
   const rows = [s, ...open.map((o) => readSession(sql, o.id)!)];
   const results = sql.exec<{ id: string; n: number }>("SELECT session_id AS id, COUNT(*) AS n FROM result WHERE session_id IN (SELECT value FROM json_each(?)) GROUP BY session_id", JSON.stringify(rows.map((r) => r.id)));
-  return {
-    bot: true,
+  const standing = {
     summary: s.page_summary,
     at: iso(now),
     doc: { rev, by, text: text.slice(0, START_DOC_MAX), length: text.length },
-    threads: lines(sql, rows, new Map(results.map((r) => [r.id, r.n])), 0),
+    threads: lines(sql, p, rows, new Map(results.map((r) => [r.id, r.n])), 0),
     open: open[0]?.total ?? 0,
   };
+  if (!self) return { bot: true, ...standing };
+  const k = own.conversation_key!;
+  const person = !ofSpeaker(own) ? personOf(k) : ofSeveral(own) ? null : (speakersOf(own)[0] ?? null);
+  const told = sql.exec("SELECT 1 FROM bot_event WHERE session_id = ? AND n > ? LIMIT 1", own.id, s.told ?? 0).length === 0;
+  return { bot: false, conversation: { key: k, bot: s.id, told, who: person === null ? null : nameOfMember(sql, person) }, ...standing };
+}
+
+/** How many messages of a bot's log from before it was one a conversation's first block quotes (design 028 5.3). */
+export const EARLIER_MESSAGES = 20;
+
+/**
+ * Whether a conversation's start is to carry `earlier`, and from where in its bot's log: only the first block (it
+ * has said nothing yet) of its owner's conversation, of a bot that talked as a thread before it was one. The read itself is the wrapper's.
+ */
+export function earlierFrom(sql: Sql, sessionId: string): { bot: string; seq: number } | null {
+  const own = readSession(sql, sessionId);
+  const self = own ? selfOf(sql, own) : null;
+  // Its owner's alone: it is their talk with the thread that is quoted. A conversation under a client's key, or another person's, gets none.
+  if (!own || !self || own.conversation_key !== personKey(self.owner)) return null;
+  if (self.bot_from_seq === null || (summaryOf(own).lastAgentSeq ?? 0) > 0) return null;
+  return { bot: self.id, seq: self.bot_from_seq };
 }
 
 /**
@@ -401,10 +449,12 @@ export function overview(sql: Sql, p: Principal): Overview {
     const own = p.session ? readSession(sql, p.session) : null;
     if (!own) return { tracks: [], threads: [] };
     if (own.role === "actor") {
-      sessionRows = sql.exec<SessionRec>("SELECT * FROM session WHERE owner = ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL ORDER BY COALESCE(last_active_at, created_at) DESC LIMIT 500", own.owner);
+      sessionRows = sql.exec<SessionRec>(`SELECT * FROM session s WHERE owner = ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL AND NOT ${IS_CONVERSATION("s")} AND subject IS NULL ORDER BY COALESCE(last_active_at, created_at) DESC LIMIT 500`, own.owner);
     } else {
       const above = own.parent_session ? readSession(sql, own.parent_session) : null;
-      sessionRows = [...(above ? [above] : []), own, ...descendantsOf(sql, own.id)].slice(0, 500);
+      // A conversation is shown what its bot is, less the other conversations (design 028 3.3).
+      const under = isConversation(sql, own) ? descendantsOf(sql, above!.id).filter((d) => !isConversation(sql, d)) : descendantsOf(sql, own.id);
+      sessionRows = [...(above ? [above] : []), own, ...under].slice(0, 500);
     }
   } else if (p.kind === "platform") {
     return { tracks: [], threads: [] };
@@ -417,7 +467,7 @@ export function overview(sql: Sql, p: Principal): Overview {
     list.push({ id: r.id, type: r.kind, ref: r.ref, title: r.title, state: r.state });
     results.set(r.session_id, list);
   }
-  return { tracks: [], threads: lines(sql, sessionRows, results, []) };
+  return { tracks: [], threads: lines(sql, p, sessionRows, results, []) };
 }
 
 // ------------------------------------------------------------------ the digest (design 026 5.5)
@@ -493,14 +543,16 @@ export function echo(sql: Sql, n: number): SlackEcho | null {
     const machine = sql.exec<{ state: string }>("SELECT state FROM machine WHERE id = ?", id)[0];
     if (!machine) return null;
     // The Slack threads waiting on the machine: those with an entry in the inbox or a turn under way.
-    const threadKeys = sql
-      .exec<SessionRec>("SELECT * FROM session WHERE machine = ? AND slack_thread_key IS NOT NULL", id)
+    const waiting = sql
+      .exec<SessionRec>("SELECT * FROM session WHERE machine = ? AND (slack_thread_key IS NOT NULL OR conversation_key LIKE 'slack:%')", id)
       .filter((s) => {
         const summary = summaryOf(s);
         return summary.inbox.some((e) => e.error === null) || summary.activeTurnId !== null || summary.status === "running";
-      })
-      .map((s) => s.slack_thread_key!);
-    return threadKeys.length > 0 ? { kind: "machine", state: machine.state as never, threadKeys } : null;
+      });
+    if (!waiting.length) return null;
+    const threadKeys = waiting.flatMap((s) => s.slack_thread_key ?? []);
+    const conversations = waiting.filter((s) => s.slack_thread_key === null).map((s) => s.id);
+    return { kind: "machine", state: machine.state as never, threadKeys, ...(conversations.length ? { conversations } : {}) };
   }
   return null;
 }
@@ -514,7 +566,7 @@ export function age(sql: Sql, now: number): void {
     const cutoff = now - EARLIER_AFTER_MS;
     const quiet = sql.exec<SessionRec>(
       `SELECT s.* FROM session s
-       WHERE s.earlier_at IS NULL AND s.role IS NOT 'actor' AND s.done_at IS NULL AND s.keep = 0 AND s.bot = 0 AND s.blocked = 0
+       WHERE s.earlier_at IS NULL AND s.role IS NOT 'actor' AND s.done_at IS NULL AND s.keep = 0 AND s.bot = 0 AND NOT ${IS_CONVERSATION("s")} AND s.blocked = 0
          AND COALESCE(s.last_active_at, s.created_at) < ? AND COALESCE(s.brought_back_at, 0) < ?
          AND NOT ${HAS_LIVE_SCHEDULE("s.id")}
          AND NOT EXISTS (SELECT 1 FROM proposal x WHERE x.target = s.id AND x.state = 'open'

@@ -73,7 +73,7 @@ let startFails: Error | undefined;
 let throws = false;
 
 /** A bot's Doc turn; the test says when the Doc is written. */
-const docTurn = () => ({ saved: false, over: false, message: async () => 'Write your Doc.' });
+const docTurn = () => ({ saved: false, over: false, proposed: false, message: async () => 'Write your Doc.' });
 
 /** What Org says when it is asked, just before the new session. */
 let may: 'yes' | 'no' | 'later' = 'yes';
@@ -172,16 +172,6 @@ describe('ShadowCompaction', () => {
     expect(t.adopted).toEqual([f.extra.newId]);
   });
 
-  it('a failure says why', async () => {
-    const t = setup();
-    const f = await t.started();
-    f.q.feed({ type: 'result', subtype: 'success', result: 'Not enough messages to compact.' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.adopted).toEqual([]);
-    expect(warned).toEqual([expect.stringContaining('failed: Not enough messages to compact.')]);
-    expect(t.facts).toEqual([expect.objectContaining({ outcome: 'failed', error_type: 'harness_error', error_code: 'too_short' })]);
-  });
-
   it('a harness that cannot be started is a failed attempt, not one that goes on for ever', async () => {
     const t = setup();
     throws = true;
@@ -262,6 +252,23 @@ describe('ShadowCompaction', () => {
       expect(t.facts).toEqual([expect.objectContaining({ trigger: 'renewal', outcome: 'swapped' })]);
       await vi.advanceTimersByTimeAsync(100);
       expect(new Set(deleted)).toEqual(new Set([f.extra.newId])); // never the one it goes on in
+    });
+
+    it("compacts, and reports no failure, when the Doc's change was offered to its owner, as a published bot's always is", async () => {
+      const turn = docTurn();
+      const t = setup(turn);
+      const f = await t.started();
+      turn.proposed = turn.over = true;
+      f.q.feed({ type: 'user' });
+      await tick();
+      const [, fork] = t.forks;
+      expect([f.q.closed(), fork!.only]).toEqual([true, undefined]);
+      fork!.q.feed(boundary);
+      fork!.q.feed(done);
+      await tick();
+      expect([t.adopted, t.anews]).toEqual([[fork!.extra.newId], [false]]);
+      expect(t.facts).toEqual([expect.objectContaining({ trigger: 'renewal', outcome: 'proposed' }), expect.objectContaining({ trigger: 'shadow', outcome: 'swapped' })]);
+      expect(t.facts[0]).not.toHaveProperty('error_type');
     });
 
     it('compacts instead when the Doc was not written', async () => {

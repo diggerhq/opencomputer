@@ -36,6 +36,9 @@ import {
 } from "./linear-service.js";
 import { linearConnectionPrincipal } from "./linear-contract.js";
 import { googleServiceForScopes } from "../connections/selection.js";
+import { isConnectorId } from "../connections/service-name.js";
+import { BotConnections, type BotConnection, type ConnectorToAsk, type GiveConnection, type GiveRefusal, type NotGivable } from "./bot-grants.js";
+import { ConnectorStore, ensureConnectorSchema } from "./connectors/store.js";
 import {
   LinearConnections,
   ensureLinearConnectionSchema,
@@ -169,6 +172,7 @@ import {
   mintGitHubInstallationToken,
   permissionsWithin,
 } from "./github.js";
+import type { ActingInstallation } from "../actors/computer/contract.js";
 import { labelsMatch, readLabels } from "./session-labels.js";
 import { startSandboxSessionRuntime } from "./sandbox-runtime-start.js";
 import type { SessionDurableObject } from "./session-do.js";
@@ -210,6 +214,12 @@ const EMPTY_ACTIVITY: SessionActivity = {
   queued: 0,
   lastSettledTurn: null,
 };
+
+/** The repositories a GitHub token is narrowed to: by bare name, or by GitHub's id. Neither: all the installation grants. */
+interface OnlyRepositories {
+  repositories?: string[];
+  repositoryIds?: number[];
+}
 
 /**
  * One row of the account's session projection: what a list returns, held
@@ -1065,6 +1075,8 @@ interface GitHubInstallationRow {
   [key: string]: SqlStorageValue;
   id: string;
   github_installation_id: number;
+  /** Whom it acts for: `org`, or `bot:<id>` for a published bot's own App (design 034). Only its bot is ever told of that one. */
+  holder: string;
   github_app_id: number | null;
   github_account_id: number | null;
   account_login: string;
@@ -1308,6 +1320,20 @@ export class AccountDurableObject extends DurableObject<Env> {
     encrypt: (value) => this.encryptSecret(value),
     decrypt: (ciphertext, iv) => this.decryptSecret(ciphertext, iv),
   });
+
+  /** Connectors, their connections, reviewed tools and grants (design 032). */
+  private readonly connectorStore = new ConnectorStore({
+    storage: () => this.ctx.storage,
+    encrypt: (value) => this.encryptSecret(value),
+    decrypt: (ciphertext, iv) => this.decryptSecret(ciphertext, iv),
+    disconnect: (id) => void this.disconnectConnection(id),
+    catalogueKey: () => (this.env as Env & { COMPOSIO_API_KEY?: string }).COMPOSIO_API_KEY,
+  });
+
+  /** The connector store, over RPC: `account.connectors().offered(…)` is one round trip. */
+  connectors(): ConnectorStore {
+    return this.connectorStore;
+  }
 
   /**
    * What each installation grants the App, by GitHub installation id, for
@@ -1792,6 +1818,7 @@ export class AccountDurableObject extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS github_installations (
           id TEXT PRIMARY KEY,
           github_installation_id INTEGER NOT NULL UNIQUE,
+          holder TEXT NOT NULL DEFAULT 'org',
           github_app_id INTEGER,
           github_account_id INTEGER,
           account_login TEXT NOT NULL,
@@ -1926,6 +1953,11 @@ export class AccountDurableObject extends DurableObject<Env> {
       const gitHubInstallationColumns = this.ctx.storage.sql
         .exec<{ name: string }>("PRAGMA table_info(github_installations)")
         .toArray();
+      if (!gitHubInstallationColumns.some((column) => column.name === "holder")) {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE github_installations ADD COLUMN holder TEXT NOT NULL DEFAULT 'org'",
+        );
+      }
       if (!gitHubInstallationColumns.some((column) => column.name === "github_app_id")) {
         this.ctx.storage.sql.exec(
           "ALTER TABLE github_installations ADD COLUMN github_app_id INTEGER",
@@ -2228,6 +2260,7 @@ export class AccountDurableObject extends DurableObject<Env> {
       }
       ensureMemoryActivationSchema(this.ctx.storage.sql);
       ensureLinearConnectionSchema(this.ctx.storage.sql);
+      ensureConnectorSchema(this.ctx.storage.sql);
     });
   }
 
@@ -3193,10 +3226,11 @@ export class AccountDurableObject extends DurableObject<Env> {
             `SELECT i.*, COUNT(a.installation_id) AS attachment_count
                FROM github_installations i
                LEFT JOIN github_attachments a ON a.installation_id = i.id
-              WHERE i.github_installation_id = ?
+              WHERE i.holder = 'org'
+                AND (i.github_installation_id = ?
                  OR (i.github_app_id = ? AND i.github_account_id = ?)
                  OR (i.github_app_id IS NULL AND i.github_account_id IS NULL
-                     AND i.account_login = ? AND i.account_type = ?)
+                     AND i.account_login = ? AND i.account_type = ?))
               GROUP BY i.id
               ORDER BY i.created_at, i.id`,
             summary.installationId,
@@ -3301,14 +3335,14 @@ export class AccountDurableObject extends DurableObject<Env> {
   }
 
   /**
-   * Work 168: make D1 `github_installation_orgs` hold exactly this account's installations that are
+   * Work 168: make D1 `github_installation_orgs` hold exactly the organization's installations that are
    * not deleted (github-installation-index.ts). The operator's backfill calls it for every account;
    * a bind and a mint that finds an installation gone call it through `reindexGitHubInstallations`.
    */
   async indexGitHubInstallations(accountId: string): Promise<{ written: number; removed: number }> {
     const rows = this.ctx.storage.sql
       .exec<{ id: string; github_installation_id: number }>(
-        "SELECT id, github_installation_id FROM github_installations WHERE state != 'deleted' AND github_installation_id IS NOT NULL ORDER BY created_at, id",
+        "SELECT id, github_installation_id FROM github_installations WHERE holder = 'org' AND state != 'deleted' AND github_installation_id IS NOT NULL ORDER BY created_at, id",
       )
       .toArray();
     // One installation, one row: the first bound (duplicates are merged on bind, but rows from before may remain).
@@ -3332,13 +3366,35 @@ export class AccountDurableObject extends DurableObject<Env> {
     }
   }
 
-  listGitHubInstallations(): GitHubInstallation[] {
-    return this.ctx.storage.sql
-      .exec<GitHubInstallationRow>(
-        "SELECT * FROM github_installations ORDER BY account_login, id",
-      )
-      .toArray()
-      .map(gitHubInstallationFromRow);
+  /**
+   * The installations that act for the organization, or for the published `bot` (design 034 section 2): in a GitHub
+   * account where the bot has an App of its own, that one alone, whatever its state, and elsewhere the organization's.
+   * So a bot whose App stopped working is refused there, and never acts as another App unasked.
+   */
+  listGitHubInstallations(bot?: string): ActingInstallation[] {
+    return this.actingInstallations(bot).map((row) => ({
+      ...gitHubInstallationFromRow(row),
+      ...(row.holder === "org" ? {} : { own: true as const }),
+    }));
+  }
+
+  private actingInstallations(bot: string | undefined): GitHubInstallationRow[] {
+    const heldBy = (holder: string) =>
+      this.ctx.storage.sql
+        .exec<GitHubInstallationRow>(
+          "SELECT * FROM github_installations WHERE holder = ? ORDER BY account_login, id",
+          holder,
+        )
+        .toArray();
+    const own = bot === undefined ? [] : heldBy(`bot:${bot}`);
+    // An organization's row from before account ids were kept has only the login to go by.
+    const taken = (row: GitHubInstallationRow) =>
+      own.some((o) =>
+        row.github_account_id === null
+          ? row.account_login.toLowerCase() === o.account_login.toLowerCase()
+          : row.github_account_id === o.github_account_id,
+      );
+    return [...own, ...heldBy("org").filter((row) => !taken(row))];
   }
 
   attachGitHub(input: {
@@ -3349,7 +3405,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     if (!this.getProject(input.projectId)) return false;
     const installation = this.ctx.storage.sql
       .exec<GitHubInstallationRow>(
-        "SELECT * FROM github_installations WHERE id = ? AND state = 'active'",
+        "SELECT * FROM github_installations WHERE id = ? AND holder = 'org' AND state = 'active'",
         input.installationId,
       )
       .toArray()[0];
@@ -3421,8 +3477,13 @@ export class AccountDurableObject extends DurableObject<Env> {
     return this.mintForInstallation(installation, input.permissions);
   }
 
-  /** Mints a token for one of the account's installations, addressed by its connection id rather than a project attachment. */
+  /**
+   * Mints a token from one of the installations that act for the organization, or for the published `bot`, addressed by
+   * its connection id rather than a project attachment. Any other is `not_connected`, though the account has it: an id
+   * may come from a request.
+   */
   async mintGitHubInstallationToken(input: {
+    bot?: string;
     installationId: string;
     /** Exactly these; GitHub refuses the mint when the installation lacks one. */
     permissions?: Record<string, GitHubAppPermission>;
@@ -3434,18 +3495,17 @@ export class AccountDurableObject extends DurableObject<Env> {
     permissionsUpTo?: Record<string, GitHubAppPermission>;
     /** Narrow the token to these repositories (bare names in the installation's account). */
     repositories?: string[];
+    /** The same by GitHub's ids; an empty list is refused, not read as all. */
+    repositoryIds?: number[];
   }): Promise<GitHubTokenMint> {
-    const installation = this.ctx.storage.sql
-      .exec<GitHubInstallationRow>(
-        "SELECT * FROM github_installations WHERE id = ? AND state = 'active'",
-        input.installationId,
-      )
-      .toArray()[0];
+    const installation = this.actingInstallations(input.bot).find(
+      (row) => row.id === input.installationId && row.state === "active",
+    );
     if (!installation) return { outcome: "not_connected" };
     if (input.permissionsUpTo && !input.permissions) {
-      return this.mintWithinGrant(installation, input.permissionsUpTo, input.repositories);
+      return this.mintWithinGrant(installation, input.permissionsUpTo, input);
     }
-    return this.mintForInstallation(installation, input.permissions, input.repositories);
+    return this.mintForInstallation(installation, input.permissions, input);
   }
 
   /**
@@ -3457,7 +3517,7 @@ export class AccountDurableObject extends DurableObject<Env> {
   private async mintWithinGrant(
     installation: GitHubInstallationRow,
     ceiling: Record<string, GitHubAppPermission>,
-    repositories?: string[],
+    only: OnlyRepositories,
   ): Promise<GitHubTokenMint> {
     const mint = async (permissions: Record<string, string>): Promise<GitHubTokenMint> => {
       const within = permissionsWithin(ceiling, permissions);
@@ -3470,7 +3530,7 @@ export class AccountDurableObject extends DurableObject<Env> {
           retryable: false,
         };
       }
-      return this.mintForInstallation(installation, within, repositories);
+      return this.mintForInstallation(installation, within, only);
     };
     let granted = await this.installationGrant(installation, false);
     if (granted.outcome !== "granted") return granted;
@@ -3484,12 +3544,12 @@ export class AccountDurableObject extends DurableObject<Env> {
   }
 
   /**
-   * What an active installation grants the App (remembered for `GRANTED_PERMISSIONS_TTL_MS`), or
+   * What an active installation of the organization's grants the App (remembered for `GRANTED_PERMISSIONS_TTL_MS`), or
    * null when it is not connected or GitHub did not say: the CI page's runner-permission state.
    */
   async gitHubInstallationPermissions(installationId: string): Promise<Record<string, string> | null> {
     const installation = this.ctx.storage.sql
-      .exec<GitHubInstallationRow>("SELECT * FROM github_installations WHERE id = ? AND state = 'active'", installationId)
+      .exec<GitHubInstallationRow>("SELECT * FROM github_installations WHERE id = ? AND holder = 'org' AND state = 'active'", installationId)
       .toArray()[0];
     if (!installation) return null;
     const granted = await this.installationGrant(installation, false);
@@ -3522,10 +3582,11 @@ export class AccountDurableObject extends DurableObject<Env> {
     }
   }
 
+  /** One of the organization's. */
   getGitHubInstallation(installationId: string): GitHubInstallation | null {
     const row = this.ctx.storage.sql
       .exec<GitHubInstallationRow>(
-        "SELECT * FROM github_installations WHERE id = ?",
+        "SELECT * FROM github_installations WHERE id = ? AND holder = 'org'",
         installationId,
       )
       .toArray()[0];
@@ -3535,7 +3596,7 @@ export class AccountDurableObject extends DurableObject<Env> {
   private async mintForInstallation(
     installation: GitHubInstallationRow,
     permissions: Record<string, GitHubAppPermission> | undefined,
-    repositories?: string[],
+    only: OnlyRepositories = {},
   ): Promise<GitHubTokenMint> {
     const config = this.gitHubAppConfig();
     if (!config) return { outcome: "app_not_configured" };
@@ -3545,9 +3606,10 @@ export class AccountDurableObject extends DurableObject<Env> {
         appJwt: await gitHubAppJwt(config.appId, key),
         installationId: installation.github_installation_id,
         ...(permissions ? { permissions } : {}),
-        ...(repositories?.length ? { repositories } : {}),
+        ...(only.repositories?.length ? { repositories: only.repositories } : {}),
+        ...(only.repositoryIds ? { repositoryIds: only.repositoryIds } : {}),
       });
-      return { outcome: "minted", token: minted.token, expiresAt: minted.expiresAt };
+      return { outcome: "minted", ...minted };
     } catch (error) {
       if (error instanceof GitHubMintError) return this.mintFailure(installation, error);
       throw error;
@@ -6948,7 +7010,7 @@ export class AccountDurableObject extends DurableObject<Env> {
                 credential_ciphertext, credential_iv, oauth_state_hash,
                 status, created_at, updated_at
          FROM connections
-         WHERE (? IS NULL OR owner_user_id = ?)
+         WHERE (? IS NULL OR owner_user_id = ?) AND kind != 'connector'
          ORDER BY updated_at DESC`,
         ownerUserId ?? null,
         ownerUserId ?? null,
@@ -6996,24 +7058,31 @@ export class AccountDurableObject extends DurableObject<Env> {
 
   /** The service a connection serves, if it may be attached to a project or granted to the computer. */
   private attachableService(connectionId: string, target: string): { connection: Connection; service: string } {
+    const found = this.attachable(connectionId, target);
+    if (typeof found === "string") throw new Error(found);
+    return found;
+  }
+
+  /** As `attachableService`, answering why not. */
+  private attachable(connectionId: string, target: string): { connection: Connection; service: string } | string {
     const connection = this.getConnection(connectionId);
     if (
       !connection ||
       connection.kind !== "tool" ||
       connection.status !== "connected"
     ) {
-      throw new Error("A connected tool connection is required");
+      return "A connected tool connection is required";
     }
     const row = this.connectionRow(connection.id);
     if (!row || row.credential_ciphertext) {
-      throw new Error(`Only managed OAuth connections can be attached to ${target}`);
+      return `Only managed OAuth connections can be attached to ${target}`;
     }
     const service =
       connection.provider === "google"
         ? googleServiceForScopes(connection.scopes)
         : connection.provider;
     if (!service || !["gmail", "calendar", "drive", "sheets", "github", "linear"].includes(service)) {
-      throw new Error(`Connection service cannot be attached to ${target}`);
+      return `Connection service cannot be attached to ${target}`;
     }
     return { connection, service };
   }
@@ -7070,7 +7139,7 @@ export class AccountDurableObject extends DurableObject<Env> {
   // user or everyone on it. Who may grant is the caller's check (the dashboard route, or
   // the gateway from Slack); this stores and lists.
 
-  listComputerServiceAttachments(service?: string): ComputerServiceAttachment[] {
+  listComputerServiceAttachments(service?: string, connectionId?: string): ComputerServiceAttachment[] {
     return this.ctx.storage.sql
       .exec<ComputerServiceAttachmentRow>(
         `SELECT a.connection_id,
@@ -7087,10 +7156,12 @@ export class AccountDurableObject extends DurableObject<Env> {
                 c.status, c.created_at, c.updated_at
          FROM computer_service_attachments a
          JOIN connections c ON c.id = a.connection_id
-         WHERE (? IS NULL OR a.service = ?)
+         WHERE (? IS NULL OR a.service = ?) AND (? IS NULL OR a.connection_id = ?)
          ORDER BY a.service, a.label, a.scope, a.scope_subject`,
         service ?? null,
         service ?? null,
+        connectionId ?? null,
+        connectionId ?? null,
       )
       .toArray()
       .map((row) => ({
@@ -7107,6 +7178,10 @@ export class AccountDurableObject extends DurableObject<Env> {
       }));
   }
 
+  computerMayBeGranted(connectionId: string): boolean {
+    return typeof this.attachable(connectionId, "the computer") !== "string";
+  }
+
   /** One grant per service, label and audience: granting again replaces the connection behind it. */
   grantComputerServiceConnection(input: {
     connectionId: string;
@@ -7115,7 +7190,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     grantedBy: string;
   }): ComputerServiceAttachment {
     const subject = input.scope === "everyone" ? "" : input.subject;
-    if (!["session", "user", "everyone"].includes(input.scope)) throw new Error("Unknown grant scope");
+    if (!["session", "user", "everyone", "bot"].includes(input.scope)) throw new Error("Unknown grant scope");
     if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     if (!input.grantedBy) throw new Error("A grant needs who granted it");
     const { connection, service } = this.attachableService(input.connectionId, "the computer");
@@ -7149,8 +7224,14 @@ export class AccountDurableObject extends DurableObject<Env> {
     return attachment;
   }
 
-  /** The owner's connections that can be granted to the computer for a service (work 080, from Slack). */
+  /** A connector's name; null when the organization has no such connector. */
+  connectorName(id: string): string | null {
+    return this.connectorStore.connector(id)?.name ?? null;
+  }
+
+  /** The owner's connections that can be granted to the computer for a service or a connector (work 080, from a thread). */
   grantableComputerConnections(ownerUserId: string, service: string): Array<{ id: string; label: string; displayName?: string }> {
+    if (isConnectorId(service)) return this.connectorStore.grantable(service, ownerUserId);
     return this.listConnections(ownerUserId).flatMap((connection) => {
       try {
         if (this.attachableService(connection.id, "the computer").service !== service) return [];
@@ -7161,7 +7242,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     });
   }
 
-  /** A thread or personal grant made in Slack: only the connection's owner grants it. */
+  /** A thread or personal grant made in a thread: only the connection's owner grants it. */
   grantOwnComputerServiceConnection(input: {
     connectionId: string;
     ownerUserId: string;
@@ -7171,12 +7252,52 @@ export class AccountDurableObject extends DurableObject<Env> {
   }): void {
     if (input.scope !== "session" && input.scope !== "user") throw new Error("Grants for everyone are made on the dashboard");
     if (!this.getConnectionForUser(input.connectionId, input.ownerUserId)) throw new Error("Connection not found");
+    if (this.connectorStore.connection(input.connectionId)) {
+      const { connectionId, scope, subject, grantedBy } = input;
+      if ("refused" in this.connectorStore.grant({ connectionId, scope, subject, grantedBy })) throw new Error("That connection can no longer be granted.");
+      return;
+    }
     this.grantComputerServiceConnection({
       connectionId: input.connectionId,
       scope: input.scope,
       subject: input.subject,
       grantedBy: input.grantedBy,
     });
+  }
+
+  /** The connections a published bot was given (./bot-grants.ts): the Computer composes them with its repositories. */
+  private readonly botGrants = new BotConnections(
+    {
+      listComputerServiceAttachments: () => this.listComputerServiceAttachments(),
+      grantComputerServiceConnection: (input) => this.grantComputerServiceConnection(input),
+      revokeComputerServiceConnection: (input) => this.revokeComputerServiceConnection(input),
+      getConnectionForUser: (id, owner) => this.getConnectionForUser(id, owner),
+      accountOf: (id) => {
+        const found = this.attachable(id, "the computer");
+        return typeof found === "string" ? null : `${found.service}:${found.connection.label}`;
+      },
+    },
+    this.connectorStore,
+  );
+
+  connectionsOfBots(bots: string[]): Record<string, BotConnection[]> {
+    return this.botGrants.of(bots);
+  }
+
+  connectorToAsk(q: { wanted: string; owners: string[]; bot: string }): ConnectorToAsk | null {
+    return this.botGrants.connectorToAsk(q);
+  }
+
+  giveConnectionToBot(give: GiveConnection): GiveRefusal | null {
+    return this.botGrants.give(give);
+  }
+
+  givableToBot(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): NotGivable | null {
+    return this.botGrants.givable(list);
+  }
+
+  takeConnectionFromBot(bot: string, connectionId: string): void {
+    this.botGrants.take(bot, connectionId);
   }
 
   /** The owners' connections the computer can use, each with where it is granted (work 080, `!connections`). */
@@ -7376,6 +7497,7 @@ export class AccountDurableObject extends DurableObject<Env> {
         "DELETE FROM computer_service_attachments WHERE connection_id = ?",
         id,
       );
+      this.connectorStore.forget(id, true);
       this.ctx.storage.sql.exec("DELETE FROM connections WHERE id = ?", id);
     });
   }
@@ -7418,6 +7540,8 @@ export class AccountDurableObject extends DurableObject<Env> {
   }
 
   disconnectConnection(id: string): Connection {
+    // Reads the credential at once, before it is wiped below.
+    this.ctx.waitUntil(this.connectorStore.releaseCatalogue(id));
     this.ctx.storage.sql.exec(
       `UPDATE connections
        SET status = 'disconnected', credential_ciphertext = NULL,
@@ -7426,6 +7550,7 @@ export class AccountDurableObject extends DurableObject<Env> {
       new Date().toISOString(),
       id,
     );
+    this.connectorStore.forget(id, false);
     const connection = this.getConnection(id);
     if (!connection) throw new Error("Connection was not found");
     return connection;

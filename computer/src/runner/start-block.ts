@@ -14,7 +14,8 @@
 //   part of a bot waits THREAD_MS at most and is told nothing of a failure; one
 //   that is waits BOT_MS and is told, has its note once, and the rest stays owed
 //   to a message that starts a turn. A thread not known yet waits as a bot does
-//   once, and after that as a thread, until Org answers;
+//   once, and after that as a thread, until Org answers, and is told each time:
+//   a bot never answers as if it had no Doc;
 // - an answer that cannot be read decides which note a session is given only
 //   where it has none: one it has stands until an answer that can be read;
 // - what is compared is what was shown, never what was read: a read whose
@@ -106,11 +107,13 @@ const AGAIN_MS = 300;
 /** Answers in a row, a minute or a turn apart, that say nothing of whether a session may start anew and will not by themselves. */
 const UNREAD_MAX = 3;
 
+const BLIND = 'Where that fails too, say in your reply that you cannot read your Doc just now, and leave open what it may settle: never answer as if you had none.';
 const UNLOADED = {
-  self: 'Your Doc and what is open beneath you could not be loaded just now. Read the Doc with doc_read, and list_work, before you rely on what you remember.',
-  conversation: 'Your Doc and what is open could not be loaded just now. Read the Doc with doc_read, and list_work, before you rely on what you remember.',
+  self: `Your Doc and what is open beneath you could not be loaded for this message. Read the Doc with doc_read, and list_work, before you answer. ${BLIND}`,
+  conversation: `Your Doc and what is open could not be loaded for this message. Read the Doc with doc_read, and list_work, before you answer. ${BLIND}`,
 };
-const UNKNOWN = `If this thread is a bot, ${UNLOADED.self[0]!.toLowerCase()}${UNLOADED.self.slice(1)}`;
+/** Org has never said what the thread is: its work goes on, but it may be a bot that has not been told so. */
+const UNKNOWN = `This thread may be a bot's, which answers from its Doc: that could not be loaded for this message. If what you are asked supposes something you were not told (whom you work for, their rules, what was agreed), read the Doc with doc_read before you answer. ${BLIND}`;
 const ANEW = 'You start this session anew: of what was said in it before, you have the messages below and nothing else. If this thread has a Doc, more may be in it (doc_read).';
 const NOW = {
   thread: 'This thread is no longer part of a bot.',
@@ -118,8 +121,19 @@ const NOW = {
   conversation: 'This thread is now a conversation of a bot.',
 };
 const REPLACES = 'What follows replaces what you were told about this session when it started.';
+/** What Org calls a thread that nobody named, and that did not name itself. */
+const UNNAMED = 'Untitled';
+const NAME_IT = 'You have no name yet, and the person finds you by it. Give yourself one with rename in this turn, from what you are for: what reached you here, or your Doc.';
 const MOVED = 'Changed since you were last shown it:';
 const LOADED = 'What could not be loaded before:';
+
+/** One asking of Org, as raw times (epoch ms): when it was asked and when that ended, read or given up (`missed`); `role`: what the thread is by that answer, or as last known when missed and known. Telemetry's `start.read`. */
+export interface StartRead {
+  asked_at: number;
+  answered_at: number;
+  result: 'read' | 'missed';
+  role?: Role;
+}
 
 export class StartBlock {
   /** Org's answer for the message on its way in, used once; undefined when there is none. */
@@ -142,7 +156,7 @@ export class StartBlock {
   private anew = false;
   /** Nor is there anything of the thread's own to tell it: what Org keeps from before it is owed. */
   private first = false;
-  private reading?: Promise<void>;
+  private reading?: Promise<StartRead>;
   /** The bot's threads, as last read: the self, and each conversation's key by its id. */
   private self?: string;
   private conversations = new Map<string, string>();
@@ -209,9 +223,9 @@ export class StartBlock {
     return `[Started by ${from}, ${this.attended() ? 'in a turn a person was in' : 'in a turn no person was in'}. What follows is the bot's account of the task.]`;
   }
 
-  /** Asks Org, for a message on its way in. Never fails. One for a running turn (`steer`) asks only when the block is owed. */
-  read(steer: boolean): Promise<void> {
-    if (this.actor || (steer && this.told)) return Promise.resolve();
+  /** Asks Org, for a message on its way in. Never fails. One for a running turn (`steer`) asks only when the block is owed; nothing asked answers nothing. */
+  read(steer: boolean): Promise<StartRead | undefined> {
+    if (this.actor || (steer && this.told)) return Promise.resolve(undefined);
     return (this.reading ??= this.ask().finally(() => (this.reading = undefined)));
   }
 
@@ -246,7 +260,7 @@ export class StartBlock {
     const { got, told } = this;
     const role = got ? roleOf(got) : (told ?? this.role ?? 'thread');
     if (told !== role) return role === 'thread' ? this.asThread(earlier, told) : this.asBot(role, ofBot(got), earlier, told);
-    if (role === 'thread') return '';
+    if (role === 'thread') return this.missed ? inBlock(UNKNOWN) : ''; // missed: nobody knows yet that it is one
     if (this.missed) return inBlock(UNLOADED[role]);
     const now = ofBot(got);
     if (now && this.bare) return this.asBot(role, now, earlier, told);
@@ -284,7 +298,8 @@ export class StartBlock {
     this.page.shown();
     this.shown = { rev: got.doc.rev, open: openKey(got, this.self) };
     const who = 'conversation' in got && got.conversation?.who;
-    return inBlock(...head, who ? `The person here is ${who}.` : '', this.page.note(role), docText(got.doc), this.open(role, got), before);
+    const unnamed = role === 'self' && got.threads.some((t) => t.id === this.self && t.title === UNNAMED);
+    return inBlock(...head, unnamed ? NAME_IT : '', who ? `The person here is ${who}.` : '', this.page.note(role), docText(got.doc), this.open(role, got), before);
   }
 
   /** What is open, and in a self, which it wakes, what wakes it. */
@@ -300,7 +315,7 @@ export class StartBlock {
     return start.data;
   }
 
-  private async ask(): Promise<void> {
+  private async ask(): Promise<StartRead> {
     this.got = undefined;
     const from = Date.now();
     const patient = this.role ? this.role !== 'thread' : !this.failing;
@@ -311,7 +326,7 @@ export class StartBlock {
         this.got = await this.fetch(Math.min(this.ms.try, left()));
         this.knows(this.got);
         this.missed = this.failing = false;
-        return;
+        return { asked_at: from, answered_at: Date.now(), result: 'read', role: this.role };
       } catch (e) {
         why = e;
         if (lasting(e)) break;
@@ -323,6 +338,7 @@ export class StartBlock {
     if (why instanceof OtherShape && why.role && !this.told) (this.role = why.role), this.page.stands(undefined, why.role);
     this.missed = this.role ? this.role !== 'thread' : !refused(why);
     log.warn(`start block not read in ${Date.now() - from} ms`, (why as Error)?.message ?? why);
+    return { asked_at: from, answered_at: Date.now(), result: 'missed', ...(this.role ? { role: this.role } : {}) };
   }
 
   private knows(s: Start): void {

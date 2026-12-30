@@ -12,8 +12,9 @@
 // - The mirror is at least once and in seq order per session: a subscription
 //   to the live writer from the last seq seen, a spool (api-spool.ts) of what
 //   the DO has not acked, resent from the ack after every reconnect; never
-//   dropped. Flushed at once on turn ends, `ask.opened` and
-//   `session.status_changed`, else within `flushMs` (100 ms).
+//   dropped. Flushed at once on turn ends, `ask.opened`,
+//   `session.status_changed`, `attachment.shared` and `card.posted`, else
+//   within `flushMs` (100 ms).
 // - Never ahead of the socket (084 perf fix 2): while the gateway socket holds
 //   more than `holdBytes` (1 MiB) unwritten, a flush sends nothing and tries
 //   again in `flushMs`; the spool keeps the events. Frames sent around the
@@ -32,12 +33,13 @@
 //   `WriterPort` for whichever writes now, and `follow` is called whenever that
 //   changes.
 
-import { type Attached, apiError, type CallContext, type CallOutcome, callContext, type SubscribeOptions, type Writer } from '../api/writer.js';
+import { type Attached, apiError, type CallContext, type CallOutcome, callContext, PLATFORM_RECORDS, RECORD_METHOD, type SubscribeOptions, type Writer } from '../api/writer.js';
 import { isMethod, WRITER_METHODS } from '../api/schema-methods.js';
-import type { ApiError, GatewayToHost, HostToGateway, JournalDelta, JournalEvent, SubagentProgress } from '../protocol.js';
+import type { ApiError, JournalDelta, JournalEvent, SubagentProgress } from '../protocol.js';
+import type { GatewayToHost, HostToGateway } from '../gateway-protocol.js';
 import { log } from '../log.js';
 import { type DiskRead, Spool, SPOOL_BYTES } from './api-spool.js';
-import { deltaLink, type OpenBlocks, unplaced } from './delta-link.js';
+import { deltaLink, type OpenBlocks } from './delta-link.js';
 import { unavailable } from './unavailable.js';
 import type { MirrorMeter } from './mirror-meter.js';
 
@@ -95,7 +97,9 @@ type ApiFrame = Extract<GatewayToHost, { t: 'api' }>;
 type AckFrame = Extract<GatewayToHost, { t: 'journal-ack' }>;
 
 /** Events that end a wait somewhere (a turn, an ask, a status): the DO gets them at once. */
-const URGENT = new Set(['turn.completed', 'turn.failed', 'turn.cancelled', 'ask.opened', 'session.status_changed']);
+// A file or a card somebody asked for leaves at once too (design 029, S4): the thread's writer shows it from the
+// journal, and it must not come later than the runner showed it.
+const URGENT = new Set(['turn.completed', 'turn.failed', 'turn.cancelled', 'ask.opened', 'session.status_changed', 'attachment.shared', 'card.posted']);
 
 export function apiBridge(d: BridgeDeps) {
   const spool = new Spool(d.disk, d.spoolBytes ?? SPOOL_BYTES);
@@ -106,12 +110,33 @@ export function apiBridge(d: BridgeDeps) {
   const holdBytes = d.holdBytes ?? HOLD_BYTES;
   /** Since when flushes have waited for the socket to drain (0: they do not). */
   let heldSince = 0;
-  const deltas = deltaLink({ send: (m) => d.send(unplaced(m)), buffered: () => d.buffered?.() ?? 0, holdBytes });
+  const deltas = deltaLink({
+    // A delta names the last event before its text. While that event waits in the session's batch, the thread's
+    // writer has text it cannot place yet (design 029, S4): the batch goes first, on the same socket.
+    send: (m) => {
+      const sent = spool.get(m.sessionId)?.sent;
+      if (sent !== undefined && m.deltas.some((delta) => (delta.afterSeq ?? 0) > sent)) flush(m.sessionId);
+      return d.send(m);
+    },
+    buffered: () => d.buffered?.() ?? 0,
+    holdBytes,
+  });
   /** Per session: the latest progress of each running subagent, whether it changed since the last frame, and when that went. */
   type Progress = { by: Map<string, SubagentProgress>; dirty: boolean; at: number; timer?: NodeJS.Timeout };
   const progress = new Map<string, Progress>();
   /** The mirror's subscription per session; `gen` makes an older follow's late result moot. */
   const follows = new Map<string, { gen: number; sub?: PortSubscription; seen: number; following?: boolean }>();
+  // Only idle journals, at the exact tail refused. Full cache: further refusals retry.
+  // Neither a restart nor a new writer inherits the refusal. No cursor or file is changed.
+  const retired = new Map<string, { epoch: number; lastSeq: number }>();
+  function skipped({ sessionId, epoch, lastSeq }: { sessionId: string; epoch: number; lastSeq: number }) {
+    const r = retired.get(sessionId);
+    if (!r) return false;
+    if (r.epoch === epoch && r.lastSeq === lastSeq) return true;
+    retired.delete(sessionId);
+    return false;
+  }
+
   const waiters = new Map<string, { seq: number; done: () => void }[]>();
   const chains = new Map<string, Promise<unknown>>();
   let timer: NodeJS.Timeout | undefined;
@@ -119,12 +144,18 @@ export function apiBridge(d: BridgeDeps) {
 
   /** Start the session's mirror under `epoch` with the DO holding up to `acked`, unless it already runs at that epoch. */
   function open(sessionId: string, epoch: number, acked: number) {
+    retired.delete(sessionId);
     const stored = d.acks?.get(sessionId);
     const from = stored?.epoch === epoch ? Math.max(stored.seq, acked) : acked;
     if (!spool.open(sessionId, epoch, from)) return;
     deltas.reset(sessionId); // text of the epoch before never goes up under this one, nor after it
     if (follows.get(sessionId)?.sub) void follow(sessionId);
   }
+
+  // Boot journals can be weeks long. On reconnect and every retry, give attached writers
+  // a pass before disk backlog. If they fill the socket, let backlog start the next pass
+  // that can send. A single-session flush changes neither the order nor the preference.
+  let backlogFirst = false;
 
   /** Send what is unsent, of `only` or of every session; `force`: even over a full socket (a write's own events). */
   function flush(only?: string, force = false) {
@@ -133,9 +164,16 @@ export function apiBridge(d: BridgeDeps) {
       timer = undefined;
     }
     let held = 0;
-    for (const sessionId of only ? [only] : spool.unsent())
+    const pending = only ? [only] : spool.unsent();
+    if (pending.length > 1) {
+      const rank = (id: string) => Number(!!follows.get(id)?.sub === backlogFirst);
+      pending.sort((a, b) => rank(a) - rank(b));
+    }
+    let sentLive: boolean | undefined;
+    for (const sessionId of pending)
       for (;;) {
         if (!force && (d.buffered?.() ?? 0) > holdBytes) {
+          if (sentLive !== undefined) backlogFirst = sentLive;
           heldSince ||= Date.now();
           return schedule();
         }
@@ -145,6 +183,7 @@ export function apiBridge(d: BridgeDeps) {
           spool.rewind(); // the link is down: what was taken goes again after the reconnect (relinked)
           return;
         }
+        if (!only) sentLive = !!follows.get(sessionId)?.sub;
         if (heldSince && !force) {
           held = Date.now() - heldSince;
           heldSince = 0;
@@ -152,6 +191,7 @@ export function apiBridge(d: BridgeDeps) {
         d.meter?.batch(sessionId, events, only !== undefined, held || undefined);
         held = 0;
       }
+    if (!only) backlogFirst = false;
   }
 
   function schedule() {
@@ -301,7 +341,8 @@ export function apiBridge(d: BridgeDeps) {
   /** Hand the frame to the session's writer, in arrival order per session; the result once its events went up. */
   async function api(m: ApiFrame): Promise<void> {
     const reply = (o: CallOutcome) => void d.send({ t: 'api-result', id: m.id, ...(o.error ? { error: o.error } : { result: o.result }) });
-    if (!isMethod(m.method) || !WRITER_METHODS.has(m.method))
+    const records = m.method === RECORD_METHOD && (m.params as { type?: unknown } | null)?.type === PLATFORM_RECORDS;
+    if (!records && (!isMethod(m.method) || !WRITER_METHODS.has(m.method)))
       return reply({ error: apiError('invalid_request', `${m.method} is not a session writer's method`, 400, { field: 'method' }) });
     const params = withSession(m.params, m.sessionId);
     if ('error' in params) return reply(params);
@@ -344,6 +385,7 @@ export function apiBridge(d: BridgeDeps) {
 
   /** Mirror what the journal on disk holds up to `lastSeq` (a session no writer holds: the boot scan's). */
   function backlog(sessionId: string, epoch: number, lastSeq: number) {
+    if (skipped({ sessionId, epoch, lastSeq })) return;
     open(sessionId, epoch, 0);
     spool.extend(sessionId, lastSeq);
     schedule();
@@ -352,6 +394,15 @@ export function apiBridge(d: BridgeDeps) {
   return {
     open,
     backlog,
+    skipped,
+    retire({ sessionId, epoch, lastSeq }: Extract<GatewayToHost, { t: 'journal-retired' }>) {
+      const s = spool.get(sessionId);
+      if (!s || s.epoch !== epoch || s.received !== lastSeq || follows.has(sessionId) || retired.size >= 256) return false;
+      retired.set(sessionId, { epoch, lastSeq });
+      spool.drop(sessionId);
+      d.meter?.forget(sessionId);
+      return true;
+    },
     follow,
     api,
     ack,
@@ -364,6 +415,7 @@ export function apiBridge(d: BridgeDeps) {
     relinked() {
       d.meter?.relinked();
       spool.rewind();
+      backlogFirst = false;
       flush();
     },
     /** The writer of the session is gone for good (no runner, no host writer): stop following it. */

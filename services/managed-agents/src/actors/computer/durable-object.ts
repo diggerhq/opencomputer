@@ -63,25 +63,29 @@
 
 import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
-import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import type { AccessCarry, AccountStub, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, PutBotGrant, RepositoryRights, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
-import { type BridgeRows, decode, deliveryRefusal, encode } from "./host-bridge.js";
+import { SlackToken } from "./slack-token.js";
+import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode, subjectBlocked } from "./host-bridge.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
 import { type Access, type Principal, byOf } from "../../auth/principal.js";
+import type { Subject } from "../../auth/subject.js";
 import { type Dead, OWED_PURPOSE, owed } from "../../durable/outbox.js";
 import { alarms } from "../../durable/alarms.js";
+import { claimColumns, claimDue, done, failed, nextAlarm, setAlarmRow } from "./alarm-claims.js";
 import { migrate } from "../../durable/migrations.js";
 import { type Sql, sqlOf } from "../../durable/sql.js";
 import { turnIdFor } from "../../ids/slack-ids.js";
 import { surfaceIdFor } from "../../ids/surface-ids.js";
-import { liveOf, logOf, orgOf, slackOf } from "../addresses.js";
+import { claimThreadWriter } from "../thread-writer/contract.js";
+import { liveOf, logOf, orgOf, slackOf, threadWriterOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
-import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
+import type { GitHubTokenMint, MintedRepository } from "../../protocol.js";
 import type { ComputerGrantAudience } from "../../edge/computer-grants.js";
-import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories } from "../../edge/github.js";
+import { AGENT_GITHUB_PERMISSIONS, revokeInstallationToken } from "../../edge/github.js";
 import { type BillingWarning, type DeliveryAdmission, admitDelivery, outOfCreditsReason, refusal } from "./admission.js";
 import { ComputerRuntimeBilling } from "./machine/billing.js";
 import { PlatformComputerCloud } from "./machine/cloud.js";
@@ -104,12 +108,18 @@ import { sizeShape } from "./machine/placement.js";
 import { DEFAULT_HARNESS, computerHarnesses, helloProfiles, profileHarnesses } from "./held-for-org/model-access/harnesses.js";
 import { type SealPurpose, seal, unseal } from "../../crypto/seal.js";
 import { type DiskReport, diskDecision } from "./machine/disk-growth.js";
+import { filePasses } from "../../slack-api/file-pass.js";
 import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.js";
-import { type ComputerInstallation, type ComputerRepository, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
+import { botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
+import { BotGrants } from "./held-for-org/bot-grants.js";
+import { BotRepositories } from "./held-for-org/bot-repositories.js";
+import { botPermissions, BotTokens } from "./held-for-org/bot-tokens.js";
+import { PublishedBots } from "./held-for-org/published-bots.js";
+import { type DefinitionTiming, GitHubReach } from "./held-for-org/github-reach.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
-import { MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
-import { apiSubscriptionOwner, linkedSlackUser, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
+import { CHATGPT_PROFILE, MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, BOT_FREE_PLAN_REFUSAL, BOT_PLAN_ENDED_REFUSAL, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
+import { apiSubscriptionOwner, linkedSlackUser, memberSubscription, botOwnersRoute, harnessOf, routeApiSession, routeBotSession, servingSeat, type RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
   ORG_KEY_PROVIDERS,
@@ -134,11 +144,12 @@ import { codeStorageConfigurationFromEnv } from "../../edge/template-service.js"
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
+import { besideHosts } from "../../deployment-region.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
 import { ComputerKeys, type SyncedKey } from "./held-for-org/keys/keys.js";
-import { type Ahead, type ApiRow, ComputerSessionsApi } from "./session-drain.js";
+import { type Ahead, type ApiRow, ComputerSessionsApi, START_LASTS_MS } from "./session-drain.js";
 import type { ApiOp, ApiReply, ApiRequest, SessionComputerOp } from "./contract.js";
 import type { PreviewComputerState } from "../../previews/worker.js";
 import type { CalvinGitHubToken } from "../../host-protocol/credentials.js";
@@ -155,20 +166,19 @@ import type { GatewayToHost9, HelloHead, HostToGateway9 } from "../../../../../c
 import type { ModelProfile, ModelRoute } from "../../host-protocol/model.js";
 import { type CalvinPerson, personFor } from "../../host-protocol/person.js";
 import type { CalvinPreviewConfig } from "../../host-protocol/previews.js";
-import type { SecretRequest, SessionSecret } from "../../host-protocol/secrets.js";
+import type { SecretRequest } from "../../host-protocol/secrets.js";
 import { parseSessionKey } from "../../host-protocol/session-key.js";
-import type { CalvinMode, CalvinSessionReport, CalvinHarness } from "../../host-protocol/session.js";
+import type { CalvinMode, CalvinSessionReport, CalvinHarness, CalvinSessionSpec } from "../../host-protocol/session.js";
 import type { WorkspaceDefinition } from "../../host-protocol/workspace.js";
 import { type SubmittedView, parseSecretCommand } from "./held-for-org/secrets/secrets.js";
 import { parseVariableCommand } from "./held-for-org/secrets/variables.js";
-import { type SecretsApiOp, SecretsStore } from "./held-for-org/secrets/secrets-store.js";
+import { type SecretsApiOp, SecretsStore, inOrder } from "./held-for-org/secrets/secrets-store.js";
 import { ConnectionLinks } from "./held-for-org/connection-links.js";
 import {
   CONNECTION_VIEW,
   REVOKE_PREFIX,
   ComputerConnections,
   type ConnectionRequest,
-  type GrantableConnection,
   type GrantScope,
   type LinkView,
   type SlackConnect,
@@ -201,34 +211,11 @@ import {
 } from "./held-for-org/model-access/model-access.js";
 import { createModelAccess } from "./held-for-org/model-access/model-access-impl.js";
 import { ConnectCodeIndex, connectCodeIndexName } from "../connect-codes/codes.js";
-import { ApiTelemetry, surfaceOfOrigin } from "./telemetry/api.js";
+import { type ApiSurface, ApiTelemetry, surfaceOfSession, surfaceOfSpec } from "./telemetry/api.js";
 import { TelemetryBatch } from "../../telemetry/batch.js";
-import { ComputerTelemetry, type HostAttachment } from "./telemetry/computer.js";
+import { ComputerTelemetry, entryTag, type HostAttachment } from "./telemetry/computer.js";
 import type { GatewayTelemetry } from "../../telemetry/gateway.js";
 import { type SlackInteraction, type SlackMessageJob, type SlackResult, slackThreadUrl } from "../../slack-api/web-api.js";
-
-/** What the edge's AccountDurableObject offers the computer. */
-interface AccountStub {
-  listGitHubInstallations(): Promise<GitHubInstallation[]>;
-  mintGitHubInstallationToken(input: {
-    installationId: string;
-    permissions?: Record<string, "read" | "write">;
-    permissionsUpTo?: Record<string, "read" | "write">;
-    repositories?: string[];
-  }): Promise<GitHubTokenMint>;
-  resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
-  grantableComputerConnections(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
-  grantOwnComputerServiceConnection(input: {
-    connectionId: string;
-    ownerUserId: string;
-    scope: "session" | "user";
-    subject: string;
-    grantedBy: string;
-  }): Promise<void>;
-  ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
-  revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
-  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
-}
 
 export interface ComputerSession {
   key: string;
@@ -278,6 +265,11 @@ export interface OperatorComputerStatus {
   lastActivityAt: string | null;
   nextIdleCheckAt: string | null;
   slackTeamName: string | null;
+  /**
+   * What this object stores, in bytes (SQLite `databaseSize`: every page, indexes and freed pages too), so the most a
+   * copy of its tables would carry (design 029). Read from the file's header: it costs nothing on a large object.
+   */
+  storedBytes: number;
   /** Why it is `failed` (work 111), with the error as the cloud gave it; null in any other state. */
   failure: { code: string | null; message: string | null; at: string } | null;
   /** Org's owed calls that ran out of tries (spec 18.6); null when Org could not answer. */
@@ -347,10 +339,11 @@ interface StoredAdmission {
  */
 export const SLACK_STRANDED_GRACE_MS = 5_000;
 export const SLACK_STRANDED_MS = 60_000;
-const REPOSITORY_PAGES = 10;
 const DEFINITION_TIMEOUT_MS = 10_000;
 /** A drain re-reads the organization's repositories at most this often (`definitionCheckedAt`). */
 const DEFINITION_RECHECK_MS = 60_000;
+/** What an agent may do, reading only: `workflows` has no such level. */
+const READ_GITHUB_PERMISSIONS: typeof AGENT_GITHUB_PERMISSIONS = Object.fromEntries(Object.keys(AGENT_GITHUB_PERMISSIONS).filter((name) => name !== "workflows").map((name) => [name, "read" as const]));
 
 type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback" | "org-codex";
 
@@ -377,8 +370,13 @@ const MODEL_KEY_PROVISION_INTERVAL_MS = 10 * 60_000;
 
 /** How long a claimed computer's host has to say hello as the organization before it is logged as lost. */
 export const ASSIGN_ACK_MS = 3 * 60_000;
+/** How long after a token GitHub did not end it is asked again. */
+const REVOKE_AGAIN_MS = 60_000;
 /** How often an organization's object reminds the pool to look at itself. */
 const POOL_KICK_INTERVAL_MS = 5 * 60_000;
+
+/** What the host on `ws` said in its hello that it takes: nothing below 9. */
+const hostFeatures = (ws: WebSocket): string[] => (socketProtocol(ws) < SESSION_PROTOCOL ? [] : ((ws.deserializeAttachment() as HostAttachment | null)?.features ?? []));
 
 export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implements ComputerRpc {
   /** The other actors of tracks and threads (actors/addresses.ts); fields, so a test puts its own. */
@@ -387,9 +385,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     org: () => orgOf(this.env, this.accountId()),
     slack: () => slackOf(this.env, this.accountId()),
     live: () => liveOf(this.env, this.accountId()),
+    threadWriter: (id: string) => threadWriterOf(this.env, id),
   };
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
+  private readonly botRepos: BotRepositories;
+  private readonly reach: GitHubReach;
+  private readonly botTokens: BotTokens;
+  private readonly botGrantLists: BotGrants;
+  private readonly publishedBots: PublishedBots;
   /**
    * Work 097, 6b: subscription routing behind one seam (model-access.ts).
    * `models`: members' subscriptions and each session's model route (work
@@ -428,9 +432,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private reconcileAgain = false;
   /** Unsealed values by purpose, context and ciphertext (work 068 §3d); a changed ciphertext is a new entry. Memory only. */
   private readonly unsealed = new Map<string, string>();
+  private readonly slackToken = new SlackToken(() => this.actors.slack().forHost());
   /** The size reconciliation and the billing tick in flight: run off the alarm's path, never twice at once. */
   private reconciling?: Promise<void>;
   private billingRun?: Promise<void>;
+  /** The alarm purposes whose handlers are running in this instance: a claim of one of these is never run again beside it. */
+  private readonly alarmRunning = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: ComputerEdgeEnv) {
     super(ctx, env);
@@ -496,6 +503,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       CREATE TABLE IF NOT EXISTS billing_warnings (recipient TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (recipient, kind));
       CREATE TABLE IF NOT EXISTS dashboard_members (member TEXT PRIMARY KEY, user_id TEXT NOT NULL);
     `);
+    claimColumns(sql);
     // Columns added after the table first shipped (lifecycle.ts's pattern). `thread_key`:
     // `<channel>:<thread ts>`, a row's chain (NULL on older rows: a chain of its own).
     // `started_at`: when it was claimed `running`, for the stranded-row recovery.
@@ -530,11 +538,29 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         this.noteActivity();
       },
     });
+    this.reach = new GitHubReach({
+      account: () => this.account(),
+      setting: (key) => this.setting(key),
+      put: (key, value) => this.put(key, value),
+      drop: (key) => void sql.exec("DELETE FROM settings WHERE key = ?", key),
+    });
+    this.botRepos = new BotRepositories(sql);
+    this.botTokens = new BotTokens({
+      sql,
+      repositories: this.botRepos,
+      seal: (token, bot) => seal(token, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "bot-github-token", bot),
+      unseal: (sealed, bot) => unseal(sealed, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "bot-github-token", bot),
+      revoke: revokeInstallationToken,
+      // Again and again: it ends by itself, as none outlives its hour.
+      owe: (bot) => owed.add(this.store, { group: `bot-tokens:${bot}`, key: `bot-tokens:${bot}`, call: "bot-tokens", body: bot, at: Date.now() + REVOKE_AGAIN_MS, schedule: { every: REVOKE_AGAIN_MS } }),
+    });
+    this.publishedBots = new PublishedBots(sql);
     this.secrets = new SecretsStore({
       sql,
       encryptionKey: () => env.BLUE_CHANNEL_ENCRYPTION_KEY,
       member: async (userId) => (await this.actors.slack().principal(userId)) !== null,
       instructs: (key, userId) => this.instructs(key, userId),
+      publishedBot: (key) => this.botOf(key) !== null,
       slack: (method, body) => this.slack(method, body),
       session: (key) => this.secretSession(key),
       push: (which) => this.pushSecrets(which),
@@ -606,7 +632,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       threadNames: (subject) => this.threadNames(subject),
       // Strict: a grant needs a known driver, so a session Org has no record of is its owner's alone.
       instructs: (key, userId) => this.instructs(key, userId, true),
+      publishedBot: (key) => this.publishedBot(key),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
+      connectorName: (id) => this.account().connectorName(id),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       wake: (session, userId, text, ts) => this.wakeSession(session, userId, text, ts),
@@ -626,9 +654,24 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       row: (sessionId) => this.api.row(sessionId),
       userOf: (member) => this.userOf(member),
       slackOf: (member) => linkedSlackUser(this.access, member, this.userOf),
+      connectorName: (id) => this.account().connectorName(id),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
+      owned: (ownerUserIds) => this.account().ownComputerConnections(ownerUserIds),
+      connectorToAsk: (q) => this.account().connectorToAsk(q),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       granted: (sessionKey, service) => this.send({ t: "connection-granted", sessionKey, service }),
+    });
+    this.botGrantLists = new BotGrants({
+      account: () => this.account(),
+      ownersOf: (member) => this.appConnections.ownersOf(member),
+      rows: (bot) => this.botRepos.rows(bot),
+      reached: () => this.reach.refresh(),
+      put: (bot, id, rights) => this.putBotRepository(bot, id, rights),
+      remove: (bot, id) => this.removeBotRepository(bot, id),
+      listed: (bot) => this.reach.listed(bot),
+      relist: (bot) => this.reach.relist("named", bot),
+      secrets: this.secrets,
+      pushSecrets: (bot) => this.pushBotSecrets(bot),
     });
     this.billing = new ComputerRuntimeBilling({
       sql,
@@ -657,7 +700,6 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     });
     this.telemetry = new ComputerTelemetry({
       env,
-      sql,
       waitUntil: (promise) => ctx.waitUntil(promise),
       accountId: () => this.setting("accountId"),
       socket: () => this.socket(),
@@ -667,8 +709,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const batch = new TelemetryBatch({ open: () => this.telemetry.invocation(), waitUntil: (promise) => ctx.waitUntil(promise) });
     this.apiTelemetry = new ApiTelemetry({
       emit: (write) => batch.emit(write),
-      surfaceOf: (sessionId) =>
-        surfaceOfOrigin([...sql.exec<{ o: string | null }>("SELECT origin_type AS o FROM sessions WHERE session_id = ?", sessionId)][0]?.o),
+      surfaceOf: (sessionId) => this.surfaceOf(sessionId),
     });
     this.keys = new ComputerKeys({
       sql,
@@ -684,7 +725,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       ...sqlOf(ctx.storage),
       arm: (at) => {
         if (at === null) sql.exec("DELETE FROM alarms WHERE purpose = ?", OWED_PURPOSE);
-        else void this.schedule(OWED_PURPOSE, at);
+        // The row is stored in this step and is the truth; a refused platform alarm is said, not swallowed.
+        else void this.schedule(OWED_PURPOSE, at).catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.alarm_arm_failed", purpose: OWED_PURPOSE, message: errorText(error) })));
       },
     };
     migrate(this.store, []);
@@ -695,10 +737,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       organizationId: () => this.accountId(),
       host: () => this.apiHost(),
       send: (frame) => this.send(frame),
-      blocked: (spec) => {
+      blocked: (spec, bot) => {
         const socket = this.socket();
-        return socket && socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined;
+        if (!socket) return undefined;
+        return subjectBlocked(spec, bot, hostFeatures(socket)) ?? (socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined);
       },
+      publishedBot: (id) => this.publishedBots.having(id, botWorkspaceRepos(this.botRepos.of(id), this.reach.listed(id))),
+      botName: (id) => this.publishedBots.nameOf(id),
       tellHeld: (sessionId) => this.oweHeld(sessionId),
       routeSession: async (session, member, slackUser) => {
         const socket = this.socket();
@@ -707,20 +752,31 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         // The host dials again within seconds, and its hello makes what waits due.
         if (old && stale) socket.close(HOST_AGAIN, "say hello again");
         if (old) return { session, error: old };
+        // A session with no row is no person's: `routeBot` refuses it.
+        if (this.botOf(session.key) !== null) return this.routeBot(session);
         const routed = await routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame), userOf: this.userOf }, session, member, slackUser);
-        this.routeResolved(session.key, routed);
+        this.routeResolved(session, routed);
         return routed;
       },
       closeHost: (code, reason) => this.socket()?.close(code, reason),
       wake: () => this.wakeForApi(),
       computerStatus: () => this.apiComputerStatus(),
+      subscriptionOf: async (member) => {
+        const user = this.userOf(member);
+        return user ? memberSubscription(this.access, user, async (provider) => (await this.orgModelKey(provider)) !== null) : null;
+      },
       admitted: (row) => this.admitSpend(row),
       wakeAhead: () => this.wakeAhead(),
-      planRefusal: async () => ((await this.needsSubscription()) ? freePlanRefusal(publicOrigin(this.env)) : undefined),
+      planRefusal: async (ofBot) => ((await this.needsSubscription()) ? (ofBot ? BOT_FREE_PLAN_REFUSAL : freePlanRefusal(publicOrigin(this.env))) : undefined),
       sendOwed: (call, body) => this.sendOwed(call, body),
       slackPerson: (slackUserId) => this.person(slackUserId),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
-      secretsFor: (row) => this.secrets.forSession(row.key, this.secretsOwner(row), this.scheduleKey(row.key)),
+      secretsFor: async (row) => row.bot !== null ? this.secrets.forBot(row.bot) : this.secrets.forSession(row.key, this.secretsOwner(row), this.scheduleKey(row.key)),
+      secretsRev: () => this.secrets.rev(),
+      filePasses: async (sessionId, files) => {
+        const token = await this.slackToken.get();
+        return token ? filePasses(files, token, { organizationId: this.accountId(), sessionId }, env.BLUE_CHANNEL_ENCRYPTION_KEY) : {};
+      },
       slackTeamId: () => this.setting("slackTeamId"),
       keys: this.keys,
       tunnelId: () => this.previews.tunnelId(),
@@ -732,7 +788,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       telemetry: this.apiTelemetry,
       log: (sessionId) => this.actors.log(sessionId),
       live: () => this.actors.live(),
-      chooseHarness: (row, harness) => this.chooseHarness(row.key, row.ownerId ?? row.ownerUserId ?? "", harness),
+      threadWriter: (id) => this.actors.threadWriter(id),
+      threadWriterFor: (place, sessionId, emit) => claimThreadWriter(this.env, this.actors.slack(), place, sessionId, emit),
+      chooseHarness: (row, harness) => {
+        // The owner's default is the owner's: a bot's thread runs what it was started with.
+        if (!row.bot) return this.chooseHarness(row.key, row.ownerId ?? row.ownerUserId ?? "", harness);
+        if (harness) this.access.models.setHarness(row.key, harness);
+      },
       slackOfMember: (member) => this.slackOfMember(member),
       transaction: (fn) => ctx.storage.transactionSync(fn),
     });
@@ -763,7 +825,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     );
   }
 
-  /** The dashboard user id behind a member id: a WorkOS member's own, else the one a dashboard call recorded. */
+  /** The same from the session API (http/api/dispatch.ts): who only ever used an API key is in no dashboard call. */
+  async notePerson(accountId: string, userId: string): Promise<void> {
+    this.bind(accountId);
+    await this.noteDashboardUser(userId);
+  }
+
+  /** The dashboard user id behind a member id: a WorkOS member's own, else the one a call of theirs recorded. */
   private readonly userOf = (member: string): string | null =>
     workOsUserOf(member) ??
     [...this.ctx.storage.sql.exec<{ userId: string }>("SELECT user_id AS userId FROM dashboard_members WHERE member = ?", member)][0]?.userId ??
@@ -922,6 +990,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   async start(spec: StartSpec): Promise<void> {
     this.bind(spec.session.machine);
+    if (spec.bot) this.publishedBots.named(spec.bot.id, spec.bot.name);
     await this.api.start(spec);
     this.ctx.waitUntil(this.publishMachine());
   }
@@ -990,10 +1059,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
   }
 
-  /** The Slack actor's part: people and the bot's credentials (passed to the host, never kept here). Never throws. */
+  /** The Slack actor's part: people and the bot's credentials (passed to the host; the token stays in memory, slack-token.ts). Never throws. */
   private async readSlack(changed = false): Promise<void> {
     try {
-      const got = await this.actors.slack().forHost();
+      const got = await this.slackToken.read();
       await this.slackChanged(got.slack, changed);
       if (!this.socket()) return;
       if (got.people.length) this.send({ t: "people", people: got.people });
@@ -1124,10 +1193,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return { reply: "", ...(member ? { member } : {}) };
     } else if (c.name === "claude") {
       const command = parseClaudeCommand(text);
-      if (command && slack) await slack.claude.command(command, ctx);
+      if (command && slack) await this.withSeats(slack.claude.command(command, ctx));
     } else {
       const command = parseCodexCommand(text);
-      if (command && slack) await slack.codex.command(command, ctx);
+      if (command && slack) await this.withSeats(slack.codex.command(command, ctx));
     }
     return { reply: "" };
   }
@@ -1144,6 +1213,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return member ? [{ slackUser: row.slack_user_id, member }] : [];
     });
     return { settings, people, links };
+  }
+
+  async record(lost: Parameters<ComputerRpc["record"]>[0]): Promise<string | undefined> {
+    return this.api.record(lost);
   }
 
   async slackThreadRan(key: string): Promise<boolean> {
@@ -1168,59 +1241,94 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   private async schedule(purpose: AlarmPurpose, at: number): Promise<void> {
-    this.ctx.storage.sql.exec(
-      "INSERT INTO alarms (purpose, at) VALUES (?, ?) ON CONFLICT(purpose) DO UPDATE SET at = excluded.at",
-      purpose,
-      at,
-    );
+    setAlarmRow(this.ctx.storage.sql, purpose, at);
     await this.armAlarm();
   }
 
   private async armAlarm(): Promise<void> {
-    const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
-    if (next === null || next === undefined) return;
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null || next < current) await this.ctx.storage.setAlarm(next);
+    // No read of the platform's alarm first: a wait between the row and `setAlarm` is a moment an
+    // instance can be lost in with the row stored and nothing armed for it. The rows are the truth.
+    const next = nextAlarm(this.ctx.storage.sql);
+    if (next !== null) await this.setAlarmAt(next);
+  }
+
+  /**
+   * The one place the platform's alarm is set. A stored time that is due, or is zero or less (which
+   * the platform refuses, failing whoever asked), means "now": the alarm runs a moment from here.
+   */
+  private async setAlarmAt(at: number): Promise<void> {
+    await this.ctx.storage.setAlarm(Math.max(at, Date.now() + 1));
   }
 
   override async alarm(): Promise<void> {
     const now = Date.now();
-    const due = [...this.ctx.storage.sql.exec<{ purpose: AlarmPurpose }>("SELECT purpose FROM alarms WHERE at <= ?", now)].map(
-      (row) => row.purpose,
-    );
-    for (const purpose of due) this.ctx.storage.sql.exec("DELETE FROM alarms WHERE purpose = ?", purpose);
-    const failed = (purpose: AlarmPurpose) => (error: unknown) =>
-      console.error(JSON.stringify({ level: "error", event: "computer.alarm_failed", purpose, message: errorText(error) }));
-    for (const purpose of due) {
+    const sql = this.ctx.storage.sql;
+    // A due purpose is claimed, not deleted (alarm-claims.ts): its row goes when its handler has returned, so an
+    // instance lost in a handler leaves the purpose owed. `owed` is claimed by the shared module below, in its own table.
+    const handlers: Partial<Record<AlarmPurpose, () => unknown>> = {
+      lifecycle: async () => {
+        const before = this.lifecycle.row()?.state;
+        await this.lifecycle.tick();
+        this.noteUnpaidPark(before);
+        // A wake that failed for good (spec 36.3): the waiting entries are reported, not kept.
+        if (this.lifecycle.row()?.state === "failed" && this.api.owes()) await this.api.wakeFailed();
+        this.api.lostWithMachine();
+      },
+      idle: () => this.idleCheck(),
+      pool: async () => {
+        const next = await this.poolTable().refill();
+        if (next !== null) await this.schedule("pool", next);
+      },
+      assign: () => this.assignCheck(),
+      model: () => this.withSeats(this.access.models.expire()),
+      agent: () => this.access.agents.expire(),
+      recover: () => this.api.recoverTick(),
+      dial: () => this.dialCheck(),
+      fallback: () => this.fallbackRecovered(),
+      "org-codex": () => this.access.orgCodex?.expire(),
+    };
+    // Periodic, idempotent and unordered against the queue: run after it, off the alarm's path.
+    const apart: Partial<Record<AlarmPurpose, () => unknown>> = { billing: () => this.billingTick(), size: () => this.reconcileSize() };
+    // A row with no handler here (a retired purpose, or a later version's after a rollback) is dropped when due,
+    // as it always was: claimed, nothing would ever end its claim, and the alarm would come back for it for ever.
+    const due = claimDue(sql, now, {
+      skip: (purpose) => purpose === OWED_PURPOSE,
+      unhandled: (purpose) => !Object.hasOwn(handlers, purpose) && !Object.hasOwn(apart, purpose),
+      running: (purpose) => this.alarmRunning.has(purpose),
+    }) as AlarmPurpose[];
+    const owedDue = [...sql.exec("SELECT 1 FROM alarms WHERE purpose = ? AND at <= ?", OWED_PURPOSE, now)].length > 0;
+    const log = (purpose: AlarmPurpose, error: unknown, retry: { attempt: number; retryInMs: number } | null = null) =>
+      console.error(JSON.stringify({ level: "error", event: "computer.alarm_failed", purpose, message: errorText(error), ...(retry ? { attempt: retry.attempt, retry_in_ms: retry.retryInMs } : {}) }));
+    // The owed drains and billing notices: one session's held delivery holds no other purpose. Claimed here, before
+    // anything below is waited for, so an instance lost during another purpose leaves `owed` armed.
+    if (owedDue) this.ctx.waitUntil(alarms.run(this.store, now, { [OWED_PURPOSE]: () => this.api.runOwed() }, (_purpose, error) => log(OWED_PURPOSE, error)));
+    // The alarm that brought us here is spent. The claims' recovery deadline and what is not due yet are armed now,
+    // in the step that claimed, not after the purposes below: an instance lost in one of them leaves an alarm set.
+    const armFailed = (error: unknown) => console.error(JSON.stringify({ level: "error", event: "computer.alarm_arm_failed", message: errorText(error) }));
+    void this.armAlarm().catch(armFailed);
+    /** Runs one claimed purpose to its end: done, or due again later with the attempt logged. Never rejects. */
+    const run = async (purpose: AlarmPurpose, handler: () => unknown): Promise<void> => {
+      this.alarmRunning.add(purpose);
       try {
-        if (purpose === "lifecycle") {
-          const before = this.lifecycle.row()?.state;
-          await this.lifecycle.tick();
-          this.noteUnpaidPark(before);
-          // A wake that failed for good (spec 36.3): the waiting entries are reported, not kept.
-          if (this.lifecycle.row()?.state === "failed" && this.api.owes()) await this.api.wakeFailed();
-          this.api.lostWithMachine();
-        }
-        else if (purpose === "idle") await this.idleCheck();
-        else if (purpose === "pool") {
-          const next = await this.poolTable().refill();
-          if (next !== null) await this.schedule("pool", next);
-        } else if (purpose === "assign") this.assignCheck();
-        else if (purpose === "model") await this.access.models.expire();
-        else if (purpose === "agent") await this.access.agents.expire();
-        else if (purpose === "recover") await this.api.recoverTick();
-        else if (purpose === "dial") await this.dialCheck();
-        else if (purpose === "fallback") await this.fallbackRecovered();
-        else if (purpose === "org-codex") await this.access.orgCodex?.expire();
+        await handler();
+        done(sql, purpose);
       } catch (error) {
-        failed(purpose)(error);
+        log(purpose, error, failed(sql, purpose, Date.now()));
+      } finally {
+        this.alarmRunning.delete(purpose);
       }
+    };
+    for (const purpose of due) {
+      const handler = handlers[purpose];
+      if (handler) await run(purpose, handler);
     }
-    // Periodic, idempotent and unordered against the queue: after it, off the alarm's path.
-    if (due.includes("billing")) this.ctx.waitUntil(this.billingTick().catch(failed("billing")));
-    // The owed drains and billing notices: one session's held delivery holds no other purpose.
-    if (due.includes(OWED_PURPOSE)) this.ctx.waitUntil(alarms.run(this.store, now, { [OWED_PURPOSE]: () => this.api.runOwed() }, (_purpose, error) => failed(OWED_PURPOSE)(error)));
-    if (due.includes("size")) this.ctx.waitUntil(this.reconcileSize().catch(failed("size")));
+    // Their claims end when they do, and the alarm is armed again then for whatever that left. One that never
+    // settles holds its purpose for as long as this instance lives (as `billingRun` and `reconciling` always did),
+    // and its claim's renewal is logged every RECOVER_MS (`computer.alarm_held`).
+    for (const purpose of due) {
+      const handler = apart[purpose];
+      if (handler) this.ctx.waitUntil(run(purpose, handler).then(() => this.armAlarm()).catch(armFailed));
+    }
     // Tracks and threads: Org hears a changed state or preview list.
     this.ctx.waitUntil(this.publishMachine());
     // A ready computer is always being watched for idleness (pool computers never park).
@@ -1235,8 +1343,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     } else if (this.setting("hostAwaitedAt")) {
       this.hostDialed();
     }
-    const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
-    if (next !== null && next !== undefined) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1));
+    const next = nextAlarm(sql);
+    if (next !== null) await this.setAlarmAt(next);
   }
 
   /**
@@ -1619,35 +1727,45 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   // ------------------------------------------------------------------ the person's agent (routes.ts, work 081)
 
+  async agentClaudePlans(accountId: string, userId: string, add: boolean, input: Record<string, unknown>): Promise<ConnectResult | CodexConnectResult> {
+    this.bind(accountId);
+    await this.noteDashboardUser(userId);
+    const { agents } = this.access;
+    if (!agents.addClaudePlan || !agents.editClaudePlan) {
+      return { ok: false, status: 404, code: "plans_unavailable", message: "Multiple Claude plans are unavailable." };
+    }
+    return add ? agents.addClaudePlan(userId, input.token, input.label, input.replaceId) : agents.editClaudePlan(userId, input);
+  }
+
   async agentConnect(accountId: string, userId: string, token: unknown): Promise<ConnectResult> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
-    return this.access.agents.connect(userId, token);
+    return this.withSeats(this.access.agents.connect(userId, token));
   }
 
   async agentDisconnect(accountId: string, userId: string): Promise<void> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
-    await this.access.agents.disconnect(userId);
+    await this.withSeats(this.access.agents.disconnect(userId));
   }
 
   /** PUT /v1/computer/agent/codex (work 082): the Codex CLI's auth.json. */
   async agentConnectCodex(accountId: string, userId: string, authJson: unknown): Promise<CodexConnectResult> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
-    return this.access.agents.connectCodex(userId, authJson);
+    return this.withSeats(this.access.agents.connectCodex(userId, authJson));
   }
 
   async agentDisconnectCodex(accountId: string, userId: string): Promise<void> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
-    await this.access.agents.disconnectCodex(userId);
+    await this.withSeats(this.access.agents.disconnectCodex(userId));
   }
 
   async agentResume(accountId: string, userId: string): Promise<AgentView> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);
-    return this.access.agents.resume(userId);
+    return this.withSeats(this.access.agents.resume(userId));
   }
 
   agentChoose(accountId: string, userId: string, choice: AgentChoice): AgentView {
@@ -1765,7 +1883,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   async agentConnectWithCode(accountId: string, code: string, input: RedeemInput): Promise<RedeemResult> {
     if (this.setting("accountId") !== accountId) return this.access.codes.refuse("other_org", input.provider);
-    return this.access.codes.redeem(code, input);
+    return this.withSeats(this.access.codes.redeem(code, input));
   }
 
   // ------------------------------------------------------------------ connect code routing objects (`computer-connect-codes:<x>`)
@@ -1791,7 +1909,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** Another ComputerDurableObject by name: a routing object such as `computer-connect-codes:<x>`. */
   private computerObject(name: string): DurableObjectStub<ComputerDurableObject> {
-    return (this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>).getByName(name);
+    return besideHosts(this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>, name, this.env);
   }
 
   /**
@@ -1814,8 +1932,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /**
    * Whom a computer key's connection grants are for: the live session it was
-   * minted for and the Slack user who owns it, as this gateway has them. Null
-   * when the session is not live here, so the key reaches only grants for everyone.
+   * minted for and the person who owns it, as this gateway has them (without one,
+   * the session reaches the grants for everyone). Null when the session is not live
+   * here, so the key reaches nothing.
    */
   async grantAudience(sessionKey: string): Promise<ComputerGrantAudience | null> {
     // A key of tracks and threads is minted for the session's `cs_…` id: its runner's key is the row's.
@@ -1831,7 +1950,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     // An app thread (work 080): its owner is a dashboard member, and their Slack user once `!link`ed.
     const row = runner ? this.apiGrantOwner(runner) : undefined;
-    return row ? { sessionKey: row.key, ...names, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
+    if (!row) return null;
+    return { sessionKey: row.key, ...names, ...(row.ownerIds.length ? { ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : {}) };
+  }
+
+  /** Their linked Slack user comes first, as a grant made in a thread names them (app-connections.ts). */
+  async grantorNames(accountId: string, userId: string): Promise<string[]> {
+    this.bind(accountId);
+    const slack = this.access.agents.view(userId).linkedSlackUser?.id;
+    return slack ? [slack, userId] : [userId];
   }
 
   async grantSubjects(subject: string): Promise<string[]> {
@@ -1843,7 +1970,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return row ? [...new Set([row.key, row.sessionId])] : [subject];
   }
 
-  /** A live session started off Slack, and its owner's identities that user-scope grants name. */
+  /** A live session started off Slack, and its owner's identities that user-scope grants name: none when none is known. */
   private apiGrantOwner(key: string): { key: string; ownerIds: string[] } | undefined {
     const row = [...this.ctx.storage.sql.exec<{ status: string; ownerId: string | null; ownerUserId: string | null }>(
       "SELECT status, owner_id AS ownerId, owner_user_id AS ownerUserId FROM sessions WHERE runner_key = ?",
@@ -1851,7 +1978,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     )][0];
     if (!row || (row.status !== "starting" && row.status !== "idle" && row.status !== "busy")) return undefined;
     const ownerIds = grantOwnerIds(row, (member) => this.userOf(member), (member) => linkedSlackUser(this.access, member, this.userOf));
-    return ownerIds.length ? { key, ownerIds } : undefined;
+    return { key, ownerIds };
   }
 
   /** The computer as an operator sees it: why it is up or parked, and when it is looked at next. Null: none. */
@@ -1875,6 +2002,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       lastActivityAt: iso(Number(this.setting("lastActivityAt") ?? row.updatedAt)),
       nextIdleCheckAt: iso(idleAt),
       slackTeamName: this.setting("slackTeamName") ?? null,
+      storedBytes: this.ctx.storage.sql.databaseSize,
       failure: row.state === "failed" ? { code: row.failureCode, message: row.lastError, at: iso(row.updatedAt)! } : null,
       dead,
     };
@@ -1919,11 +2047,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   // ------------------------------------------------------------------ warm pool: the organization's side
 
   private poolObject(): DurableObjectStub<ComputerDurableObject> {
-    return (this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>).getByName(POOL_OBJECT);
+    return besideHosts(this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>, POOL_OBJECT, this.env);
   }
 
   private poolSlotObject(poolId: string): DurableObjectStub<ComputerDurableObject> {
-    return (this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>).getByName(poolId);
+    return besideHosts(this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>, poolId, this.env);
   }
 
   /** Reminds the pool to look at itself, at most every few minutes, off the request's path. */
@@ -2048,7 +2176,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** Makes sure the pool's alarm runs, without moving one already scheduled. */
   async poolKick(): Promise<void> {
     this.poolTable();
-    if (![...this.ctx.storage.sql.exec("SELECT 1 FROM alarms WHERE purpose = 'pool'")].length) await this.schedule("pool", Date.now());
+    // A row claimed by a refill now running does not count: that refill may find nothing more to do, and drop it.
+    if (![...this.ctx.storage.sql.exec("SELECT 1 FROM alarms WHERE purpose = 'pool' AND firing IS NULL")].length) await this.schedule("pool", Date.now());
   }
 
   /**
@@ -2229,7 +2358,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * Slack thread is owed the paywall. Admitted: a paywall told before is forgotten, and a standing
    * warning is owed once per reason. Throws when billing is unavailable.
    */
-  private async admitSpend(row: Pick<ApiRow, "sessionId" | "originType">): Promise<true | { refused: string }> {
+  private async admitSpend(row: Pick<ApiRow, "sessionId" | "originType" | "bot" | "key" | "model">): Promise<true | { refused: string }> {
     const admission = await this.admission();
     if (admission.deliver) {
       if (this.setting("billingPaywalled")) {
@@ -2240,8 +2369,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return true;
     }
     // Out of credits, with a healthy fallback of its own connected: the turn runs on it (2026-12-24, Mo: "Run on
-    // the fallback"). The paywall stays as told, so credits coming back is still news.
-    if (await this.onFallbackOnly()) {
+    // the fallback"), and a bot's on its owner's plan too. The paywall stays as told, so credits coming back is still news.
+    if (await (row.bot === null ? this.onFallbackOnly() : this.botRunsWithoutCredits(row))) {
       console.log(JSON.stringify({ level: "info", event: "computer.delivery_on_fallback", accountId: this.accountId(), haltReason: admission.haltReason ?? null }));
       return true;
     }
@@ -2258,6 +2387,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!this.setting("accountId")) return false;
     for (const provider of ORG_KEY_PROVIDERS) if (await this.fallbacks.serving(provider)) return true;
     return false;
+  }
+
+  /** The same for a published bot's turn, which `routeBot` sends where this finds something: its organization's own for its harness, or its owner's plan. */
+  private async botRunsWithoutCredits(row: Pick<ApiRow, "sessionId" | "key" | "model">): Promise<boolean> {
+    if (!this.setting("accountId")) return false;
+    const harness = harnessOf(this.access, row);
+    if (await this.fallbacks.serving(harness === "codex" ? "openai" : "anthropic")) return true;
+    return servingSeat(this.access, await this.actors.org().ownerOfBot(row.sessionId), harness, this.userOf) !== undefined;
   }
 
   /** The paywall, owed to the session's Slack thread; `billingPaywalled` until a turn is admitted again. */
@@ -2296,6 +2433,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The calls owed here that are not drains: notices to Slack, a billing one measured when shown (086 funnel). */
   private async sendOwed(call: string, body: unknown): Promise<void> {
     if (call === "held") return this.actors.slack().held(body as string);
+    if (call === "bot-tokens") {
+      if (!(await this.botTokens.retry(body as string))) throw new Error("GitHub has not said that every token is revoked");
+      return;
+    }
     if (call !== "billing") {
       console.warn(JSON.stringify({ level: "warn", event: "computer.owed_unknown", call }));
       return;
@@ -2450,6 +2591,40 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return machine === "not_set_up" ? "gone" : machine === "asleep" ? "asleep" : "waking";
   }
 
+  connectionToAsk(q: Parameters<AppConnections["toAsk"]>[0]): Promise<ConnectionToAsk> {
+    return this.appConnections.toAsk(q);
+  }
+
+  repositoryToAsk(bot: string, fullName: string, rights: RepositoryRights): ReturnType<ComputerRpc["repositoryToAsk"]> {
+    return this.botGrantLists.repositoryToAsk(bot, fullName, rights);
+  }
+
+  botGrants(bot: string): ReturnType<ComputerRpc["botGrants"]> {
+    return this.botGrantLists.of(bot);
+  }
+
+  grantsOfBots(bots: string[]): ReturnType<ComputerRpc["grantsOfBots"]> {
+    return this.botGrantLists.ofEach(bots);
+  }
+
+  givableToBot(q: Parameters<ComputerRpc["givableToBot"]>[0]): ReturnType<ComputerRpc["givableToBot"]> {
+    return this.botGrantLists.givable(q);
+  }
+
+  putBotGrant(put: PutBotGrant): ReturnType<ComputerRpc["putBotGrant"]> {
+    return this.botGrantLists.put(put);
+  }
+
+  removeBotGrant(q: Parameters<ComputerRpc["removeBotGrant"]>[0]): ReturnType<ComputerRpc["removeBotGrant"]> {
+    return this.botGrantLists.remove(q);
+  }
+
+  /** Whether the session is beneath a published bot. */
+  private async publishedBot(key: string): Promise<boolean> {
+    const sessionId = this.sessionIdOf(key);
+    return !!sessionId && (await this.actors.org().subjectOf(sessionId)).kind === "bot";
+  }
+
   /** The API's `/work/results/{id}/file` (contract.ts): a parked computer is woken, and the client told to try again. */
   async workspaceFile(q: { member: string; sessionId: string; path: string; ifNoneMatch?: string | null }): Promise<Response> {
     const unavailable = (retryAfterMs: number) =>
@@ -2586,7 +2761,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const named = this.ctx.id.name;
     if (!this.setting("accountId") && named && !named.startsWith("computer-")) this.bind(named);
     if (!this.setting("accountId")) return;
-    await this.access.models.memberRemoved(slackUserId);
+    await this.withSeats(this.access.models.memberRemoved(slackUserId));
   }
 
   private async interact(userId: string, interaction: SlackInteraction): Promise<SlackModalReply> {
@@ -2595,13 +2770,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // Work 077: the Claude subscription modal; errors keep it open, `view` replaces it while the token is checked.
     if (slack && interaction.type === "view_submission" && interaction.view?.callback_id === MODEL_VIEW) {
       const { errors, view, after } = await slack.claude.submit(interaction.view as ModelSubmittedView, userId);
-      if (after) this.ctx.waitUntil(after().catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.model_followup_failed", message: errorText(error) }))));
+      if (after) this.ctx.waitUntil(this.withSeats(after()).catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.model_followup_failed", message: errorText(error) }))));
       return errors ? { errors } : view ? { view } : {};
     }
     // Work 082: the ChatGPT paste modal; errors keep it open.
     if (slack && interaction.type === "view_submission" && interaction.view?.callback_id === MODEL_VIEW_CODEX) {
       const { errors, after } = await slack.codex.submit(interaction.view as ModelSubmittedView, userId);
-      if (after) this.ctx.waitUntil(after().catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.model_followup_failed", provider: "chatgpt", message: errorText(error) }))));
+      if (after) this.ctx.waitUntil(this.withSeats(after()).catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.model_followup_failed", provider: "chatgpt", message: errorText(error) }))));
       return errors ? { errors } : {};
     }
     // Work 080: the grant-a-connection modal.
@@ -2657,9 +2832,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     if (slack && (actionId === DISCONNECT_ACTION || actionId === CODEX_DISCONNECT_ACTION)) {
       const responseUrl = interaction.response_url;
-      await (actionId === CODEX_DISCONNECT_ACTION ? slack.codex : slack.claude).disconnect(userId, async (text) => {
+      const disconnected = (actionId === CODEX_DISCONNECT_ACTION ? slack.codex : slack.claude).disconnect(userId, async (text) => {
         if (responseUrl) await fetch(responseUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ replace_original: true, text }) });
       });
+      await this.withSeats(disconnected);
       return {};
     }
     // "Set it anyway" on a variable that looks like a credential (secrets-store.ts).
@@ -2749,7 +2925,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return new Response("Forbidden", { status: 403 });
     }
     const pair = new WebSocketPair();
-    this.ctx.acceptWebSocket(pair[1]);
+    // The city the host's connection entered Cloudflare at rides the socket as a tag, for `host.connected`.
+    this.ctx.acceptWebSocket(pair[1], entryTag(request));
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -2774,23 +2951,18 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         return this.diskReported(event);
       case "token":
         try {
-          const result =
-            event.kind === "opencomputer"
-              ? await mintOpenComputerKey(this.env, this.accountId(), this.keySession(event.sessionKey))
-              : event.kind === "automation-repo" || event.kind === "memory-repo"
-                ? await this.repositoryPushCredential(event.kind)
-                : event.kind === "thread-mirror"
-                  ? await this.threadMirrorPushCredential(event.repos)
-                  : event.kind === "thread-history"
-                    ? await this.threadHistoryCredential(event.history)
-                    : await this.mintToken(event.repos);
-          this.reply(ws, { t: "token", id: event.id, result });
+          this.reply(ws, { t: "token", id: event.id, result: await this.tokenFor(event, hostFeatures(ws).includes("published-bots")) });
         } catch (error) {
           this.reply(ws, { t: "token", id: event.id, error: errorText(error) });
         }
         return;
+      case "checked-out":
+        this.ctx.waitUntil(this.recordRepositoryUse(event.sessionId, "checkout", () => this.reach.named(event.repos, this.botRunning(event.sessionId))));
+        return;
       case "secret-request":
         try {
+          // The runner asks the bot's owner instead (design 031 5); this is for one that did not.
+          if (await this.publishedBot(event.from)) throw new Error("Only a published bot's owner gives it secrets.");
           await this.secrets.request(event.from, event.req as SecretRequest);
           this.reply(ws, { t: "secret-asked", id: event.id });
         } catch (error) {
@@ -2799,6 +2971,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         return;
       case "connection-request":
         try {
+          this.personsOnly(event.from, "Asking for a connection");
           await this.connections.request(event.from, event.req as ConnectionRequest);
           this.reply(ws, { t: "connection-asked", id: event.id });
         } catch (error) {
@@ -2818,20 +2991,24 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       // Work 097, protocol 5: what an upstream answered on a session's credential, and the answer to a `model-request`.
       case "model-observed":
         await this.fallbackObserved(event);
-        return this.access.models.observed?.(event);
+        await this.access.models.observed?.(event);
+        // Only a refused call can end a seat or renew its token; every model call is reported here.
+        return (event.status ?? 0) >= 400 ? this.keepBotSeats() : undefined;
       case "model-response":
         return this.access.models.responded?.(event);
       case "model-health":
-        return this.access.models.health(event);
+        return event.status === "ok" ? this.access.models.health(event) : this.withSeats(this.access.models.health(event));
       case "model-denied":
         return this.access.models.denied(
-          this.runnerSession(event.sessionKey)?.ownerId,
+          // It caps the owner's plan for all their threads, which nobody who talks to their bot may do.
+          this.botOf(event.sessionKey) === null ? this.runnerSession(event.sessionKey)?.ownerId : undefined,
           event.fallbackTo,
           this.access.models.harness(event.sessionKey) === "codex" ? "chatgpt" : "anthropic",
         );
       case "preview":
       case "unpreview":
         try {
+          this.personsOnly(event.from, "A preview");
           const result = event.t === "preview" ? await this.previews.register(event.from, event.req) : await this.previews.unregister(event.req.name);
           this.reply(ws, { t: "previewed", id: event.id, result });
           this.ctx.waitUntil(this.publishMachine());
@@ -2939,7 +3116,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // The host lists its model proxy's profiles; without them (the proxy is down) the last list stands.
     const profiles = helloProfiles(event.profiles);
     if (profiles) this.recordHostProfiles(profiles);
-    this.telemetry.connected(event.version, previous);
+    this.telemetry.connected(event.version, previous, this.ctx.getTags(ws));
     const accountId = this.setting("accountId") ?? "";
     if (isPoolId(accountId)) return this.poolHello(ws, accountId);
     if (selfManagedVms(this.env)) {
@@ -2973,6 +3150,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     };
     // Replaced or gone while this was read: what it reported is no longer what runs, and its successor's hello says what is.
     if (ws.readyState !== WebSocket.OPEN) return;
+    this.api.runnersAre(event.sessions ?? []);
     this.sendOn(ws, welcome);
     // The API sees the host only once it has its welcome (and the wire key in it).
     this.markWelcomed(ws);
@@ -2981,7 +3159,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // Work 084: the wire's key records name the tunnel, so they follow it.
     if (this.previews.config()) this.ctx.waitUntil(this.previews.ensureTunnel().then(() => this.keys.rewriteAll()));
     // Work 084: the relay's access lists, and a look for writers lost while the host was away.
-    this.api.onHello(event.journals);
+    this.api.onHello(event.journals, hostFeatures(ws).includes("journal-retired") ? (frame) =>
+      this.socket() === ws && this.sendOn(ws, frame) : undefined);
     // Tracks and threads: Org's access lists and knowledge repository, the Slack actor's people and credentials.
     this.ctx.waitUntil(this.readOrg());
     this.ctx.waitUntil(this.readSlack());
@@ -3009,6 +3188,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     await this.access.models.helloed((event.sessions ?? []).map((report) => report.key)).catch((error) =>
       console.error(JSON.stringify({ level: "error", event: "computer.model_hello_push_failed", message: errorText(error) })),
     );
+    await this.keepBotSeats();
     await this.scheduleBilling();
     // A host saying hello during a resize is the VM back on its new size: look
     // now rather than at the next poll (POLL_MS), so the queued messages go.
@@ -3072,8 +3252,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     });
   }
 
-  /** Subscription refreshes, disconnects and host reconnects include API sessions too. */
+  /**
+   * Subscription refreshes, disconnects and host reconnects include API sessions too. Never a published bot's: what
+   * model access does with a session, and tells about it, follows a person's rules. A bot's is `routeBot`'s and
+   * `keepBotSeats`'s alone.
+   */
   private modelSession(key: string): ModelSession | undefined {
+    if (this.botOf(key) !== null) return undefined;
     const slack = this.runnerSession(key);
     if (slack) return slack;
     const row = this.api.row(key);
@@ -3096,11 +3281,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** The one place a session's frame is written to a socket, in the format it was welcomed with. False: not sayable in it, so not sent. */
   private sendOn(ws: WebSocket, command: CalvinGatewayToHost): boolean {
-    if (socketProtocol(ws) < SESSION_PROTOCOL) {
-      ws.send(JSON.stringify(command));
+    const old = socketProtocol(ws) < SESSION_PROTOCOL;
+    const features = hostFeatures(ws);
+    const refused = botRefusal(command, features);
+    if (old && !refused) {
+      ws.send(JSON.stringify(asSlackHasIt(command)));
       return true;
     }
-    const encoded = encode(command, this.bridgeRows);
+    const encoded = refused ? { refused } : encode(command, this.bridgeRows, features);
     if ("refused" in encoded) {
       console.error(JSON.stringify({ level: "error", event: "computer.frame_refused", t: command.t, reason: encoded.refused }));
       return false;
@@ -3131,7 +3319,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         const { key, source } = await this.organizationModelKey();
         const model = await this.managedModel(key);
         if (model.fallback) console.warn(JSON.stringify({ level: "warn", event: "computer.model_key_fallback", accountId: this.setting("accountId") }));
-        // The bot token is the Slack actor's: asked for each time, never kept here.
+        // The bot token is the Slack actor's: asked for each time, never stored here.
         const slack = known !== undefined ? known : await this.slackForHost();
         const credentials = {
           slackBotToken: slack?.botToken ?? "",
@@ -3156,12 +3344,98 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   /** The organization's managed models: no key in the host's credentials; the profile route that carries it, or a refusal. */
-  private async managedModel(key: string | null): Promise<{ credentials: ModelCredentials; route: ModelRoute; fallback: boolean }> {
+  private async managedModel(key: string | null, orgKey?: string | null, refusal = freePlanRefusal(publicOrigin(this.env))): Promise<{ credentials: ModelCredentials; route: ModelRoute; fallback: boolean }> {
     // A free organization (trial, or no plan) never runs on the managed models, whatever its key (2026-12-01):
     // the route is a refusal that says to connect a plan. Billing that cannot answer counts as paid (plan.ts).
     const { plan, known } = isPoolId(this.setting("accountId") ?? "") ? { plan: "paid", known: false } : await this.knownPlan();
-    const freePlan = known && plan === "free" ? { origin: publicOrigin(this.env) } : undefined;
-    return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles, freePlan, await this.orgModelKey())) };
+    const freePlan = known && plan === "free" ? refusal : undefined;
+    return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles, freePlan, orgKey === undefined ? await this.orgModelKey() : orgKey)) };
+  }
+
+  /** What the organization connected for itself, a plan or an API key, in its order, for a published bot's harness; undefined when none can serve. */
+  private async orgRoute(harness: CalvinHarness): Promise<ModelRoute | undefined> {
+    return harness === "codex" ? this.orgCodexRoute() : orgClaudeRoute(this.liveHost()?.profiles, await this.orgModelKey("anthropic"));
+  }
+
+  /** The platform's models for a published bot, which its organization's credits pay for: Claude only, as its plan, credits and policy allow. */
+  private async platformRouteForBot(harness: CalvinHarness): Promise<ModelRoute> {
+    if (harness === "codex") return { mode: "refuse", reason: "This bot runs GPT models on a ChatGPT plan or OpenAI API key of its organization's, or on its owner's ChatGPT plan, and none can serve it now." };
+    if (this.platformModelsOff()) return { mode: "refuse", reason: "This organization keeps its sessions off OpenComputer's models, and no Claude plan or Anthropic API key of its own, nor a Claude plan of this bot's owner, can serve the bot now." };
+    // Its turn may have been admitted for a plan that then could not serve.
+    if (!(await this.admission()).deliver) return { mode: "refuse", reason: BOT_FREE_PLAN_REFUSAL };
+    return (await this.managedModel((await this.organizationModelKey()).key, null, BOT_FREE_PLAN_REFUSAL)).route;
+  }
+
+  /** `!claude fallback none`: kept by the subscriptions overlay's table; a build without it has no such policy. */
+  private platformModelsOff(): boolean {
+    const sql = this.ctx.storage.sql;
+    if (![...sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'model_policy'")].length) return false;
+    return [...sql.exec("SELECT 1 FROM model_policy WHERE id = 1 AND fallback = 'none'")].length > 0;
+  }
+
+  /** A published bot's `start` or turn: refused when the bot takes no message now, else on what `routeBotSession` finds. */
+  private async routeBot(session: CalvinSessionSpec): Promise<RoutedApiSession> {
+    const sessionId = this.sessionIdOf(session.key);
+    const owner = sessionId ? await this.actors.org().ownerOfBot(sessionId) : null;
+    if (owner === null) {
+      return { session, refused: true, error: { code: "forbidden", status: 403, message: "This bot is not taking messages." } };
+    }
+    const routed = await routeBotSession(
+      {
+        access: this.access,
+        owner,
+        userOf: this.userOf,
+        organization: (harness) => this.orgRoute(harness),
+        platform: (harness) => this.platformRouteForBot(harness),
+        seated: (own) => this.seatBot(session.key, own ? owner : null),
+        send: (frame) => this.send(frame),
+      },
+      session,
+    );
+    this.routeResolved(session, routed);
+    return routed;
+  }
+
+  /** `member`: the owner whose plan the bot runs on; null when on none. */
+  private seatBot(key: string, member: string | null): void {
+    this.ctx.storage.sql.exec("UPDATE sessions SET model_seat = ? WHERE runner_key = ? AND model_seat IS NOT ?", member, key, member);
+  }
+
+  /** Model access did something that may have changed a member's plan: the bots running on one follow. */
+  private async withSeats<T>(change: Promise<T>): Promise<T> {
+    const done = await change;
+    await this.keepBotSeats();
+    return done;
+  }
+
+  /**
+   * The live published bots on their owner's plan, once a plan or the host changed: each is sent its route again, for a
+   * renewed token or a host that lost it, or refused where that plan is no longer its owner's or cannot serve. Never
+   * moved to another: its next turn's `routeBot` looks for one. The same route again changes nothing at the host.
+   */
+  private async keepBotSeats(): Promise<void> {
+    type Seated = { key: string; seat: string | null; model: string | null };
+    const seated = (key?: string) =>
+      [...this.ctx.storage.sql.exec<Seated>(
+        "SELECT runner_key AS key, model_seat AS seat, model FROM sessions WHERE bot IS NOT NULL AND model_seat IS NOT NULL AND status IN ('starting', 'idle', 'busy') AND runner_key = COALESCE(?, runner_key)",
+        key ?? null,
+      )];
+    for (const was of seated()) {
+      try {
+        const sessionId = this.sessionIdOf(was.key);
+        const harness = harnessOf(this.access, was);
+        const owner = sessionId ? await this.actors.org().ownerOfBot(sessionId) : null;
+        const own = owner === was.seat ? await botOwnersRoute(this.access, was.key, owner, harness, this.userOf, "go") : undefined;
+        // A turn routed it meanwhile: that is what it runs on.
+        const now = seated(was.key)[0];
+        if (!now || now.seat !== was.seat || harnessOf(this.access, now) !== harness) continue;
+        const sent = this.send({ t: "model", sessionKey: was.key, model: own ?? { mode: "refuse", reason: BOT_PLAN_ENDED_REFUSAL } });
+        // No host: its hello asks again.
+        if (sent && !own) this.seatBot(was.key, null);
+      } catch (error) {
+        console.error(JSON.stringify({ level: "error", event: "computer.bot_seat_failed", message: errorText(error) }));
+      }
+    }
   }
 
   // ------------------------------------------------------------------ the organization's API keys (org-model-key.ts)
@@ -3329,19 +3603,32 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (provider === "anthropic" && this.socket()) this.send({ t: "credentials", ...(await this.hostCredentials()) });
   }
 
+  /** A session's surface for telemetry, from its row here. */
+  private surfaceOf(sessionId: string): ApiSurface | undefined {
+    const row = [...this.ctx.storage.sql.exec<{ originType: string | null; channelId: string | null; threadTs: string | null }>(
+      "SELECT origin_type AS originType, channel_id AS channelId, thread_ts AS threadTs FROM sessions WHERE session_id = ?",
+      sessionId,
+    )][0];
+    return row && surfaceOfSession(row);
+  }
+
   /** `model.route_resolved`: which credential a session's turn runs on. Names the kind only, never a key or a fingerprint. */
-  private routeResolved(sessionKey: string, routed: { model?: ModelRoute; refused?: true; reason?: RouteReason; error?: unknown }): void {
+  private routeResolved(session: CalvinSessionSpec, routed: { model?: ModelRoute; refused?: true; reason?: RouteReason; error?: unknown }): void {
     if (routed.error && !routed.refused) return;
     const route = routed.refused ? { mode: "refuse" } : (routed.model ?? { mode: "managed" });
+    const sessionId = session.sessionId;
+    const surface = surfaceOfSpec(session);
     void this.telemetry.within(undefined, async (t) => {
       const orgServing = this.setting("accountId") ? await this.fallbacks.serving("anthropic") : undefined;
       let credential = routeCredential(route, routed.reason, orgServing?.kind);
       // The managed route of a free organization without its own Anthropic key is the plan refusal: nothing is spent.
       if (credential === "platform_fallback" && (await this.freePlanKnown().catch(() => false))) credential = "none";
-      const codexKey = route.mode === "profile" && (route as { profile?: string }).profile === OPENAI_KEY_PROFILE;
+      const profile = (route as { profile?: string }).profile;
+      const codexKey = profile === OPENAI_KEY_PROFILE || profile === CHATGPT_PROFILE;
       const position = credential === "org_api_key" || credential === "org_subscription" ? (codexKey ? (await this.fallbacks.serving("openai"))?.position : orgServing?.position) : undefined;
       t.emit("model.route_resolved", {
-        session_key: sessionKey,
+        ...(sessionId ? { session_key: sessionId } : {}),
+        surface,
         data: { credential, ...(routed.reason ? { reason: routed.reason } : {}), ...(position ? { fallback_position: position } : {}) },
       });
     });
@@ -3367,7 +3654,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The Slack actor's credentials for the host; none when it cannot be asked (the host keeps what it had until the next `credentials`). */
   private async slackForHost(): Promise<Awaited<ReturnType<SlackRpc["forHost"]>>["slack"]> {
     try {
-      return (await this.actors.slack().forHost()).slack;
+      return (await this.slackToken.read()).slack;
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.slack_read_failed", message: errorText(error) }));
       return null;
@@ -3478,6 +3765,33 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   private sessionIdOf(key: string): string | undefined {
     return [...this.ctx.storage.sql.exec<{ id: string }>("SELECT session_id AS id FROM sessions WHERE runner_key = ?", key)][0]?.id;
+  }
+
+  /** The published bot a runner key's session runs as, from its row, as a session's subject never changes. Null: a person's. Undefined: no such session, which is nobody's. */
+  private botOf(key: string): string | null | undefined {
+    return [...this.ctx.storage.sql.exec<{ bot: string | null }>("SELECT bot FROM sessions WHERE runner_key = ?", key)][0]?.bot;
+  }
+
+  /** The published bot a session runs as, by the session's id. */
+  private botRunning(sessionId: string): string | undefined {
+    return [...this.ctx.storage.sql.exec<{ bot: string | null }>("SELECT bot FROM sessions WHERE session_id = ?", sessionId)][0]?.bot ?? undefined;
+  }
+
+  /**
+   * Whom the session a host names acts as now (auth/subject.ts). A bot's is asked of Org at each use, as the bot may
+   * have been closed; a person's is a person's for good, so nothing of theirs waits for Org. No session here: no one.
+   */
+  private async runnerSubject(key: string): Promise<Subject> {
+    const row = [...this.ctx.storage.sql.exec<{ id: string | null; bot: string | null }>("SELECT session_id AS id, bot FROM sessions WHERE runner_key = ?", key)][0];
+    if (!row?.id) return { kind: "none" };
+    return row.bot === null ? { kind: "owner" } : this.actors.org().subjectOf(row.id);
+  }
+
+  /** Refuses what a host asks for a published bot's session and only a person's may have. */
+  private personsOnly(key: string, what: string): void {
+    const bot = this.botOf(key);
+    if (bot === undefined) throw new Error("This computer does not know that session.");
+    if (bot !== null) throw new Error(`${what} is not available to a published bot.`);
   }
 
   private session(key: string): SessionRow | undefined {
@@ -3617,69 +3931,36 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     };
   }
 
-  /** Secrets changed: send each affected running session its new set. */
+  /** The sessions a change of the secrets is sent to: those that run, and those sent a start that may still be on its way up. */
+  private static readonly TAKES_SECRETS = "(status IN ('starting', 'idle', 'busy') OR start_sent_at > ?)";
+
+  /** Secrets changed: send each affected session its new set. */
   private async pushSecrets(which: { key?: string; owner?: string }): Promise<void> {
     const live = [...this.ctx.storage.sql.exec<{ key: string; ownerId: string | null; ownerUserId: string | null }>(
-      "SELECT runner_key AS key, owner_id AS ownerId, owner_user_id AS ownerUserId FROM sessions WHERE status IN ('starting', 'idle', 'busy')",
+      `SELECT runner_key AS key, owner_id AS ownerId, owner_user_id AS ownerUserId FROM sessions WHERE ${ComputerDurableObject.TAKES_SECRETS} AND bot IS NULL`, Date.now() - START_LASTS_MS,
     )];
     for (const session of live) {
       if (!session.ownerId && !session.ownerUserId) continue;
       const owner = this.secretsOwner(session);
       const schedule = this.scheduleKey(session.key);
       if ((which.key && session.key !== which.key && schedule !== which.key) || (which.owner && owner !== which.owner)) continue;
-      const secrets: SessionSecret[] = await this.secrets.forSession(session.key, owner, schedule);
-      this.send({ t: "secrets", sessionKey: session.key, secrets });
+      await inOrder(() => this.secrets.forSession(session.key, owner, schedule), () => this.secrets.rev(), (set) => this.send({ t: "secrets", sessionKey: session.key, ...set }));
     }
+  }
+
+  /** A published bot's secrets changed: send its sessions its new set. One sent nothing gets it with its next delivery. */
+  private async pushBotSecrets(bot: string): Promise<void> {
+    const live = [...this.ctx.storage.sql.exec<{ key: string }>(`SELECT runner_key AS key FROM sessions WHERE ${ComputerDurableObject.TAKES_SECRETS} AND bot = ?`, Date.now() - START_LASTS_MS, bot)];
+    if (live.length === 0) return;
+    await inOrder(() => this.secrets.forBot(bot), () => this.secrets.rev(), (set) => {
+      for (const { key } of live) this.send({ t: "secrets", sessionKey: key, ...set });
+    });
   }
 
   // ------------------------------------------------------------------ GitHub
 
   private account(): AccountStub {
     return this.env.ACCOUNTS.getByName(this.accountId()) as unknown as AccountStub;
-  }
-
-  private async installations(timing?: DefinitionTiming): Promise<ComputerInstallation[]> {
-    return (await timed(timing, "accountMs", this.account().listGitHubInstallations()))
-      .filter((installation) => installation.state === "active")
-      .map((installation) => ({ id: installation.id, accountLogin: installation.accountLogin }));
-  }
-
-  /** Every repository the organization's installations grant, live from GitHub; cached for token selection. */
-  private async refreshRepositories(installations: ComputerInstallation[], timing?: DefinitionTiming): Promise<ComputerRepository[]> {
-    const repositories: ComputerRepository[] = [];
-    for (const installation of installations) {
-      const minted = await timed(timing, "accountMs", this.account().mintGitHubInstallationToken({
-        installationId: installation.id,
-        permissions: { metadata: "read" },
-      }));
-      if (minted.outcome !== "minted") continue;
-      for (let page = 1, more = true; more && page <= REPOSITORY_PAGES; page += 1) {
-        const result = await timed(timing, "githubMs", listGitHubInstallationRepositories({ token: minted.token, page, perPage: 100, details: true }));
-        for (const repository of result.repositories) {
-          repositories.push({
-            installationId: installation.id,
-            fullName: repository.fullName,
-            defaultBranch: repository.defaultBranch,
-            archived: repository.archived,
-            ...(repository.description ? { description: repository.description } : {}),
-            ...(repository.language ? { language: repository.language } : {}),
-            ...(repository.pushedAt ? { pushedAt: repository.pushedAt } : {}),
-          });
-        }
-        more = result.nextCursor !== null;
-      }
-    }
-    // Token selection needs only owner, name and installation; the index metadata stays out of storage.
-    this.put("repositories", JSON.stringify(repositories.map(({ description, language, pushedAt, ...kept }) => kept)));
-    return repositories;
-  }
-
-  private cachedRepositories(): ComputerRepository[] {
-    try {
-      return JSON.parse(this.setting("repositories") ?? "[]") as ComputerRepository[];
-    } catch {
-      return [];
-    }
   }
 
   /**
@@ -3695,7 +3976,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const data = () => ({ account_ms: timing.accountMs, github_ms: timing.githubMs });
       try {
         const fresh = await Promise.race([
-          this.installations(timing).then((installations) => this.refreshRepositories(installations, timing)),
+          this.reach.refresh(undefined, timing),
           new Promise<null>((resolve) => setTimeout(() => resolve(null), DEFINITION_TIMEOUT_MS)),
         ]);
         if (fresh) {
@@ -3742,27 +4023,171 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   /**
+   * The answer to a host's `token`. A session it names is held to its subject: a published bot's gets a GitHub token on
+   * the bot's repositories and a key of its own, and pushes nothing. An ask for a bot's folder may name the bot instead,
+   * and gets the first of these. One that names neither is the host's own, for a helper: `besideBots`, on a host that
+   * runs published bots, it writes to no repository and gets no key, so one that should have named a bot cannot.
+   */
+  private async tokenFor(event: Extract<CalvinHostToGateway, { t: "token" }>, besideBots: boolean): Promise<CalvinGitHubToken> {
+    const sessionId = this.keySession(event.sessionKey);
+    const kind = event.kind ?? "github";
+    const subject = await this.tokenSubject(event);
+    if (subject.kind === "none") throw new Error("This session has ended, or its bot is not running.");
+    if (event.sessionKey === undefined && kind !== "github" && (subject.kind === "bot" || (besideBots && (kind === "opencomputer" || kind === "automation-repo")))) {
+      throw new Error("This request names no session.");
+    }
+    if (subject.kind === "bot" && kind !== "github" && kind !== "opencomputer") throw new Error("A published bot has no access to this repository.");
+    switch (kind) {
+      case "opencomputer":
+        return mintOpenComputerKey(this.env, this.accountId(), sessionId, subject.kind === "owner");
+      case "automation-repo":
+      case "memory-repo":
+        return this.repositoryPushCredential(kind);
+      case "thread-mirror":
+        return this.threadMirrorPushCredential(event.repos);
+      case "thread-history":
+        return this.threadHistoryCredential(event.history);
+      default:
+        return subject.kind === "bot" ? this.mintBotToken(subject.bot, event.repos, sessionId) : this.mintToken(event.repos, sessionId, event.sessionKey === undefined && besideBots ? READ_GITHUB_PERMISSIONS : AGENT_GITHUB_PERMISSIONS);
+    }
+  }
+
+  /**
+   * Whom a `token` is for. A bot it names is one that runs now, and the one its session runs as if it names that too.
+   * No one for a bot's session that has ended; a person's stays theirs.
+   */
+  private async tokenSubject({ sessionKey, bot }: Extract<CalvinHostToGateway, { t: "token" }>): Promise<Subject> {
+    if (bot === undefined && sessionKey === undefined) return { kind: "owner" };
+    const subject = await (sessionKey === undefined ? this.actors.org().subjectOf(bot!) : this.runnerSubject(sessionKey));
+    if (sessionKey !== undefined && subject.kind === "bot" && this.api.ended(sessionKey)) return { kind: "none" };
+    if (bot === undefined) return subject;
+    return subject.kind === "bot" && subject.bot === bot ? subject : { kind: "none" };
+  }
+
+  /**
+   * A published bot's GitHub token, on those of its repositories that were asked for (`selectBotTokenTarget`): the one it has, or one minted.
+   * A list that has gone stale (a repository renamed, or no longer granted, which fails the whole mint) is read again once.
+   */
+  private async mintBotToken(bot: string, repos: string[] | undefined, sessionId: string | undefined): Promise<{ token: string; expiresAt: string }> {
+    const installations = await this.reach.installations(bot);
+    let refused = "";
+    for (const list of [() => this.reach.listed(bot), () => this.reach.relist("token", bot)]) {
+      const listed = await list();
+      if (!listed) break;
+      const target = selectBotTokenTarget(repos, this.botRepos.of(bot), installations, listed);
+      if (!target.ok) {
+        refused = target.error;
+        continue;
+      }
+      const wanted = { bot, asker: sessionId ?? "", installationId: target.installationId, rights: target.rights, repositoryIds: target.repositoryIds };
+      const kept = await this.botTokens.kept(wanted);
+      if (kept) return BotTokens.forHost(kept);
+      const minted = await this.account().mintGitHubInstallationToken({
+        bot,
+        installationId: target.installationId,
+        permissionsUpTo: botPermissions(target.rights),
+        repositoryIds: target.repositoryIds,
+      });
+      if (minted.outcome === "minted") {
+        if (await this.botTokens.keep(wanted, minted)) {
+          // Kept first, then asked: a bot that ended meanwhile either finds this one to take back, or is seen here.
+          if ((await this.actors.org().subjectOf(bot)).kind === "bot") return BotTokens.forHost(this.minted(minted, sessionId).token);
+          await this.botTokens.takeBack(bot, undefined);
+        }
+        throw new Error("What this bot can use has just changed. Try again.");
+      }
+      refused = mintRefusal(minted);
+    }
+    throw new Error(refused);
+  }
+
+  /** A minted token as the host takes it; what it reaches is recorded. */
+  private minted({ token, expiresAt, repositories }: Extract<GitHubTokenMint, { outcome: "minted" }>, sessionId: string | undefined): { token: string; expiresAt: string } {
+    if (sessionId && repositories) this.ctx.waitUntil(this.recordRepositoryUse(sessionId, "mint", () => repositories));
+    return { token, expiresAt };
+  }
+
+  async botRepositories(bot: string): Promise<BotRepository[]> {
+    const now = new Map(this.reach.listed(bot).map((repository) => [repository.id, repository.fullName]));
+    return this.botRepos.of(bot).map(({ id, fullName }) => ({ id, fullName: now.get(id) ?? fullName })).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }
+
+  async repositoryForBot(bot: string, fullName: string, rights: RepositoryRights): ReturnType<ComputerRpc["repositoryForBot"]> {
+    const installations = await this.reach.installations(bot);
+    for (const list of [() => this.reach.listed(bot), () => this.reach.relist("token", bot)]) {
+      const target = selectBotTokenTarget([fullName], this.botRepos.of(bot), installations, (await list()) ?? []);
+      if (target.ok) return rights === "write" && target.rights !== "write" ? null : { bot, installationId: target.installationId, repositoryId: target.repositoryIds[0]! };
+    }
+    return null;
+  }
+
+  async putBotRepository(bot: string, id: number, rights: RepositoryRights = "read"): ReturnType<ComputerRpc["putBotRepository"]> {
+    const has = this.botRepos.of(bot).find((row) => row.id === id);
+    // Nothing is added to what it may do, so nothing is asked of GitHub: a repository out of reach now may come back.
+    if (has && rights === "read") {
+      this.botRepos.put(bot, has, rights);
+      const ended = await this.botTokens.takeBack(bot, id, "writes");
+      return { id, fullName: has.fullName, ...(ended ? {} : { tokenOut: true as const }) };
+    }
+    const listed = (await this.reach.refresh(bot)).find((repository) => repository.id === id);
+    if (!listed) return null;
+    const row = { id, fullName: listed.fullName };
+    this.botRepos.put(bot, row, rights);
+    return row;
+  }
+
+  async removeBotRepository(bot: string, id?: number): ReturnType<ComputerRpc["removeBotRepository"]> {
+    this.botRepos.remove(bot, id);
+    return (await this.botTokens.takeBack(bot, id)) ? {} : { tokenOut: true };
+  }
+
+  async endBot(bot: string): Promise<void> {
+    const ended = this.botTokens.takeBack(bot, undefined);
+    if (this.secrets.removeAllOfBot(bot)) await this.pushBotSecrets(bot);
+    await ended;
+  }
+
+  /**
    * A host's `token`: from the installation that owns the requested
    * repositories, narrowed to them and to what an agent may do
    * (`AGENT_GITHUB_PERMISSIONS`, never the App's runner administration).
+   * `sessionId`: whom the host asks for, when it is a session.
    */
-  private async mintToken(repos: string[] | undefined): Promise<{ token: string; expiresAt: string }> {
-    const installations = await this.installations();
-    let target = selectTokenTarget(repos, installations, this.cachedRepositories());
+  private async mintToken(repos: string[] | undefined, sessionId: string | undefined, permissions: typeof AGENT_GITHUB_PERMISSIONS): Promise<{ token: string; expiresAt: string }> {
+    const installations = await this.reach.installations();
+    let target = selectTokenTarget(repos, installations, this.reach.listed());
     if (!target.ok && installations.length && repos?.some((repo) => !repo.includes("/"))) {
-      target = selectTokenTarget(repos, installations, await this.refreshRepositories(installations));
+      target = selectTokenTarget(repos, installations, await this.reach.refresh());
     }
     if (!target.ok) throw new Error(target.error);
     const minted = await this.account().mintGitHubInstallationToken({
       installationId: target.installationId,
-      permissionsUpTo: { ...AGENT_GITHUB_PERMISSIONS },
+      permissionsUpTo: { ...permissions },
       ...(target.repositories ? { repositories: target.repositories } : {}),
     });
-    if (minted.outcome === "minted") return { token: minted.token, expiresAt: minted.expiresAt };
-    if (minted.outcome === "not_connected") throw new Error("the GitHub installation is no longer connected");
-    if (minted.outcome === "app_not_configured") throw new Error("the GitHub App is not configured");
-    throw new Error(`GitHub token request failed: ${minted.message}`);
+    if (minted.outcome === "minted") return this.minted(minted, sessionId);
+    throw new Error(mintRefusal(minted));
   }
+
+  /**
+   * For the bot a session is beneath (design 031 3.4): what it did with repositories. It never rejects. The host keeps
+   * a token for most of its hour (computer/src/host/tokens.ts), so a mint is not a call per push. The `gh` shim names
+   * no repository, so what it reaches is not known here.
+   */
+  private async recordRepositoryUse(sessionId: string, operation: "checkout" | "mint", repositories: () => MintedRepository[] | Promise<MintedRepository[]>): Promise<void> {
+    try {
+      const used = await repositories();
+      if (used.length) await this.actors.org().recordUses(sessionId, used.map((r) => ({ kind: "repository", id: String(r.id), operation, label: r.fullName })));
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "bot.use_record_failed", kind: "repository", operation, message: errorText(error) }));
+    }
+  }
+}
+
+function mintRefusal(minted: Exclude<GitHubTokenMint, { outcome: "minted" }>): string {
+  if (minted.outcome === "not_connected") return "the GitHub installation is no longer connected";
+  if (minted.outcome === "app_not_configured") return "the GitHub App is not configured";
+  return `GitHub token request failed: ${minted.message}`;
 }
 
 /**
@@ -3788,19 +4213,6 @@ export function commandText(text: string): string {
   const trimmed = text.trim();
   const code = /^```\s*([\s\S]*?)\s*```$/.exec(trimmed) ?? /^`([^`]+)`$/.exec(trimmed);
   return code?.[1]?.trim() ?? trimmed;
-}
-
-/** Where a definition refresh spent its time (`definition.refreshed`). */
-type DefinitionTiming = { accountMs: number; githubMs: number };
-
-/** `work`, with the time it took added to `timing[part]`. */
-async function timed<T>(timing: DefinitionTiming | undefined, part: keyof DefinitionTiming, work: Promise<T>): Promise<T> {
-  const started = Date.now();
-  try {
-    return await work;
-  } finally {
-    if (timing) timing[part] += Date.now() - started;
-  }
 }
 
 function publicStatus(status: string | null): ComputerSession["status"] {

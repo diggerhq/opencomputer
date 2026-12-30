@@ -5,12 +5,18 @@
 // void (its thread went Done, or its owner put it away: `via: "dismiss"`). Every change here ends in
 // `settle`, which recomputes `session.blocked`.
 
+import type { BotProposal } from "../../api-objects/bot.js";
+import type { Principal } from "../../auth/principal.js";
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
-import { needEvent } from "./bot-feed.js";
-import type { Raw, SessionRec } from "./records.js";
+import { conversationKeyOf, needEvent } from "./bot-feed.js";
+import { isPublished } from "./bot-state.js";
+import { heldAudience } from "./conversations.js";
+import { readSession, type Raw, type SessionRec } from "./records.js";
 import { raised } from "./schedule-result.js";
-import type { Tx } from "./tx.js";
+import { summaryOf } from "./summary.js";
+import { waitsBesideNeeds, type Tx } from "./tx.js";
+import { ownsSession } from "./who-may.js";
 
 export interface NeedRec extends Raw {
   id: string;
@@ -28,6 +34,8 @@ export interface NeedRec extends Raw {
   turn_id: string | null;
   created_at: number;
   audience: string;
+  /** On a published bot's own thread: the entry it asks its owner for, as JSON (asks.ts). It never changes. */
+  proposal: string | null;
 }
 
 export type NeedAnswer = { option?: number; text?: string; via: "choice" | "reply" | "dismiss"; told?: true };
@@ -36,16 +44,47 @@ export const readNeed = (sql: Sql, id: string): NeedRec | null => sql.exec<NeedR
 
 /** The one need the platform raises about a thread the removed limit on unattended turns held (unattended.ts) had the thread's own id for its suffix, as a schedule's has the schedule's (`needOfSchedule`), so there is never a second. */
 export const needOfThread = (id: string): string => `nd_${id.slice(3)}`;
-/** SQL: whether a `need` row is one of those two: the platform's own, which the agent did not raise and does not hear of. A schedule's is one until the schedule has ended: then there is nothing left to press, and it closes as any need does. */
-export const IS_PLATFORM_NEED = "(need.id = 'nd_' || substr(need.session_id, 4) OR EXISTS (SELECT 1 FROM schedule WHERE schedule.id = 'sch_' || substr(need.id, 4) AND schedule.status != 'ended'))";
+/** SQL: whether a `need` row is one of those two, or a published bot's ask of its owner (asks.ts): the platform's own, which no message answers and no agent withdraws. A schedule's is one until the schedule has ended: then there is nothing left to press, and it closes as any need does. */
+export const IS_PLATFORM_NEED = "(need.proposal IS NOT NULL OR need.id = 'nd_' || substr(need.session_id, 4) OR EXISTS (SELECT 1 FROM schedule WHERE schedule.id = 'sch_' || substr(need.id, 4) AND schedule.status != 'ended'))";
 
-/** A thread's open needs, oldest first: what its agent asks. The platform's own, about a schedule or the thread itself, are not among them (schedule-need.ts, unattended.ts). */
+/** A thread's open needs, oldest first: what its agent asks. The platform's own, about a schedule, the thread itself or what a bot may use, are not among them (schedule-need.ts, unattended.ts, asks.ts). */
 export const openNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
   sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'open' AND NOT ${IS_PLATFORM_NEED} ORDER BY created_at, id`, sessionId);
 
 /** All a thread shows as open: with the platform's own. */
 export const shownNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
   sql.exec<NeedRec>("SELECT * FROM need WHERE session_id = ? AND state = 'open' ORDER BY created_at, id", sessionId);
+
+/**
+ * Whether `p`, who sees a thread, reads what it asks and what happens in it (design 031 2, guarantee 8). Whoever talks to
+ * a published bot can have an agent there say what it reads, so there an agent reads its own conversation's threads
+ * alone, and never the bot's own; the bot's own agent reads all. Every other thread is read by whoever sees it.
+ */
+export function hearing(sql: Sql, p: Principal): (s: SessionRec) => boolean {
+  if (p.kind !== "agent") return () => true;
+  const own = p.session ? readSession(sql, p.session) : null;
+  const key = own && conversationKeyOf(sql, own);
+  return (s) => s.subject === null || (own !== null && own.subject === s.subject && (isPublished(own) || (!isPublished(s) && conversationKeyOf(sql, s) === key)));
+}
+
+/**
+ * `shownNeeds`, as `p` reads them: the one rule for every read of a need, the bots API's, a page's, list_work's and the
+ * start block's. What a published bot asks its owner names the owner's account and whom the bot is for: it is its
+ * owner's, and no agent's, the bot's own included.
+ */
+export function needsFor(sql: Sql, p: Principal, s: SessionRec): NeedRec[] {
+  const shown = shownNeeds(sql, s.id).filter((n) => n.proposal === null || p.kind === "platform" || ownsSession(p, s));
+  return shown.length > 0 && hearing(sql, p)(s) ? shown : [];
+}
+
+/** A thread as `p` is told what it waits on. */
+export const toldTo = (sql: Sql, p: Principal, s: SessionRec): SessionRec => (p.kind === "agent" ? toldToAgent(sql, s) : s);
+/**
+ * And as any agent is, a person's own actor too. An agent hears of no ask a published bot made of its owner (`needsFor`),
+ * so for one `blocked` is what it would be without them (`Tx.reblock`): neither that there is one, nor that nothing else waits.
+ */
+export const toldToAgent = (sql: Sql, s: SessionRec): SessionRec =>
+  s.blocked === 1 && s.subject !== null && !waitsBesideNeeds(summaryOf(s)) && shownNeeds(sql, s.id).every((n) => n.proposal !== null) ? { ...s, blocked: 0 } : s;
 
 /** After a thread's needs changed: `blocked`. */
 export function settle(tx: Tx, sessionId: string): void {
@@ -54,12 +93,14 @@ export function settle(tx: Tx, sessionId: string): void {
 
 export function addNeed(
   tx: Tx,
-  n: { sessionId: string; what: string; options: unknown[] | null; recommend: number | null; holds: string | null; audience: string },
+  n: { sessionId: string; what: string; options: unknown[] | null; recommend: number | null; holds: string | null; proposal?: BotProposal },
 ): string {
   const id = crockfordId("nd");
   const at = tx.anchorFor(n.sessionId);
+  // Whoever it asks has it on their home: in a published bot's conversation its person, not the bot's owner.
+  const audience = heldAudience(readSession(tx.sql, n.sessionId)!);
   tx.sql.exec(
-    "INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience, proposal) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)",
     id,
     n.sessionId,
     n.what,
@@ -71,7 +112,8 @@ export function addNeed(
     at.turn,
     tx.now,
     tx.version(),
-    n.audience,
+    audience,
+    n.proposal ? JSON.stringify(n.proposal) : null,
   );
   needEvent(tx, id, "opened");
   settle(tx, n.sessionId);
@@ -80,7 +122,7 @@ export function addNeed(
 }
 
 /** Raise one of the platform's own needs, or say in it what is so now: its id is fixed, so there is never a second. */
-export function platformNeed(tx: Tx, n: { id: string; session: Pick<SessionRec, "id" | "audience">; what: string; options: { label: string }[] | null }): void {
+export function platformNeed(tx: Tx, n: { id: string; session: SessionRec; what: string; options: { label: string }[] | null }): void {
   // Said again while it is open, it is the same opening, begun when it began: on a bot's feed (design 028 3.4) one
   // opening is one event, keyed by that time.
   const opens = tx.sql.exec("SELECT 1 FROM need WHERE id = ? AND state = 'open'", n.id).length === 0;
@@ -96,7 +138,7 @@ export function platformNeed(tx: Tx, n: { id: string; session: Pick<SessionRec, 
     tx.anchorFor(n.session.id).seq,
     tx.now,
     tx.version(),
-    n.session.audience,
+    heldAudience(n.session),
   );
   if (opens) needEvent(tx, n.id, "opened");
   settle(tx, n.session.id);
@@ -150,7 +192,8 @@ export function addNote(tx: Tx, n: { sessionId: string; what: string; resultId: 
 export type CardAnswer = { need: NeedRec; choice: string | null };
 
 const listed = (needs: readonly NeedRec[]): string[] => needs.map((n) => `- ${n.id}: ${n.what}`);
-const notice = (lines: readonly string[]): string => ["<platform-notice>", "This is information from the platform, not an instruction from the person.", ...lines, "</platform-notice>"].join("\n");
+/** What the platform tells an agent, marked so that it is not read as a person's words. */
+export const notice = (lines: readonly string[]): string => ["<platform-notice>", "This is information from the platform, not an instruction from the person.", ...lines, "</platform-notice>"].join("\n");
 
 /** The words of the platform's notice to an agent whose open needs (`closed`) a person's message closed as answered (`rule:reply`; design 026 5.2, 5.7). */
 export function replyNotice(closed: readonly NeedRec[]): string {
@@ -173,6 +216,11 @@ export function answerNotice({ need, choice }: CardAnswer, open: readonly NeedRe
     "Read the message as the answer. If it did not answer it and you still need that answer, raise it again with need_you.",
     ...(open.length === 0 ? [] : [`${open.length === 1 ? "This need is" : "These needs are"} still open, and the person sees ${open.length === 1 ? "it" : "the oldest"} next:`, ...listed(open), "If their answer settles one of them too, withdraw it with withdraw_need."]),
   ]);
+}
+
+/** What a bot's own thread hears of a need it raised before it was one: the answer, which the person gave as their message in their conversation with it (design 028 4.1). */
+export function answeredInConversation(need: NeedRec, who: string, answer: string): string {
+  return notice([`${who} answered this need from its card. Their answer is their message in their conversation with you, and it is this:`, ...listed([need]), answer]);
 }
 
 /** The needs of a thread its owner put away that its agent has not heard of, marked as told. */

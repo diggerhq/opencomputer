@@ -54,7 +54,9 @@ Every write (a method with `idempotencyKey`) is HTTP only, with the key in the `
 | `terminals.close` | WebSocket only | `terminalId` | empty |
 | `ping` | WebSocket only | none | `timing.serverUs` |
 
-Creating a session is HTTP only: `POST /sessions` with `CreateSessionBody`: `id?`, `input?`, `title?` (up to 200 characters), `model?`, `effort?`, `speed?`, `mode?`, `metadata?`, `parent?`, `bot?`.
+Creating a session is HTTP only: `POST /sessions` with `CreateSessionBody`: `id?`, `input?`, `title?` (up to 200 characters), `model?`, `effort?`, `speed?`, `mode?`, `metadata?`, `parent?`.
+
+[Bots](/api/bots) are HTTP only: every route under `/bots`.
 
 Setting a session aside is HTTP only: `PUT /sessions/{id}/aside` with `ref` (1 to 255 characters), and `DELETE /sessions/{id}/aside`. Both return `session`. See [Sessions](/api/sessions#set-aside).
 
@@ -108,14 +110,14 @@ Envelope:
 | `session.updated` | `changes`: a map of field name to `{from, to}` |
 | `session.compaction_started` | none |
 | `session.compacted` | `beforeTokens`, `afterTokens`, `auto` |
-| `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]`, `attachments[]` (each `id`, `name`, `mimetype`, `bytes \| null`, `external \| null`), `surfaceId \| null` |
+| `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]`, `answeredAskId?`, `attachments[]` (each `id`, `name`, `mimetype`, `bytes \| null`, `external \| null`), `surfaceId \| null`, `addressed?`, `inlineMention?` |
 | `turn.queued` | `position`, `trigger`, `subagentId`, `runId?` |
 | `turn.steered` | `messageSeq` |
 | `message.withdrawn` | `messageSeq`, `messageId` |
 | `turn.started` | `model`, `effort`, `mode`, `trigger`, `subagentId`, `runId?` |
 | `turn.status_changed` | `from`, `to` |
 | `turn.completed` | `text`, `durationMs`, `silent` |
-| `turn.failed` | `error` (`code`, `message`) |
+| `turn.failed` | `error` (TurnError) |
 | `turn.cancelled` | `reason`, `forced`, `input` |
 | `message.completed` | `blockId`, `parentCallId`, `text` |
 | `reasoning.completed` | `blockId`, `parentCallId`, `text`, `redacted`, `durationMs` |
@@ -127,7 +129,9 @@ Envelope:
 | `attachment.shared` | `subagentId`, `attachment` (as on `message.received`), `caption`, `title`, `alt`, `callId` |
 | `card.posted` | `card` (`id`, `catalog`, `spec`, `fallback`, `callId`, `subagentId`) |
 | `ask.opened` | `ask` |
+| `ask.updated` | `ask` |
 | `ask.closed` | `ask` |
+| `delivery.failed` | `surfaceId`, `item` (`kind` of `message`, `file`, `card`, `ask` or `notice`, `id \| null`), `code \| null` |
 | `usage.recorded` | `model`, `inputTokens`, `outputTokens`, `reasoningTokens`, `cachedTokens`, `cacheWriteTokens`, `costUsd`, `firstTokenMs`, `durationMs`, `usedTokens`, `windowTokens` |
 | `model.rate_limited` | `model`, `retryAfterMs`, `attempt` |
 | `runtime.starting` | `phase` (`computer`, `agent`) |
@@ -147,6 +151,8 @@ Pushed only on a Live `deltas:` stream; see [Live](/api/live#deltas). Each has `
 | --- | --- |
 | `message.delta` | `blockId`, `parentCallId`, `text` |
 | `reasoning.delta` | `blockId`, `parentCallId`, `text` |
+| `reasoning.started` | `blockId`, `parentCallId` |
+| `model.responding` | `contextTokens` |
 | `tool.preparing` | `subagentId`, `callId`, `toolName`, `path`, `description`, `lines` |
 | `tool.delta` | `callId`, `text` |
 | `session.compacting` | none |
@@ -156,7 +162,11 @@ Pushed only on a Live `deltas:` stream; see [Live](/api/live#deltas). Each has `
 
 | Object | Fields |
 | --- | --- |
-| Session | `id` (`cs_` and 16 characters), `title`, `status` (`starting`, `running`, `waiting`, `idle`, `suspended`), `archived`, `aside?` (absent: false), `owner` (Person), `origin` (Origin), `surfaces` (SessionSurface list), `settings` (`model`, `effort`, `mode`, `speed`), `metadata`, `activeTurnId`, `queued` (Turn list), `asks` (Ask list), `subagents` (Subagent list), `lastTurn` (TurnSummary or null), `lastText`, `context` (`usedTokens`, `windowTokens`), `lastSeq`, `createdAt`, `lastActiveAt`, `syncedAt`, `urls.dashboard`, `parent?` (a session id or null), `run?` (`scheduleId`, `runId`, or null), `bot?` (the hosted API always sends it, true or false) |
+| Session | `id` (`cs_` and 16 characters), `title`, `status` (`starting`, `running`, `waiting`, `idle`, `suspended`), `archived`, `aside?` (absent: false), `owner` (Person), `origin` (Origin), `surfaces` (SessionSurface list), `settings` (`model`, `effort`, `mode`, `speed`), `metadata`, `activeTurnId`, `queued` (Turn list), `asks` (Ask list), `subagents` (Subagent list), `lastTurn` (TurnSummary or null), `lastText`, `context` (`usedTokens`, `windowTokens`), `lastSeq`, `createdAt`, `lastActiveAt`, `syncedAt`, `urls.dashboard`, `parent?` (a session id or null), `run?` (`scheduleId`, `runId`, or null), `bot?` (the hosted API always sends it, true or false), `conversation?` (a bot's conversation: its key; otherwise null) |
+| Bot | `id` (also its session's id), `name`, `summary`, `doc` (`rev`, `at`), `settings` (as a Session's), `access` (`mode`, `people`), `metadata`, `cursor`, `createdAt`, `lastActiveAt`, `endedAt` (null until it ends). See [Bots](/api/bots) |
+| Conversation | `key`, `botId`, `sessionId`, `status` (as a Session's), `needs` (BotNeed list), `createdAt`, `lastMessageAt` |
+| BotEvent | `id`, `type`, `createdAt`, `conversation`, `sessionId`, `turnId`, `seq`, `actor`, `data`. See [Events](/api/bots#events) |
+| BotNeed | `id`, `sessionId`, `conversation`, `what`, `options` (each `label`, `then?`), `recommend`, `holds`, `state` (`open`, `answered`, `withdrawn`, `void`), `answer` (`option?`, `text?`) or null, `createdAt` |
 | Person | `id`, `name`, `email` |
 | SessionSurface | `id` (`sf_` and 16 characters), `kind` (`app`, `slack`, `opc`, `api`; open), `link` (`slack`: `team`, `channel`, `ts`, or null; `client`: the API key's id, or null), `since`. See [Surfaces](/api/surfaces) |
 | Origin | `type` (`slack`, `opc`, `app`, `api`; `dashboard` on sessions created before means `app`), `client`, `slack` (`teamId`, `channelId`, `channelName`, `threadTs`, `url`) or null |
@@ -164,9 +174,9 @@ Pushed only on a Live `deltas:` stream; see [Live](/api/live#deltas). Each has `
 | Turn | `id` (`tn_` and 12 characters), `sessionId`, `status` (`queued`, `running`, `cancelling`, `completed`, `failed`, `cancelled`), `trigger` (`message`, `subagent`, `schedule`), `subagentId`, `runId?`, `ifBusy`, `input`, `author` (Actor or null), `cause?` (TurnCause), `steering` (list of `input`, `author`, `createdAt`), `createdAt`, `startedAt`, `endedAt`, `text`, `error` (TurnError or null), `reason` (`interrupted`, `withdrawn` or null), `forced`, `usage` (Usage or null) |
 | TurnSummary | `id`, `cause?` (TurnCause), `silent?` (true when no person was in the turn and it ended with nothing to say, so its `text` is news to nobody), `status` (`completed`, `failed`, `cancelled`), `endedAt`, `text`, `error`, `reason`, `forced` |
 | TurnCause | What caused the turn (open): `person`; `answer:<id>`, a person's answer to one request; `agent:<session>`, another session's agent; `report:<session>`, a session under this one that finished or asked; `run:<run>`, a schedule's run; `platform:<what>`. Absent when not known |
-| TurnError | `code` (`model_rejected`, `model_unavailable`, `model_stream_failed`, `context_too_long`, `runtime_lost`, `runtime_failed`, `tool_failed`, `agent_failed`), `message` |
+| TurnError | `code` (`model_rejected`, `model_unavailable`, `model_stream_failed`, `context_too_long`, `runtime_lost`, `runtime_failed`, `tool_failed`, `agent_failed`), `message`, `detail?` (the agent's own word for it, such as `credits`; for `runtime_failed`, its process's last word) |
 | Usage | `inputTokens`, `outputTokens`, `reasoningTokens`, `cachedTokens`, `cacheWriteTokens`, `costUsd` |
-| Ask | `id` (`ak_` and 12 characters), `sessionId`, `turnId`, `kind` (`approval`, `question`, `secret`), `status` (`open`, `answered`, `dismissed`, `declined`, `interrupted`), `createdAt`, `closedAt`, `closedBy`, `answer`, `approval` (`toolName`, `callId`, `input`, `title`, `alwaysAllows`) or null, `question` (`questions`: each `id`, `header`, `text`, `multiSelect`, `options` of `label` and `description`) or null, `secret` (`name`, `purpose`, `file`) or null |
+| Ask | `id` (`ak_` and 12 characters), `sessionId`, `turnId`, `kind` (`approval`, `question`, `secret`), `status` (`open`, `answered`, `dismissed`, `declined`, `interrupted`), `createdAt`, `closedAt`, `closedBy`, `answer`, `given?`, `approval` (`toolName`, `callId`, `input`, `title`, `description?`, `alwaysAllows`) or null, `question` (`callId?`, `questions`: each `id`, `header`, `text`, `multiSelect`, `options` of `label` and `description`) or null, `secret` (`name`, `purpose`, `file`) or null |
 | ApprovalAnswer | `decision` (`allow`, `deny`, `always`), `message?` (up to 2,000 characters), `mode?` |
 | QuestionAnswer | `answers`: each `questionId`, `choices[]`, `text \| null` |
 | DeclineAnswer | `message`, `messageSeq` |
@@ -197,10 +207,10 @@ An error body is `code`, `message`, and optionally `status`, `retryable`, `reque
 | Request | `invalid_request`, `unsupported_model`, `unsupported_effort`, `unsupported_mode`, `invalid_answer`, `answer_with_secret`, `invalid_path`, `invalid_archive`, `invalid_cursor`, `too_large`, `too_frequent`, `upgrade_required` |
 | Credential and access | `unauthenticated`, `forbidden`, `admin_required`, `insufficient_credits` |
 | Not found | `not_found`, `session_not_found`, `turn_not_found`, `ask_not_found`, `subagent_not_found`, `terminal_not_found`, `path_not_found`, `secret_not_found`, `schedule_not_found`, `run_not_found` |
-| Conflict | `id_conflict`, `idempotency_conflict`, `ask_closed`, `session_busy`, `turn_not_cancellable`, `queue_full`, `reset` (with `cursor` and `seq?`), `path_exists`, `subagent_ended`, `too_many_terminals`, `feature_unavailable`, `computer_not_set_up`, `schedule_ended`, `schedule_limit`, `too_deep`, `session_done`, `user_set`, `in_run`, `too_many_runs` |
-| Retry later | `rate_limited`, `unavailable`, `computer_unavailable`, `internal` |
+| Conflict | `id_conflict`, `idempotency_conflict`, `ask_closed`, `session_busy`, `turn_not_cancellable`, `queue_full`, `reset` (with `cursor` and `seq?`), `path_exists`, `refused` (with `reason`), `conflict` (with `rev` and `text`), `subagent_ended`, `too_many_terminals`, `feature_unavailable`, `computer_not_set_up`, `schedule_ended`, `schedule_limit`, `too_deep`, `session_done`, `user_set`, `in_run`, `too_many_runs` |
+| Retry later | `inbox_full`, `rate_limited`, `unavailable`, `computer_unavailable`, `internal` |
 
-`forbidden` carries a `reason`: `missing_scope`, `read_only`, `owner_only`, `terminal_owner_only` or `aside_owner_only`.
+`forbidden` carries a `reason`: `missing_scope`, `read_only`, `owner_only`, `terminal_owner_only`, `aside_owner_only`, `writers_only`, `members_only` or `owner_gone`.
 
 ## Relay limits
 

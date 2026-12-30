@@ -66,6 +66,8 @@ export const CreatedAPIKeySchema = z.object({
 export const OrgMemberSchema = z.object({
   membershipId: z.string().optional(),
   workosUserId: z.string().optional(),
+  /** Their id in the computer API (`usr_…`), which is not `id`. */
+  memberId: z.string().optional(),
   id: z.string().optional(),
   email: z.string(),
   name: z.string(),

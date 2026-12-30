@@ -70,7 +70,7 @@ const KEYS: [string, string[]][] = [
   ['New thread', ['⌘⇧O']],
   ['Search or start, from anywhere', ['⌘K']],
   ['Find in the thread', ['⌘F']],
-  ['Reply', ['⌘R']],
+  ['Reply', ['/', '⌘R']],
   ['Done', ['⌘E']],
   ['Merge the pull request, when a thread suggests done', ['⌘⇧M']],
   ['Undo', ['⌘Z']],

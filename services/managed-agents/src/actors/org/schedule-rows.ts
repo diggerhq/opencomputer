@@ -7,7 +7,7 @@ import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import type { Row } from "./contract.js";
 import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";
-import type { Raw } from "./records.js";
+import { nameOfMember, type Raw } from "./records.js";
 
 export interface ScheduleRec extends Raw {
   id: string;
@@ -77,6 +77,8 @@ export const whenOf = (s: Pick<ScheduleRec, "when_json">): ScheduleWhen => JSON.
 
 /** SQL: whether the thread `id` (an expression) has a schedule still to run or paused: it is standing, and does not age (`hasLiveSchedule` of derive.ts). */
 export const HAS_LIVE_SCHEDULE = (id: string): string => `EXISTS (SELECT 1 FROM schedule l WHERE l.session_id = ${id} AND l.status != 'ended')`;
+/** Whether a member left the organization, and has not been seen since. */
+export const hasLeft = (sql: Sql, member: string): boolean => sql.exec("SELECT 1 FROM departed WHERE member = ?", member).length > 0;
 /** Whether a thread's owner left the organization: nothing runs as them any more (`departed`, until they are seen again). */
 export const ownerLeft = (sql: Sql, sessionId: string): boolean => sql.exec("SELECT 1 FROM departed d JOIN session s ON s.owner = d.member WHERE s.id = ?", sessionId).length > 0;
 /** A thread's schedules that are not ended, oldest first. */
@@ -92,8 +94,7 @@ function actorOf(sql: Sql, by: string): Actor {
   if (by.startsWith("agent:")) return { id: by.slice(6), name: null, via: "agent", client: null } as Actor;
   if (!by.startsWith("user:")) return SYSTEM_ACTOR;
   const id = by.slice(5);
-  const name = sql.exec<{ owner_name: string | null }>("SELECT owner_name FROM session WHERE owner = ? AND owner_name IS NOT NULL LIMIT 1", id)[0]?.owner_name ?? null;
-  return { id, name, via: "app", client: null } as Actor;
+  return { id, name: nameOfMember(sql, id), via: "app", client: null } as Actor;
 }
 
 export function runObject(run: RunRec, s: Pick<ScheduleRec, "session_id" | "action">): ScheduleRun {

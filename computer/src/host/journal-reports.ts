@@ -13,7 +13,7 @@
 import { lstatSync } from 'node:fs';
 import { listJournals } from '../api/journal-dir.js';
 import { readJournalFile } from '../api/journal.js';
-import type { JournalReport } from '../protocol.js';
+import type { JournalReport } from '../gateway-protocol.js';
 
 /** A lister over `journals`; `epochOf` is the epoch the host holds for a session, when it is ahead of the file's. */
 export function journalReports(journals: string, epochOf: (sessionId: string) => number | undefined): () => JournalReport[] {

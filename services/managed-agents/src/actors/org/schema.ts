@@ -11,6 +11,7 @@ import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
 import { scheduleTables } from "./schedule-rows.js";
 import { surfaceTable } from "./surfaces.js";
+import { PRIVATE_DUE } from "./bot-state.js";
 import { HELD_DUE } from "./unattended.js";
 import { refusedInput, type ThreadIn } from "./derive.js";
 
@@ -146,6 +147,20 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addCheckIn,
   // Design 028 3.2: a bot's conversations, and its feed.
   addConversations,
+  // Design 028 3.2: where a thread that became a bot stood in its own log.
+  addBotFromSeq,
+  // Design 031 3.4: what each bot has used.
+  addBotUse,
+  // Design 031 1: what a bot is to others, and whom a thread acts as.
+  addBotState,
+  // Design 031 5: what a published bot asks its owner for, and which sessions asked.
+  addBotAsks,
+  // Design 031 7: the count of changes to what a published bot can use.
+  addGrantsRev,
+  // Design 031 7: where the events of a published bot's deleted threads stood, for the cursors that name them.
+  goneEvents,
+  // Design 031 4: what a published bot was asked to be, by which publishing it again finds it.
+  addPublishedWith,
 ];
 
 /**
@@ -245,6 +260,70 @@ export function addConversations(sql: Sql): void {
   // A bot's feed in order; and one session's part of it: a conversation's page, its newest row, and what goes with the session.
   sql.exec("CREATE INDEX IF NOT EXISTS bot_event_bot ON bot_event (bot, n)");
   sql.exec("CREATE INDEX IF NOT EXISTS bot_event_session ON bot_event (session_id, n)");
+}
+
+/**
+ * `session.bot_from_seq` (design 028 3.2), on a bot's row: the end of its own log when it became a bot, written once
+ * by `becomeBot`; null for a bot that was one from its start. Only when missing, so `completeFolded` may run it too.
+ */
+export function addBotFromSeq(sql: Sql): void {
+  if (!columnsOf(sql, "session").has("bot_from_seq")) sql.exec("ALTER TABLE session ADD COLUMN bot_from_seq INTEGER");
+}
+
+/**
+ * What a published bot asks its owner for (asks.ts). `owner_user`: under which of the owner's identities the edge found
+ * the connection; internal, so it is here and not in the need. It runs `addNeeds` first: a store from before the fold
+ * runs this step by its count and is only then given `need` (`completeFolded`).
+ */
+function addBotAsks(sql: Sql): void {
+  addNeeds(sql);
+  if (columnsOf(sql, "need").has("proposal")) return;
+  sql.exec("ALTER TABLE need ADD COLUMN proposal TEXT");
+  sql.exec("CREATE TABLE bot_ask (need_id TEXT NOT NULL, session_id TEXT NOT NULL, owner_user TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (need_id, session_id))");
+  sql.exec("CREATE INDEX bot_ask_session ON bot_ask (session_id)");
+}
+
+/** `session.grants_rev` (bot-grants.ts); and whose a connection is, is looked up when it is given. Only when missing, so `completeFolded` may run it too. */
+function addGrantsRev(sql: Sql): void {
+  if (!columnsOf(sql, "session").has("grants_rev")) sql.exec("ALTER TABLE session ADD COLUMN grants_rev INTEGER NOT NULL DEFAULT 0");
+  if (columnsOf(sql, "bot_ask").has("owner_user")) sql.exec("ALTER TABLE bot_ask DROP COLUMN owner_user");
+}
+
+/**
+ * `bot_event_gone` (bot-feed.ts `placeOf`): no content, only the place. Kept as `bot_event` is, for good: a client may
+ * come back with a cursor after any time, and a deleted thread leaves less than it took while it was there.
+ * `IF NOT EXISTS`, so `completeFolded` may run it too.
+ */
+function goneEvents(sql: Sql): void {
+  sql.exec("CREATE TABLE IF NOT EXISTS bot_event_gone (key TEXT PRIMARY KEY, bot TEXT NOT NULL, n INTEGER NOT NULL)");
+}
+
+/** `session.published_with` (publish.ts). Only when missing, so `completeFolded` may run it too. */
+function addPublishedWith(sql: Sql): void {
+  if (!columnsOf(sql, "session").has("published_with")) sql.exec("ALTER TABLE session ADD COLUMN published_with TEXT");
+}
+
+/**
+ * What each bot has been seen to do (design 031 3.4, bot-uses.ts), and `meta.uses_since`, when recording it began here.
+ * Not in the feed of rows clients sync. Only when missing, so `completeFolded` may run it too.
+ */
+function addBotUse(sql: Sql): void {
+  if (columnsOf(sql, "meta").has("uses_since")) return;
+  sql.exec("ALTER TABLE meta ADD COLUMN uses_since INTEGER");
+  sql.exec("UPDATE meta SET uses_since = ?", Date.now());
+  sql.exec(
+    `CREATE TABLE bot_use (bot TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, operation TEXT NOT NULL, label TEXT NOT NULL,
+       first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, PRIMARY KEY (bot, kind, id, operation))`,
+  );
+}
+
+/** A bot's state and a thread's subject (design 031 1). Bots shared until now are made private by an alarm, once (`privateBots`). */
+export function addBotState(sql: Sql): void {
+  const has = columnsOf(sql, "session");
+  if (has.has("subject")) return;
+  for (const column of ["subject TEXT", "bot_audience TEXT", "published_from TEXT", "opened_at INTEGER"]) sql.exec(`ALTER TABLE session ADD COLUMN ${column}`);
+  sql.exec("CREATE INDEX IF NOT EXISTS session_published_from ON session (published_from) WHERE published_from IS NOT NULL");
+  if (sql.exec("SELECT 1 FROM session WHERE bot = 1 LIMIT 1").length > 0) alarms.set(sql, PRIVATE_DUE, 0);
 }
 
 /** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */
@@ -402,6 +481,13 @@ export function completeFolded(sql: Sql): void {
   addBot(sql);
   addCheckIn(sql);
   addConversations(sql);
+  addBotFromSeq(sql);
+  addBotUse(sql);
+  addBotState(sql);
+  addBotAsks(sql);
+  addGrantsRev(sql);
+  goneEvents(sql);
+  addPublishedWith(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

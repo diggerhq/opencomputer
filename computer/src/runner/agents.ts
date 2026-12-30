@@ -12,31 +12,14 @@
 import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { randomUUID } from 'node:crypto';
-import { fmtDuration, fmtTokens } from './format.js';
+import { type Agent, AGENT_ICON as ICON, headline, heardOf, panelBlocks, started } from '../../contracts/slack/agents-panel.js';
 import type { TaskRecord } from './harness/types.js';
 import type { Target } from './segment.js';
 import { log } from '../log.js';
 
-type Status = 'running' | 'completed' | 'failed' | 'stopped';
-interface Agent {
-  id: string;
-  name: string;
-  type?: string;
-  background: boolean;
-  status: Status;
-  start: number;
-  end?: number;
-  doing?: string;
-  tools: number;
-  tokens: number;
-  result?: string;
-  stopping?: boolean;
-}
-
 /** Panels waiting on their buttons, by panel id (action ids are `a:<panel>:<verb>:<task>`). */
 export const panels = new Map<string, AgentsPanel>();
 
-const ICON: Record<Status, string> = { running: '⏳', completed: '✅', failed: '❌', stopped: '⏹' };
 const RENDER_MS = 2500;
 const TICK_MS = 5000;
 
@@ -87,40 +70,14 @@ export class AgentsPanel {
   /** Feeds one subagent record; false when it is about an agent this panel doesn't hold. */
   onEvent(e: TaskRecord): boolean {
     if (e.state === 'started') {
-      this.agents.set(e.id, {
-        id: e.id,
-        name: e.title || 'Agent',
-        type: e.agentType,
-        background: !!e.background,
-        status: 'running',
-        start: Date.now(),
-        tools: 0,
-        tokens: 0,
-      });
+      this.agents.set(e.id, started(e, Date.now()));
       this.render(true);
       this.ticker ??= setInterval(() => this.running ? this.render() : this.stopTicker(), TICK_MS);
       return true;
     }
     const a = this.agents.get(e.id);
     if (!a) return false;
-    if (e.background) a.background = true;
-    if (e.error) a.result ??= e.error;
-    if (e.state === 'progress') {
-      a.doing = e.doing || a.doing;
-      a.tools = e.tools ?? a.tools;
-      a.tokens = e.tokens ?? a.tokens;
-      this.render();
-      return true;
-    }
-    this.finish(a, e.state === 'done' ? 'completed' : e.state);
-    // A stopped agent's summary is just its description again.
-    if (e.result && e.result !== a.name) a.result = e.result;
-    if (e.durationMs !== undefined) {
-      a.tools = e.tools ?? a.tools;
-      a.tokens = e.tokens ?? a.tokens;
-      a.end = a.start + e.durationMs;
-    }
-    this.render(true);
+    this.render(heardOf(a, e, Date.now()).now);
     return true;
   }
 
@@ -133,13 +90,6 @@ export class AgentsPanel {
       await this.stop(taskId).catch((e) => log.warn('stopTask', e?.message ?? e));
     }
     if (verb === 'result') await this.openResult(a, triggerId);
-  }
-
-  private finish(a: Agent, s: Status) {
-    if (a.status !== 'running') return;
-    a.status = s;
-    a.end ??= Date.now();
-    a.doing = undefined;
   }
 
   private stopTicker() {
@@ -162,8 +112,9 @@ export class AgentsPanel {
   }
 
   private async send() {
-    const blocks = this.blocks();
-    const text = this.headline();
+    const all = [...this.agents.values()];
+    const blocks = panelBlocks(this.id, all, Date.now()) as KnownBlock[];
+    const text = headline(all);
     if (!this.ts) {
       const r = await this.client.chat.postMessage({
         channel: this.target.channel,
@@ -173,58 +124,6 @@ export class AgentsPanel {
       });
       this.ts = r.ts;
     } else await this.client.chat.update({ channel: this.target.channel, ts: this.ts, text, blocks });
-  }
-
-  private headline() {
-    const all = [...this.agents.values()];
-    const by = (s: Status) => all.filter((a) => a.status === s).length;
-    return [
-      `${all.length} subagent${all.length === 1 ? '' : 's'}`,
-      by('running') && `${by('running')} running`,
-      by('completed') && `${by('completed')} done`,
-      by('failed') && `${by('failed')} failed`,
-      by('stopped') && `${by('stopped')} stopped`,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-  }
-
-  private blocks(): KnownBlock[] {
-    const rows = [...this.agents.values()].slice(-45).map((a): KnownBlock => {
-      const meta = [a.type, a.background ? 'background' : undefined].filter(Boolean).join(' · ');
-      const stats = [
-        a.tools ? `${a.tools} tool${a.tools === 1 ? '' : 's'}` : undefined,
-        a.tokens ? `${fmtTokens(a.tokens)} tok` : undefined,
-        fmtDuration((a.end ?? Date.now()) - a.start),
-      ].filter(Boolean);
-      const line =
-        a.status === 'running'
-          ? [a.stopping ? 'stopping…' : a.doing, ...stats].filter(Boolean).join(' · ')
-          : [preview(a.result), ...stats].filter(Boolean).join(' · ');
-      const button =
-        a.status === 'running'
-          ? a.stopping
-            ? undefined
-            : { text: 'Stop', verb: 'stop', style: 'danger' as const }
-          : a.result
-            ? { text: 'Result', verb: 'result' }
-            : undefined;
-      return {
-        type: 'section',
-        text: { type: 'mrkdwn', text: clip(`${ICON[a.status]} *${esc(a.name)}*${meta ? `  _${esc(meta)}_` : ''}\n${esc(line)}`, 2900) },
-        ...(button
-          ? {
-              accessory: {
-                type: 'button',
-                text: { type: 'plain_text', text: button.text },
-                action_id: `a:${this.id}:${button.verb}:${a.id}`,
-                ...(button.style ? { style: button.style } : {}),
-              },
-            }
-          : {}),
-      };
-    });
-    return [{ type: 'context', elements: [{ type: 'mrkdwn', text: `*Subagents* · ${this.headline()}` }] }, ...rows];
   }
 
   private async openResult(a: Agent, triggerId: string) {
@@ -256,6 +155,3 @@ function clip(s: string | undefined, n: number): string | undefined;
 function clip(s: string | undefined, n: number) {
   return s && s.length > n ? s.slice(0, n - 1) + '…' : s;
 }
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-/** First line of a result, for the row. */
-const preview = (s?: string) => clip(s?.replace(/[*_`#>]/g, '').split('\n').find((l) => l.trim())?.trim(), 140);
