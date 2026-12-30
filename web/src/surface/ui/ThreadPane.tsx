@@ -43,8 +43,8 @@ import { BotAsks } from './publish/BotAsks'
 import { BotSettings } from './publish/BotSettings'
 import { BotSwitch } from './publish/BotSwitch'
 import { Publish } from './publish/PublishButton'
-import { useMayPublish } from './publish/use-may-publish'
-import { slackReturn } from './publish/slack-words'
+import { dropSlackReturn, slackReturn } from './publish/slack-words'
+import { isOwnBot, mayPublish } from './publish/who-sees'
 import { NoBox } from './publish/NoBox'
 import { usePeople } from './publish/people'
 import { TheirBot } from './publish/TheirBot'
@@ -220,7 +220,7 @@ function PublishedLine({ bot, at }: { bot: string; at: string }) {
 
 export function ThreadPane({ sid, settings: asSettings = false, sheet = false }: {
   sid: string
-  // A bot's Settings, in place of its chat. Any other thread has none, and shows itself.
+  // A bot's Settings, in place of its chat.
   settings?: boolean
   // On a phone, whether what is in the thread is slid in over the conversation.
   sheet?: boolean
@@ -313,17 +313,27 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
   }, [finished, ownerId, me, sid])
 
   // A bot of the reader's own, which has a Settings beside its chat.
-  const mine = !!thread && ownerId === me && visitor === null && (thread.bot || forLife(thread))
+  const mine = isOwnBot(thread, me, visitor)
   const face = mine && asSettings
-  // Slack's Allow page comes back to the bot's address: how it went is said in its Settings.
-  const fromSlack = mine && !face && !!slackReturn()
+  // Slack's Allow page comes back to the bot's address: how it went is said in its Settings, once.
+  const [back, setBack] = useState(slackReturn)
+  const backShown = useRef(false)
+  useEffect(dropSlackReturn, [])
   useEffect(() => {
-    if (fromSlack) surface.openSettings(sid, { replace: true })
-  }, [fromSlack, sid, surface])
-  const mayPublish = useMayPublish(thread)
+    if (!back || !mine) return
+    if (face) backShown.current = true
+    else if (backShown.current) setBack(null)
+    else surface.openSettings(sid, { replace: true })
+  }, [back, mine, face, sid, surface])
+  const publishable = useS((s) => mayPublish(thread, s.me, s.bots))
 
   // The reader's own chat with a teammate's bot, by its own link: the page is the bot's.
   const theirs = theirBotOf(rows, me, sid)
+  // Any other thread has no Settings: their address becomes its own.
+  const stray = asSettings && !!me && !!thread && !mine && !theirs
+  useEffect(() => {
+    if (stray) surface.leaveSettings(sid)
+  }, [stray, sid, surface])
   if ((!thread && missing) || theirs) {
     const none = (
       <div
@@ -550,7 +560,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
     return (
       <div className={IN} data-pane="thread">
         <PhoneFaceHead title="Settings" />
-        <BotSettings bot={thread} />
+        <BotSettings bot={thread} back={back} />
       </div>
     )
 
@@ -568,7 +578,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
           menu={menu}
           onDone={onDone}
           before={
-            mayPublish ? (
+            publishable ? (
               <Publish bot={thread}>
                 {(open) => (
                   <Button variant="ghost" phone="act" onClick={() => atOnce(open)}>
@@ -661,7 +671,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
             </Button>
           </Tip>
         )}
-        {mayPublish && !phone && (
+        {publishable && !phone && (
           <Publish bot={thread}>
             {(open) => (
               <Button variant="ghost" size="sm" onClick={open}>
@@ -676,7 +686,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
       </div>
       )}
       {face ? (
-        <BotSettings bot={thread} />
+        <BotSettings bot={thread} back={back} />
       ) : (
       <>
       {/* On a phone its name opens them. */}

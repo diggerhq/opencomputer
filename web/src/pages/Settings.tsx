@@ -88,7 +88,6 @@ function Organization() {
   const saveMutation = useMutation({
     mutationFn: (n: string) => updateOrg({ name: n }),
     onSuccess: (updated) => queryClient.setQueryData(['org'], updated),
-    onError: (e) => notifyError("Couldn't save organization settings.", e),
   })
 
   const loading =

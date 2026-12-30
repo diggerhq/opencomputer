@@ -286,7 +286,12 @@ export function demoPublish(o: {
     if (!m || !bot) return undefined
     const [, id, part, a, b] = m
     if (!part) {
-      if (method === 'PATCH') bots.set(id, { ...bot, audience: (body.audience as BotAudience | undefined) ?? bot.audience })
+      if (method === 'PATCH') {
+        if (body.name === 'refused') return refuse(503, 'unavailable', 'It could not be changed just now.')
+        bots.set(id, { ...bot, name: (body.name as string | undefined) ?? bot.name, audience: (body.audience as BotAudience | undefined) ?? bot.audience })
+        const row = rows.find((r) => r.kind === 'session' && r.id === id)
+        if (body.name && row) return ok(bots.get(id), [Object.assign(row, { title: body.name, version: next() })])
+      }
       if (method === 'DELETE' && bot.state === 'publishing') {
         bots.delete(id)
         return ok(undefined, [], [{ kind: 'session', id }])
@@ -321,6 +326,8 @@ export function demoPublish(o: {
       return ok({ grants, rev, ...(notice ? { notice } : {}) }, closes ? answered(rows.find((r) => r.id === need), next(), 0) : [])
     }
     if (part === 'slack') {
+      // Its owner's to read.
+      if (bot.maker !== ME) return refuse(404, 'not_found', 'There is no such bot.')
       if (method === 'POST') {
         if (!/^xoxe\.xox[bp]-[\w-]+$/.test(String(body.configurationToken))) return refuse(400, 'invalid_request', 'configurationToken is not valid.', { field: 'configurationToken' })
         slack = slackOf(asked.get('made') ?? 'awaiting_consent')

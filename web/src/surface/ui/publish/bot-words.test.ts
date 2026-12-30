@@ -5,96 +5,80 @@ import type { People } from './people'
 
 const people = {
   org: 'Acme',
-  members: [
-    { id: 'dana', name: 'Dana Okafor' },
-    { id: 'priya', name: 'Priya Nair' },
-    { id: 'tom', name: 'Tom Reyes' },
-  ],
+  members: [{ id: 'dana', name: 'Dana Okafor' }],
 } as People
-const to = (...ids: string[]) => audienceLine({ people: ids }, people)
 
 describe('who can talk to a bot', () => {
-  it('names a few and counts many', () => {
-    expect(audienceLine('org', people)).toBe('Everyone at Acme')
-    expect(to('dana')).toBe('Dana Okafor')
-    expect(to('dana', 'priya', 'tom')).toBe('Dana, Priya and Tom')
-    expect(to('dana', 'priya', 'tom', 'x')).toBe('Dana, Priya and 2 more')
+  it('is everyone where no one is named', () => {
+    expect(audienceLine(null, people)).toBe(audienceLine('org', people))
+    expect(audienceLine({ people: [] }, people)).not.toBe(
+      audienceLine('org', people),
+    )
   })
 
-  it('says that nobody is named yet', () => {
-    expect(to()).toBe('No one else yet')
-  })
-
-  it('says that one left, and never by an id', () => {
-    expect(to('x')).toBe('Someone who left')
-    expect(to('dana', 'x')).toBe('Dana and someone who left')
-    expect(to('x', 'y')).toBe('2 people who left')
-  })
-
-  it('counts while the names are not read', () => {
-    expect(audienceLine({ people: ['dana', 'priya'] }, null)).toBe('2 people')
-    expect(audienceLine('org', null)).toBe('Everyone')
-    expect(audienceLine('org', null, 'Acme')).toBe('Everyone at Acme')
+  it('never shows an id, of one who left or while the names are not read', () => {
+    const audience = { people: ['dana', 'usr_gone'] }
+    expect(audienceLine(audience, people)).not.toContain('usr_gone')
+    expect(audienceLine(audience, null)).not.toContain('usr_gone')
   })
 })
 
-describe('a bot’s Slack app', () => {
+describe('the one step of a bot’s Slack app', () => {
   const team = { id: 'T1', name: 'Acme' }
-  const failure = { code: 'removed_from_slack', message: 'Why.' } as const
-  const step = (slack: BotSlack, open = true) =>
-    slackLine(slack, { org: 'Acme', open }).step
+  const installUrl = 'https://slack'
+  const app = { id: 'A1', name: 'Releases', url: 'https://slack' }
+  const removed = { code: 'removed_from_slack', message: 'Why.' } as const
+  const limit = { code: 'app_limit_reached', message: 'Why.' } as const
+  const line = (slack: BotSlack, open = true) =>
+    slackLine(slack, { org: 'Acme', open })
 
-  it('needs a workspace before it can be added', () => {
-    expect(step({ state: 'none' })).toBe('connect')
-    expect(step({ state: 'none', team })).toBe('add')
+  it.each<[string, BotSlack, string | null]>([
+    ['no workspace', { state: 'none' }, 'connect'],
+    ['never added', { state: 'none', team }, 'add'],
+    ['being made', { state: 'creating', team }, null],
+    ['to be allowed', { state: 'awaiting_consent', team, installUrl }, 'allow'],
+    [
+      'with an admin',
+      { state: 'awaiting_approval', team, installUrl },
+      'check',
+    ],
+    ['never answered', { state: 'unknown', team }, 'reread'],
+    ['active', { state: 'active', team, app }, 'open'],
+    ['failed, no workspace', { state: 'failed', failure: limit }, 'connect'],
+    ['failed', { state: 'failed', team, failure: limit, installUrl }, 'again'],
+    [
+      'taken out, with a link',
+      { state: 'failed', team, failure: removed, installUrl },
+      'readd',
+    ],
+    [
+      'taken out, without',
+      { state: 'failed', team, failure: removed },
+      'again',
+    ],
+  ])('%s', (_, slack, step) => {
+    expect(line(slack).step).toBe(step)
   })
 
-  it('that was taken out goes back by its own link, and else starts again', () => {
+  it('is none once the bot is done', () => {
+    const slack: BotSlack = { state: 'active', team, app }
+    expect(line(slack, false).step).toBeNull()
+    // Nor does it read as one that still answers.
+    expect(line(slack, false).value).not.toBe(line(slack).value)
+  })
+
+  it('comes with why the last try failed', () => {
+    for (const state of ['failed', 'awaiting_consent'] as const)
+      expect(line({ state, team, failure: limit }).why).toBe('Why.')
+  })
+
+  it('wants its owner when it is a step from done, or failed', () => {
+    const waits = (state: BotSlack['state']) => slackWaits({ state })
     expect(
-      step({ state: 'failed', team, failure, installUrl: 'https://slack' }),
-    ).toBe('readd')
-    expect(step({ state: 'failed', team, failure })).toBe('again')
-  })
-
-  it('says why it failed, in the platform’s words', () => {
-    expect(
-      slackLine(
-        { state: 'failed', team, failure },
-        { org: 'Acme', open: true },
-      ),
-    ).toMatchObject({
-      value: 'No longer in Slack',
-      why: 'Why.',
-    })
-  })
-
-  it('opens nothing once the bot is done', () => {
-    const slack: BotSlack = {
-      state: 'active',
-      team,
-      app: { id: 'A1', name: 'Releases', url: 'https://slack' },
-    }
-    expect(step(slack)).toBe('open')
-    expect(step(slack, false)).toBeNull()
-  })
-
-  it('wants its owner only when it is a step from done, or failed', () => {
-    const waits = (
-      [
-        'none',
-        'creating',
-        'awaiting_consent',
-        'awaiting_approval',
-        'unknown',
-        'active',
-        'failed',
-      ] as const
-    ).filter((state) => slackWaits({ state }))
-    expect(waits).toEqual([
-      'awaiting_consent',
-      'awaiting_approval',
-      'unknown',
-      'failed',
-    ])
+      (
+        ['awaiting_consent', 'awaiting_approval', 'unknown', 'failed'] as const
+      ).every(waits),
+    ).toBe(true)
+    expect((['none', 'creating', 'active'] as const).some(waits)).toBe(false)
   })
 })

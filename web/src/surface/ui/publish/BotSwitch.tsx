@@ -1,9 +1,10 @@
-import { useS, useSurface } from '../../hooks'
-import { isUnfinished } from '../../store/bot-calls'
+import { useQuery } from '@tanstack/react-query'
+import { useS, useSurface, useThread } from '../../hooks'
 import { cn } from '@/lib/utils'
 import { slackWaits } from './bot-words'
-import { useBotSlack } from './use-bot-slack'
-import { useAsks } from './use-grants'
+import { useOpenAsks } from './use-ask'
+import { botSlackQuery } from './use-bot-slack'
+import { standingOf } from './who-sees'
 
 /** Something in a bot's Settings waits for its owner. */
 export const Waits = ({ className }: { className?: string }) => (
@@ -16,7 +17,7 @@ export const Waits = ({ className }: { className?: string }) => (
   </span>
 )
 
-/** The dot of a bot's Settings: an ask, or its Slack app. */
+/** The dot of a bot's Settings: an ask among its rows, or its Slack app. */
 export function BotWaits({
   bot,
   className,
@@ -24,19 +25,22 @@ export function BotWaits({
   bot: string
   className?: string
 }) {
+  const surface = useSurface()
+  const thread = useThread(bot)
   const about = useS((s) => s.bots[bot])
-  const asks = useAsks(bot)
-  if (about?.endedAt) return null
-  if (asks.length) return <Waits className={className} />
-  // Only a published one has an app to read.
-  return about?.state === 'published' && !isUnfinished(about) ? (
-    <SlackWaits bot={bot} className={className} />
+  const open = !!thread && standingOf(thread, about) === 'open'
+  const asks = useOpenAsks(bot)
+  // Read once: its Settings reads it again, into the same place, whenever that is open.
+  const { data: slack } = useQuery({
+    ...botSlackQuery(surface, bot),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    // Only a published one has an app.
+    enabled: open && about?.state === 'published',
+  })
+  return open && (asks.length || slackWaits(slack ?? null)) ? (
+    <Waits className={className} />
   ) : null
-}
-
-function SlackWaits({ bot, className }: { bot: string; className?: string }) {
-  const { slack } = useBotSlack(bot)
-  return slackWaits(slack) ? <Waits className={className} /> : null
 }
 
 const PART =

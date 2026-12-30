@@ -9,7 +9,7 @@ import { useAsk, type OpenAsk } from './use-ask'
 /** What a published bot waits for its owner's yes to use, as the first of the rows of what it can use. */
 export function AskRow({ open, name }: { open: OpenAsk; name: string }) {
   const field = useId()
-  const { ask, why, onDismiss } = open
+  const { ask, why, over } = open
   const { label, asked } = ask.proposal
   const {
     who,
@@ -18,11 +18,12 @@ export function AskRow({ open, name }: { open: OpenAsk; name: string }) {
     value,
     setValue,
     sending,
-    over,
     ready,
     yesLabel,
+    noLabel,
     yes,
     no,
+    dismiss,
   } = useAsk(open, name)
   return (
     <div
@@ -77,14 +78,14 @@ export function AskRow({ open, name }: { open: OpenAsk; name: string }) {
       </div>
       <div className="flex items-center gap-2">
         {over ? (
-          <SettingsAction onClick={onDismiss}>OK</SettingsAction>
+          <SettingsAction onClick={dismiss}>OK</SettingsAction>
         ) : (
           <>
             <Button size="sm" variant="outline" disabled={!ready} onClick={yes}>
               {yesLabel}
             </Button>
             <SettingsAction disabled={sending} onClick={no}>
-              No
+              {noLabel}
             </SettingsAction>
           </>
         )}

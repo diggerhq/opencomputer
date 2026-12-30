@@ -17,7 +17,7 @@ export function BotAsks({ bot }: { bot: ThreadView }) {
 
 function AskCard({ open, name }: { open: OpenAsk; name: string }) {
   const field = useId()
-  const { ask, why, onDismiss } = open
+  const { ask, why, over } = open
   const { label, kind, asked, audience, tools } = ask.proposal
   const {
     who,
@@ -26,11 +26,12 @@ function AskCard({ open, name }: { open: OpenAsk; name: string }) {
     value,
     setValue,
     sending,
-    over,
     ready,
     yesLabel,
+    noLabel,
     yes,
     no,
+    dismiss,
   } = useAsk(open, name)
   return (
     <section
@@ -100,7 +101,7 @@ function AskCard({ open, name }: { open: OpenAsk; name: string }) {
       ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
         {over ? (
-          <Button size="choice" variant="outline" onClick={onDismiss}>
+          <Button size="choice" variant="outline" onClick={dismiss}>
             OK
           </Button>
         ) : (
@@ -119,7 +120,7 @@ function AskCard({ open, name }: { open: OpenAsk; name: string }) {
               disabled={sending}
               onClick={no}
             >
-              No
+              {noLabel}
             </Button>
           </>
         )}

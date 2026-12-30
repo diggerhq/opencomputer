@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { SettingsAction, SettingsRow } from '@/components/settings'
 import { Button } from '@/components/ui/button'
@@ -9,17 +9,16 @@ import { AddToSlack } from './AddToSlack'
 import { Said, Value, ValueSkeleton } from './BotPage'
 import { Waits } from './BotSwitch'
 import { slackLine, slackWaits, type SlackStep } from './bot-words'
-import { dropSlackReturn, SLACK_APPS, slackReturn } from './slack-words'
+import { SLACK_APPS, type SlackReturn } from './slack-words'
 import { useBotSlack } from './use-bot-slack'
 
-/** A published bot's own Slack app: where it stands, and the one next step. */
+/** A published bot's own Slack app, to its owner: where it stands, and the one next step. */
 export function SlackRow({
   bot,
   name,
   org,
   open,
-  owner = false,
-  admin = false,
+  back,
 }: {
   bot: string
   name: string
@@ -27,9 +26,8 @@ export function SlackRow({
   org: string | undefined
   /** It still answers. */
   open: boolean
-  /** Its owner puts it in Slack; they and an organization admin take it out. */
-  owner?: boolean
-  admin?: boolean
+  /** How Slack's Allow page sent its reader back here, if it did. */
+  back: SlackReturn | null
 }) {
   const surface = useSurface()
   const app = useBotSlack(bot)
@@ -37,15 +35,11 @@ export function SlackRow({
   const [confirm, dialog] = useConfirm()
   const [adding, setAdding] = useState(false)
   const [told, setTold] = useState<{ gone: boolean; said: string } | null>(null)
-  // Slack's Allow page sends its reader back here. The link did nothing when it was used or too old.
-  const [back, setBack] = useState(slackReturn)
-  useEffect(dropSlackReturn, [])
+  const [allowed, setAllowed] = useState(false)
   // The dialog has done its part, or can do no more.
   if (adding && (slack?.state === 'active' || slack?.state === 'unknown'))
     setAdding(false)
 
-  // To one who can do nothing about it, only an app that is there.
-  if (!owner && slack?.state !== 'active') return null
   // Nothing was ever added, and nothing can be.
   if (!open && slack?.state === 'none') return null
   if (!slack)
@@ -86,7 +80,7 @@ export function SlackRow({
   const allow = () => {
     if (!link) return
     setTold(null)
-    setBack(null)
+    setAllowed(true)
     app.allow(link)
   }
 
@@ -143,7 +137,7 @@ export function SlackRow({
   }
   const step = line.step && open ? steps[line.step] : null
   const items: MenuItem[] =
-    slack.state === 'active' && (owner || admin)
+    slack.state === 'active'
       ? [{ label: 'Remove from Slack…', danger: true, onSelect: takeOut }]
       : slack.state === 'awaiting_consent'
         ? [{ label: 'Remove and start again…', onSelect: startAgain }]
@@ -159,7 +153,8 @@ export function SlackRow({
               ]
             : []
   const Act = step?.waits ? Button : SettingsAction
-  const spent = back?.reason === 'invalid_state' && !!link
+  // The link did nothing: it was used, or too old.
+  const spent = !allowed && back?.reason === 'invalid_state' && !!link
 
   return (
     <>

@@ -91,6 +91,7 @@ export function createSurface(o: SurfaceOptions) {
     canAttach: true,
     counts: NO_COUNTS,
     bots: {},
+    asks: {},
     convos: {},
     toasts: [],
     unmerged: {},
@@ -814,6 +815,10 @@ export function createSurface(o: SurfaceOptions) {
     // A bot's Settings, or its About.
     openSettings(sid: string, opt?: { replace?: boolean }) {
       go({ ...NOWHERE, thread: sid, settings: true }, opt)
+    },
+    // A thread that has no Settings, asked for by their address: the address becomes its own.
+    leaveSettings(sid: string) {
+      go({ ...NOWHERE, thread: sid }, { replace: true })
     },
     // Home, its box focused when `start`.
     openHome(start = false) {

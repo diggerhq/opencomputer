@@ -164,8 +164,8 @@ export function CopyAction({
 /**
  * A row with one line of text to edit in place: Cancel and Save appear while
  * it differs from what is saved, Enter saves, Escape puts it back, and
- * "Saved" shows for a moment. `onSave` rejects when it was not saved, having
- * said so; the text then stays.
+ * "Saved" shows for a moment once `onSave` resolves: when the server has it.
+ * What it rejects with is said under the text, which then stays.
  */
 export function SettingsTextRow({
   id,
@@ -178,24 +178,38 @@ export function SettingsTextRow({
   label: string
   value: string
   maxLength?: number
-  onSave: (value: string) => unknown
+  onSave: (value: string) => Promise<unknown>
 }) {
   // What is typed over the saved value; null = not edited (avoids an effect
   // to sync the field with what the server says).
   const [draft, setDraft] = useState<string | null>(null)
+  // What the server took, until `value` moves on from what it was then.
+  const [taken, setTaken] = useState<{ text: string; over: string } | null>(
+    null,
+  )
   const [saving, setSaving] = useState(false)
   const [saved, markSaved] = useTransientFlag(2000)
-  const text = draft ?? value
-  const changed = text.trim() !== '' && text !== value
+  const [refused, setRefused] = useState<string | null>(null)
+  if (taken && taken.over !== value) setTaken(null)
+  const now = taken?.over === value ? taken.text : value
+  const text = draft ?? now
+  const next = text.trim()
+  const changed = next !== '' && next !== now.trim()
 
+  const edit = (to: string | null) => {
+    setDraft(to)
+    setRefused(null)
+  }
   const save = async () => {
     setSaving(true)
+    setRefused(null)
     try {
-      await onSave(text)
+      await onSave(next)
+      setTaken({ text: next, over: value })
       setDraft(null)
       markSaved()
-    } catch {
-      // The caller said why; what was typed stays, to try again.
+    } catch (e) {
+      setRefused(e instanceof Error ? e.message : String(e))
     } finally {
       setSaving(false)
     }
@@ -210,7 +224,7 @@ export function SettingsTextRow({
           <>
             <SettingsAction
               type="button"
-              onClick={() => setDraft(null)}
+              onClick={() => edit(null)}
               disabled={saving}
             >
               Cancel
@@ -244,11 +258,24 @@ export function SettingsTextRow({
           id={id}
           value={text}
           maxLength={maxLength}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === 'Escape' && setDraft(null)}
+          // Not `disabled`, which would take the focus out of it.
+          readOnly={saving}
+          aria-invalid={!!refused}
+          aria-describedby={refused ? `${id}-refused` : undefined}
+          onChange={(e) => edit(e.target.value)}
+          onKeyDown={(e) => e.key === 'Escape' && !saving && edit(null)}
           className="max-w-80"
           autoComplete="off"
         />
+        {refused ? (
+          <p
+            id={`${id}-refused`}
+            role="alert"
+            className="text-destructive text-meta mt-1.5 text-pretty"
+          >
+            Not saved. {refused}
+          </p>
+        ) : null}
       </form>
     </SettingsRow>
   )

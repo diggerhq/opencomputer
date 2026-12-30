@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { BotGrant } from '@opencomputer/sdk/computer'
+import type { Bot, BotGrant } from '@opencomputer/sdk/computer'
 import { Select } from '@/components/form'
 import {
   CopyAction,
@@ -12,7 +12,7 @@ import {
 } from '@/components/settings'
 import { useIsPhone } from '../../phone/context'
 import { useS, useSurface } from '../../hooks'
-import { isUnfinished, publishedAs } from '../../store/bot-calls'
+import { publishedAs, whyNot } from '../../store/bot-calls'
 import type { ThreadView } from '../../store/views'
 import { agoInWords, useBotUses } from '../bot-uses'
 import { MenuButton } from '../MenuButton'
@@ -23,38 +23,91 @@ import { useConfirm } from '../use-confirm'
 import { AddAccount } from './AddAccount'
 import { AskRow } from './AskRow'
 import { AudienceDialog } from './AudienceDialog'
-import { BotPage, Said, Value, ValueSkeleton } from './BotPage'
+import { BotPage, Said, Value } from './BotPage'
 import { audienceLine } from './bot-words'
 import { iconOf } from './grant-icon'
 import { usePeople } from './people'
 import { Publish } from './PublishButton'
-import { keyOf, rightsLine } from './publish-form'
+import { keyOf, rightsLine, sentence } from './publish-form'
 import { SlackRow } from './SlackRow'
+import type { SlackReturn } from './slack-words'
 import { useOpenAsks } from './use-ask'
 import { useGrants, type Told } from './use-grants'
+import { standingOf } from './who-sees'
 import { WriteWarning } from './WriteWarning'
 
 const USED = 8
+// What the platform takes.
+const NAME_MAX = 200
 
-/** A bot's Settings, to its owner (design 033 4.2). */
-export function BotSettings({ bot }: { bot: ThreadView }) {
+/** A bot's Settings, to its owner (design 033 4.2). `back`: how Slack's Allow page sent them here, if it did. */
+export function BotSettings({
+  bot,
+  back,
+}: {
+  bot: ThreadView
+  back: SlackReturn | null
+}) {
+  const surface = useSurface()
   const about = useS((s) => s.bots[bot.id])
+  // Read again each time this opens: who can talk to it may have been changed from somewhere else.
+  const read = useQuery({
+    queryKey: ['surface', 'bot', bot.id],
+    queryFn: () => surface.readBot(bot.id),
+    refetchOnMount: 'always',
+    retry: false,
+  })
   const published = forLife(bot)
-  const half = isUnfinished(about)
-  const open = !bot.done && !about?.endedAt && !half
   const summary = bot.session.page?.summary
+  const standing = standingOf(bot, about)
+  const half = standing === 'half'
+  const open = standing === 'open'
   return (
     <BotPage
       name={bot.title}
       summary={summary ? <SummaryLead text={summary} /> : undefined}
     >
-      <Itself bot={bot} open={open} />
-      <Who bot={bot} published={published} half={half} open={open} />
-      {published ? <CanUse bot={bot} open={open} /> : <HasUsed bot={bot} />}
-      <End bot={bot} half={half} />
+      {about ? (
+        <>
+          <Itself bot={bot} open={open} />
+          <Who
+            bot={bot}
+            about={about}
+            published={published}
+            half={half}
+            open={open}
+            back={back}
+          />
+          {published ? <CanUse bot={bot} open={open} /> : <HasUsed bot={bot} />}
+          <End bot={bot} half={half} />
+        </>
+      ) : read.isFetching ? (
+        <Reading />
+      ) : (
+        <SettingsSection label="The bot">
+          <Unread again={() => void read.refetch()} />
+        </SettingsSection>
+      )}
     </BotPage>
   )
 }
+
+// Until it is known whether it is open, nothing is offered that a closed one would not have.
+const Reading = () => (
+  <>
+    <SettingsSection label="The bot">
+      <SettingsRowSkeleton />
+      <SettingsRowSkeleton />
+      <SettingsRowSkeleton />
+    </SettingsSection>
+    <SettingsSection title="Who can talk to it">
+      <SettingsRowSkeleton />
+    </SettingsSection>
+    <SettingsSection title="What it can use">
+      <SettingsRowSkeleton label={false} />
+    </SettingsSection>
+  </>
+)
 
 function Itself({ bot, open }: { bot: ThreadView; open: boolean }) {
   const surface = useSurface()
@@ -69,7 +122,12 @@ function Itself({ bot, open }: { bot: ThreadView; open: boolean }) {
           id="bot-name"
           label="Name"
           value={bot.title}
-          onSave={(name) => surface.rename(bot.id, name)}
+          maxLength={NAME_MAX}
+          onSave={(name) =>
+            surface.renameBot(bot.id, name).catch((e: unknown) => {
+              throw new Error(sentence(whyNot(e)))
+            })
+          }
         />
       ) : null}
       <SettingsRow
@@ -111,14 +169,18 @@ function Itself({ bot, open }: { bot: ThreadView; open: boolean }) {
 
 function Who({
   bot,
+  about,
   published,
   half,
   open,
+  back,
 }: {
   bot: ThreadView
+  about: Bot
   published: boolean
   half: boolean
   open: boolean
+  back: SlackReturn | null
 }) {
   return (
     <SettingsSection
@@ -127,9 +189,9 @@ function Who({
     >
       {published ? (
         <>
-          <Audience bot={bot} half={half} open={open} />
+          <Audience bot={bot} about={about} half={half} open={open} />
           {open ? <InTheApp bot={bot.id} /> : null}
-          {half ? null : <InSlack bot={bot} open={open} />}
+          {half ? null : <InSlack bot={bot} open={open} back={back} />}
         </>
       ) : (
         <Private bot={bot} open={open} />
@@ -141,12 +203,11 @@ function Who({
 function Private({ bot, open }: { bot: ThreadView; open: boolean }) {
   const surface = useSurface()
   const made = useS((s) => publishedAs(s.bots, bot.id))
-  const known = useS((s) => s.bots[bot.id]?.state === 'private')
   return (
     <SettingsRow
       label="People"
       action={
-        open && known && !made ? (
+        open && !made ? (
           <Publish bot={bot}>
             {(publish) => (
               <SettingsAction onClick={publish}>Publish…</SettingsAction>
@@ -170,39 +231,19 @@ function Private({ bot, open }: { bot: ThreadView; open: boolean }) {
 
 function Audience({
   bot,
+  about,
   half,
   open,
 }: {
   bot: ThreadView
+  about: Bot
   half: boolean
   open: boolean
 }) {
   const surface = useSurface()
   const people = usePeople()
-  const about = useS((s) => s.bots[bot.id])
   const { again } = useGrants(bot.id)
   const [changing, setChanging] = useState(false)
-  const read = useQuery({
-    queryKey: ['surface', 'bot', bot.id],
-    queryFn: () => surface.readBot(bot.id),
-    enabled: !about,
-    retry: false,
-  })
-  if (!about)
-    return (
-      <SettingsRow
-        label="People"
-        action={
-          read.isPending ? null : (
-            <SettingsAction onClick={() => void read.refetch()}>
-              Try again
-            </SettingsAction>
-          )
-        }
-      >
-        {read.isPending ? <ValueSkeleton /> : 'Could not be read'}
-      </SettingsRow>
-    )
   return (
     <SettingsRow
       label="People"
@@ -250,7 +291,15 @@ export function InTheApp({ bot }: { bot: string }) {
   )
 }
 
-function InSlack({ bot, open }: { bot: ThreadView; open: boolean }) {
+function InSlack({
+  bot,
+  open,
+  back,
+}: {
+  bot: ThreadView
+  open: boolean
+  back: SlackReturn | null
+}) {
   const people = usePeople()
   return (
     <SlackRow
@@ -258,7 +307,7 @@ function InSlack({ bot, open }: { bot: ThreadView; open: boolean }) {
       name={bot.title}
       org={people?.org}
       open={open}
-      owner
+      back={back}
     />
   )
 }
