@@ -80,6 +80,8 @@ export interface CiRouterDeps {
   appUrl: string;
   now(): number;
   log(level: "info" | "warn" | "error", event: string, fields: Record<string, unknown>): void;
+  /** False (CI_ON_COMPUTERS=off): no job or reject runner goes to the computer, which is never asked; overflow takes every job, free. */
+  onComputers?: boolean;
   /** Test seam: a new runner's name (unique). */
   runnerName?(location: "computer" | "overflow"): string;
 }
@@ -399,8 +401,8 @@ export class CiRouter {
       this.d.log("warn", "ci.eligibility_failed", { accountId: this.d.accountId, message: errText(error) });
       eligibility = { kind: "unknown" };
     }
-    let computer: ComputerView = { state: "waking" };
-    if (eligibility.kind === "eligible") computer = await this.d.computer.ciPrepare(true).catch((error): ComputerView => ({ state: "unavailable", reason: errText(error) }));
+    let computer: ComputerView = { state: this.d.onComputers === false ? "off" : "waking" };
+    if (eligibility.kind === "eligible" && computer.state !== "off") computer = await this.d.computer.ciPrepare(true).catch((error): ComputerView => ({ state: "unavailable", reason: errText(error) }));
     this.computerView = computer;
     const shared: PassState = { computer, hostFull: false, unsupported: new Map() };
     // Decisions are taken one job at a time, oldest first (the computer's slots are counted as they are
@@ -589,7 +591,8 @@ export class CiRouter {
       const supply = live.filter((r) => r.pool === pool).length;
       for (const job of jobs.slice(supply)) {
         let view = this.computerView;
-        if (view?.state !== "ready") view = this.computerView = await this.d.computer.ciPrepare(false).catch((error): ComputerView => ({ state: "unavailable", reason: errText(error) }));
+        if (this.d.onComputers === false) view = { state: "off" };
+        else if (view?.state !== "ready") view = this.computerView = await this.d.computer.ciPrepare(false).catch((error): ComputerView => ({ state: "unavailable", reason: errText(error) }));
         const placed = view.state === "ready" ? await this.placeOnComputer(job, "reject") : { reason: "the computer is not up" };
         if (placed !== "placed") {
           this.store.update(job.jobId, { state: "failed" });
@@ -606,7 +609,8 @@ export class CiRouter {
     // A personal account or a public repository has no runner of ours to take it; nor does a computer that is not up,
     // or one whose oc-ci is off (not Max, CI off: the marker removed it). There the check run alone says why.
     let reject = !!job.org && job.privateRepository && code !== "not_max" && code !== "ci_disabled";
-    if (reject) {
+    if (reject && this.d.onComputers === false) reject = false;
+    else if (reject) {
       const ready = computer?.state === "ready" ? computer : await this.d.computer.ciPrepare(false).catch(() => null);
       reject = ready?.state === "ready";
     }

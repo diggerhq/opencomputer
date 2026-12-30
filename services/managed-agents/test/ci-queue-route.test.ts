@@ -65,6 +65,15 @@ describe("route", () => {
     expect(route({ ...preparing, eligibility: { kind: "ineligible", code: "ci_disabled" } })).toEqual({ action: "fail", code: "ci_disabled" });
     expect(route({ ...preparing, eligibility: { kind: "unknown" } }).action).toBe("wait");
   });
+
+  it("CI off on computers (CI_ON_COMPUTERS=off) overflows free, even with a free slot and overflow off; refused, it waits then fails", () => {
+    const off = { ...base, computer: { state: "off" as const } };
+    expect(route(off)).toEqual({ action: "overflow", free: true });
+    expect(route({ ...off, eligibility: { kind: "eligible", overflow: true } })).toEqual({ action: "overflow", free: true });
+    expect(route({ ...off, overflowRefused: "no region took it" })).toEqual({ action: "wait", why: "overflow did not take it" });
+    expect(route({ ...off, overflowRefused: "no region took it", now: base.deadline })).toEqual({ action: "fail", code: "no_slot", detail: "no region took it" });
+    expect(route({ ...off, eligibility: { kind: "ineligible", code: "not_max" } })).toEqual({ action: "fail", code: "not_max" });
+  });
 });
 
 describe("eligibilityOf", () => {

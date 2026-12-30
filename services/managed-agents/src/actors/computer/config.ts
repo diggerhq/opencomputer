@@ -60,6 +60,8 @@ export interface ComputerEdgeEnv extends PreviewsEnv, ActorEnv, AttachmentsEnv {
   COMPUTER_UNPAID_TERMINATION?: string;
   /** The public origin the browser and Slack see (https://app.opencomputer.dev). */
   COMPUTER_PUBLIC_ORIGIN?: string;
+  /** "off": the host's CI marker stays off on every computer, so oc-ci runs no clones (the CI queue sends every job to overflow). */
+  CI_ON_COMPUTERS?: string;
   /** The public edge: runtime usage, managed model key provisioning. */
   OPENCOMPUTER_APP_URL?: string;
   /** Signs computer sessions' runtime usage, as it signs serverless agent sessions' (src/edge/runtime-usage.ts). */
