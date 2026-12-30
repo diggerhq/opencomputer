@@ -200,25 +200,25 @@ export function demoPublish(o: {
     labels.set('repository:103', 'acme/billing')
     rows.push({
       kind: 'need', id: need, version: 1, sessionId: PUBLISHED, state: 'open', turnId: null, atSeq: null, atCall: null, what: 'Let Releases read acme/billing?',
-      options: [{ label: 'Yes, it can read it' }, { label: 'No' }], recommend: null, holds: null, answer: null, answeredBy: null, answeredAt: null, createdAt: iso(now - 10 * 60_000),
+      options: [{ label: 'Allow' }, { label: 'No' }], recommend: null, holds: null, answer: null, answeredBy: null, answeredAt: null, createdAt: iso(now - 10 * 60_000),
       proposal: { kind: 'repository', id: '103', name: 'acme/billing', label: 'acme/billing', rights: 'read', audience: 'org', asked: { sessionId: 'cs_demo0relschat00', reason: 'to see whether the billing fix is in 3.11', at: iso(now - 10 * 60_000) } },
     } as unknown as Row)
     if (asked.get('ask') === 'tools') {
       const row = rows[rows.length - 1] as unknown as { what: string; options: object[]; proposal: object }
       const tools = ['list_issues', 'get_issue', 'search_issues', 'create_comment', 'list_releases'].map((name) => ({ name, digest: 'demo' }))
       labels.set('connection:conn_tracker', 'Tracker as Igor')
-      Object.assign(row, { what: 'Let Releases use Tracker as Igor?', options: [{ label: 'Yes, it can use it' }, { label: 'No' }] })
+      Object.assign(row, { what: 'Let Releases use Tracker as Igor?', options: [{ label: 'Allow' }, { label: 'No' }] })
       Object.assign(row.proposal, { kind: 'connection', id: 'conn_tracker', name: 'Tracker', label: 'Tracker as Igor', rights: 'use', tools })
     }
     if (asked.get('ask') === 'write') {
       const row = rows[rows.length - 1] as unknown as { proposal: object }
-      Object.assign(row, { what: "Let Releases push to acme/billing, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.", options: [{ label: 'Yes, it can write to it' }, { label: 'No' }] })
+      Object.assign(row, { what: "Let Releases push to acme/billing, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.", options: [{ label: 'Allow' }, { label: 'No' }] })
       Object.assign(row.proposal, { rights: 'write' })
     }
     if (asked.get('ask') === 'secret') {
       const row = rows[rows.length - 1] as unknown as { proposal: object }
       labels.set('secret:STRIPE_KEY', 'STRIPE_KEY')
-      Object.assign(row, { what: 'Releases asks you for the secret STRIPE_KEY. Anyone who can talk to it can get the value out of it, so give it one made for this bot, which reaches no more than it needs.', options: [{ label: 'Give it a value' }, { label: 'No' }] })
+      Object.assign(row, { what: 'Releases asks you for the secret STRIPE_KEY. Anyone who can talk to it can get the value out of it, so give it one made for this bot, which reaches no more than it needs.', options: [{ label: 'Give it' }, { label: 'No' }] })
       Object.assign(row.proposal, { kind: 'secret', id: 'STRIPE_KEY', name: 'STRIPE_KEY', label: 'STRIPE_KEY', rights: 'use' })
     }
     if (asked.get('ask') === 'schedule') {
