@@ -30,6 +30,7 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
   const { dark, setDark } = useTheme()
   const list = useKeptScroll('threads', (el) => el.querySelector('[data-slot="surface-list"]'))
   const name = surface.host.name ?? ''
+  const uiDate = surface.host.app?.uiDate
   const pane = useRef<HTMLDivElement>(null)
   // Search, opened from it, has the focus while it is there.
   usePaneFocus(pane, useS((s) => s.loc.pane === 'threads'))
@@ -48,7 +49,10 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
             (name && (
               <span className="flex min-w-0 items-center gap-2">
                 <span className="bg-pressed text-foreground flex size-6 flex-none items-center justify-center rounded-full text-xs font-medium">{name[0].toUpperCase()}</span>
-                <span className="truncate">{name}</span>
+                <span className="min-w-0">
+                  <span className="block truncate">{name}</span>
+                  {uiDate && <span className="text-faint block truncate text-xs">UI of {uiDate.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>}
+                </span>
               </span>
             ))}
           {offline && <span className="text-faint ml-1">Offline</span>}

@@ -19,6 +19,8 @@ final class SurfaceViewController: CAPBridgeViewController {
     private var watching: NSKeyValueObservation?
 
     override func capacitorDidLoad() {
+        // First: it says which bundle the page is of.
+        bridge?.registerPluginInstance(UiUpdatesPlugin())
         // The system's own swipe back from the edge, over the pages the surface puts in the history.
         webView?.allowsBackForwardNavigationGestures = true
         watching = webView?.observe(\.underPageBackgroundColor, options: [.new]) { view, _ in
@@ -26,4 +28,7 @@ final class SurfaceViewController: CAPBridgeViewController {
             DispatchQueue.main.async { Ground.shared.color = color }
         }
     }
+
+    /// Capacitor would serve a directory that a page once named to its own WebView plugin.
+    override func updateAppLocationIfNeeded() {}
 }

@@ -1,5 +1,5 @@
 // Lays out the surface's desktop build (web/dist-desktop) as a UI bundle (spec
-// section 24.1, "Updates"; work 186), for the app and for the edge.
+// section 24.1, "Updates"; work 186), for the Mac app, the phone app and the edge.
 //
 //   node scripts/ui-bundle.mjs <surface build> <out dir>
 //
@@ -38,8 +38,9 @@ export function layOut(surface, dir) {
     }
   }
   walk(dir)
-  const { needs } = JSON.parse(readFileSync(join(here, '../../web/desktop-shell.json'), 'utf8'))
-  const manifest = { version: commitTime(), shell: needs, files }
+  // Each shell counts its own bridge: `shell` is the Mac app's number, `phone` the phone app's.
+  const { needs, phone } = JSON.parse(readFileSync(join(here, '../../web/desktop-shell.json'), 'utf8'))
+  const manifest = { version: commitTime(), shell: needs, phone, files }
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
   return manifest
 }
@@ -57,5 +58,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   for (const [path, hash] of Object.entries(m.files)) cpSync(join(tmp, path), join(out, 'files', `${hash}.txt`))
   cpSync(join(tmp, 'manifest.json'), join(out, 'manifest.json'))
   rmSync(tmp, { recursive: true, force: true })
-  console.log(`UI bundle ${m.version}: ${Object.keys(m.files).length} files, for shell API ${m.shell} and up`)
+  console.log(`UI bundle ${m.version}: ${Object.keys(m.files).length} files, for shell API ${m.shell} and up, on a phone ${m.phone}`)
 }

@@ -26,18 +26,16 @@ document.documentElement.classList.toggle(
 
 const phone = !!(window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
 
-async function host(): Promise<Host | { signIn: () => Promise<void> }> {
+async function host(): Promise<Host | { signIn: () => Promise<void>; up: () => void }> {
   if (window.oc) return (await import('./host-desktop')).desktopHost(window.oc)
   if (phone) {
     const m = await import('./host-mobile')
     m.fitShell()
     // VITE_OC_DEMO: a build that shows recorded data in the real shell, to try its feel without an account.
-    if (!import.meta.env.VITE_OC_DEMO) return (await m.mobileHost()) ?? { signIn: m.signIn }
+    if (!import.meta.env.VITE_OC_DEMO) return (await m.mobileHost()) ?? { signIn: m.signIn, up: m.up }
+    return { ...(await import('./host-demo')).demoHost({ base: '', platform: 'mobile' }), ...(await m.uiShell()) }
   }
-  return (await import('./host-demo')).demoHost({
-    base: '',
-    platform: phone ? 'mobile' : 'desktop',
-  })
+  return (await import('./host-demo')).demoHost({ base: '', platform: 'desktop' })
 }
 
 // The dashboard gives the web tab its query client; the desktop has its own.
@@ -49,7 +47,7 @@ void host().then(
     root.render(
       <StrictMode>
         {'signIn' in h ? (
-          <SignIn signIn={h.signIn} />
+          <SignIn signIn={h.signIn} up={h.up} />
         ) : (
           <QueryClientProvider client={queries}>
             <Surface host={h} />
@@ -58,8 +56,10 @@ void host().then(
         )}
       </StrictMode>,
     ),
-  (e) => {
+  async (e) => {
     if (!phone) throw e
-    root.render(<Unreachable />)
+    // Without the network the page is as it should be; after anything else, the shell may go back to the one before.
+    const m = await import('./host-mobile').catch(() => null)
+    root.render(<Unreachable up={m && e instanceof m.NoAnswer ? m.up : undefined} />)
   },
 )

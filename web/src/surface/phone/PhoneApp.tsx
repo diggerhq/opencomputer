@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { X } from 'lucide-react'
 import type { NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
@@ -60,6 +60,7 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
             <Button variant="ghost" size="icon-touch" className="[&_svg]:size-[1.125rem]" aria-label="Threads" onClick={() => surface.openPane('threads')}>
               {I.side}
             </Button>
+            <Outdated />
           </header>
           <div className="relative min-h-0 flex-1">{ready && (loc.scheduled ? <Scheduled /> : <PhoneHome />)}</div>
           {/* Being answered, a question has the screen: the rest steps back, and a tap on it leaves. */}
@@ -77,6 +78,14 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
       </div>
     </PhoneContext.Provider>
   )
+}
+
+// The app is too old to take the newest UI: only the person can do something about that.
+function Outdated() {
+  const { host } = useSurface()
+  const [outdated, setOutdated] = useState(false)
+  useEffect(() => host.app?.outdated(setOutdated), [host])
+  return outdated && <p className="text-muted-foreground text-meta min-w-0 flex-1 px-2 text-balance">This app is out of date. Install the new one to keep it working.</p>
 }
 
 // The question of home taken up in the box, while it is still open and not answered a moment ago.

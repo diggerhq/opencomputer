@@ -1,7 +1,8 @@
 name: Mobile
 
-# The iPhone app (mobile/): an unsigned archive as the check, and on main the
-# same archive signed and uploaded to TestFlight (mobile/README.md, "TestFlight").
+# The phone app (mobile/): unit tests of what keeps its UI current, on both platforms, a debug
+# build for Android, and an unsigned iPhone archive as the check. On main the same archive is
+# signed and uploaded to TestFlight (mobile/README.md, "TestFlight").
 
 on:
   pull_request:
@@ -13,7 +14,6 @@ on:
     paths:
       - mobile/**
       - .github/workflows/mobile.yml
-  # To ship a change made only in web/.
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Capacitor's CLI needs 24.
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            mobile/package-lock.json
+            sdks/typescript/package-lock.json
+            web/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Dependencies
+        run: |
+          (cd mobile && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd web && npm ci --no-audit --no-fund) & c=$!
+          wait $a; wait $b; wait $c
+      - name: The surface's desktop bundle
+        working-directory: web
+        run: npm run build:desktop
+      - name: Into the Android project
+        working-directory: mobile
+        run: npm run bundle && npx cap sync android
+      - name: Unit tests and a debug build
+        working-directory: mobile/android
+        run: ./gradlew :app:testDebugUnitTest assembleDebug
+
   archive:
     name: iPhone archive
     # Apple takes uploads built with Xcode 26 or later, the default on this image.
@@ -40,6 +76,9 @@ jobs:
             mobile/package-lock.json
             sdks/typescript/package-lock.json
             web/package-lock.json
+      - name: Unit tests
+        working-directory: mobile/ios/UiBundles
+        run: swift test
       - name: Dependencies
         run: |
           (cd mobile && npm ci --no-audit --no-fund) & a=$!

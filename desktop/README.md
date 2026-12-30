@@ -128,6 +128,8 @@ are meant to ship.
     fetches one. The private half is in the deploy's secrets, not here.
   - A page says `ready` once it has drawn. One that breaks before that is
     dropped for the one before, and not tried again.
+  - The phone app takes the same bundle (`mobile/README.md`), and has its own
+    number in the manifest, `phone`.
   - Going back is a revert on `main`: apps only take a newer version, so
     rolling the Worker back does not change them.
 

@@ -130,7 +130,9 @@ describe('a bundle whose page never comes up', () => {
   })
 })
 
-test('web/ does not ask for more than the shell beside it has', () => {
-  const { needs } = JSON.parse(readFileSync(join(__dirname, '../../../web/desktop-shell.json'), 'utf8')) as { needs: number }
+test('web/ does not ask for more than the shells beside it have', () => {
+  const read = (path: string) => readFileSync(join(__dirname, '../../..', path), 'utf8')
+  const { needs, phone } = JSON.parse(read('web/desktop-shell.json')) as { needs: number; phone: number }
   expect(needs).toBeLessThanOrEqual(SHELL_API)
+  expect(phone).toBeLessThanOrEqual(Number(/shell: (\d+)/.exec(read('mobile/capacitor.config.ts'))![1]))
 })
