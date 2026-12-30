@@ -527,10 +527,19 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
 // start from. There with no bots too, as that is where a person finds out that there can be one: it then says what a
 // bot is, and its "+" shows without the pointer.
 function BotsLabel({ none }: { none: boolean }) {
+  const surface = useSurface()
+  const on = useS((s) => s.loc.bots)
   const [making, setMaking] = useState(false)
   const label = (
     <div className={cn(SEC, 'group/sec relative')}>
-      Bots
+      {/* The way to the page of them. No `data-nav`: J and K go through threads. */}
+      <Pressable
+        aria-current={on ? 'page' : undefined}
+        className={cn('relative -mx-1.5 -my-0.5 rounded px-1.5 py-0.5 transition-colors phone:after:absolute phone:after:-inset-x-2.5 phone:after:-inset-y-3', on ? 'bg-row-selected text-strong' : 'hover:text-foreground')}
+        onClick={() => surface.openBots()}
+      >
+        Bots
+      </Pressable>
       <Hint label="New bot">
         <Button
           variant="ghost"

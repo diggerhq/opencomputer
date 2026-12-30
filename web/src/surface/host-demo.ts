@@ -6,7 +6,7 @@ import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
 import { demoActor } from './demo-actor'
 import { demoBot, type DemoBot } from './demo-bot'
-import { demoPeople } from './demo-publish'
+import { demoPeople, demoTeamCards } from './demo-publish'
 import { demoSchedules, type DemoSchedules } from './demo-schedules'
 import { playTurn, type DemoTurn } from './demo-turn'
 import { rank, wordsOf } from './ui/find-text'
@@ -198,6 +198,11 @@ function reply(path: string, empty: boolean): Response {
         : { ...feed, from: after, to: after, rows: [], gone: [] },
     )
   }
+  if (url.pathname === '/bots/cards') {
+    const list = new URLSearchParams(location.search).get('list')
+    if (list === 'failed') return json(503, { error: { code: 'unavailable', message: 'The bots could not be read just now.' } })
+    if (!bots) return json(200, { cards: list ? demoTeamCards(list) : [], nextCursor: null })
+  }
   const known = bots?.api('GET', url, {}, actor.next)
   if (known) return json(known.status, known.body)
   const added = (after === null ? schedules?.read(url.pathname) : undefined) ?? bots?.read(url)
@@ -245,6 +250,8 @@ function sharedRead(path: string): Promise<Response> | null {
 
 function read(path: string, empty: boolean): Promise<Response> {
   const url = new URL(path, 'http://demo')
+  // Never answered: the page of bots as it is until its cards come.
+  if (url.pathname === '/bots/cards' && new URLSearchParams(location.search).get('list') === 'loading') return new Promise(() => {})
   const log = long
   if (!log || url.pathname !== `/sessions/${log.sid}/events`)
     return Promise.resolve(reply(path, empty))

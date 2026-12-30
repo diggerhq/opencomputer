@@ -24,6 +24,8 @@ export type Location = {
   start: boolean
   // The person's schedules (`/scheduled`, design 027 4.3), in home's place.
   scheduled: boolean
+  // The bots a person has and may talk to (`/bots`, design 033 3), in home's place.
+  bots: boolean
   // On a phone, what is over the place: the list of threads, what is in the open one, or search (`?pane=`).
   pane: Pane | null
 }
@@ -161,5 +163,9 @@ export const NOWHERE: Location = {
   result: null,
   start: false,
   scheduled: false,
+  bots: false,
   pane: null,
 }
+
+/** Home itself, rather than a thread or a page in its place. */
+export const atHome = (l: Location): boolean => !l.thread && !l.scheduled && !l.bots

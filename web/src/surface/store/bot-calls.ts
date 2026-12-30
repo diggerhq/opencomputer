@@ -1,5 +1,5 @@
 import type { StoreApi } from 'zustand/vanilla'
-import { Refused, type Bot, type BotAudience, type Client, type PublishBotBody, type Row } from '@opencomputer/sdk/computer'
+import { Refused, type Bot, type BotAudience, type BotCard, type Client, type PublishBotBody, type Row } from '@opencomputer/sdk/computer'
 import { sayFailure } from './failure-text'
 import type { State } from './surface-state'
 
@@ -38,6 +38,17 @@ export function botCalls({ client, store, addUnder }: { client: Client; store: S
       } catch {
         // Offline, or a server without bots: nothing here depends on it being known.
       }
+    },
+    /** The cards of every published bot the person may talk to, their own among them. */
+    async readCards(): Promise<BotCard[]> {
+      const cards: BotCard[] = []
+      let cursor: string | undefined
+      do {
+        const page = await client.bots.cards({ limit: 100, cursor })
+        cards.push(...page.cards)
+        cursor = page.nextCursor ?? undefined
+      } while (cursor)
+      return cards
     },
     /** One of the person's bots; null when the server has none for them. Throws when it could not be asked. */
     async readBot(id: string): Promise<Bot | null> {
