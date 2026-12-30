@@ -1465,6 +1465,7 @@ describe("what a session does with repositories", () => {
 /** Design 031 3.2, at the host's socket: the only place these are refused, as the host takes what it is given. */
 describe("what a published bot's session is handed", () => {
   const [BOTS, PERSONS] = ["cs_keys000000000b0t", "cs_keys00000000pers"] as const;
+  const OWNER = "usr_01owner";
   const joined = async (org: string, subjectOf: (id: string) => unknown = () => ({ kind: "bot", bot: "bot_a" }), features?: string[]) => {
     const { stub } = await computer(org);
     const mints: any[] = [];
@@ -1472,7 +1473,7 @@ describe("what a published bot's session is handed", () => {
     const listed = [{ id: 101, fullName: "acme/api", installationId: 1 }, { id: 102, fullName: "acme/web", installationId: 1 }];
     await inside(stub, (instance) => {
       const had = instance.actors.org();
-      instance.actors.org = () => ({ ...had, recordUses: async () => undefined, subjectOf: async (id: string) => subjectOf(id) });
+      instance.actors.org = () => ({ ...had, recordUses: async () => undefined, subjectOf: async (id: string) => subjectOf(id), ownerOfBot: async () => OWNER });
       instance.account = () => ({
         botConnections: async () => [],
         listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
@@ -1867,7 +1868,7 @@ describe("what a published bot's session is handed", () => {
     }
   });
 
-  it("is the organization's own model route, whoever owns the bot, and not its owner's secrets", async () => {
+  it("is the organization's own model route where it has one, and not its owner's seat", async () => {
     const { stub } = await joined("org_bot_model");
     await inside(stub, async (instance, state) => {
       const session = { key: "api:bot", kind: "api", owner: { slackUserId: "U0OWNER" }, model: "claude-opus-5-6" };
@@ -1880,16 +1881,18 @@ describe("what a published bot's session is handed", () => {
       instance.setting("accountId") ?? instance.set("accountId", "org_bot_model");
       instance.knownPlan = async () => ({ plan: "pro", known: true });
       const asked: unknown[] = [];
-      instance.managedModel = async (_key: unknown, orgKey: unknown) => (asked.push(orgKey), { credentials: {}, fallback: false, route: { mode: "profile", profile: orgKey ? "anthropic-key" : "openrouter", vars: { token: "x" }, key: "k" } });
+      instance.managedModel = async (_key: unknown, orgKey: unknown) => (asked.push(orgKey), { credentials: {}, fallback: false, route: { mode: "profile", profile: "openrouter", vars: { token: "x" }, key: "k" } });
+      seats(instance, { [OWNER]: { claude: "ok", codex: "ok" } });
+      instance.access.agents.view = () => ({ subscriptions: { claude: null, codex: null } });
 
       // Nothing connected: the platform's models. Then what the organization connected, a subscription like a key.
       // By the way every turn takes, which is where a bot's leaves a person's.
       expect(await instance.wiredRoute(session)).toMatchObject({ model: { profile: "openrouter" } });
       kinds.anthropic = "subscription";
-      expect(await instance.routeBot(session)).not.toHaveProperty("refused");
+      expect(await instance.routeBot(session)).toMatchObject({ model: { vars: { token: "anthropic-value" } } });
       kinds.anthropic = "api_key";
-      expect(await instance.routeBot(session)).not.toHaveProperty("refused");
-      expect(asked).toEqual([null, "anthropic-value", "anthropic-value"]);
+      expect(await instance.routeBot(session)).toMatchObject({ model: { vars: { token: "anthropic-value" } } });
+      expect(asked).toEqual([null]);
       expect(sent.map((f) => [f.t, f.sessionKey])).toEqual(Array(3).fill(["model", "api:bot"]));
 
       // On a host that runs either, so that nothing is connected is what is refused.
@@ -1898,7 +1901,7 @@ describe("what a published bot's session is handed", () => {
       const gpt = { ...session, model: "gpt-6.3-astra" };
       const { harness } = instance.access.models;
       instance.access.models.harness = () => "codex";
-      expect(await instance.routeBot(gpt)).toMatchObject({ refused: true, error: { status: 403, message: expect.stringMatching(/ChatGPT plan or an OpenAI API key/) } });
+      expect(await instance.routeBot(gpt)).toMatchObject({ refused: true, error: { status: 403, message: expect.stringMatching(/ChatGPT plan or OpenAI API key/) } });
       kinds.openai = "subscription";
       expect(await instance.routeBot(gpt)).toMatchObject({ model: { profile: "chatgpt", vars: { accountId: "acct" } } });
       kinds.openai = "api_key";
@@ -1908,7 +1911,7 @@ describe("what a published bot's session is handed", () => {
 
       // Where billing refuses the organization, either lets a bot run, as it does a person's thread.
       instance.admission = async () => ({ deliver: false });
-      const admitted = (bot: string | null) => instance.admitSpend({ sessionId: "cs_bot", originType: "api", bot });
+      const admitted = (bot: string | null) => instance.admitSpend({ sessionId: BOTS, key: "api:bot", model: session.model, originType: "api", bot });
       kinds.openai = kinds.anthropic = "subscription";
       expect([await admitted("cs_b"), await admitted(null)]).toEqual([true, true]);
       delete kinds.openai;
@@ -1922,6 +1925,94 @@ describe("what a published bot's session is handed", () => {
       expect(sent).toHaveLength(3);
 
       expect(instance.liveSessions().map((s: { key: string }) => s.key)).not.toContain("api:bot");
+    });
+  });
+
+  // Model access as the hosted build has it: whose plans there are, by member, and the seat each is served from.
+  const seats = (instance: any, plans: Record<string, Partial<Record<"claude" | "codex", string>>>) => {
+    const asked: string[] = [];
+    let harness = "claude";
+    const { models, agents } = instance.access;
+    instance.userOf = (member: string) => (member.startsWith("usr_") ? member.replace("usr_", "user_") : null);
+    agents.view = (user: string) => {
+      const has = plans[user.replace("user_", "usr_")] ?? {};
+      return { subscriptions: { claude: has.claude ? { health: has.claude } : null, codex: has.codex ? { health: has.codex } : null } };
+    };
+    models.setHarness = (_key: string, h: string) => void (harness = h);
+    models.harness = () => harness;
+    models.noteSent = () => undefined;
+    models.forDelivery = async (_session: unknown, poster: string) => {
+      asked.push(poster);
+      return { reason: "subscription", route: { mode: "profile", profile: harness === "codex" ? "chatgpt" : "claude-oauth", vars: { token: `${poster}-${harness}` }, key: "s", owner: poster } };
+    };
+    return asked;
+  };
+
+  it.each([
+    ["claude", "claude-opus-5-6", "anthropic"],
+    ["codex", "gpt-6.3-astra", "openai"],
+  ] as const)("is, on %s, the organization's plan, then its owner's, then the platform's, and never a speaker's", async (harness, model, provider) => {
+    const { stub } = await joined(`org_bot_plans_${harness}`);
+    await inside(stub, async (instance) => {
+      const SPEAKER = "usr_01speaker";
+      const session = { key: "api:bot", kind: "api", owner: { slackUserId: "U0SPEAKER", userId: SPEAKER }, model };
+      const plans: Record<string, Partial<Record<"claude" | "codex", string>>> = { [SPEAKER]: { claude: "ok", codex: "ok" } };
+      const asked = seats(instance, plans);
+      instance.send = () => true;
+      instance.setting("accountId") ?? instance.put("accountId", "org_bot_plans");
+      instance.knownPlan = async () => ({ plan: "pro", known: true });
+      const host = instance.liveHost();
+      instance.liveHost = () => ({ ...host, profiles: [{ name: "claude-oauth", harness: "claude" }, { name: "chatgpt", harness: "codex" }] });
+      instance.managedModel = async () => ({ route: { mode: "profile", profile: "openrouter", vars: { token: "platform" }, key: "k" } });
+      let organization = true;
+      instance.fallbacks.serving = async (p: string) => (organization && p === provider ? { id: "f", value: "sk-ant-oat01-org", kind: "subscription", position: 0 } : undefined);
+      instance.fallbacks.servingCodex = async () => (organization ? { id: "f", token: "sk-ant-oat01-org", accountId: "acct" } : undefined);
+      let credits = true;
+      instance.admission = async () => ({ deliver: credits });
+      const row = { sessionId: BOTS, key: "api:bot", model, originType: "api", bot: "bot_a" };
+      // The token its models run on, whose seat the platform keeps for it, and whether it runs with no credits left.
+      const now = async () => {
+        const routed = await instance.wiredRoute(session, SPEAKER, "U0SPEAKER");
+        const seat = instance.modelSession("api:bot")?.ownerId ?? null;
+        credits = false;
+        const without = (await instance.admitSpend(row)) === true;
+        credits = true;
+        return [routed.model?.vars.token ?? "refused", seat, without];
+      };
+      const seat = `web:${OWNER.replace("usr_", "user_")}`;
+      const platform = harness === "claude" ? "platform" : "refused";
+
+      plans[OWNER] = { [harness]: "ok" };
+      expect(await now()).toEqual(["sk-ant-oat01-org", null, true]);
+      expect(asked).toEqual([]);
+      // The organization's is at its limit, or gone.
+      organization = false;
+      expect(await now()).toEqual([`${seat}-${harness}`, seat, true]);
+      organization = true;
+      expect(await now()).toEqual(["sk-ant-oat01-org", null, true]);
+      organization = false;
+      expect(await now()).toEqual([`${seat}-${harness}`, seat, true]);
+      plans[OWNER] = { [harness]: "limited" };
+      expect(await now()).toEqual([platform, null, false]);
+      plans[OWNER] = { [harness === "claude" ? "codex" : "claude"]: "ok" };
+      expect(await now()).toEqual([platform, null, false]);
+      delete plans[OWNER];
+      expect(await now()).toEqual([platform, null, false]);
+      expect(new Set(asked)).toEqual(new Set([seat]));
+
+      // Model access will not serve a plan that looked well, as where the organization lets members connect none: not on credits there are not.
+      plans[OWNER] = { [harness]: "ok" };
+      instance.access.models.forDelivery = async () => ({ reason: "policy_off", route: { mode: "profile", profile: "openrouter", vars: { token: "elsewhere" }, key: "k" } });
+      expect((await now())[0]).toBe(platform);
+      credits = false;
+      expect(await instance.wiredRoute(session)).toMatchObject({ refused: true });
+      credits = true;
+
+      // The owner left: the bot takes no message, so it runs on nobody's.
+      const org = instance.actors.org();
+      instance.actors.org = () => ({ ...org, ownerOfBot: async () => null });
+      organization = true;
+      expect(await instance.wiredRoute(session)).toMatchObject({ refused: true, error: { message: "This bot is not taking messages." } });
     });
   });
 });

@@ -25,7 +25,7 @@ import { cursor } from "../../durable/cursor.js";
 import type { GrantKind } from "../../api-objects/bot.js";
 import { macOf } from "../../crypto/seal.js";
 import { askStart, gave, GIVE_CALL, toGive } from "./asks.js";
-import { audienceOfBot, closedOf, closedTo, subjectOf } from "./bot-state.js";
+import { audienceOfBot, closedOf, closedTo, ownerOfBot, subjectOf } from "./bot-state.js";
 import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as grants from "./bot-grants.js";
 import * as bots from "./bots.js";
@@ -969,6 +969,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async subjectOf(sessionId: string): Promise<Subject> {
     return subjectOf(this.sql, sessionId);
+  }
+
+  async ownerOfBot(sessionId: string): Promise<string | null> {
+    return ownerOfBot(this.sql, sessionId);
   }
 
   async reachOf(sessionId: string, fullName: string, rights: RepositoryRights): ReturnType<OrgRpc["reachOf"]> {

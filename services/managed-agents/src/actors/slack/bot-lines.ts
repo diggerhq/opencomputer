@@ -12,7 +12,7 @@ import { marks } from "./marks.js";
 
 const why = (code: string, origin: string): string =>
   code === "insufficient_credits"
-    ? `This did not run: my organization has no OpenComputer credits left (or no active plan), and no Claude plan, ChatGPT plan or API key of its own that I can run on. An admin can connect one here: ${origin}/managed-agents/connections, or see to billing here: ${origin}/billing`
+    ? `This did not run: my organization has no OpenComputer credits left (or no active plan), and no Claude plan, ChatGPT plan or API key of its own can serve me now, nor a plan of my owner's. Connect one here: ${origin}/managed-agents/connections, or see to billing here: ${origin}/billing`
     : code === "model_refused"
       ? "This did not run: I have no model to run on. My owner can see why in OpenComputer."
       : code === "computer_unavailable"

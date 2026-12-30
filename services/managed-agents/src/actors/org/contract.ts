@@ -568,6 +568,8 @@ export interface OrgRpc {
   access(sessionId: string): Promise<Access | null>;
   /** Whom a session acts as: asked at each use, by whatever decides what it may use (auth/subject.ts). */
   subjectOf(sessionId: string): Promise<Subject>;
+  /** The Computer only, for its models: the member whose published bot a session acts as while that takes messages, else null. */
+  ownerOfBot(sessionId: string): Promise<string | null>;
   /**
    * With whose reach the platform acts on a repository a session names: the organization's (`org`) for a person's thread,
    * and for a published bot's or one beneath it only what that bot was given; else why there is none.

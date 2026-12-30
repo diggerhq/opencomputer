@@ -47,19 +47,61 @@ function harnessOfModel(model: string | undefined): CalvinHarness | undefined {
   return model?.startsWith("gpt-") ? "codex" : model?.startsWith("claude-") ? "claude" : undefined;
 }
 
+/** The harness of a session: its model's, else the one it was started with. */
+export const harnessOf = (access: ModelAccess, session: { key: string; model?: string | null }): CalvinHarness =>
+  harnessOfModel(session.model ?? undefined) ?? access.models.harness(session.key);
+
 /**
- * A published bot's session (design 031 3.2, "Models"): `route`, the organization's own for the harness, whoever owns
- * the bot and whoever posted. Model access is never asked, as it would answer from the owner's seat.
+ * Whose seat a member's own plan for `harness` is, when it can serve now: the plan `GET /me` shows them. Known without
+ * a host, so a turn's admission asks it before the computer is woken.
+ */
+export function servingSeat(access: ModelAccess, member: string | null, harness: CalvinHarness, userOf: DashboardUserOf = workOsUserOf): string | undefined {
+  const user = member && userOf(member);
+  const plan = user ? access.agents.view(user).subscriptions[harness] : null;
+  const serves = plan && (plan.health === "ok" || plan.health === "unchecked" || plan.plans?.some((p) => p.active));
+  return serves ? apiSubscriptionOwner(access, member!, userOf) : undefined;
+}
+
+/**
+ * A published bot's session (design 031 3.2, "Models"): what its organization connected, then its owner's own plan,
+ * then the platform's models. Whoever posted is never asked: no plan but the owner's is looked at.
+ * `seated`: told whose seat serves it, null where none does, before the host is told the route.
  */
 export async function routeBotSession(
-  deps: { harness: CalvinHarness; route: (harness: CalvinHarness) => Promise<ModelRoute>; send: (frame: CalvinGatewayToHost) => boolean },
+  deps: {
+    access: ModelAccess;
+    owner: string;
+    userOf?: DashboardUserOf;
+    organization: (harness: CalvinHarness) => Promise<ModelRoute | undefined>;
+    platform: (harness: CalvinHarness) => Promise<ModelRoute>;
+    seated: (seat: string | null) => void;
+    send: (frame: CalvinGatewayToHost) => boolean;
+  },
   session: CalvinSessionSpec,
 ): Promise<RoutedApiSession> {
-  const harness = harnessOfModel(session.model) ?? deps.harness;
-  const route = await deps.route(harness);
+  const { access } = deps;
+  const harness = harnessOf(access, session);
+  const ofOwner = async (): Promise<ModelRoute | undefined> => {
+    const seat = servingSeat(access, deps.owner, harness, deps.userOf);
+    if (!seat) return undefined;
+    // Model access routes by the harness it has for the session.
+    access.models.setHarness(session.key, harness);
+    const { route, reason } = await access.models.forDelivery({ key: session.key, ownerId: seat }, seat);
+    // Any other reason is where it would send a person whose seat cannot serve, which for a bot is decided here.
+    if (reason !== "subscription" || route.mode === "refuse") return undefined;
+    deps.seated(seat);
+    return route;
+  };
+  // One its host cannot run is no route.
+  const connected = await deps.organization(harness);
+  const organization = connected?.mode === "refuse" ? undefined : connected;
+  const own = organization ? undefined : await ofOwner();
+  if (!own) deps.seated(null);
+  const route = organization ?? own ?? (await deps.platform(harness));
   if (route.mode === "refuse") return { session, refused: true, error: { code: "model_unavailable", status: 403, message: route.reason } };
   if (!deps.send({ t: "model", sessionKey: session.key, model: route })) return { session, error: DISCONNECTED };
-  return { session: { ...session, harness }, model: route };
+  if (own) access.models.noteSent(session.key, own);
+  return { session: { ...session, harness }, model: route, ...(own ? { reason: "subscription" as const } : {}) };
 }
 
 /**
