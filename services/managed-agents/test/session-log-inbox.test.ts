@@ -552,7 +552,7 @@ describe("message progress, told to the Slack actor", () => {
     await log.stub.append(log.identity, 1, [log.ev(1, "turn.cancelled", "tn_q", { reason: "withdrawn", forced: false, input: "later", text: null })]);
     for (let i = 0; i < 2; i++) await log.stub.delivered("tn_a", { ok: false, code: "computer_unavailable", message: "Unavailable" });
     await log.flush();
-    expect(said(log).flat()).toEqual([{ is: "ended", turnId: "tn_q" }, { is: "over", id: "tn_a" }]);
+    expect(said(log).flat()).toEqual([{ is: "ended", turnId: "tn_q", cut: true }, { is: "over", id: "tn_a", refused: "computer_unavailable" }]);
   });
 
   it("says nothing of a session nobody wrote to from Slack", async () => {

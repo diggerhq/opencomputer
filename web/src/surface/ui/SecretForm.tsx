@@ -12,14 +12,20 @@ import { ACTS } from './pane-classes'
 
 const MAX_FILE = 64 * 1024
 
-export function SecretForm({ ask }: { ask: Ask }) {
-  const surface = useSurface()
-  const id = useId()
-  const req = ask.secret ?? {}
-  const name = typeof req.name === 'string' ? req.name : null
-  const purpose = typeof req.purpose === 'string' ? req.purpose : null
-  const file = req.file === true
-  const [value, setValue] = useState('')
+/** Where a secret's value is typed, or read from a file. */
+export function SecretField({
+  id,
+  file,
+  value,
+  disabled,
+  onChange,
+}: {
+  id: string
+  file: boolean
+  value: string
+  disabled: boolean
+  onChange: (value: string) => void
+}) {
   const [fileError, setFileError] = useState(false)
   // A file read that finishes after another was chosen, or after unmount, is dropped.
   const fileRead = useRef(0)
@@ -29,6 +35,55 @@ export function SecretForm({ ask }: { ask: Ask }) {
     },
     [],
   )
+  if (!file)
+    return (
+      <Input
+        id={id}
+        type="password"
+        autoComplete="off"
+        className="bg-card mt-2 h-8"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    )
+  return (
+    <>
+      <Input
+        id={id}
+        type="file"
+        className="bg-card mt-2"
+        disabled={disabled}
+        onChange={(e) => {
+          const read = ++fileRead.current
+          const f = e.target.files?.[0]
+          onChange('')
+          setFileError(false)
+          if (!f) return
+          if (f.size > MAX_FILE) return setFileError(true)
+          void f.text().then(
+            (text) => fileRead.current === read && onChange(text),
+            () => fileRead.current === read && setFileError(true),
+          )
+        }}
+      />
+      {fileError && (
+        <p role="alert" className="text-destructive text-meta mt-1">
+          Choose a readable text file up to 64 KB.
+        </p>
+      )}
+    </>
+  )
+}
+
+export function SecretForm({ ask }: { ask: Ask }) {
+  const surface = useSurface()
+  const id = useId()
+  const req = ask.secret ?? {}
+  const name = typeof req.name === 'string' ? req.name : null
+  const purpose = typeof req.purpose === 'string' ? req.purpose : null
+  const file = req.file === true
+  const [value, setValue] = useState('')
   const save = useMutation({
     mutationFn: () => surface.setSecret(ask.sessionId, name!, { value, file }),
     onSuccess: () => setValue(''),
@@ -68,45 +123,17 @@ export function SecretForm({ ask }: { ask: Ask }) {
       {purpose && (
         <p className="text-muted-foreground text-meta mt-1">{purpose}</p>
       )}
-      {file ? (
-        <Input
-          id={id}
-          type="file"
-          className="bg-card mt-2"
-          disabled={save.isPending}
-          onChange={(e) => {
-            const read = ++fileRead.current
-            const f = e.target.files?.[0]
-            setValue('')
-            setFileError(false)
-            if (!f) return
-            if (f.size > MAX_FILE) return setFileError(true)
-            void f.text().then(
-              (text) => fileRead.current === read && setValue(text),
-              () => fileRead.current === read && setFileError(true),
-            )
-          }}
-        />
-      ) : (
-        <Input
-          id={id}
-          type="password"
-          autoComplete="off"
-          className="bg-card mt-2 h-8"
-          value={value}
-          disabled={save.isPending}
-          onChange={(e) => setValue(e.target.value)}
-        />
-      )}
+      <SecretField
+        id={id}
+        file={file}
+        value={value}
+        disabled={save.isPending}
+        onChange={setValue}
+      />
       <p className="text-muted-foreground mt-1 text-xs">
         Only this session can use this secret. Its value is never posted in the
         conversation.
       </p>
-      {fileError && (
-        <p role="alert" className="text-destructive text-meta mt-1">
-          Choose a readable text file up to 64 KB.
-        </p>
-      )}
       {save.isError && (
         <p role="alert" className="text-destructive text-meta mt-1">
           Could not save the secret. Please retry.

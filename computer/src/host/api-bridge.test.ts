@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CallContext, CallOutcome, SubscribeOptions } from '../api/writer.js';
 import type { HostToGateway } from '../gateway-protocol.js';
 import type { ApiActor, JournalEvent } from '../protocol.js';
@@ -72,6 +72,21 @@ describe('apiBridge', () => {
     b.stop();
   });
 
+  it.each(['attachment.shared', 'card.posted', 'ask.opened', 'turn.completed'])('sends %s at once, with what waited before it, and holds a tool event for the batch', async (type) => {
+    const w = fakeWriter();
+    const g = gateway();
+    const b = apiBridge({ send: g.send, writer: async () => w.port, disk: () => [], flushMs: 10_000 });
+    b.open(S, 1, 0);
+    await b.follow(S);
+    w.append('tool.started');
+    await tick();
+    expect(g.journal()).toEqual([]);
+    w.append(type);
+    await tick();
+    expect(g.journal()).toEqual([1, 2]);
+    b.stop();
+  });
+
   it('the platform records what a surface could not show, and no event of the host\'s own', async () => {
     const w = fakeWriter();
     const g = gateway();
@@ -99,6 +114,81 @@ describe('apiBridge', () => {
     await Promise.all([b.api(frame('a1', 'sessions.get')), b.api(frame('a2', 'turns.get', { turnId: 'tn_000000000000' }))]);
     expect(w.calls.map((c) => c.method)).toEqual(['sessions.get', 'turns.get']);
     b.stop();
+  });
+
+  it('lets live progress out before boot replay on reconnect and still serves backlog under pressure', async () => {
+    const old = 'cs_0000000000000001';
+    const w = fakeWriter();
+    const g = gateway();
+    const history = { ...fakeWriter().append('turn.completed'), sessionId: old };
+    let full = true;
+    vi.useFakeTimers();
+    const b = apiBridge({
+      writer: async () => w.port, disk: () => [history], buffered: () => (full ? 2 : 0), holdBytes: 1,
+      send: (m) => { full = true; return g.send(m); },
+    });
+    try {
+      b.backlog(old, 1, 1);
+      b.open(S, 1, 0);
+      await b.follow(S);
+      w.append('tool.started');
+      b.relinked();
+      expect(g.sent).toEqual([]);
+      full = false;
+      vi.advanceTimersByTime(100);
+      expect(g.sent).toMatchObject([{ t: 'journal', sessionId: S, events: [{ seq: 1 }] }]);
+      w.append('tool.completed');
+      full = false;
+      vi.advanceTimersByTime(100);
+      expect(g.sent[1]).toMatchObject({ sessionId: old, events: [{ seq: 1 }] });
+      full = false;
+      vi.advanceTimersByTime(100);
+      expect(g.sent[2]).toMatchObject({ sessionId: S, events: [{ seq: 2 }] });
+      expect(g.sent).toHaveLength(3);
+    } finally {
+      b.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('drains backlog under a live writer that fills the socket every time, and a single-session flush takes no turn', async () => {
+    const olds = ['cs_0000000000000001', 'cs_0000000000000002', 'cs_0000000000000003'];
+    const w = fakeWriter();
+    const g = gateway();
+    let full = false;
+    vi.useFakeTimers();
+    const b = apiBridge({
+      writer: async () => w.port, buffered: () => (full ? 2 : 0), holdBytes: 1,
+      disk: (sessionId) => [{ ...fakeWriter().append('turn.completed'), sessionId }],
+      send: (m) => { full = true; return g.send(m); },
+    });
+    const pass = () => { full = false; vi.advanceTimersByTime(100); };
+    try {
+      for (const old of olds) b.backlog(old, 1, 1);
+      b.open(S, 1, 0);
+      await b.follow(S);
+      // The writer never stops: an event before every pass, and each frame sent fills the socket.
+      for (let n = 0; n < 6; n++) {
+        w.append('tool.started');
+        pass();
+      }
+      expect(g.sent.map((m) => (m as { sessionId: string }).sessionId)).toEqual([S, olds[0], S, olds[1], S, olds[2]]);
+      // Its own flush (a turn's end) goes as before and does not use up the writer's turn: the next pass is still its.
+      w.append('tool.started');
+      full = false;
+      w.append('turn.completed');
+      expect(g.sent).toHaveLength(7);
+      expect(g.journal().slice(-3)).toEqual([6, 7, 8]);
+      b.backlog('cs_0000000000000004', 1, 1);
+      w.append('tool.started');
+      pass();
+      expect(g.sent[7]).toMatchObject({ sessionId: S, events: [{ seq: 9 }] });
+      pass();
+      expect(g.sent[8]).toMatchObject({ sessionId: 'cs_0000000000000004' });
+    } finally {
+      b.stop();
+      vi.useRealTimers();
+    }
   });
 
   it('resends from the last journal-ack after a reconnect, and nothing the DO acked', async () => {
@@ -145,6 +235,27 @@ describe('apiBridge', () => {
     expect(deltas.map((m) => [m.epoch, m.deltas.map((d) => (d.data as { text: string }).text)])).toEqual([[2, ['so far']]]);
     expect(deltas[0]?.deltas[0]).toHaveProperty('afterSeq', 1);
     expect(b.openBlocks(S)).toMatchObject({ epoch: 2, afterSeq: 1, blocks: [{ data: { text: 'so far' }, whole: true }] });
+    b.stop();
+  });
+  it('sends a session\'s journal batch before a delta that names an event still in it', async () => {
+    const w = fakeWriter();
+    const g = gateway();
+    const b = apiBridge({ send: g.send, writer: async () => w.port, disk: () => [], flushMs: 10_000 });
+    b.open(S, 1, 0);
+    b.watch(S, Date.now() + 10_000);
+    await b.follow(S);
+    w.append('turn.started'); // not urgent: it waits for the batch's timer
+    expect(g.journal()).toEqual([]);
+    for (const s of w.subs) s.onDelta?.({ sessionId: S, type: 'message.delta', turnId: 'tn_1', data: { blockId: 'b1', text: 'hello' } });
+    await tick(150);
+    expect(g.sent.map((m) => (m.t === 'journal' ? ['journal', m.events.map((e) => e.seq)] : m.t === 'delta' ? ['delta', m.deltas.map((d) => d.afterSeq)] : [m.t]))).toEqual([
+      ['journal', [1]],
+      ['delta', [1]],
+    ]);
+    // A delta that names nothing unsent sends no journal frame.
+    for (const s of w.subs) s.onDelta?.({ sessionId: S, type: 'message.delta', turnId: 'tn_1', data: { blockId: 'b1', text: ' again' } });
+    await tick(150);
+    expect(g.sent.filter((m) => m.t === 'journal')).toHaveLength(1);
     b.stop();
   });
 });

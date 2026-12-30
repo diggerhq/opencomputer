@@ -2,7 +2,7 @@
 // the seams its tests use. Types only.
 
 import type { SessionSecret, SessionSpec, SessionStatus } from '../protocol.js';
-import type { HostToGateway, ModelRoute } from '../gateway-protocol.js';
+import type { HostToGateway, ModelRoute, PublishedBot } from '../gateway-protocol.js';
 import type { Telemetry } from '../telemetry/emitter.js';
 import type { ApiMeter } from './api-meter.js';
 import type { WireHooks, WireLinkLike } from './api-relay.js';
@@ -11,8 +11,11 @@ import type { SandboxPlace } from './sandbox/scripts.js';
 import type { HostSessionWriter, HostWriterOptions, scanJournals } from './session-writer.js';
 
 export interface StartOptions {
-  secrets?: SessionSecret[];
+  /** The session's newest set, asked for in the moment it is sent (secret-sets.ts): it can change while the start waits. */
+  secrets?(): SessionSecret[] | undefined;
   model?: ModelRoute;
+  /** The published bot it runs as; absent: a person. */
+  bot?: PublishedBot;
 }
 
 export type HostWriter = Pick<HostSessionWriter, 'sessionId' | 'call' | 'subscribe' | 'handOff'>;

@@ -1,7 +1,12 @@
 // The Slack actor's contract (tracks and threads, spec 36.6): its RPC methods and their values.
 // Types only; nothing here runs.
 
+import type { ThreadWriterBinder } from "../thread-writer/contract.js";
 import type { Principal } from "../../auth/principal.js";
+import type { BotSlack } from "../../api-objects/bot-slack.js";
+import type { LeftInSlack } from "./bot-apps.js";
+import type { BotDelivered, BotDelivery } from "./bot-events.js";
+import type { InstallOutcome, InstallReturn } from "./bot-install.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
 import type { SlackResult } from "../../slack-api/web-api.js";
@@ -10,6 +15,17 @@ import type { SlackEcho } from "../org/contract.js";
 import type { MessageProgress } from "../session-log/contract.js";
 
 // ------------------------------------------------------------------ Slack (36.6)
+
+/**
+ * The edge's own times for a Slack event, epoch ms on the edge's clock, carried to `ack.done`: the request
+ * received, and the workspace's organization known, with the layer that answered (team-orgs.ts; `router`: neither cache).
+ * Telemetry only: nothing is decided by them.
+ */
+export interface EdgeStamps {
+  receivedAt: number;
+  lookedUpAt: number;
+  lookup: "memory" | "colo" | "router";
+}
 
 export interface SlackGrant {
   teamId: string;
@@ -32,12 +48,12 @@ export type BillingNotice =
 /** `shown`: posted now; `known`: already told, or nobody to tell; `missed`: Slack did not take it, so it may be owed again. */
 export type BillingNoticeResult = "shown" | "known" | "missed";
 
-export interface SlackRpc {
+export interface SlackRpc extends ThreadWriterBinder {
   /**
    * Deduplicated, queued; the edge acknowledges Slack after it. `unlinked`: an event for a workspace
    * this organization is not linked to (any more), nothing kept; the edge's remembered link was stale.
    */
-  accept(e: { kind: "event" | "interaction"; id: string; body: unknown }): Promise<{ unlinked?: true }>;
+  accept(e: { kind: "event" | "interaction"; id: string; body: unknown; edge?: EdgeStamps }): Promise<{ unlinked?: true }>;
   /** An interaction, answered while Slack waits: a modal's or its button's goes to Computer; any other is `accept`ed. */
   interact(id: string, interaction: unknown): Promise<SlackModalReply>;
   install(p: Principal, grant: SlackGrant): Promise<void>;
@@ -56,12 +72,16 @@ export interface SlackRpc {
     people: CalvinPerson[];
     slack: { botToken: string; botUserId: string; teamId: string; teamName?: string; installer?: { slackUser: string; member: string | null } } | null;
   }>;
+  /** A thread's writer only: the token of the bot's own app and its user, or null while it is not in that workspace. */
+  botAppToken(bot: string, team: string): Promise<{ token: string; user: string } | null>;
   /** Computer only, owed: a billing notice, told once (billing-notices.ts). */
   billing(n: BillingNotice): Promise<BillingNoticeResult>;
   /** Computer only, owed once a session: its messages cannot be delivered. Told in its thread; nothing where it has none. */
   held(sessionId: string): Promise<void>;
-  /** Org only. Idempotent on `sessionId`. */
-  announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string }>;
+  /** Org only. Idempotent on `sessionId`. Null when another session has the thread under the brief. */
+  announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string | null }>;
+  /** Org only, owed once a deleted session, in Slack or not: its thread's writer is erased, and none is claimed for it later. */
+  sessionGone(sessionId: string): Promise<void>;
   /** Org only, the echo of an occurrence (spec 40.6). */
   notify(e: SlackEcho): Promise<void>;
   /** SessionLog only, owed: what became of messages sent to the session, in order; 👀 goes on and off them. */
@@ -80,6 +100,18 @@ export interface SlackRpc {
   unlinkRevoked(teamId: string): Promise<{ unlinked: boolean }>;
   /** Someone in this workspace tried to link it to another organization: they and the installer are told. */
   joinRequest(teamId: string, requesterUserId: string): Promise<{ installerNotified: boolean }>;
+  // A published bot's own Slack app (bot-apps.ts). Who may ask is Org's to say (`botForSlack`), before these.
+  botApp(p: Principal, bot: string, link: boolean): Promise<BotSlack>;
+  /** `made`: Slack was asked now; otherwise the attempt that is there answers. */
+  startBotApp(p: Principal, ask: { bot: string; name: string; configurationToken: string; retryKey?: string }): Promise<Reply<{ slack: BotSlack; made: boolean }>>;
+  /** Out of Slack too. `slack_unavailable`: Slack may do it later, and it is still there. `left`: Slack will not, and it is forgotten here. */
+  dropBotApp(p: Principal, bot: string): Promise<Reply<{ left?: LeftInSlack }>>;
+  /** Org only, owed: the bot asks its owner for something. Told once, in the bot's direct message with them; nothing where its app or the owner is not in Slack. */
+  askOwner(p: Principal, ask: { bot: string; owner: string; needId: string; what: string }): Promise<void>;
+  /** Slack's Allow page came back to the bot's owner, by a link that had seen `returns` of them. */
+  installBotApp(p: Principal, attempt: string, returns: number, back: InstallReturn): Promise<InstallOutcome>;
+  /** What Slack sent to the attempt's address, not verified yet: the app's signing secret does not leave this object. Safe to repeat. */
+  hearBotApp(attempt: string, d: BotDelivery): Promise<BotDelivered>;
   // The team router: the Slack object named `slack-team:<teamId>` holds which organization a workspace links to.
   claimTeam(teamId: string, org: string): Promise<{ ok: true } | { ok: false; holder: string }>;
   teamOrg(): Promise<string | null>;

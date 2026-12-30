@@ -645,6 +645,38 @@
    }
   },
   {
+   "at": 5200,
+   "out": "call",
+   "n": 9,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(npm test)",
+      "status": "complete",
+      "output": "12 passed"
+     },
+     {
+      "type": "markdown_text",
+      "text": "Tests pass; now the linter."
+     }
+    ]
+   }
+  },
+  {
+   "at": 5240,
+   "out": "result",
+   "n": 9,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 5280,
    "in": "source",
    "what": {
@@ -685,38 +717,6 @@
    "in": "source",
    "what": {
     "t": "message"
-   }
-  },
-  {
-   "at": 5480,
-   "out": "call",
-   "n": 9,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.2",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#3",
-      "title": "Bash(npm test)",
-      "status": "complete",
-      "output": "12 passed"
-     },
-     {
-      "type": "markdown_text",
-      "text": "Tests pass; now the linter."
-     }
-    ]
-   }
-  },
-  {
-   "at": 5520,
-   "out": "result",
-   "n": 9,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {
@@ -801,6 +801,33 @@
    }
   },
   {
+   "at": 5800,
+   "out": "call",
+   "n": 10,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#4",
+      "title": "Bash(npm run lint)",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 5840,
+   "out": "result",
+   "n": 10,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 5840,
    "in": "source",
    "what": {
@@ -868,39 +895,12 @@
   },
   {
    "at": 6080,
-   "out": "call",
-   "n": 10,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.2",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#4",
-      "title": "Bash(npm run lint) · clean",
-      "status": "complete"
-     }
-    ]
-   }
-  },
-  {
-   "at": 6080,
    "in": "source",
    "what": {
     "t": "block",
     "phase": "start",
     "id": "0",
     "kind": "text"
-   }
-  },
-  {
-   "at": 6120,
-   "out": "result",
-   "n": 10,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {
@@ -956,9 +956,41 @@
   },
   {
    "at": 6400,
+   "out": "call",
+   "n": 11,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#4",
+      "title": "Bash(npm run lint)",
+      "status": "complete",
+      "output": "clean"
+     },
+     {
+      "type": "markdown_text",
+      "text": "Both are green."
+     }
+    ]
+   }
+  },
+  {
+   "at": 6400,
    "in": "source",
    "what": {
     "t": "message"
+   }
+  },
+  {
+   "at": 6440,
+   "out": "result",
+   "n": 11,
+   "ok": true,
+   "value": {
+    "ok": true
    }
   },
   {
@@ -1038,24 +1070,11 @@
   {
    "at": 6480,
    "out": "call",
-   "n": 11,
+   "n": 12,
    "method": "chat.stopStream",
    "args": {
     "channel": "C1",
     "ts": "1.2",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#4",
-      "title": "Bash(npm run lint)",
-      "status": "complete",
-      "output": "clean"
-     },
-     {
-      "type": "markdown_text",
-      "text": "Both are green."
-     }
-    ],
     "blocks": [
      {
       "type": "context",
@@ -1073,7 +1092,7 @@
   {
    "at": 6520,
    "out": "result",
-   "n": 11,
+   "n": 12,
    "ok": true,
    "value": {
     "ok": true

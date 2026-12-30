@@ -95,6 +95,12 @@ export const CATALOG = {
   'runner.ready': host('polls'),
   'deliver.forwarded': host('credentials_sent', 'secrets_count'),
   'runner.exited': host('busy', 'exit_reason', 'last_status'),
+  // Work 216 (host/memory-pressure.ts): an idle runner asked to exit early because the runners slice neared its MemoryHigh;
+  // the slice's figures in MiB, the runner's own when known; `previewing` and `background`
+  // (a background command still ran) are kept until 95% (work 216).
+  'runner.reclaimed': host('idle_s', 'previewing', 'background', 'runner_mem_mb', 'runners_mem_mb', 'runners_high_mb'),
+  // The slice still past its trigger with no idle runner left to ask (at most once a minute): `short_mb` still to free.
+  'runner.reclaim_unrelieved': host('short_mb', 'runners_mem_mb', 'runners_high_mb'),
   // The warm pool (work 069, host/pool.ts): spare runners, their Claude Code parked before any session.
   // A spare that is a container (work 103) says its image and what Create and Start took.
   'pool.spare_started': host('launch_mode', 'image', 'container.create_ms', 'container.start_ms'),
@@ -109,7 +115,9 @@ export const CATALOG = {
   // the envelope's `provider` dimension is the event's profile. A Responses request adds `first_output_ms` (headers
   // written → its first output item) and the `service_tier` it was served on. Over a WebSocket each response is one
   // (`transport` websocket, `prewarm` for its warm-up) and the connection one more (`responses` it carried, `closed`).
-  'model.request': host('status', 'route', 'stream', 'overhead_us', 'ttfb_ms', 'first_output_ms', 'service_tier', 'key', 'swapped',
+  // A 200 event stream says whether it was read (`stream_watched`: false when compressed) and the class of an error
+  // event in it (`stream_error`: rate_limited, overloaded, other), which makes the request failed.
+  'model.request': host('status', 'route', 'stream', 'overhead_us', 'ttfb_ms', 'first_output_ms', 'service_tier', 'stream_error', 'stream_watched', 'key', 'swapped',
     'conn_wait_ms', 'conn_reused', 'transport', 'prewarm', 'responses', 'closed'),
   'model.held': host('held_ms', 'released'),
   'model.denied': host('reason', 'route', 'suppressed'),
@@ -155,6 +163,11 @@ export const CATALOG = {
     'data_used_pct',
     'podman_bytes',
     'model_proxy_down_s',
+    // The runners slice (work 216, host/memory-pressure.ts): what it cannot give back and its MemoryHigh, in MiB.
+    'runners_mem_mb',
+    'runners_high_mb',
+    // Set on a podman host with runners when the slice's memory cannot be known ('unreadable', 'unbounded'): relief is off.
+    'runners_slice_blind',
   ),
   // ---------------------------------------------------------------- host: the computer API (work 084 instrumentation)
   // /tmp/build084/instrumentation-catalog.md (v2) is the contract (blue mirrors it). One event per unit of work, never a
@@ -187,6 +200,7 @@ export const CATALOG = {
   'mirror.batch': host('events', 'first_seq', 'last_seq', 'oldest_age_ms', 'newest_age_ms', 'resent', 'urgent', 'held_ms'),
   // One per journal-ack covering sent batches: commit_ms from the oldest covered send, age_ms from the newest createdAt (Q3).
   'mirror.ack': host('seq', 'batches', 'events', 'commit_ms', 'age_ms'),
+  'mirror.retired': host('epoch', 'last_seq', 'unstored_tail'),
   // The relay's events (api/wire-events.ts), sent over wire.sock as they happen and checked here; surface `cli` (Q3, Q5, Q10).
   'wire.connect': host('connection_id'),
   'wire.refused': host('status'),
@@ -223,7 +237,13 @@ export const CATALOG = {
   // public_turn_id: the API's `tn_` id when the sender named one, which `app.turn` carries (work 184).
   'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients', 'public_turn_id'),
   'names.resolved': runner('count', 'timed_out'),
-  'attachments.fetched': runner('count', 'bytes'),
+  // The runner asked Org what the turn starts from. Raw times, epoch ms: asked, answered (or given up: `result` read|missed), and
+  // `waited_at`, when the turn began to wait on the answer; later than `answered_at` when it never waited. None when nothing was asked.
+  'start.read': runner('asked_at', 'answered_at', 'waited_at', 'result', 'role'),
+  // `bytes`: of the files that came; `failed`: how many did not. `attachments.held`: the files of held messages, downloaded at arrival. No turn waits on
+  // those, so they are their own event and a message's `attachments.fetched` stays one.
+  'attachments.fetched': runner('count', 'bytes', 'failed'),
+  'attachments.held': runner('count', 'bytes', 'failed'),
   'intro.posted': runner(),
   // `claimed`: a spare's harness (work 069), up before the session was known; `parked_ms`: how long it waited.
   // `harness_version`, `spawn_ms`, `initialize_ms`, `thread_ms`: a harness that reports its own start-up (Codex's app-server, work 082).
@@ -253,10 +273,10 @@ export const CATALOG = {
   // `queued_ms`: how long the oldest content in the write waited before the call (work 082, `client.lag` = queued_ms + duration_ms);
   // absent on a write that carries no new content (a timer tick, a footer). `placeholder`: only the opening card (work 068).
   // `requested_at`: the call was made. Of the model text in a write (runner/text-source.ts): when its first and last deltas were
-  // heard, their blocks' ids in the session's log and offsets, when the first left the filters, and when withholding it ended.
+  // heard, their blocks' ids in the session's log and offsets (shown UTF-16 units, raw when unmarked), when the first left the filters, and when withholding it ended.
   'surface.call': runner(
     'method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms',
-    'requested_at', 'first_text_at', 'first_item', 'first_offset', 'last_text_at', 'last_item', 'last_offset', 'released_at', 'withheld_until',
+    'requested_at', 'offset_unit', 'first_text_at', 'first_item', 'first_offset', 'last_text_at', 'last_item', 'last_offset', 'released_at', 'withheld_until',
   ),
   // The runner's event-loop delay over one window while a turn is open or closing (work 082, `loop.lag`): `max_ms` and `mean_ms` of
   // node's delay histogram, `window_ms` its length. Windows, not ticks: a fact per tick would outweigh the turn it measures.
@@ -268,7 +288,7 @@ export const CATALOG = {
   // Claude Code compacted the conversation (runner/compaction.ts, work 068): `trigger` auto/manual as it reports it;
   // `before_tokens` its count, `after_tokens` the next request's context; `paused_turn` a turn waited on it;
   // `duration_ms` (the envelope's) from the start to the next request, or to the turn's end without one.
-  // Fork compaction (runner/harness/claude/shadow.ts): `trigger` shadow, or renewal (a bot's: a new conversation from its Doc; failed is followed by a shadow), `outcome` swapped/discarded/failed (`error_type`, `error_code`: why), `reason` turn/idle;
+  // Fork compaction (runner/harness/claude/shadow.ts): `trigger` shadow, or renewal (a bot's: a new conversation from its Doc; proposed, its Doc's change offered to the owner, and failed are followed by a shadow), `outcome` swapped/proposed/discarded/failed (`error_type`, `error_code`: why), `reason` turn/idle;
   // or `outcome` skipped, `reason` background: work still running held it, once per turn end;
   // `post_tokens` Claude Code's count of the compacted conversation (no system prompt or tools).
   'context.compacted': runner('trigger', 'before_tokens', 'after_tokens', 'summary_chars', 'paused_turn', 'outcome', 'reason', 'post_tokens'),

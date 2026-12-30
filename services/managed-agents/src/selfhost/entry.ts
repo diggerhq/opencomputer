@@ -18,7 +18,7 @@ import { routeSlackDashboard } from "../http/slack/webhooks.js";
 import type { SelfhostAccountDurableObject } from "./account.js";
 import { COMPUTER_SLACK_SCOPES, SLACK_CALLBACK_PATH, handleSetup, type SetupDeps } from "./setup.js";
 
-export { ComputerDurableObject, OrgDurableObject, SessionLogDurableObject, SlackDurableObject } from "../edge/index.js";
+export { ComputerDurableObject, OrgDurableObject, SessionLogDurableObject, SlackDurableObject, ThreadWriterDurableObject } from "../edge/index.js";
 export { LiveDurableObject } from "../actors/live/durable-object.js";
 
 export { SelfhostAccountDurableObject } from "./account.js";
@@ -173,6 +173,11 @@ export default {
     // slackRedirectUri names the hosted dashboard's proxy path; here it is the Worker's own.
     if (url.pathname === SLACK_CALLBACK_PATH) {
       url.pathname = "/v1/computer/slack/callback";
+      request = new Request(url, request);
+    }
+    // Where Slack sends what a published bot's own app hears (webhooks.ts botAppDelivery).
+    if (/^\/api\/managed-agents\/computer\/slack\/apps\/[^/]+\/(events|interactivity)$/.test(url.pathname)) {
+      url.pathname = url.pathname.replace("/api/managed-agents/", "/v1/webhooks/");
       request = new Request(url, request);
     }
     // The Slack-native Connect link (connections.ts connectUrl) names the same proxy path.

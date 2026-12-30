@@ -49,6 +49,12 @@ describe('workspace scripts', () => {
     expect(await run('ws-add.sh', [clones, workspace, 'sp/k1', '0', 'alpha=main'])).toBe(line);
   });
 
+  it('ws-clone.sh leaves a clone whose name ends in .cloning alone', async () => {
+    const remote = git(path.join(clones, 'alpha'), 'remote', 'get-url', 'origin');
+    for (const name of ['web.cloning', 'web']) expect(await run('ws-clone.sh', [clones, name, remote, '', ''])).toBe(`${name}\tok\tcloned\n`);
+    for (const name of ['web.cloning', 'web']) expect(existsSync(path.join(clones, name, '.git'))).toBe(true);
+  });
+
   it('a clone keeps what only a registry elsewhere reaches: gc never prunes, and .git/worktrees is there', async () => {
     const clone = path.join(clones, 'alpha');
     expect(git(clone, 'config', '--local', 'gc.pruneExpire')).toBe('never');

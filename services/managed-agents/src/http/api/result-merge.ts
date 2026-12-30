@@ -77,7 +77,7 @@ export async function resultMerge(c: Call): Promise<Response> {
   // A retry of a request already answered: its reply, and GitHub is not asked again.
   if (started.replay) return mutateReplyOf(out, started.replay);
   if (typeof at === "number" && Date.now() - at > STALE_MS) return refused(out, "stale", "That click was a while ago. Merge again if you still mean it.");
-  const pull = await pullAccess(c.env, c.p, started.result, WRITE, out);
+  const pull = await pullAccess(c.env, c.p, started.result, WRITE, c.org, out);
   if (pull instanceof Response) return pull;
   const { github } = pull;
   const read = await readPull(github, pull.number);
@@ -127,7 +127,7 @@ export async function resultRevert(c: Call): Promise<Response> {
   if (!started.ok) return refusalOf(out, started);
   if (started.replay) return mutateReplyOf(out, started.replay);
   if (started.result.state !== "merged") return refused(out, "not_merged", "The pull request is not merged.");
-  const pull = await pullAccess(c.env, c.p, started.result, WRITE, out);
+  const pull = await pullAccess(c.env, c.p, started.result, WRITE, c.org, out);
   if (pull instanceof Response) return pull;
   const { github } = pull;
 
@@ -182,7 +182,7 @@ export async function resultRevert(c: Call): Promise<Response> {
 export async function seedPull(env: PullEnv, p: Principal, resultId: string, org: () => OrgRpc, requestId: string): Promise<void> {
   const row = await org().result(p, resultId);
   if (!row || row.type !== "pr" || row.pull?.head) return;
-  const pull = await pullAccess(env, p, row, { pull_requests: "read" }, new Reply(requestId));
+  const pull = await pullAccess(env, p, row, { pull_requests: "read" }, org, new Reply(requestId));
   if (pull instanceof Response) return;
   const read = await readPull(pull.github, pull.number);
   const pub = read.ok ? pullPub(`${pull.owner}/${pull.repo}`, read.pr, null, Date.now()) : null;

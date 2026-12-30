@@ -36,6 +36,9 @@
 // With `--spares` it runs the checks and timings of step 10 instead (spare
 // containers: sandbox-check-spares.ts), on hosts it starts and stops itself.
 //
+// With `--bot` it runs the checks of a published bot instead (design 031,
+// section 3.2: sandbox-check-bot.ts), on hosts it starts and stops itself.
+//
 // Invariants:
 // - It refuses to run beside a host agent: it is a host itself, on the
 //   computer's SP_RUN and SP_DATA (or the ones in its environment, set up the
@@ -74,6 +77,7 @@ import { createTelemetry } from '../telemetry/emitter.js';
 import type { TelemetryEvent } from '../telemetry/envelope.js';
 import { storageNames, useScripts } from '../workspaces/clones.js';
 import { gatewayDefinitionPath } from '../workspaces/definition.js';
+import { botChecks } from './sandbox-check-bot.js';
 import { checkModel } from './sandbox-check-model.js';
 import { APP_PORT, type Kit, type Thread as Reached, reachResumed, reachRunning, reachStopped } from './sandbox-check-reach.js';
 import { spareChecks } from './sandbox-check-spares.js';
@@ -84,6 +88,7 @@ import { type WireClient, wireClient } from './wire-client.js';
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const KEEP = process.argv.includes('--keep');
 const SPARES = process.argv.includes('--spares');
+const BOT = process.argv.includes('--bot');
 const RUN = process.env.SP_RUN ?? '/run/slack-presence';
 const DATA = process.env.SP_DATA ?? '/data';
 const IDLE_MS = 20_000;
@@ -166,12 +171,12 @@ const preview: PreviewConfig = { tunnelToken: '', key: randomBytes(32).toString(
 const asked: { from: string; req: PreviewRequest }[] = [];
 const names = new Map<string, number>();
 /** No model credential: the welcome's route is the stand-in's profile, whose one variable is a word. */
-const credentials: HostCredentials = { slack: { botToken: 'xoxb-fake', botUserId: 'U_BOT' } };
-/** What the gateway's welcome carries: with `--spares` the organization's Slack credentials too (a spare parks a Claude Code once it has credentials), and repositories or none. */
-const gateway = { spares: SPARES, repos: true };
+const credentials: HostCredentials = { slack: { botToken: 'xoxb-only-in-this-check', botUserId: 'U_BOT' } };
+/** What the gateway's welcome carries: with `--spares` and `--bot` the organization's Slack credentials too (a spare parks a Claude Code once it has credentials), and repositories or none. */
+const gateway = { slack: SPARES || BOT, repos: true };
 const unpreviewed: { by: string; name: string }[] = [];
 const welcome = (about: string) =>
-  toHost({ t: 'welcome', protocol: 9, credentials: gateway.spares ? credentials : { slack: null }, models: { claude: model.route, codex: { mode: 'refuse', reason: 'Codex is not part of this check.' } }, people: [PAT, QUINN].map(({ id: _, ...home }) => home), definition: definition(about, gateway.repos), preview, wire: { key: preview.key } });
+  toHost({ t: 'welcome', protocol: 9, credentials: gateway.slack ? credentials : { slack: null }, models: { claude: model.route, codex: { mode: 'refuse', reason: 'Codex is not part of this check.' } }, people: [PAT, QUINN].map(({ id: _, ...home }) => home), definition: definition(about, gateway.repos), preview, wire: { key: preview.key } });
 wss.on('connection', (c) => {
   conn = c;
   c.on('message', (d) => {
@@ -212,8 +217,8 @@ async function known(session: SessionSpec): Promise<string> {
   return sessionId;
 }
 
-/** One thread of the check: its spec, and what the check reads of its container. */
-function thread(owner: Owner, n: number, apiId?: string) {
+/** One thread of the check: its spec, and what the check reads of its container. `said` goes beside the spec in its frames, as it is when they are sent. */
+function thread(owner: Owner, n: number, apiId?: string, said: Said = {}) {
   const threadTs = (NOW + n).toFixed(3);
   const sessionId = apiId ?? mintId('cs');
   /** What its files are named from: a Slack thread's address, a session of the API's id. */
@@ -237,12 +242,12 @@ function thread(owner: Owner, n: number, apiId?: string) {
     async start(text?: string) {
       const d = randomUUID();
       const at = Date.now();
-      toHost({ t: 'start', id: d, session: spec, epoch: 1, lastSeq: 0 });
-      const started = await until(() => events.find((e): e is Extract<HostToGateway, { t: 'started' }> => e.t === 'started' && e.id === d), 120_000, SPARES ? 5 : 100);
+      toHost({ t: 'start', id: d, session: spec, ...said, epoch: 1, lastSeq: 0 });
+      const started = await until(() => events.find((e): e is Extract<HostToGateway, { t: 'started' }> => e.t === 'started' && e.id === d), 120_000, SPARES || BOT ? 5 : 100);
       const reply = started && { ok: !started.error, error: started.error?.message };
       if (text && reply?.ok) {
         const member = owner.id ?? '';
-        toHost({ t: 'api', id: randomUUID(), sessionId, method: 'turns.send', params: { sessionId, input: text }, input: { authority: 'owner', as: 'slack-turn', turn: { userId: member, ts: (at / 1000).toFixed(6) } }, actor: { id: member, name: null, via: 'api', client: null }, member, session: spec });
+        toHost({ t: 'api', id: randomUUID(), sessionId, method: 'turns.send', params: { sessionId, input: text }, input: { authority: 'owner', as: 'slack-turn', turn: { userId: member, ts: (at / 1000).toFixed(6) } }, actor: { id: member, name: null, via: 'api', client: null }, member, session: spec, ...said });
       }
       return { reply, ms: Date.now() - at, sessionId, at };
     },
@@ -261,6 +266,7 @@ function thread(owner: Owner, n: number, apiId?: string) {
   return t;
 }
 type Thread = ReturnType<typeof thread>;
+type Said = Pick<Extract<GatewayToHost, { t: 'start' }>, 'bot' | 'model'>;
 const A1 = thread(PAT, 1);
 const A2 = thread(PAT, 2);
 const B = thread(QUINN, 3, SESSION_ID);
@@ -295,7 +301,7 @@ async function cleanup() {
   const quiet = (p: Promise<unknown>) => p.catch((e) => say(`cleanup: ${e.message}`));
   rmSync(path.join(DATA, 'state', 'previews.json'), { force: true });
   for (const s of [...sessions, SESSION_ID]) rmSync(path.join(DATA, 'state', 'uploads', `${s}.json`), { force: true });
-  for (const s of sessions) rmSync(path.join(DATA, 'journals', s), { recursive: true, force: true });
+  for (const s of [...sessions, ...all.map((t) => t.sessionId)]) rmSync(path.join(DATA, 'journals', s), { recursive: true, force: true });
   // The threads', and what no record names below this check's SP_RUN: the spares.
   const below = (() => { try { return readdirSync(path.join(RUN, 'sandbox')); } catch { return []; } })();
   const spares = below.filter((id) => /^[0-9a-f]{16}$/.test(id) && !records().get(id));
@@ -309,8 +315,9 @@ async function cleanup() {
     records().delete(id);
   }
   // In the user namespace: a session writes there as root and as its own users.
-  await quiet(podman(unshareRmArgs([PAT, QUINN].map((p) => path.join(DATA, 'people', p.dir))), 60_000));
-  rmSync(path.join(DATA, 'journals', SESSION_ID), { recursive: true, force: true });
+  const dirs = new Set([PAT, QUINN, ...all.map((t) => t.owner)].map((p) => p.dir));
+  await quiet(podman(unshareRmArgs([...dirs].map((dir) => path.join(DATA, 'people', dir))), 60_000));
+  for (const dir of dirs) for (const f of [path.join(DATA, 'state', 'bots', `${dir}.json`), path.join(DATA, 'state', 'bots', `${dir}.seen`), path.join(RUN, 'helper-bots', dir)]) rmSync(f, { recursive: true, force: true });
   if (savedDefinition === undefined) rmSync(gatewayDefinitionPath(), { force: true });
   else writeFileSync(gatewayDefinitionPath(), savedDefinition);
 }
@@ -381,7 +388,7 @@ async function workspaces(a: Thread, a2: Thread, b: Thread) {
 
   // ---- checkout, by the host's own parts in this process
   const tm = createTelemetry({ service: 'host', version: 'check', region: 'local', send: async () => {} });
-  const scripts = sandboxScripts({ as, sudo: user.sudo, tm, root: ROOT, dataDir: DATA, helperRun: path.join(RUN, 'helper'), image: IMAGE,
+  const scripts = sandboxScripts({ as, sudo: user.sudo, tm, root: ROOT, dataDir: DATA, helperRun: async () => path.join(RUN, 'helper'), image: IMAGE,
     execIn: (id, argv, o) => as.podman(execArgs(id, argv, { dir: o.dir, interactive: o.stdin !== undefined }), { timeoutMs: o.timeoutMs, stdin: o.stdin }),
     enter: () => Promise.reject(new Error('not used')), running: async () => true });
   useScripts((clonesDir) => scripts.helperScripts(path.basename(path.dirname(clonesDir))));
@@ -416,15 +423,16 @@ async function finish(host?: ChildProcess): Promise<never> {
   process.exit(failed ? 1 : 0);
 }
 
-if (SPARES) {
+if (SPARES || BOT) {
   let host: ChildProcess | undefined;
-  await spareChecks({
-    run: RUN, data: DATA, image: IMAGE, idleMs: IDLE_MS, say, check, until, sleep, podman, events, tel, tokenSessions, startEvent, people: [PAT, QUINN],
-    records, clone: (p, name) => mnt.clone(p.dir, name),
-    thread: (owner, n) => { const t = thread(owner, n); all.push(t); return t; },
-    welcome: (about, repos) => { gateway.repos = repos; welcome(about); },
-    start: (env) => (host = startHost(env)),
-  }).catch((e) => check(false, `the check itself failed: ${(e as Error)?.stack ?? e}`));
+  const kit = {
+    run: RUN, data: DATA, image: IMAGE, idleMs: IDLE_MS, say, check, until, sleep, podman, events, tel, tokenSessions, startEvent, people: [PAT, QUINN] as [Owner, Owner],
+    records, clone: (p: Owner, name: string) => mnt.clone(p.dir, name),
+    thread: (owner: Owner, n: number, apiId?: string, said?: Said) => { const t = thread(owner, n, apiId, said); all.push(t); return t; },
+    welcome: (about: string, repos: boolean) => { gateway.repos = repos; welcome(about); },
+    start: (env: Record<string, string>) => (host = startHost(env)),
+  };
+  await (BOT ? botChecks({ ...kit, route: model.route, calls: model.calls }) : spareChecks(kit)).catch((e) => check(false, `the check itself failed: ${(e as Error)?.stack ?? e}`));
   await finish(host);
 }
 
@@ -493,7 +501,7 @@ try {
   // Started here as the host starts them; nothing in this process runs a workspace script through it, so it is given no way to.
   // Where a script runs is what the check says the thread is (the host asks its record and its unit, sandbox/use.ts).
   const files = (place: SandboxPlace) => sandboxScripts({ as, sudo: user.sudo, tm: createTelemetry({ service: 'host', version: 'check', region: 'local', send: async () => {} }), root: ROOT, dataDir: DATA,
-    helperRun: path.join(RUN, 'helper'), image: IMAGE, execIn: () => Promise.reject(new Error('not used')), enter: async () => ({ place, leave() {} }), running: async () => place.running }).filesPlace(place);
+    helperRun: async () => path.join(RUN, 'helper'), image: IMAGE, execIn: () => Promise.reject(new Error('not used')), enter: async () => ({ place, leave() {} }), running: async () => place.running }).filesPlace(place);
   const kit: Kit = {
     root: ROOT, dataDir: DATA, key: preview.key, member: PAT.id as string, say, check, until, asked, wire, calls: model.calls,
     inside: (cid, script) => podman(['exec', '--user', '1500:1500', containerName(cid), '/bin/sh', '-c', script]).then((s) => s.trim()),

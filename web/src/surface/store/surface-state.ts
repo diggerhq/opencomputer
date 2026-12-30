@@ -1,4 +1,4 @@
-import type { ApiEvent, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Bot, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
 import type { Host, Location } from '../host'
 import type { Refusal } from './pulls'
 import type { Rows } from './rows'
@@ -44,6 +44,8 @@ export interface Convo {
   open: OpenBlock | null
 }
 
+export type ListMode = 'mine' | 'team'
+
 // What is kept across reloads, beside the rows.
 export interface Kept {
   loc: Location
@@ -69,6 +71,10 @@ export interface Kept {
   startSession: string | null
   // The model and effort picked in home's box: they stay with its words until those are sent.
   startSettings: SettingsPatch
+  // Home's box starts a thread only its owner can open (`access: owner`); unset, the whole organization can (work 221).
+  startPersonal: boolean
+  // The list shows the person's threads, or theirs and then their teammates' (work 221). Per device.
+  listMode: ListMode
   theme: Theme
   reviewMode: 'summary' | 'full'
   // The thread's strip of image and page previews is folded away.
@@ -98,6 +104,8 @@ export interface State extends Kept {
   // or pasted file is ignored.
   canAttach: boolean
   counts: Counts
+  // By id: the bots the API was asked about (bot-calls.ts).
+  bots: Record<string, Bot>
   convos: Record<string, Convo>
   // By bot: what its page shows above the line, read so far (design 028 8.3).
   above: Record<string, Above>
@@ -149,6 +157,8 @@ export const KEPT: (keyof Kept)[] = [
   'draftAttachments',
   'startSession',
   'startSettings',
+  'startPersonal',
+  'listMode',
   'theme',
   'reviewMode',
   'previewsHidden',

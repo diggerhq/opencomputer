@@ -176,6 +176,15 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  'hidden-limit': {
+    async run({ T, stream, pass, send }) {
+      for (const addressed of [true, false]) {
+        send('check the build', 'U2', addressed), await pass(1000);
+        await stream(80, start, { t: 'limit', kind: 'credits' }, T.done());
+        await pass(3000);
+      }
+    },
+  },
   paywall: {
     async run({ stream, pass, send }) {
       send('do the thing'), await pass(1000);

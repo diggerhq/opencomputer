@@ -1,3 +1,4 @@
+import { followingIn } from "./object-moved.js";
 import { DEPLOYMENT_REGIONS, type DeploymentRegion } from "./protocol.js";
 
 /**
@@ -104,6 +105,8 @@ const HOST_REGION_HINTS: Record<string, DurableObjectLocationHint> = {
 export interface HostRegionEnv {
   /** The Azure region computers are created in; unset where the operator runs the hosts (self-hosted): no hint. */
   AZURE_COMPUTER_REGION?: string;
+  /** The Computer namespace, where the Worker binds it: a stub of it follows a move (object-moved.ts). */
+  COMPUTERS?: unknown;
 }
 
 /** A Durable Object namespace as a Worker here binds it: all of it, or the methods it calls. */
@@ -113,12 +116,14 @@ interface ByName<S> {
 
 /**
  * A stub by name, its object made beside the hosts if this is the first time anything reaches it.
- * The only way a stub of a Computer, a Live or a thread writer is made, in every Worker that binds one:
+ * The only way a stub of a Computer or a Live is made, in every Worker that binds one:
  * the hint counts once, at the first `get`, and an object made without it stays where it fell
  * (test/deployment-region.test.ts holds the rule).
  */
 export function besideHosts<S>(namespace: ByName<S>, name: string, env: HostRegionEnv): S {
   const placement = hostPlacement(env);
+  // A Computer's rows may be at another object one day (object-moved.ts). The call still goes to this name first.
+  if (namespace === env.COMPUTERS) return followingIn("computer", namespace, name, placement);
   return placement ? namespace.getByName(name, placement) : namespace.getByName(name);
 }
 
@@ -129,4 +134,68 @@ export function hostPlacement(
   const region = env.AZURE_COMPUTER_REGION;
   const locationHint = region && Object.hasOwn(HOST_REGION_HINTS, region) ? HOST_REGION_HINTS[region] : undefined;
   return locationHint ? { locationHint } : undefined;
+}
+
+/** The city this isolate runs in, once known. An isolate does not move. */
+let here: string | undefined;
+
+/** The city (Cloudflare's code, `IAD`) an object of ours runs in; null where the operator runs the hosts, or when it cannot be learned. */
+export async function cityHere(env: HostRegionEnv): Promise<string | null> {
+  if (!hostPlacement(env)) return null;
+  if (here) return here;
+  try {
+    const trace = await fetch("https://www.cloudflare.com/cdn-cgi/trace", { signal: AbortSignal.timeout(2_000) });
+    here = /^colo=([A-Z]{3})$/m.exec(await trace.text())?.[1];
+  } catch {
+    // Not known this time.
+  }
+  return here ?? null;
+}
+
+/** The same for an object made under a unique id: the hint counts when the id is first reached. */
+export function besideHostsById<S>(
+  namespace: { idFromString(id: string): DurableObjectId; get(id: DurableObjectId, options?: DurableObjectNamespaceGetDurableObjectOptions): S },
+  id: string,
+  env: HostRegionEnv,
+): S {
+  const placement = hostPlacement(env);
+  const of = namespace.idFromString(id);
+  return placement ? namespace.get(of, placement) : namespace.get(of);
+}
+
+/** An object just named by a unique id. `city` is the first call that reaches it, so the call that makes it. */
+export interface Candidate {
+  id: string;
+  city(): Promise<string | null>;
+}
+
+/** Of 8 objects made from one place, one was in the wanted city 96 times of 96; of 4, 92 (design 029, S6). */
+const CANDIDATES = 8;
+/** All 8 answer in 0.1 s (p95). An answer that hangs is not waited for longer than this. */
+const PICK_MS = 2_000;
+
+/**
+ * An object made in a wanted city (design 029, S6). A hint names a region, so a few are made side by side and the first
+ * that answers from `wanted` is kept, without waiting for the rest. None there: the one that answered first, and its
+ * city says so. `wanted` null, as where the operator runs the hosts: one is named, and none is reached. The rest are
+ * never reached again, so the class must store nothing before its first real call. Who asks keeps the id: nothing else
+ * leads to the object. Throws when none answered.
+ */
+export async function madeIn(wanted: string | null, make: () => Candidate): Promise<{ id: string; city: string | null; made: number }> {
+  if (wanted === null) return { id: make().id, city: null, made: 1 };
+  let first: { id: string; city: string | null } | undefined;
+  const asked = Array.from({ length: CANDIDATES }, async () => {
+    const candidate = make();
+    const answered = { id: candidate.id, city: await candidate.city() };
+    first ??= answered;
+    if (answered.city !== wanted) throw new Error(`made in ${answered.city}`);
+    return answered;
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), PICK_MS)));
+  const there = await Promise.race([Promise.any(asked).catch(() => undefined), late]);
+  clearTimeout(timer);
+  const kept = there ?? first;
+  if (!kept) throw new Error("no object answered");
+  return { ...kept, made: CANDIDATES };
 }

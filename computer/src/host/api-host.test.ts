@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -114,6 +114,22 @@ const api = (id: string, method: string, extra: object = {}) =>
 const results = (sent: HostToGateway[]) => sent.flatMap((m) => (m.t === 'api-result' ? [m] : []));
 
 describe('apiHost', () => {
+  it('starts a session as the published bot its frame names, and refuses one whose frame and owner do not say the same bot', async () => {
+    const t = setup();
+    t.a.onGateway(welcome());
+    const bot = { id: 'cs_bot1', revision: 1, repos: [] };
+    const its = { ...spec, owner: { ...owner, id: 'bot:cs_bot1', dir: 'bot-cs_bot1' } };
+    t.a.onGateway({ t: 'start', id: 's1', session: its, bot, epoch: 1, lastSeq: 0 });
+    t.a.onGateway({ t: 'start', id: 's2', session: its, epoch: 1, lastSeq: 0 }); // its folder, and not said
+    t.a.onGateway({ t: 'start', id: 's3', session: spec, bot, epoch: 1, lastSeq: 0 }); // a person's folder
+    t.a.onGateway(api('a1', 'turns.send', { session: its }));
+    await tick(5);
+    expect(t.started).toEqual([{ spec: its, o: { bot, secrets: expect.any(Function) } }]);
+    expect(t.sent.flatMap((m) => (m.t === 'started' && m.error ? [[m.id, m.error.message]] : []))).toEqual([
+      ['s2', "a published bot's folder, and no bot named"], ['s3', "a published bot, and another's folder"]]);
+    expect(results(t.sent).map((m) => [m.id, m.error?.message])).toEqual([['a1', expect.stringMatching(/no bot named/)]]);
+  });
+
   it('serves a session with no runner from the host writer, hands it off to a runner it mints for, then serves from the runner', async () => {
     const t = setup();
     t.a.onGateway(welcome({ wire: { key: 'k' } }));
@@ -140,6 +156,33 @@ describe('apiHost', () => {
     await t.a.stop();
   });
 
+  // A secret taken off while its session starts: the runner is told the set of then, not the one its start came with.
+  it('gives a start the newest secrets as it asks for them, whatever order the sets arrive in, and keeps none once no runner is left', async () => {
+    let go = () => {};
+    const gate = new Promise<void>((r) => (go = r));
+    const started: StartOptions[] = [];
+    const t = setup({ start: async (s, o) => (started.push(o), await gate, await t.a.mint(s, 'beef'), t.a.up('beef'), 'idle') });
+    t.a.onGateway(welcome());
+    const secrets = [{ name: 'TOKEN', value: 'fixture-old', scope: 'bot' as const }];
+    t.a.onGateway(api('a1', 'turns.send', { session: spec, epoch: 1, lastSeq: 0, secrets, secretsRev: 4 }));
+    await tick(5);
+    expect(started[0]!.secrets!()).toEqual(secrets);
+    expect(t.a.onGateway({ t: 'secrets', sessionId: S, secrets: [], secretsRev: 5 })).toBe(false); // main tells a runner that is up
+    expect(started[0]!.secrets!()).toEqual([]);
+    t.a.onGateway(api('a2', 'turns.send', { session: spec, epoch: 1, lastSeq: 0, secrets, secretsRev: 4 }));
+    t.a.onGateway({ t: 'secrets', sessionId: S, secrets, secretsRev: 4 });
+    expect(started[0]!.secrets!()).toEqual([]);
+    go();
+    await tick(10);
+    expect(started[1]!.secrets!()).toEqual([]);
+    expect(t.a.secrets(S)).toEqual([]);
+    t.a.down('beef');
+    expect(t.a.secrets(S)).toBeUndefined();
+    t.a.onGateway({ t: 'secrets', sessionId: S, secrets, secretsRev: 6 });
+    expect(t.a.secrets(S)).toBeUndefined();
+    await t.a.stop();
+  });
+
   it('starts the runner for a `turns.send` with the frame\'s secrets and model before the call, and keeps the session\'s frames in order (protocol 6)', async () => {
     let go = () => {};
     const gate = new Promise<void>((r) => (go = r));
@@ -159,7 +202,8 @@ describe('apiHost', () => {
     t.a.onGateway(api('a1', 'turns.send', { session: spec, epoch: 1, lastSeq: 0, secrets, model, idempotencyKey: 'in_1' }));
     t.a.onGateway(api('a2', 'sessions.interrupt'));
     await tick(5);
-    expect(started).toEqual([{ credentials: undefined, secrets, model }]);
+    expect(started).toEqual([{ secrets: expect.any(Function), model }]);
+    expect(started[0]!.secrets!()).toEqual(secrets);
     expect(results(t.sent)).toEqual([]); // neither reaches a writer before the start ends
     go();
     await tick(10);
@@ -253,6 +297,35 @@ describe('apiHost', () => {
     expect(results(f.sent)).toMatchObject([{ id: 'a2', error: { code: 'unavailable', message: 'The agent could not be started: no runner came', retryable: true } }]);
     await t.a.stop();
     await f.a.stop();
+  });
+
+  it('stops replay only for the retired idle journal, without an ACK or a disk change', async () => {
+    const t = setup({ scan: async () => [{ sessionId: S, file: '', epoch: 2, lastSeq: 1, closedTurns: [] }] });
+    const dir = path.join(t.root, 'data', 'journals', S);
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${S}.jsonl`);
+    const lines = [{ k: 'epoch', sessionId: S, epoch: 2, startSeq: 1, at: 0 },
+      { id: 'ev_1', seq: 1, sessionId: S, turnId: null, createdAt: '', type: 'runtime.suspended', data: {}, actor: null }];
+    const original = lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
+    writeFileSync(file, original);
+    await t.a.boot();
+    const refusal = { t: 'journal-retired', sessionId: S, epoch: 2, lastSeq: 1, unstoredTail: 1 } as const;
+    t.a.onGateway({ ...refusal, epoch: 1 });
+    t.a.onGateway({ ...refusal, lastSeq: 2 });
+    t.sent.length = 0;
+    t.a.onGateway(welcome());
+    expect(t.sent.filter((m) => m.t === 'journal')).toHaveLength(1);
+    t.a.onGateway(refusal);
+    t.a.onGateway(refusal);
+    t.sent.length = 0;
+    await t.a.boot();
+    t.a.onGateway(welcome());
+    expect(t.sent.filter((m) => m.t === 'journal')).toHaveLength(0);
+    expect(t.a.journals()).toEqual([]);
+    expect(readFileSync(file, 'utf8')).toBe(original);
+    t.a.bridge.backlog(S, 2, 2);
+    expect(t.a.bridge.state(S)).toMatchObject({ received: 2, acked: 0 });
+    await t.a.stop();
   });
 
   it('at boot mirrors what the scan left in journals no writer holds, and sends it again on a new link', async () => {

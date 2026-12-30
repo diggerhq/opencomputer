@@ -24,6 +24,7 @@ import type { Location, Pane } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
 import { readAbove } from './above'
+import { botCalls } from './bot-calls'
 import { blockedIn, botsSpoke, runNotes } from './blocked'
 import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
@@ -39,7 +40,7 @@ import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { isCompacting } from './transcript'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
+import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, type ListMode, SIDE_WIDTH } from './surface-state'
 import { chatOf, talkOf, homeView, ixOf, listView, pageOf, openTops, pinsOf, PINNED, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
@@ -89,6 +90,7 @@ export function createSurface(o: SurfaceOptions) {
     attachments: [],
     canAttach: true,
     counts: NO_COUNTS,
+    bots: {},
     convos: {},
     toasts: [],
     unmerged: {},
@@ -121,6 +123,8 @@ export function createSurface(o: SurfaceOptions) {
     draftAttachments: {},
     startSession: null,
     startSettings: {},
+    startPersonal: false,
+    listMode: 'mine',
     theme: 'system',
     reviewMode: 'summary',
     previewsHidden: false,
@@ -942,6 +946,12 @@ export function createSurface(o: SurfaceOptions) {
     setScope(scope: string | null, bot = false) {
       set({ scope, startBot: bot })
     },
+    setStartPersonal(startPersonal: boolean) {
+      set({ startPersonal })
+    },
+    setListMode(listMode: ListMode) {
+      set({ listMode })
+    },
     setStartSettings(patch: SettingsPatch) {
       set({ startSettings: { ...get().startSettings, ...patch } })
     },
@@ -1020,10 +1030,13 @@ export function createSurface(o: SurfaceOptions) {
     start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; settings?: SettingsPatch; replace?: boolean }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
-      const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
+      // A new top-level thread, from home's box or the palette, is the organization's to read unless the person made
+      // it personal (work 221). One under a thread takes that thread's access.
+      const access = !opt.parent ? { access: { mode: get().startPersonal ? ('owner' as const) : ('org' as const) } } : {}
+      const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, ...access, attachments })
       meter.sent(r.id, r.turnId, { newThread: true, typingMs: opt.draftKey ? takeDraft(opt.draftKey) : undefined, ...prepare.started() })
       setDraftAttachments('new', [])
-      set({ startSession: null, ...(opt.draftKey === 'new' && { startSettings: {}, startBot: false }) })
+      set({ startSession: null, startPersonal: false, ...(opt.draftKey === 'new' && { startSettings: {}, startBot: false }) })
       settle(r)
       if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true, replace: opt.replace })
       return r.id
@@ -1204,6 +1217,15 @@ export function createSurface(o: SurfaceOptions) {
       const ix = ixOf(get().rows)
       settle(client.settings((derive.isConversation(ix, sid) && ix.threads.get(sid)?.parentSession) || sid, settings))
     },
+    // Who can open a thread of one's own (work 221): the team, or its owner alone. Said, with an undo.
+    setAccess(sid: string, mode: 'org' | 'owner') {
+      const was = get().rows.session.get(sid)?.access?.mode === 'org' ? 'org' : 'owner'
+      settle(client.settings(sid, { access: { mode } }))
+      toast({
+        text: mode === 'org' ? 'Shared with your team' : 'Now personal: only you can open it',
+        undo: () => settle(client.settings(sid, { access: { mode: was } })),
+      })
+    },
     // A secret goes to the session's sealed store, never through the
     // conversation; the agent's next message then closes its ask.
     async setSecret(sid: string, name: string, secret: { value: string; file: boolean }) {
@@ -1227,8 +1249,10 @@ export function createSurface(o: SurfaceOptions) {
     async grantConnection(sid: string, service: { id: string; name: string }, grant: { connectionId: string; scope: 'session' | 'user' }) {
       await client.grantConnection(sid, service.id, grant)
       const st = get().rows.session.get(sid)?.status
+      // A connector's name is some member's words: quoted, so the agent does not read it as this person's.
+      const name = service.id.startsWith('cn_') ? `"${service.name}"` : service.name
       settle(
-        client.send(sid, `${service.name} is granted to ${grant.scope === 'user' ? 'all my threads' : 'this thread'}. Continue.`, {
+        client.send(sid, `You can use ${name} ${grant.scope === 'user' ? 'in all my threads' : 'here'}. Continue.`, {
           ifBusy: st === 'running' || st === 'starting' ? 'queue' : undefined,
         }),
       )
@@ -1236,8 +1260,8 @@ export function createSurface(o: SurfaceOptions) {
 
     // -- threads --
     // Marks it Done, and with it every open thread under it (026 5.4: the page says so first).
-    // `stay`: the page stays where it is. Undo opens them all again.
-    done(sid: string, opt?: { stay?: boolean }) {
+    // `stay`: the page stays where it is. Undo opens them all again, but for what is closed for good (`final`).
+    done(sid: string, opt?: { stay?: boolean; final?: boolean }) {
       const ix = ixOf(get().rows)
       const t = ix.threads.get(sid)
       if (!t || derive.isDone(t)) return
@@ -1246,8 +1270,8 @@ export function createSurface(o: SurfaceOptions) {
       const sent = mutate('thread.done', { sid })
       if (!opt?.stay) leave(sid, new Set(closed.map((c) => c.id)))
       toast({
-        text: closed.length > 1 ? `Marked done, with ${closed.length - 1} under it` : 'Marked done',
-        undo: () => undoOf(sent),
+        text: opt?.final ? `Closed ${titleOf(sid)}` : closed.length > 1 ? `Marked done, with ${closed.length - 1} under it` : 'Marked done',
+        undo: opt?.final ? undefined : () => undoOf(sent),
       })
     },
     reopen(sid: string) {
@@ -1415,6 +1439,7 @@ export function createSurface(o: SurfaceOptions) {
 
     // -- reads that are not streams --
     ...serverReads({ client, fetch: (path, init) => host.api.fetch(path, init), store, addUnder, toast }),
+    ...botCalls({ client, store, addUnder }),
     openExternal(url: string) {
       host.openExternal(url)
     },

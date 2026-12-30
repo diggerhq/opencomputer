@@ -219,6 +219,7 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
   // The actor's, never the person's.
   'route.answer': nothing,
   'work.edit': nothing,
+  'grant.ask': nothing,
 }
 
 const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): SessionRow => {
@@ -312,7 +313,8 @@ export function overlay(rows: Rows, pending: Pending[], me: string): Rows {
       }
     } else if (p.kind === 'settings') {
       const s = d.get('session', p.sessionId)
-      if (s) d.patch('session', s.id, { settings: { ...s.settings, ...p.settings } })
+      const { access, ...settings } = p.settings
+      if (s) d.patch('session', s.id, { settings: { ...s.settings, ...settings }, ...(access && { access: { mode: access.mode, people: access.people ?? [] } }) })
     } else if (p.kind === 'interrupt') {
       const s = d.get('session', p.sessionId)
       if (s && (s.status === 'running' || s.status === 'starting'))

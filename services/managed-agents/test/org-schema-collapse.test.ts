@@ -19,6 +19,8 @@ const ORGS = (env as unknown as { ORGS: DurableObjectNamespace }).ORGS;
 
 type Step = (sql: Sql) => void;
 
+const CLOCKS = new Set(["things_at", "uses_since"]);
+
 /** Everything a store's schema is made of, and the rows the steps seed, `_migrations` aside. */
 function shape(sql: Sql) {
   const objects = sql.exec<{ type: string; name: string; tbl_name: string; sql: string | null }>(
@@ -32,11 +34,11 @@ function shape(sql: Sql) {
     // An index's text is not changed by later `ALTER TABLE`s, so it is compared as written (spaces aside).
     indexes: objects.filter((o) => o.type === "index").map((o) => [o.name, o.tbl_name, o.sql?.replace(/\s+/g, " ") ?? null]),
     others: objects.filter((o) => o.type !== "table" && o.type !== "index").map((o) => [o.type, o.name]),
-    // `meta.things_at` is the clock when the copy to threads ran: whether it is set is compared, not the instant.
+    // `meta.things_at` and `meta.uses_since` are the clock when their steps ran: whether each is set is compared, not the instant.
     rows: Object.fromEntries(
       tables
         .filter((t) => t !== "_migrations")
-        .map((t) => [t, sql.exec(`SELECT * FROM ${JSON.stringify(t)}`).map((row) => ("things_at" in row ? { ...row, things_at: row.things_at === null ? null : "set" } : row))]),
+        .map((t) => [t, sql.exec(`SELECT * FROM ${JSON.stringify(t)}`).map((row) => Object.fromEntries(Object.entries(row).map(([c, v]) => [c, CLOCKS.has(c) && v !== null ? "set" : v])))]),
     ),
   };
 }
@@ -100,7 +102,7 @@ describe("storage steps collapsed before the first deploy", () => {
     // Eight, likewise: a step past the eighth that adds a column (`meta.slack_files`) runs by count before `completeFolded`'s.
     expect(unordered(whole.shape)).toEqual(unordered(now.shape));
   });
-  // The folded step alone: `marks` and `called` are steps of their own, after the fold.
+  // The folded step alone: `marks`, `called` and the `writer` table (design 029, S6) are steps of their own, after the fold.
   it("Slack: a fresh store has the schema the four steps gave it", () => same("collapse-slack", SLACK_STEPS, SLACK.slice(0, 1)));
   // The folded step alone: `events.call_id` (work 026, 6.4) is a step of its own, after the fold.
   it("SessionLog: on its production tables, the two steps and the one give the same schema", () =>

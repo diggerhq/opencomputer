@@ -1,6 +1,7 @@
 // The object store of attachments (work 126, section 5): the bytes, keyed `<org>/<session>/<id>`,
-// beside Org's rows. No code of ours carries an attachment's bytes: the store hands out signed
-// URLs (s3-presign.ts), the uploader sends the file to one and a reader fetches it from one.
+// beside Org's rows. The store hands out signed URLs (s3-presign.ts): the uploader sends the file to
+// one and a reader fetches it from one. Our own code carries the bytes in one place only, to Slack
+// (`read`; actors/thread-writer), as a stream.
 //
 // Two stores, one client contract. `s3Attachments` is anything that speaks S3 (R2 in production,
 // S3 or MinIO where an operator configures one): the endpoint and a key pair are all it takes.
@@ -15,6 +16,8 @@ export interface Attachments {
   uploadUrl(key: string, meta: { bytes: number; contentType: string }, expiresS: number): Promise<{ url: string; headers: Record<string, string> }>;
   /** A URL that serves the object with these headers, until it expires. */
   downloadUrl(key: string, as: { contentType: string; disposition: string }, expiresS: number): Promise<string>;
+  /** The object's bytes, or null when there is none. */
+  read(key: string): Promise<ReadableStream | null>;
   /** The stored object's size and etag, or null when there is none. */
   head(key: string): Promise<{ bytes: number; etag: string } | null>;
   delete(key: string): Promise<void>;
@@ -58,7 +61,7 @@ export const attachmentsOf = (env: AttachmentsEnv, origin?: string): Attachments
 const OWN_S = 60;
 
 export function s3Attachments(c: S3Config): Attachments {
-  const own = async (method: "HEAD" | "DELETE", key: string) => fetch(await presign(c, { method, key, expiresS: OWN_S }), { method });
+  const own = async (method: "GET" | "HEAD" | "DELETE", key: string) => fetch(await presign(c, { method, key, expiresS: OWN_S }), { method });
   const failed = (what: string, r: Response) => new Error(`attachments store: ${what} answered ${r.status}`);
   return {
     uploadUrl: async (key, meta, expiresS) => {
@@ -68,6 +71,13 @@ export function s3Attachments(c: S3Config): Attachments {
     },
     downloadUrl: (key, as, expiresS) =>
       presign(c, { method: "GET", key, expiresS, query: { "response-content-type": as.contentType, "response-content-disposition": as.disposition, "response-cache-control": "private, max-age=31536000, immutable" } }),
+    read: async (key) => {
+      const r = await own("GET", key);
+      if (r.ok) return r.body;
+      await r.body?.cancel();
+      if (r.status === 404) return null;
+      throw failed("GET", r);
+    },
     head: async (key) => {
       const r = await own("HEAD", key);
       if (r.status === 404) return null;
@@ -225,6 +235,7 @@ export function bucketAttachments(bucket: R2Bucket, opts: { key: string; origin?
       headers: { "content-type": meta.contentType },
     }),
     downloadUrl: (key, as, expiresS) => url({ op: "get", key, exp: exp(expiresS), contentType: as.contentType, disposition: as.disposition }),
+    read: async (key) => (await bucket.get(key))?.body ?? null,
     head: async (key) => {
       const object = await bucket.head(key);
       return object ? { bytes: object.size, etag: object.httpEtag } : null;

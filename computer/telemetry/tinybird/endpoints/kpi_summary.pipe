@@ -1,5 +1,5 @@
 DESCRIPTION >
-    K1 to K8 (work 054, "KPIs") over `[since, until)`, one row per path: p50/p95/p99 rounded to ms with sample counts. Synthetic (canary) traffic is excluded unless `include_synthetic` is set. Silent turns are left out of K2 and K3. K1 (gateway acknowledgement) and K6 (steer latency) have no path and repeat on every row. K7 counts failed turns and abandoned turns (a dead runner writes no row) against all started turns.
+    K1 to K8 (work 054, "KPIs") over `[since, until)`, one row per path: p50/p95/p99 rounded to ms with sample counts. Synthetic (canary) traffic is excluded unless `include_synthetic` is set. Silent turns are left out of K2 and K3. K1 (gateway acknowledgement) and K6 (steer latency of steers a person sent, from the gateway receiving the steer; steers whose start is not known are left out; steers an agent sent are reported apart as `k6_agent_n`/`k6_agent_p95` and never mixed in; steers from runners that did not say who sent them are in neither) have no path and repeat on every row. K7 counts failed turns and abandoned turns (a dead runner writes no row) against all started turns.
 
 TOKEN "calvin_read" READ
 
@@ -34,10 +34,11 @@ SQL >
 NODE steer_rows
 SQL >
     %
-    SELECT latency_ms
+    SELECT latency_ms, by
     FROM steers
     WHERE
-        occurred_at >= {{ DateTime(since, required=True) }}
+        latency_ms IS NOT NULL
+        AND occurred_at >= {{ DateTime(since, required=True) }}
         AND occurred_at < {{ DateTime(until, required=True) }}
         {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
         {% if not defined(include_synthetic) %} AND synthetic = false {% end %}
@@ -48,10 +49,10 @@ SQL >
         path,
         count() AS turns,
         countIf(outcome = 'failed') AS failed,
-        countIf(outcome != 'silent' AND first_visible_ms IS NOT NULL) AS k2_n,
-        round(quantileIf(0.5)(first_visible_ms, outcome != 'silent')) AS k2_p50,
-        round(quantileIf(0.95)(first_visible_ms, outcome != 'silent')) AS k2_p95,
-        round(quantileIf(0.99)(first_visible_ms, outcome != 'silent')) AS k2_p99,
+        countIf(outcome != 'silent' AND NOT self_opened AND first_visible_ms IS NOT NULL) AS k2_n,
+        round(quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND NOT self_opened)) AS k2_p50,
+        round(quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND NOT self_opened)) AS k2_p95,
+        round(quantileIf(0.99)(first_visible_ms, outcome != 'silent' AND NOT self_opened)) AS k2_p99,
         round(quantileIf(0.5)(overhead_ms, outcome != 'silent')) AS k3_p50,
         round(quantileIf(0.95)(overhead_ms, outcome != 'silent')) AS k3_p95,
         round(quantileIf(0.99)(overhead_ms, outcome != 'silent')) AS k3_p99,
@@ -99,8 +100,10 @@ SQL >
         (SELECT round(quantile(0.5)(duration_ms)) FROM events WHERE event_name = 'ack.done') AS k1_p50,
         (SELECT round(quantile(0.95)(duration_ms)) FROM events WHERE event_name = 'ack.done') AS k1_p95,
         (SELECT round(quantile(0.99)(duration_ms)) FROM events WHERE event_name = 'ack.done') AS k1_p99,
-        (SELECT count() FROM steer_rows) AS k6_n,
-        (SELECT round(quantile(0.95)(latency_ms)) FROM steer_rows) AS k6_p95,
+        (SELECT count() FROM steer_rows WHERE by = 'person') AS k6_n,
+        (SELECT round(quantile(0.95)(latency_ms)) FROM steer_rows WHERE by = 'person') AS k6_p95,
+        (SELECT count() FROM steer_rows WHERE by = 'agent') AS k6_agent_n,
+        (SELECT round(quantile(0.95)(latency_ms)) FROM steer_rows WHERE by = 'agent') AS k6_agent_p95,
         (SELECT count() FROM events WHERE event_name = 'queue.failed') AS queue_failed
     FROM per_path AS p
     LEFT JOIN abandoned AS a ON a.path = p.path

@@ -667,6 +667,38 @@
    }
   },
   {
+   "at": 4200,
+   "out": "call",
+   "n": 10,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "post_card({})",
+      "status": "complete",
+      "output": "Posted"
+     },
+     {
+      "type": "markdown_text",
+      "text": "That is all."
+     }
+    ]
+   }
+  },
+  {
+   "at": 4240,
+   "out": "result",
+   "n": 10,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
    "at": 4280,
    "in": "source",
    "what": {
@@ -707,38 +739,6 @@
    "in": "source",
    "what": {
     "t": "message"
-   }
-  },
-  {
-   "at": 4480,
-   "out": "call",
-   "n": 10,
-   "method": "chat.appendStream",
-   "args": {
-    "channel": "C1",
-    "ts": "1.3",
-    "chunks": [
-     {
-      "type": "task_update",
-      "id": "run#3",
-      "title": "post_card({})",
-      "status": "complete",
-      "output": "Posted"
-     },
-     {
-      "type": "markdown_text",
-      "text": "That is all."
-     }
-    ]
-   }
-  },
-  {
-   "at": 4520,
-   "out": "result",
-   "n": 10,
-   "ok": true,
-   "value": {
-    "ok": true
    }
   },
   {

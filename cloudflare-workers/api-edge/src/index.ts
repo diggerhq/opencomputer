@@ -65,8 +65,11 @@ import {
   handleManagedGitHubWebhook,
   handleManagedSlackCallback,
   handleManagedLinearCallback,
+  handleBotSlackCallback,
   handleComputerSlackCallback,
   handleComputerSlackConnect,
+  connectorPage,
+  handleConnectorPage,
   handleComputerSlackWebhook,
   handleComputerAgentConnect,
   handleManagedAgentChannelConnection,
@@ -90,14 +93,14 @@ import { captureOrgEvent, emitBillingEvent, type BillingEventsEnv } from "./bill
 import { sendLoopsEvent, type LoopsEnv } from "./loops";
 import {
   type EdgeRequestFacts,
-  newEdgeRequestFacts,
-  reportEdgeRequest,
+  reportedEdgeCall,
 } from "./computer_telemetry";
 import { computerEnabledFor } from "./computer";
 import {
   COMPUTER_PRINCIPAL,
   cookieCredentialId,
   keyPrincipal,
+  memberId,
   memberPrincipal,
   parseCookieCredentialId,
   principalHeaderMatches,
@@ -106,6 +109,7 @@ import {
 } from "./principal";
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
 import { type SessionKey, isSignedSessionKey, mintSessionKey, sessionKeyIdExpiry, verifySessionKey } from "./session_key";
+import { sessionKeyRefusal } from "./session_door";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
 import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
@@ -187,6 +191,8 @@ interface Caller {
   // session the key was minted for.
   principal?: "computer";
   sessionKey?: string;
+  // The key says that session is a person's thread.
+  sessionPerson?: boolean;
   // The key itself, for the computer API's assertion (work 084): blue records
   // which key acted. Absent on entries cached before these fields existed (the
   // computer path re-reads those).
@@ -233,6 +239,7 @@ function callerOfSessionKey(key: SessionKey): Caller {
     userID: COMPUTER_PRINCIPAL,
     principal: "computer",
     sessionKey: key.sessionKey,
+    ...(key.person ? { sessionPerson: true } : {}),
     key: {
       id: key.id,
       hash: key.hash,
@@ -1578,6 +1585,74 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 // the next one.
 const COMPUTER_API_RATE_LIMIT_RETRY_SEC = 60;
 
+/** The computer's routes under the generic `/api/managed-agents/v1` mount. */
+const V1_COMPUTER = /^\/api\/managed-agents\/v1\/computer(\/|$)/;
+
+/**
+ * The generic `/api/managed-agents/*` mount: an API key, billing admission or
+ * the credit gate, then blue. `facts`, when given, records what the edge
+ * decided; refusals made here stay `upstream: edge`.
+ */
+async function managedAgentsMount(
+  req: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  path: string,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  const caller = await authenticate(req, env, ctx);
+  if (!caller) {
+    if (facts) facts.auth = apiKeyFromRequest(req) ? "invalid" : "missing";
+    return json({ error: "missing or invalid API key" }, 401);
+  }
+  if (facts) {
+    facts.auth = "ok";
+    facts.via = "key";
+    facts.orgId = caller.orgID;
+  }
+  const refused = await sessionKeyRefusal(env, caller, req.method, path);
+  if (refused) {
+    if (facts) facts.auth = "scope";
+    return refused;
+  }
+  if (isSelfhost(env)) {
+    // No billing on the self-hosted gateway.
+  } else if (path === "/api/managed-agents/sessions" && req.method === "POST") {
+    try {
+      const billing = await enableManagedBilling(env, caller.orgID, (id) =>
+        selfHealHalt(env, id),
+      );
+      if (billing.status === "halted") {
+        return haltedOrgResponse(req, env, ctx, caller.orgID);
+      }
+      if (billing.status !== "active") {
+        return json({ error: "managed model billing is unavailable" }, 503);
+      }
+    } catch (error) {
+      console.error(
+        `managed-agents: model billing admission failed org=${caller.orgID}`,
+        error,
+      );
+      return json({ error: "managed model billing is unavailable" }, 503);
+    }
+  } else {
+    const creditError = await enforceManagedAgentCreditGate(
+      req,
+      env,
+      caller.orgID,
+      (id) => selfHealHalt(env, id),
+      (p) => ctx.waitUntil(p),
+    );
+    if (creditError) return creditError;
+  }
+  const ocPrincipal = caller.ocPrincipal ?? (await principalOfKeyCaller(caller, req));
+  if (!ocPrincipal) {
+    if (facts) facts.auth = "invalid";
+    return json({ error: "missing or invalid API key" }, 401);
+  }
+  return proxyManagedAgents(req, env, { ...caller, ocPrincipal }, "/api/managed-agents", facts);
+}
+
 /**
  * /api/managed-agents/computer/*: authenticates an API key (`x-api-key` or
  * `Authorization: Bearer`) or a dashboard session, then streams the call to
@@ -1594,14 +1669,7 @@ async function handleComputerApi(
   // One `edge.request` per call (work 084 instrumentation), sent off the
   // response path; the duration ends when the response's headers are ready.
   const suffix = path.slice("/api/managed-agents".length);
-  const facts = newEdgeRequestFacts();
-  let response: Response | null = null;
-  try {
-    response = await computerApiCall(req, env, ctx, suffix, facts);
-    return response;
-  } finally {
-    reportEdgeRequest(env, ctx, req, suffix, facts, response);
-  }
+  return reportedEdgeCall(env, ctx, req, suffix, "api", (facts) => computerApiCall(req, env, ctx, suffix, facts));
 }
 
 async function computerApiCall(
@@ -1776,7 +1844,7 @@ async function computerApiCall(
     return proxyComputerWorkspace(req, env, workspace);
   }
   facts.auth = "ok";
-  facts.upstream = "blue";
+  // `upstream` turns `blue` only when the request leaves for blue (proxyManagedAgents).
   // Who asks is the principal alone; the key and the person's name and email are facts of the request.
   return proxyManagedAgents(
     req,
@@ -1788,8 +1856,10 @@ async function computerApiCall(
       userName: caller.userName ?? null,
       userEmail: caller.userEmail ?? null,
       ocPrincipal: principal,
+      ...(caller.sessionPerson ? { sessionPerson: true } : {}),
     },
     "/api/managed-agents",
+    facts,
   );
 }
 
@@ -2377,8 +2447,9 @@ const edge = {
     // (work 067): managed agents mints one when a session runs `opencomputer`,
     // instead of a long-lived key living on the VM. HMAC-auth'd with the scoped
     // OC_MANAGED_CRED_HMAC_SECRET over `${ts}.${body}`. Body: { org_id,
-    // session_key }: the `cs_…` session the key is for, signed into the key,
-    // which makes it that session's agent (spec 34.3). There is no key
+    // session_key, person? }: the `cs_…` session the key is for, signed into the
+    // key, which makes it that session's agent (spec 34.3), and `person: true`
+    // when that is a person's thread, signed into it too. There is no key
     // without a session: it would reach the whole organization.
     if (path === "/internal/computer-keys" && req.method === "POST") {
       const ts = req.headers.get("X-Timestamp") ?? "";
@@ -2389,14 +2460,36 @@ const edge = {
         : false;
       if (!ok) return json({ error: "signature mismatch" }, 401);
       if (Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) > 300) return json({ error: "timestamp out of window" }, 401);
-      const parsed = JSON.parse(body) as { org_id?: unknown; session_key?: unknown };
+      const parsed = JSON.parse(body) as { org_id?: unknown; session_key?: unknown; person?: unknown };
       if (typeof parsed.org_id !== "string" || !parsed.org_id) return json({ error: "org_id required" }, 400);
       const sessionKey = parsed.session_key;
       if (!isSessionId(sessionKey)) {
         return json({ error: "session_key must be a cs_ session id" }, 400);
       }
       // The organization is its computer's word, which signed for it: nothing is read to check it.
-      return json(await mintSessionKey(env.SESSION_JWT_SECRET, parsed.org_id, sessionKey));
+      return json(await mintSessionKey(env.SESSION_JWT_SECRET, parsed.org_id, sessionKey, parsed.person === true));
+    }
+
+    // /internal/members — which of some member ids (`usr_…`) are members of an
+    // organization: managed agents asks before it lets them talk to a bot.
+    // Signed as /internal/computer-keys. Body: { org_id, members }. It answers
+    // with those of `members` alone, so it lists nobody the caller did not name.
+    if (path === "/internal/members" && req.method === "POST") {
+      const ts = req.headers.get("X-Timestamp") ?? "";
+      const sig = req.headers.get("X-Signature") ?? "";
+      const body = await req.text();
+      const ok = env.OC_MANAGED_CRED_HMAC_SECRET
+        ? constantTimeEqual(await hmacHex(env.OC_MANAGED_CRED_HMAC_SECRET, `${ts}.${body}`), sig)
+        : false;
+      if (!ok) return json({ error: "signature mismatch" }, 401);
+      if (!(Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) <= 300)) return json({ error: "timestamp out of window" }, 401);
+      const { org_id: orgID, members } = JSON.parse(body) as { org_id?: unknown; members?: unknown };
+      if (typeof orgID !== "string" || !orgID) return json({ error: "org_id required" }, 400);
+      if (!Array.isArray(members)) return json({ error: "members must be a list" }, 400);
+      const asked = new Set<unknown>(members);
+      const { results } = await env.OPENCOMPUTER_DB.prepare("SELECT user_id FROM org_memberships WHERE org_id = ?1").bind(orgID).all<{ user_id: string }>();
+      const all = await Promise.all(results.map((r) => memberId(r.user_id)));
+      return json({ members: all.filter((m) => asked.has(m)) });
     }
 
     // Auth flows. CLI device auth is deliberately edge-brokered: WorkOS tokens
@@ -2478,19 +2571,32 @@ const edge = {
       path === "/api/managed-agents/computer/slack/callback" &&
       req.method === "GET"
     ) {
-      return handleComputerSlackCallback(req, env);
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/callback", "slack", (f) => handleComputerSlackCallback(req, env, f));
+    }
+    if (
+      path === "/api/managed-agents/computer/slack/apps/callback" &&
+      req.method === "GET"
+    ) {
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/apps/callback", "slack", async (f) => handleBotSlackCallback(req, env, await authDashboard(req, env), f));
     }
     if (
       path === "/api/managed-agents/computer/slack/events" &&
       req.method === "POST"
     ) {
-      return handleComputerSlackWebhook(req, env, "events");
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/events", "slack", (f) => handleComputerSlackWebhook(req, env, "/v1/webhooks/computer/slack/events", f));
     }
     if (
       path === "/api/managed-agents/computer/slack/interactivity" &&
       req.method === "POST"
     ) {
-      return handleComputerSlackWebhook(req, env, "interactivity");
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/interactivity", "slack", (f) =>
+        handleComputerSlackWebhook(req, env, "/v1/webhooks/computer/slack/interactivity", f),
+      );
+    }
+    // A published bot's own Slack app (design 031, 6.2): its address is in its manifest.
+    const botApp = /^\/api\/managed-agents\/computer\/slack\/(apps\/[\w.-]+\/(?:events|interactivity))$/.exec(path)?.[1];
+    if (botApp && req.method === "POST") {
+      return reportedEdgeCall(env, ctx, req, `/computer/slack/${botApp}`, "slack", (f) => handleComputerSlackWebhook(req, env, `/v1/webhooks/computer/slack/${botApp}`, f));
     }
     // The CLI's one-command subscription connect (work 082): the
     // dashboard-minted code in the body is the only credential, so it stays
@@ -2503,10 +2609,14 @@ const edge = {
       path === "/api/managed-agents/computer/connect" &&
       (req.method === "GET" || req.method === "POST")
     ) {
-      return handleComputerSlackConnect(req, env);
+      return reportedEdgeCall(env, ctx, req, "/computer/connect", "connect", (f) => handleComputerSlackConnect(req, env, f));
+    }
+    const connectPage = connectorPage(path);
+    if (connectPage && (req.method === "GET" || req.method === "POST")) {
+      return reportedEdgeCall(env, ctx, req, `/connect/${connectPage.split("/").pop()}`, "connect", async (f) => handleConnectorPage(req, env, connectPage, await authDashboard(req, env), f));
     }
     if (path === "/api/managed-agents/computer/agent/connect") {
-      return handleComputerAgentConnect(req, env);
+      return reportedEdgeCall(env, ctx, req, "/computer/agent/connect", "connect", (f) => handleComputerAgentConnect(req, env, f));
     }
     if (path.startsWith("/api/agent-webhooks/")) {
       return handleAgentWebhookInvocation(req, env);
@@ -2517,47 +2627,17 @@ const edge = {
     if (path === COMPUTER_API_PREFIX || path.startsWith(`${COMPUTER_API_PREFIX}/`)) {
       return withComputerApiCors(req, env, await handleComputerApi(req, env, ctx, path));
     }
+    // The computer's routes under the generic `/v1` mount answer too (most with a 404:
+    // the API's one door is above); report them as `door: v1`.
+    if (V1_COMPUTER.test(path)) {
+      const suffix = path.slice("/api/managed-agents/v1".length);
+      return reportedEdgeCall(env, ctx, req, suffix, "v1", (f) => managedAgentsMount(req, env, ctx, path, f));
+    }
     if (
       path === "/api/managed-agents" ||
       path.startsWith("/api/managed-agents/")
     ) {
-      const caller = await authenticate(req, env, ctx);
-      if (!caller) {
-        return json({ error: "missing or invalid API key" }, 401);
-      }
-      if (isSelfhost(env)) {
-        // No billing on the self-hosted gateway.
-      } else if (path === "/api/managed-agents/sessions" && req.method === "POST") {
-        try {
-          const billing = await enableManagedBilling(env, caller.orgID, (id) =>
-            selfHealHalt(env, id),
-          );
-          if (billing.status === "halted") {
-            return haltedOrgResponse(req, env, ctx, caller.orgID);
-          }
-          if (billing.status !== "active") {
-            return json({ error: "managed model billing is unavailable" }, 503);
-          }
-        } catch (error) {
-          console.error(
-            `managed-agents: model billing admission failed org=${caller.orgID}`,
-            error,
-          );
-          return json({ error: "managed model billing is unavailable" }, 503);
-        }
-      } else {
-        const creditError = await enforceManagedAgentCreditGate(
-          req,
-          env,
-          caller.orgID,
-          (id) => selfHealHalt(env, id),
-          (p) => ctx.waitUntil(p),
-        );
-        if (creditError) return creditError;
-      }
-      const ocPrincipal = caller.ocPrincipal ?? (await principalOfKeyCaller(caller, req));
-      if (!ocPrincipal) return json({ error: "missing or invalid API key" }, 401);
-      return proxyManagedAgents(req, env, { ...caller, ocPrincipal }, "/api/managed-agents");
+      return managedAgentsMount(req, env, ctx, path);
     }
 
     // /api/whoami — return the authenticated caller's org (+ user). Lets a
@@ -2567,12 +2647,16 @@ const edge = {
     if (path === "/api/billing/credits" && req.method === "GET") {
       const caller = await authenticate(req, env, ctx);
       if (!caller) return json({ error: "missing or invalid API key" }, 401);
+      const refused = await sessionKeyRefusal(env, caller, req.method, path);
+      if (refused) return refused;
       return handleCreditsStatus(req, env, caller, (p) => ctx.waitUntil(p));
     }
 
     if (path === "/api/whoami" && req.method === "GET") {
       const caller = await authenticate(req, env, ctx);
       if (!caller) return json({ error: "missing or invalid API key" }, 401);
+      const refused = await sessionKeyRefusal(env, caller, req.method, path);
+      if (refused) return refused;
       const identity = await env.OPENCOMPUTER_DB.prepare(
         `SELECT o.name AS org_name, u.email AS email
            FROM orgs o

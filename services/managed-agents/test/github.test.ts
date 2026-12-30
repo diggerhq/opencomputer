@@ -21,6 +21,7 @@ import {
   mintGitHubInstallationToken,
   parseGitHubPermissions,
   parseGitHubRepositoryCursor,
+  revokeInstallationToken,
 } from "../src/edge/github.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -102,6 +103,28 @@ describe("GitHub App credentials", () => {
       permissions: { contents: "write", pull_requests: "write" },
     });
     expect(String(init.body)).not.toMatch(/repositories|repository_ids/);
+  });
+
+  it("says which repositories a narrowed token is for, by the ids GitHub gave", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json(
+        { token: "opaque-token", expires_at: "2026-09-11T20:00:00Z", repositories: [{ id: 101, full_name: "acme/api", private: true }] },
+        { status: 201 },
+      ),
+    ));
+    await expect(
+      mintGitHubInstallationToken({ appJwt: "app-jwt", installationId: 123, permissions: { contents: "read" }, repositories: ["api"] }),
+    ).resolves.toMatchObject({ repositories: [{ id: 101, fullName: "acme/api" }] });
+  });
+
+  it("narrows by id, and never asks with an empty list, which GitHub reads as every repository", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ token: "t", expires_at: "2026-09-11T20:00:00Z", repositories: [{ id: 101, full_name: "acme/api" }] }, { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const mint = (repositoryIds: number[]) => mintGitHubInstallationToken({ appJwt: "app-jwt", installationId: 123, permissions: { contents: "read" }, repositoryIds });
+    await expect(mint([])).rejects.toThrow(/at least one/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(mint([101])).resolves.toMatchObject({ repositories: [{ id: 101, fullName: "acme/api" }] });
+    expect(JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({ permissions: { contents: "read" }, repository_ids: [101] });
   });
 
   it("reads the repository selection owned by a GitHub installation", async () => {
@@ -519,5 +542,28 @@ describe("GitHub self-hosted runners", () => {
       code: "github_unavailable",
       retryable: true,
     });
+  });
+
+  it("ends an installation token, asking once more when GitHub fails or does not answer", async () => {
+    const status = (code: number) => () => Promise.resolve(new Response(null, { status: code }));
+    const away = () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError"));
+    const cases: [answers: (() => Promise<Response>)[], ended: boolean, asked: number][] = [
+      [[status(204)], true, 1],
+      [[status(401)], true, 1],
+      [[status(403)], false, 1],
+      [[status(502), status(204)], true, 2],
+      [[away, status(401)], true, 2],
+      [[away, status(500)], false, 2],
+    ];
+    for (const [answers, ended, asked] of cases) {
+      const fetchMock = vi.fn();
+      for (const answer of answers) fetchMock.mockImplementationOnce(answer);
+      vi.stubGlobal("fetch", fetchMock);
+      expect(await revokeInstallationToken("ghs_x")).toBe(ended);
+      expect(fetchMock).toHaveBeenCalledTimes(asked);
+      const [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+      expect([url, init.method, new Headers(init.headers).get("authorization")]).toEqual(["https://api.github.com/installation/token", "DELETE", "Bearer ghs_x"]);
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    }
   });
 });

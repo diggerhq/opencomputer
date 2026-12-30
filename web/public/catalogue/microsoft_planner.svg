@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" fill="none" viewBox="0 0 40 40">
+<!-- SVG created with Arrow, by QuiverAI (https://quiver.ai) -->
+  <defs>
+    <linearGradient id="paint0_linear_2011_4123" x1="30.26" x2="14.11" y1="-.007177" y2="27.96" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#D643DE" offset="0"/>
+      <stop stop-color="#BA31BD" offset=".4844"/>
+      <stop stop-color="#9328AF" offset="1"/>
+    </linearGradient>
+    <linearGradient id="paint1_linear_2011_4123" x1="29.89" x2="18.14" y1="12.55" y2="38.16" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#39C8FE" offset="0"/>
+      <stop stop-color="#4485EB" offset=".4844"/>
+      <stop stop-color="#4944D6" offset="1"/>
+    </linearGradient>
+    <linearGradient id="paint2_linear_2011_4123" x1="10.87" x2="4.491" y1="6.312" y2="21.25" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8551E0" offset="0"/>
+      <stop stop-color="#6A34AD" offset=".4219"/>
+      <stop stop-color="#4F157A" offset="1"/>
+    </linearGradient>
+    <clipPath id="clip0_2011_4123">
+      <rect width="40" height="40" fill="#fff"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#clip0_2011_4123)">
+    <path d="m38.8 7.52-6.33-6.31c-1.71-1.62-4.36-1.62-6.05 0l-9.46 9.55-3.17-3.16c-1.67-1.67-4.4-1.71-6.11-0.07l-6.41 6.34c-1.72 1.67-1.7 4.47-0.02 6.17l6.44 6.35 12.32 12.29c1.74 1.73 4.66 1.81 6.3 0.15l12.5-12.54c1.65-1.67 1.65-4.43 0-6.1l-3.07-3.18 3.06-3.14c1.72-1.74 1.72-4.68 0-6.35z" fill="url(#paint0_linear_2011_4123)"/>
+    <path d="m38.81 20.06-6.45-6.38c-1.7-1.53-4.25-1.49-5.87 0.07l-12.77 12.65c-1.76 1.71-4.42 1.56-6.04-0.02l12.33 12.31c1.74 1.73 4.66 1.81 6.3 0.15l12.5-12.54c1.67-1.72 1.67-4.57 0-6.24z" fill="url(#paint1_linear_2011_4123)"/>
+    <path d="m13.76 7.56c-1.68-1.64-4.41-1.68-6.06-0.06l-6.41 6.35c-1.72 1.66-1.69 4.48 0.02 6.17 1.73 1.75 4.48 1.79 6.21 0.11l9.44-9.37-3.2-3.2z" fill="url(#paint2_linear_2011_4123)"/>
+  </g>
+</svg>

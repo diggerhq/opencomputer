@@ -53,6 +53,8 @@ export type Linked =
       here?: boolean;
       forwarded?: boolean;
       context?: boolean;
+      /** Of a published bot's thread (`here`): each message is one line, and its name begins with whose word it is. */
+      marked?: true;
     }
   | { url: string; ok: false; reason: string; here?: boolean };
 
@@ -539,7 +541,7 @@ interface SlackMessage {
 
 type Replies = SlackResult & Paged & { messages?: SlackMessage[] };
 
-const cap = (s: string) => (s.length > MAX_MESSAGE_CHARS ? `${s.slice(0, MAX_MESSAGE_CHARS)} …[cut]` : s);
+export const cap = (s: string) => (s.length > MAX_MESSAGE_CHARS ? `${s.slice(0, MAX_MESSAGE_CHARS)} …[cut]` : s);
 
 /** Refuses once the caller's deadline has passed, so a long page walk stops instead of running on after the answer. */
 function past(deadline: number | undefined): void {

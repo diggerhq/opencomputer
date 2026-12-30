@@ -1,5 +1,7 @@
 // The organization's workspace definition: the repositories a host clones.
 
+import type { PublishedBot9 } from "../../../../computer/contracts/host/frames.js";
+
 /** One repository of a workspace definition (calvin `WorkspaceRepo`). */
 export interface WorkspaceRepo {
   name: string;
@@ -29,6 +31,9 @@ export interface WorkspaceRepo {
   language?: string;
   pushedAt?: string;
 }
+
+/** The published bot a session runs as, and every repository it may have. The host's own declaration: what it refuses a frame without cannot be missed here. */
+export type PublishedBot = PublishedBot9;
 
 /**
  * The organization's workspace definition, sent in `welcome` (calvin

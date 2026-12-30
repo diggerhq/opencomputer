@@ -28,13 +28,14 @@ import type { CheckoutResult } from '../../protocol.js';
 import {
   cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, serial, storageNames, workspacePrepared,
 } from '../../workspaces/clones.js';
-import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
+import { definitionOf, stillNamed } from '../../workspaces/bot-definition.js';
+import { type Definition, isLazy, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
 import { FORK_FILE } from '../../workspaces/idle.js';
 import { memorySection } from '../../workspaces/memory.js';
 import { refsForStart, type StartRefs } from '../../workspaces/refresh.js';
 import { repoIndex } from '../../workspaces/repo-index.js';
-import { rows, type ScriptRunner } from '../../workspaces/script-runner.js';
+import { rows, ScriptError, type ScriptRunner } from '../../workspaces/script-runner.js';
 import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
 import type { AsRunner } from './podman.js';
 import type { Bind } from './podman-args.js';
@@ -113,7 +114,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
 
   /** The repositories a start mounts: the record's once it has any, else the definition's; only those whose clone is there. */
   function repos(r: SandboxRecord): string[] {
-    const names = r.repos ? Object.keys(r.repos) : workspacesEnabled() ? loadDefinition().repos.filter((x) => !x.unpublished).map((x) => x.name) : [];
+    const names = r.repos ? Object.keys(r.repos) : workspacesEnabled() ? definitionOf({ dir: r.person }).repos.filter((x) => !x.unpublished).map((x) => x.name) : [];
     return names.filter((name) => cloned(r.person, name));
   }
 
@@ -140,7 +141,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
   const mount = (id: string, pid: number, person: string, b: Bind[]) => m.applyMounts(id, pid, person, b);
 
   /** One run of ws-add.sh in the thread's container for all of `names`: what was added, why the rest was not, and the refs it was made from. Never rejects. */
-  async function add(r: SandboxRecord, id: string, names: string[], def: Definition): Promise<{ added: Repos; failed: Map<string, string>; refs?: StartRefs }> {
+  async function add(r: SandboxRecord, id: string, names: string[], def: Definition): Promise<{ added: Repos; failed: Map<string, string>; refs?: StartRefs; timedOut?: boolean }> {
     const added: Repos = {};
     const failed = new Map<string, string>();
     if (!names.length) return { added, failed };
@@ -160,7 +161,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
         out = rows(await d.scripts(id).run('ws-add.sh', [CLONES, WORKSPACE, branchOf(r), fetch ? '1' : '0', ...args], { timeoutMs: ADD_TIMEOUT_MS }));
       } catch (e) {
         for (const name of names) failed.set(name, errText(e));
-        return { added, failed, refs };
+        return { added, failed, refs, timedOut: e instanceof ScriptError && e.killed };
       }
       for (const [name, clone] of clones) {
         const [status, ...f] = out.get(name) ?? [];
@@ -191,17 +192,21 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
    * `names` (those `repos` gave this start, mounted already), then `.fork.json` and the root files. Resolves with the
    * record, now with `repos`, and how the worktrees were made. Rejects when the root files could not be written.
    */
-  async function prepare(id: string, names: string[]): Promise<{ record: SandboxRecord; times: AddTimes }> {
+  async function prepare(id: string, names: string[], o: { failOnTimeout?: boolean } = {}): Promise<{ record: SandboxRecord; times: AddTimes }> {
     return serial(`sandbox:${id}`, async () => {
       const r = need(id);
-      const def = loadDefinition();
+      const def = definitionOf({ dir: r.person });
       const person = { dir: r.person };
       // Nothing here waits on a clone (work 056): eager repositories still missing are cloned in the background.
       if (!workspacePrepared(person) || def.repos.some((x) => !x.unpublished && !isLazy(x) && !cloned(r.person, x.name))) prepareInBackground(person);
       const t0 = Date.now();
-      const { added, failed, refs } = await add(r, id, names, def);
+      const { added, failed, refs, timedOut } = await add(r, id, names, def);
       const addMs = Date.now() - t0;
       for (const [name, why] of failed) log.warn(`workspaces: ${name} left out of ${r.key}: ${why}`);
+      // Work 216: ws-add ran out its time in this container, so the unpack below (the same script) would most likely too,
+      // holding the turn another ADD_TIMEOUT_MS. A spare's bind fails now (`failOnTimeout`): its caller discards the spare and
+      // starts the thread cold at once. A cold start has nothing to fall back to, so it goes on without the worktrees, as before.
+      if (timedOut && o.failOnTimeout) throw new Error(`worktrees for ${r.key} timed out after ${addMs} ms; not unpacking into the same container`);
       // A thread whose workspace was pruned (work 183): its worktrees as they were after its last turn.
       if (d.restore && Object.keys(added).length) await d.restore(id, r, Object.keys(added));
       await unpack(id, r, [forkFile(r, added, addMs), ...rootFiles(def, Object.keys(added))]);
@@ -225,7 +230,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
   async function checkout(id: string, wanted: string[]): Promise<CheckoutResult[]> {
     if (!workspacesEnabled()) throw new Error(NO_DEFINITION);
     const r = need(id);
-    const def = loadDefinition();
+    const def = definitionOf({ dir: r.person });
     const branch = branchOf(r);
     const results = new Map<string, CheckoutResult>();
     const fail = (name: string, error: string) => void results.set(name, { name, dir: name, branch, from: '', base: '', error });
@@ -237,7 +242,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
         if (repo.unpublished) return fail(repo.name, `${repo.name} is not published yet`);
         try {
           const t0 = Date.now();
-          if (await cloneRepo(m.clone(r.person, repo.name), repo)) log.info(`workspaces: ${repo.name} cloned on demand for ${r.key} in ${Date.now() - t0} ms`);
+          if (await cloneRepo(m.clone(r.person, repo.name), repo, () => stillNamed(r.person, repo))) log.info(`workspaces: ${repo.name} cloned on demand for ${r.key} in ${Date.now() - t0} ms`);
           if (!names.includes(repo.name)) names.push(repo.name);
         } catch (e) {
           fail(repo.name, errText(e));
@@ -247,9 +252,17 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
     if (names.length)
       await serial(`sandbox:${id}`, async () => {
         try {
-          await dirs(r, names);
-          await mount(id, await d.pid(id), r.person, m.repoBinds(r, names));
-          const { added, failed } = await add(r, id, names, def);
+          // Taken away since its clone was there: it fails alone. No clone is removed between the question and the mount.
+          const still = await holding(names.map((name) => m.clone(r.person, name)), async () => {
+            const left = names.filter((name) => stillNamed(r.person, def.repos.find((x) => x.name === name)!) || fail(name, `${name} is no longer in this workspace`));
+            if (left.length) {
+              await dirs(r, left);
+              await mount(id, await d.pid(id), r.person, m.repoBinds(r, left));
+            }
+            return left;
+          });
+          if (!still.length) return;
+          const { added, failed } = await add(r, id, still, def);
           for (const [name, why] of failed) fail(name, why);
           if (!Object.keys(added).length) return;
           // The record first read may be older than a checkout that ran meanwhile.

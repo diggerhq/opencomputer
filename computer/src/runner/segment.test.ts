@@ -158,7 +158,7 @@ describe('Slack calls across a close', () => {
 });
 
 it('restores the writer between inputs, including while a refused append is outstanding', async () => {
-  const { writer, step, isFull } = await import('./message-writer.js');
+  const { writer, step, isFull } = await import('../../contracts/slack/message-writer.js');
   let state = writer({ streaming: true, flushMs: 600, gated: false });
   const send = (input: Parameters<typeof step>[1]) => {
     const out = step(state, input);
@@ -182,7 +182,7 @@ it('restores the writer between inputs, including while a refused append is outs
 });
 
 it('keeps the 1200 ms edit interval and cancels the wake on close', async () => {
-  const { writer, step } = await import('./message-writer.js');
+  const { writer, step } = await import('../../contracts/slack/message-writer.js');
   const state = writer({ streaming: false, flushMs: 600, gated: false });
   step(state, { type: 'text', delta: 'one', at: 0 });
   expect(step(state, { type: 'wake', at: 1 }).intent?.op).toBe('post');
@@ -195,7 +195,7 @@ it('keeps the 1200 ms edit interval and cancels the wake on close', async () => 
 
 describe('edit mode after a refusal', () => {
   it('a refused opening card waits for the retry interval even though first text would normally go immediately', async () => {
-    const { writer, step } = await import('./message-writer.js');
+    const { writer, step } = await import('../../contracts/slack/message-writer.js');
     const s = writer({ streaming: false, flushMs: 600, gated: false });
     step(s, { type: 'task', task: { id: 'open', opening: true, status: 'in_progress', title: 'Started' }, at: 0 });
     expect(step(s, { type: 'wake', at: 1 }).intent?.op).toBe('post');
@@ -203,7 +203,7 @@ describe('edit mode after a refusal', () => {
   });
 
   it('retries a refused fallback post without needing another delta', async () => {
-    const { writer, step } = await import('./message-writer.js');
+    const { writer, step } = await import('../../contracts/slack/message-writer.js');
     const s = writer({ streaming: true, flushMs: 600, gated: false });
     step(s, { type: 'text', delta: 'one', at: 0 });
     step(s, { type: 'wake', at: 1 });
@@ -215,7 +215,7 @@ describe('edit mode after a refusal', () => {
   });
 
   it('times retries from the response and renders text received in flight exactly once', async () => {
-    const { writer, step } = await import('./message-writer.js');
+    const { writer, step } = await import('../../contracts/slack/message-writer.js');
     const s = writer({ streaming: false, flushMs: 600, gated: false });
     step(s, { type: 'text', delta: 'one', at: 0 });
     step(s, { type: 'wake', at: 1 });

@@ -27,6 +27,7 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { log } from '../log.js';
 import { HOST_DATA, type Person, type WorkspaceStatus } from '../protocol.js';
+import { definitionOf } from './bot-definition.js';
 import { isLazy, loadDefinition, type RepoDef, repoSlug, workspacesEnabled } from './definition.js';
 import { mkdir } from './as-runner.js';
 import {
@@ -44,8 +45,13 @@ type RepoStatus = WorkspaceStatus['repos'][number];
 
 const housekeepingFetch = limit(HOUSEKEEPING_FETCHES);
 const housekeepingPass = limit(HOUSEKEEPING_FETCHES);
-/** A run of ws-syncall.sh for `n` clones: each one's git is bounded by fetchTimeout, the run by all of them. */
-const syncAllTimeout = (n: number) => n * fetchTimeout() + 60e3;
+/**
+ * A run of ws-syncall.sh for `n` clones: for each its fetch (fetchTimeout), the question for its base (20 s) and 60 s
+ * for the rest. The script's own limits on the rest add up to more, several minutes for a clone where every look and
+ * question takes as long as it may: enough of those, and the run is stopped here. Then no clone's answer is read,
+ * those already fetched included: each is reported as failed, and the next pass asks again.
+ */
+const syncAllTimeout = (n: number) => n * (fetchTimeout() + 80e3) + 60e3;
 
 /** A fast-forward's fields (ws-sync.sh `--only=forward`): `ff` is a string that says why not, `true` that it moved; `head` is origin/<b>, short. */
 function forwarded([state, head, why]: string[]): { ff: string | boolean | undefined; head?: string } {
@@ -53,9 +59,9 @@ function forwarded([state, head, why]: string[]): { ff: string | boolean | undef
 }
 
 /** Fast-forward the checkout (ws-sync.sh). Bounded like a fetch: the merge downloads contents on a partial clone. */
-async function fastForward(clone: string, b: string): Promise<{ ff: string | boolean | undefined; head?: string }> {
+async function fastForward(clone: string, remote: string, b: string): Promise<{ ff: string | boolean | undefined; head?: string }> {
   const { s, repo } = scriptsFor(clone);
-  return forwarded(row(await s.run('ws-sync.sh', ['--only=forward', s.clones, repo, b], { timeoutMs: fetchTimeout() }), repo));
+  return forwarded(row(await s.run('ws-sync.sh', ['--only=forward', s.clones, repo, b, remote], { timeoutMs: fetchTimeout() }), repo));
 }
 
 /**
@@ -79,14 +85,14 @@ async function syncRepo(person: Person, repo: RepoDef, trigger: FetchTrigger): P
       fetchLane(clone, async () => {
         const started = Date.now();
         const { s, repo: name } = scriptsFor(clone);
-        await s.run('ws-sync.sh', ['--only=fetch', s.clones, name], { timeoutMs: fetchTimeout() }).then((out) => row(out, name)).then(
+        await s.run('ws-sync.sh', ['--only=fetch', s.clones, name, '', repo.remote], { timeoutMs: fetchTimeout() }).then((out) => row(out, name)).then(
           () => fetchSucceeded(clone, started),
           (e) => (problems.push(`fetch: ${errText(e)}`), (fetchError = fetchErrorType(e))),
         );
         ms = Date.now() - started;
       }), trigger === 'pushed');
     return await serial(clone, async () => {
-      const { ff, head } = await fastForward(clone, b).catch((e) => ({ ff: `fast-forward: ${errText(e)}`, head: undefined }));
+      const { ff, head } = await fastForward(clone, repo.remote, b).catch((e) => ({ ff: `fast-forward: ${errText(e)}`, head: undefined }));
       if (typeof ff === 'string') problems.push(ff);
       observe(() => observed().repoFetched?.({ repo: repo.name, ms, fastForwarded: ff === true, trigger, fetchError }));
       return { name: repo.name, fetchedAt: fetchedAt.get(clone), head, ...(problems.length && { problem: problems.join('; ') }) };
@@ -122,7 +128,7 @@ async function syncAll(person: Person, defs: RepoDef[]): Promise<RepoStatus[]> {
   );
   const s = scriptsIn(ws);
   const secs = String(Math.ceil(fetchTimeout() / 1000));
-  const lines = <R extends { repo: RepoDef }>(rs: R[], base: (r: R) => string) => rs.map((r) => `${r.repo.name}\t${base(r)}\n`).join('');
+  const lines = <R extends { repo: RepoDef }>(rs: R[], base: (r: R) => string) => rs.map((r) => `${r.repo.name}\t${r.repo.remote}\t${base(r)}\n`).join('');
   const finish = (r: (typeof ready)[number], head?: string) =>
     done.set(r.repo.name, { name: r.repo.name, fetchedAt: fetchedAt.get(r.clone), head, ...(r.problems.length && { problem: r.problems.join('; ') }) });
 
@@ -201,7 +207,7 @@ export const useForkKeeper = (f: ForkKeeper) => void (keepForks = f);
  * and the build and dependency directories of forks idle a day, except forks in `active` (with a live runner).
  */
 export async function housekeep(person: Person, active: Set<string> = new Set()): Promise<WorkspaceStatus> {
-  const def = loadDefinition();
+  const def = definitionOf(person);
   const ws = workspaceDir(person);
   await mkdir(ws, { recursive: true });
   await copyRootFiles(def, ws);

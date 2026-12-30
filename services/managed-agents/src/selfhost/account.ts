@@ -9,8 +9,10 @@
 // `status`; only `resolveManagedModelCredential` and `slackApp` unseal, for the actor and for the
 // entry's Slack routes.
 
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, RpcTarget } from "cloudflare:workers";
+import type { AccountStub } from "../actors/computer/contract.js";
 import { seal, unseal } from "../crypto/seal.js";
+import type { ConnectorStore } from "../edge/connectors/store.js";
 import type { SetupStatus, SetupWrite } from "./setup.js";
 
 interface Sealed {
@@ -36,7 +38,14 @@ interface AccountEnv {
 
 const KEY = "setup";
 
-export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
+/** The connector store of an organization that added none: what GET /v1/connections, the one route that reaches it here, asks. */
+class NoConnectors extends RpcTarget implements Pick<ConnectorStore, "connector"> {
+  connector(): null {
+    return null;
+  }
+}
+
+export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> implements AccountStub {
   /**
    * No GitHub App to install: /setup keeps an app's ID, slug and key, but no OAuth client and no
    * install flow, so the dashboard shows GitHub as not set up and /v1/github/connect answers 503
@@ -48,6 +57,9 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
   /** The dashboard's Connections page (GET /v1/connections): no tool connections here. */
   async listConnections(_ownerUserId?: string): Promise<[]> {
     return [];
+  }
+  connectors(): NoConnectors {
+    return new NoConnectors();
   }
   /** The Connections page's agents (GET /v1/agents): agents are a hosted product. */
   async listAgents(): Promise<[]> {
@@ -68,6 +80,35 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
   async grantableComputerConnections(): Promise<[]> {
     return [];
   }
+  async connectorName(): Promise<null> {
+    return null;
+  }
+  async ownComputerConnections(): Promise<[]> {
+    return [];
+  }
+  async grantOwnComputerServiceConnection(): Promise<never> {
+    throw new Error("Connection not found");
+  }
+  async revokeOwnComputerServiceConnection(): Promise<number> {
+    return 0;
+  }
+  async moveSlackConnections(): Promise<number> {
+    return 0;
+  }
+  /** What a published bot was given: repositories alone, which the Computer keeps. */
+  async botConnections(): Promise<[]> {
+    return [];
+  }
+  async connectorToAsk(): Promise<null> {
+    return null;
+  }
+  async giveConnectionToBot(): Promise<"not_found"> {
+    return "not_found";
+  }
+  async givableToBot([first]: { connectionId: string }[]): Promise<{ connectionId: string; refused: "not_found" } | null> {
+    return first ? { connectionId: first.connectionId, refused: "not_found" } : null;
+  }
+  async takeConnectionFromBot(): Promise<void> {}
   async getConnection(): Promise<null> {
     return null;
   }

@@ -4,6 +4,7 @@ import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
 
 import { fakeWorkerdRuntime } from "./test/fixtures/fake-workerd-runtime.mjs";
+import { COMPOSIO_KEY, fakeMcpOutbound } from "./test/fixtures/mcp-fakes.mjs";
 import { fakeSlackOutbound } from "./test/fixtures/slack-fakes.mjs";
 import { fakeComputerOutbound, fakeComputerPlatform } from "./test/fixtures/computer-fakes.mjs";
 import { artifactBundle, mockModel } from "./test/fixtures/memory-integrated-fixture.mjs";
@@ -56,6 +57,16 @@ export default defineConfig({
           }),
         ],
         test: { name: "slack", include: ["test/slack-actor.test.ts"] },
+      },
+      {
+        // Connectors (design 032): the route and the Account object's store, with fake MCP servers.
+        plugins: [
+          cloudflareTest({
+            wrangler: { configPath: "./wrangler.jsonc" },
+            miniflare: { outboundService: fakeMcpOutbound, bindings: { COMPOSIO_API_KEY: COMPOSIO_KEY } },
+          }),
+        ],
+        test: { name: "connectors", include: ["test/connectors.test.ts", "test/connector-routes.test.ts", "test/connector-sign-in.test.ts", "test/connector-catalogue.test.ts"] },
       },
       {
         plugins: [
@@ -296,7 +307,7 @@ export default defineConfig({
         ],
         test: {
           name: "computer",
-          include: ["test/computer-routes.test.ts", "test/computer-operator.test.ts", "test/computer-pool-probe-do.test.ts", "test/computer-agent-routes.test.ts", "test/computer-size.test.ts", "test/computer-grants-by-id.test.ts", "test/computer-self-managed.test.ts", "test/computer-disk.test.ts", "test/computer-model-access-do.test.ts", "test/computer-model-profiles-do.test.ts", "test/computer-hosted-do.test.ts", "test/computer-tracks.test.ts", "test/computer-host-protocol-9.test.ts", "test/computer-attachment-objects.test.ts"],
+          include: ["test/computer-routes.test.ts", "test/computer-operator.test.ts", "test/computer-pool-probe-do.test.ts", "test/computer-agent-routes.test.ts", "test/computer-size.test.ts", "test/computer-grants-by-id.test.ts", "test/computer-self-managed.test.ts", "test/computer-disk.test.ts", "test/computer-model-access-do.test.ts", "test/computer-model-profiles-do.test.ts", "test/computer-hosted-do.test.ts", "test/computer-tracks.test.ts", "test/computer-bot-slack.test.ts", "test/computer-host-protocol-9.test.ts", "test/computer-attachment-objects.test.ts"],
         },
       },
       {
@@ -459,7 +470,7 @@ export default defineConfig({
         ],
         test: {
           name: "session-log",
-          include: ["test/session-log*.test.ts", "test/actor-shells.test.ts", "test/actor-module.test.ts"],
+          include: ["test/session-log*.test.ts", "test/move-cancel.test.ts", "test/move-effects.test.ts", "test/actor-shells.test.ts", "test/actor-module.test.ts", "test/dispatch.test.ts"],
         },
       },
       {
@@ -469,11 +480,14 @@ export default defineConfig({
             wrangler: {
               configPath: "./wrangler.jsonc",
             },
+            // What opencomputer's edge signs its assertions with (org-session-key-door.test.ts).
+            miniflare: { bindings: { OC_MANAGED_AGENTS_SECRET: "test-managed-agent-secret-at-least-32-bytes" } },
           }),
         ],
         test: {
           name: "org",
           include: ["test/org*.test.ts"],
+          setupFiles: ["./test/fixtures/delete-objects-after.ts"],
         },
       },
       {
@@ -502,7 +516,7 @@ export default defineConfig({
           environment: "node",
           include: [
             "test/auth.test.ts",
-            "test/boundaries.test.ts",
+            "test/boundaries.test.ts", "test/move-transport.test.ts",
             "test/cron.test.ts",
             "test/selfhost-setup.test.ts",
             "test/computer-grants.test.ts",
@@ -511,6 +525,13 @@ export default defineConfig({
             "test/computer-org-model-key.test.ts",
             "test/computer-disk-growth.test.ts",
             "test/deployment-region.test.ts",
+            "test/object-moved.test.ts",
+            "test/thread-writer.test.ts", "test/thread-writer-bot.test.ts",
+            "test/thread-writer-show.test.ts",
+            "test/thread-writer-fed.test.ts",
+            "test/thread-feed.test.ts",
+            "test/thread-live-text.test.ts",
+            "test/thread-writer-feed.test.ts",
             "test/session-runtime-selection.test.ts",
             "test/egress-exit.test.ts",
             "test/egress-exits.test.ts",
@@ -561,6 +582,7 @@ export default defineConfig({
             "test/previews.test.ts",
             "test/computer-previews.test.ts",
             "test/computer-sessions-api.test.ts",
+            "test/member-subscription.test.ts",
           "test/git-deploy.test.ts",
             "test/automation-repository.test.ts",
             "test/computer-memory-repository.test.ts",
@@ -604,6 +626,7 @@ export default defineConfig({
             "test/slack-model-text.test.ts",
             "test/host-protocol-9.test.ts",
             "test/host-bridge.test.ts",
+            "test/slack-file-pass.test.ts",
             "test/computer-telemetry.test.ts",
             "test/computer-api-telemetry.test.ts",
             "test/request-facts.test.ts",

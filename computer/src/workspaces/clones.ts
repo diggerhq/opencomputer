@@ -18,7 +18,8 @@ import { promisify } from 'node:util';
 import { codexNameOf } from '../codex-home.js';
 import { log } from '../log.js';
 import { HOST_DATA, type Person, type SessionSpec, type SessionStorage } from '../protocol.js';
-import { type Definition, isLazy, loadDefinition, type RepoDef } from './definition.js';
+import { definitionOf } from './bot-definition.js';
+import { type Definition, isLazy, type RepoDef } from './definition.js';
 import { command, copyFile, mkdir, writeFile } from './as-runner.js';
 import { Freshness, keyedQueue } from './fetch-schedule.js';
 import { syncKnowledgeHooks } from './knowledge-hooks.js';
@@ -168,7 +169,7 @@ export async function defaultBranch(clone: string, repo: RepoDef) {
   const cached = branches.get(clone);
   if (cached) return cached;
   const { s, repo: name } = scriptsFor(clone);
-  const [b] = row(await s.run('ws-sync.sh', ['--only=base', s.clones, name], { timeoutMs: fetchTimeout() }), name);
+  const [b] = row(await s.run('ws-sync.sh', ['--only=base', s.clones, name, '', repo.remote], { timeoutMs: fetchTimeout() }), name);
   branches.set(clone, b);
   return b;
 }
@@ -185,10 +186,17 @@ export function fetchSucceeded(clone: string, startedAt: number) {
   fetchedAt.set(clone, new Date().toISOString());
   freshness.fetchedFrom(clone, startedAt);
 }
+/** The clone was removed (host/sandbox/bots.ts): nothing known of it holds for another made in its place. */
+export function forgetClone(clone: string) {
+  branches.delete(clone);
+  fetchedAt.delete(clone);
+}
 const PREPARED_FILE = '.workspace-prepared';
 
-export async function cloneRepo(clone: string, repo: RepoDef): Promise<boolean> {
+/** `wanted`: asked once the clone's turn has come, as what was ahead of it may have taken the repository away. */
+export async function cloneRepo(clone: string, repo: RepoDef, wanted: () => boolean = () => true): Promise<boolean> {
   return serial(clone, async () => {
+    if (!wanted()) throw new Error(`${repo.name} is no longer in this workspace`);
     if (isClone(clone)) return false;
     const t0 = Date.now();
     const setup = repo.setup ?? [];
@@ -221,7 +229,7 @@ export async function copyRootFiles(def: Definition, dir: string) {
 
 /** Ensure the person's workspace exists (clone its eager repositories if missing). Idempotent; nothing waits on it. */
 export async function ensureWorkspace(person: Owner): Promise<void> {
-  const def = loadDefinition();
+  const def = definitionOf(person);
   const ws = workspaceDir(person);
   await mkdir(ws, { recursive: true });
   await copyRootFiles(def, ws);

@@ -6,7 +6,7 @@
       "POST /v1/messages/count_tokens": {}
     },
     "set": { "X-Api-Key": "{token}" },
-    "remove": ["Cookie"],
+    "remove": ["Cookie", "Accept-Encoding"],
     "report": ["retry-after", "request-id", "anthropic-ratelimit-*"],
     "harness": { "claude": { "tokenEnv": "ANTHROPIC_API_KEY", "promptCacheTtl": "1h" } }
   },

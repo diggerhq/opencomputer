@@ -110,6 +110,17 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
   useEffect(() => {
     if (ready) surface.host.ready?.()
   }, [ready, surface])
+  // Which of the person's bots are published is the API's to say, not the feed's: asked again when they have another.
+  const bots = useS((s) =>
+    [...s.rows.session.values()]
+      .filter((t) => t.bot && t.owner.id === s.me)
+      .map((t) => t.id)
+      .sort()
+      .join(' '),
+  )
+  useEffect(() => {
+    if (bots) void surface.readBots()
+  }, [bots, surface])
   // The dashboard's theme (`.dark` on <html>), so the two toggles agree.
   const { dark, setDark } = useTheme()
 

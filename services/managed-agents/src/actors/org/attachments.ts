@@ -28,6 +28,7 @@ import type { Sql } from "../../durable/sql.js";
 import { isId, isMemberId, isSessionId } from "../../ids/session-ids.js";
 import { accessOf } from "./access.js";
 import { sharedWith } from "./audience.js";
+import { ofSpeaker } from "./conversations.js";
 import { ATTACHMENT_DELETED_KEEP_MS, ATTACHMENT_LATE_UPLOAD_MS, ATTACHMENT_ORG_BYTES_MAX, ATTACHMENT_ORPHAN_TTL_MS, ATTACHMENT_SESSION_BYTES_MAX, ATTACHMENT_UPLOADING_TTL_MS } from "./limits.js";
 import { readSession, type SessionRec } from "./records.js";
 import { isMember, isOwnSession, seesSession } from "./who-may.js";
@@ -184,6 +185,15 @@ function writesSession(sql: Sql, p: Principal, sessionId: string): "ok" | "not_f
   if (!seesSession(sql, p, s)) return "not_found";
   const access = accessOf(sql, sessionId);
   return access && mayWrite(p, "turn", access, sessionId) ? "ok" : "forbidden";
+}
+
+/**
+ * Whether `p` may finish or delete this upload: its uploader, or a writer of the session. In a published bot's
+ * conversation a person is a writer or does nothing (design 031 2): who speaks there no more reads what they uploaded.
+ */
+function changesUpload(sql: Sql, p: Principal, r: AttachmentRec): boolean {
+  const s = readSession(sql, r.session_id);
+  return (r.by === byOf(p) && !(s && ofSpeaker(s) && isMember(p))) || writesSession(sql, p, r.session_id) === "ok";
 }
 
 /** Whether the uploader (a `by` string) is a writer of the session, by its rows. */
@@ -418,6 +428,7 @@ export function ready(sql: Sql, now: number, p: Principal, id: string, etag: str
   if (r.state === "deleted") return deleted();
   if (r.state === "failed") return failed();
   if (r.state !== "uploading") return { ok: true, attachment: apiAttachment(r) };
+  if (r.by === byOf(p) && !changesUpload(sql, p, r)) return refusal("forbidden", 403, "You may not write to this session.", { reason: "not_a_writer" });
   sql.exec("UPDATE attachment SET state = ?, etag = ?, state_at = ? WHERE id = ?", r.event_id ? "attached" : "ready", etag, now, id);
   arm(sql);
   return { ok: true, attachment: apiAttachment(readAttachment(sql, id)!) };
@@ -497,7 +508,7 @@ export function list(sql: Sql, p: Principal, sessionId: string): Reply<{ attachm
 }
 
 /**
- * Delete: its uploader, or a writer of the session. An attached one is refused; the object's delete is owed.
+ * Delete: its uploader, or a writer of the session (`changesUpload`). An attached one is refused; the object's delete is owed.
  * A row tied to an event is retracted instead (design 022, 5.1, 9): in any state, by a person who writes to
  * the session or by the platform (a deletion in Slack); it stays as a deleted row, and a second retract answers it.
  */
@@ -506,7 +517,7 @@ export function remove(sql: Sql, now: number, p: Principal, sessionId: string, i
   if (!r || r.session_id !== sessionId || !visibleTo(sql, p, r)) return notFound();
   if (r.event_id) return retract(sql, now, p, r);
   if (r.state === "deleted") return deleted();
-  if (r.by !== byOf(p) && writesSession(sql, p, sessionId) !== "ok") return refusal("forbidden", 403, "Only its uploader or a writer of the session deletes an attachment.", { reason: "not_a_writer" });
+  if (!changesUpload(sql, p, r)) return refusal("forbidden", 403, "Only its uploader or a writer of the session deletes an attachment.", { reason: "not_a_writer" });
   if (r.state === "attached") return inUse();
   return sql.transaction(() => {
     markDeleted(sql, now, r);

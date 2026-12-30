@@ -27,7 +27,9 @@
 //
 // Invariant: the helpers' token socket gives GitHub tokens for the
 // definition's repositories only, for no session (tokens.ts `serveHelper`),
-// and the organization memory's credential when the definition has one.
+// and the organization memory's credential when the definition has one. A
+// published bot's helpers have their own (helper-runs.ts): for the bot's
+// repositories on GitHub, in the name of a live session of the bot.
 
 import type net from 'node:net';
 import path from 'node:path';
@@ -37,19 +39,22 @@ import { type RunRoot, sandboxRunFor, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
 import { runnerVars } from '../../runner-env.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
-import { definitionFile, forkDir, isMemory, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
+import { definitionOf, definitionText, forkDir, isMemory, isOnGitHub, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
 import { launch } from '../launch.js';
 import { legacyMigration } from '../legacy-migration/migrate.js'; // ONE-TIME systemd->podman migration (work 103): delete in step 11
 import { dialSocket } from '../runner-sockets.js';
 import { runnerUser } from '../runner-user.js';
+import type { SessionNames } from '../session-index.js';
 import { sandboxArtifacts } from './artifacts.js';
+import { sandboxBots } from './bots.js';
 import { HISTORY_OBJECT, sandboxSnapshots } from './snapshots.js';
 import { containers } from './containers.js';
+import { helperRuns, sharedHelperRun } from './helper-runs.js';
 import { mounts } from './mounts.js';
 import { asRunner } from './podman.js';
 import { terminalHangUpArgs, volumeName } from './podman-args.js';
 import { previewPorts } from './preview-ports.js';
-import { type SandboxRecord, sandboxRecords, sessionOf } from './records.js';
+import { type SandboxRecord, sandboxRecords, sessionIn, sessionOf } from './records.js';
 import { type SandboxPlace, sandboxScripts } from './scripts.js';
 import { type SpareDeps, sandboxSpares } from './spares.js';
 import { sandboxPrune } from './prune.js';
@@ -85,10 +90,14 @@ export interface SandboxHostDeps {
   serveTokens(run: RunRoot, id: string, session: () => string | undefined): { close(): void; offload?: string };
   /** `tokens.serveHelper`. */
   serveHelper(socket: string, allowed: () => string[], memory: () => boolean): net.Server;
+  /** `tokens.serveBotHelper`. */
+  serveBotHelper(socket: string, allowed: () => string[], session: () => string | undefined): net.Server;
   /** `tokens.request` of kind 'thread-history' (work 183): presigned URLs of `<person>/<thread>/<object>` in the organization's bucket. */
   historyUrls?(object: string): Promise<{ putUrl?: string; getUrl?: string }>;
   /** True while the runner with this id is connected. */
   running(id: string): boolean;
+  /** The sessions a runner is being started for (session-index.ts). */
+  starting: { find(s: SessionNames): unknown };
   /** Take a runner found running at the host's start on as its record's (start-runner.ts `adopt`, verified). */
   adopt(record: SandboxRecord, run: RunRoot, sock: net.Socket): Promise<unknown>;
   /** A removed sandbox's preview name: tell the gateway (previews.ts `forget`). `from`: its thread, '' when it had no record. */
@@ -111,7 +120,8 @@ export function sandboxHost(d: SandboxHostDeps) {
   // Work 183: the threads' toolchains, built by the host's Nix; none on a host without it.
   const toolchains = sandboxToolchains({ dir: path.join(d.data, 'state', 'toolchains'), nix: findNix(), runRoot,
     urls: d.historyUrls && ((object) => d.historyUrls!(object)) });
-  const records = sandboxRecords(path.join(d.data, 'state', 'sandboxes'));
+  // A folder's last thread is gone: so is a published bot's token socket (helper-runs.ts).
+  const records = sandboxRecords(path.join(d.data, 'state', 'sandboxes'), (person) => helpers.forget(person));
   const locks = threadLocks();
   const ports = previewPorts(path.join(d.data, 'state', 'previews.json'));
   const as = asRunner(user.sudo);
@@ -125,23 +135,34 @@ export function sandboxHost(d: SandboxHostDeps) {
   const all = containers({
     as, runRoot, dataDir: d.data, root: d.root, image, abi, modelSocket: d.modelSocket, nixStore: toolchains.available(),
     start: (id, ms) => launch({ id, socket: socketFor(runRoot(id), id), version: d.version }, 'podman', env, d.root, d.systemdRun, ms),
-    vars: () => runnerVars(env), definition: definitionFile,
+    vars: () => runnerVars(env), definition: (id) => definitionText(records.get(id)?.person),
     serveTokens,
     removed: (id) => {
       for (const e of ports.all()) if (e.id === id && e.name) d.unpreview(e.name, records.get(id)?.key ?? '');
       ports.releaseAll(id);
     },
   });
-  const helperRun = path.join(d.run, 'helper');
+  const helpers = helperRuns({
+    run: d.run,
+    serve: (socket) => d.serveHelper(
+      socket,
+      () => (workspacesEnabled() ? loadDefinition().repos.map((r) => repoSlug(r.remote)) : []),
+      () => workspacesEnabled() && loadDefinition().repos.some(isMemory),
+    ),
+    serveBot: (socket, dir) => d.serveBotHelper(socket, () => definitionOf({ dir }).repos.filter(isOnGitHub).map((r) => repoSlug(r.remote)), () => sessionIn(records.all(), dir, d.running, (sessionId) => !!d.starting.find({ sessionId }))),
+  });
   const mnt = mounts({ as, root: d.root, dataDir: d.data });
   const uses = sandboxUses({ as, records, workspace: mnt.workspace, unitActive: all.unitActive });
-  const scripts = sandboxScripts({ as, sudo: user.sudo, tm: d.tm, root: d.root, dataDir: d.data, helperRun, image, execIn: all.execIn, enter: uses.enter, running: all.unitActive });
+  const scripts = sandboxScripts({ as, sudo: user.sudo, tm: d.tm, root: d.root, dataDir: d.data, helperRun: helpers.of, image, execIn: all.execIn, enter: uses.enter, running: all.unitActive });
   const workspace = sandboxWorkspaces({ as, records, mounts: mnt, scripts: scripts.sessionScripts, pid: all.pid, restore: (id, r, names) => snapshots.restore(id, r, names) });
   const artifacts = sandboxArtifacts({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, quiet: startGate.quiet,
     prunedFile: path.join(d.data, 'state', 'artifacts-pruned.json') });
   const snapshots = sandboxSnapshots({ records, mounts: mnt, helper: scripts.helperScripts, scripts: scripts.sessionScripts, dir: path.join(d.data, 'state', 'snapshots'),
     home: volumeName, history: d.historyUrls && ((person, thread, object = HISTORY_OBJECT) => d.historyUrls!(`${person}/${thread}/${object}`)),
-    toolchain: (person, key) => toolchains.last(person, key) });
+    toolchain: (person, key) => toolchains.last(person, key),
+    remote: (name) => loadDefinition().repos.find((x) => x.name === name)?.remote ?? '' });
+  // Threads last snapshotted before turns.json held their repositories: theirs there now, in the background.
+  void snapshots.backfill();
   // A clones directory is `<people>/<person>/ws`: the helper is that person's.
   useScripts((clonesDir) => scripts.helperScripts(path.basename(path.dirname(clonesDir))));
   const dial = (socket: string) => dialSocket(socket, { uid: user.uid });
@@ -154,12 +175,23 @@ export function sandboxHost(d: SandboxHostDeps) {
   const prune = sandboxPrune({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, lastUsed: artifacts.lastUsed,
     remove: all.remove, deleteRun: sweep.deleteRun, captured: async (r, since) => (await snapshots.verify(r, since)) ?? toolchains.verify(r), quiet: startGate.quiet });
   useForkKeeper(async (person) => (await artifacts.pruneIdle(person.dir), prune.pruneIdle(person.dir)));
+  /** The definition in effect changed: every running container reads the new one. `ids`: the runners connected. */
+  const definitionChanged = (ids: string[]) => {
+    for (const id of ids)
+      try {
+        all.rewriteDefinition(id);
+      } catch (e) {
+        log.warn(`sandbox ${id}: definition not rewritten: ${(e as Error)?.message ?? e}`);
+      }
+  };
   return {
     stop: all.stop,
+    /** Published bots' folders (bots.ts). */
+    bots: sandboxBots({ as, records, mounts: mnt, definitionChanged, running: d.running }),
     spares,
     starts: sandboxStarts({ tm: d.tm, during: startGate.during, records, locks, containers: all, runRoot, image, abi, version: d.version, mint: d.mint, pullHistory: (r) => snapshots.pullHistory(r),
       toolchain: (id, r) => void toolchains.ensure(id, r), workspace, workspaces: workspacesEnabled, dial,
-      legacy: legacyMigration({ as, records, mounts: mnt, root: d.root, image, helperRun, runRoot, agentHome: user.env.HOME, there: workspace.there }) }), // ONE-TIME systemd->podman migration (work 103): delete in step 11
+      legacy: legacyMigration({ as, records, mounts: mnt, root: d.root, image, helperRun: sharedHelperRun(d.run), runRoot, agentHome: user.env.HOME, there: workspace.there }) }), // ONE-TIME systemd->podman migration (work 103): delete in step 11
     /** Host restart: the running containers taken back, by id (sweep.ts). */
     reconcile: sweep.reconcile,
     /** One sweep of what belongs to no thread; never rejects. */
@@ -195,21 +227,8 @@ export function sandboxHost(d: SandboxHostDeps) {
     turnEnded: (id: string) => void snapshots.turnEnded(id),
     /** A delivery to a sandboxed session: its record is used now. */
     touch: workspace.touch,
-    /** The definition in effect changed: every running container reads the new one. `ids`: the runners connected. */
-    definitionChanged(ids: string[]) {
-      for (const id of ids)
-        try {
-          all.rewriteDefinition(id);
-        } catch (e) {
-          log.warn(`sandbox ${id}: definition not rewritten: ${(e as Error)?.message ?? e}`);
-        }
-    },
-    /** Open the helpers' token socket; the caller closes it when the host stops. */
-    serveHelpers: () =>
-      d.serveHelper(
-        path.join(helperRun, 'token.sock'),
-        () => (workspacesEnabled() ? loadDefinition().repos.map((r) => repoSlug(r.remote)) : []),
-        () => workspacesEnabled() && loadDefinition().repos.some(isMemory),
-      ),
+    definitionChanged,
+    /** Open the helpers' token socket; `close`, when the host stops, ends the bots' too. */
+    serveHelpers: helpers.serve,
   };
 }

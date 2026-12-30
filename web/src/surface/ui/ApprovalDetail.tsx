@@ -10,6 +10,7 @@ import {
   toolOf,
   type Input,
 } from '../store/approval'
+import { Block, Diff } from './Diff'
 import { I } from './icons'
 import { Rich } from './Rich'
 
@@ -38,46 +39,6 @@ function head(ask: Ask): { tool: string; target: string | null } {
   const mcp = mcpName(tool)
   if (mcp) return { tool: mcp.tool, target: mcp.server }
   return { tool, target: null }
-}
-
-function Block({
-  children,
-  className,
-}: {
-  children: ReactNode
-  className?: string
-}) {
-  return (
-    <pre
-      className={cn(
-        'bg-foreground/4 max-h-60 overflow-auto rounded-lg px-3 py-2.5 font-mono text-xs leading-5 break-words whitespace-pre-wrap [font-variant-ligatures:none]',
-        className,
-      )}
-    >
-      {children}
-    </pre>
-  )
-}
-
-function Diff({ lines }: { lines: string[] }) {
-  return (
-    <Block className="px-0">
-      {lines.map((l, i) => (
-        <span
-          key={i}
-          className={cn(
-            'block px-3',
-            l.startsWith('+') &&
-              'bg-status-running-bg/70 text-status-running dark:bg-status-running-bg/40',
-            l.startsWith('-') &&
-              'bg-status-error-bg/70 text-status-error dark:bg-status-error-bg/40',
-          )}
-        >
-          {l || ' '}
-        </span>
-      ))}
-    </Block>
-  )
 }
 
 const lines = (s: string, mark: string) =>

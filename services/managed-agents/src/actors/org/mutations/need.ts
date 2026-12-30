@@ -3,6 +3,8 @@
 import { crockfordId } from "../../../ids/crockford.js";
 import { byOf } from "../../../auth/principal.js";
 import { parse } from "../parse-json.js";
+import { closedOf } from "../bot-state.js";
+import { answerAsk } from "../asks.js";
 import { answerCause } from "../contract.js";
 import { answerNotice, answeredInConversation, closeNeed, needOfThread, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { nameOfMember, readSession, type SessionRec } from "../records.js";
@@ -11,7 +13,7 @@ import { RESUME } from "../schedule-need.js";
 import { ownerLeft, scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
 import type { Tx } from "../tx.js";
 import { release } from "../unattended.js";
-import { isOwnSession, seesSession, writesSession } from "../who-may.js";
+import { isOwnSession, seesSession, isWriter } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
 import { optStr } from "./args.js";
 import { applied, refuse, type MutationFn, type MutationOutcome, type MutationRefusal } from "./outcome.js";
@@ -39,7 +41,7 @@ function answerText(option: NeedOption | null, text: string | null): string {
  * input is the person's words alone; a platform notice steered after it tells the agent which need they answer and
  * which are still open: an answer from a card answers that need alone, and its turn's cause says so, so that
  * `rule:reply` closes no other when the message reaches the log. No op:
- * an answer is a sent message and has no Undo.
+ * an answer is a sent message and has no Undo. A published bot's ask of its owner is answered in ../asks.ts: it sends no message.
  */
 const needAnswer: MutationFn = (tx, p, args) => {
   const { option, text } = args;
@@ -51,7 +53,11 @@ const needAnswer: MutationFn = (tx, p, args) => {
   const found = needOf(tx, p, args.needId);
   if ("ok" in found) return found;
   const { need, s } = found;
-  if (p.kind === "agent" || !writesSession(tx.sql, p, s)) return refuse("not_found");
+  if (p.kind === "agent" || !isWriter(tx.sql, p, s)) return refuse("not_found");
+  // The answer is a message, and a published bot's log would refuse it with the need already closed.
+  const closed = closedOf(tx.sql, s);
+  if (closed) return refuse("refused", closed);
+  if (need.proposal !== null) return answerAsk(tx, p, need, s, typeof option === "number" ? option : null, words);
   // What a person answers at a bot's own thread goes to their conversation with it (`say`): never to a thread a client gave its id.
   if (p.kind !== "platform" && isSelf(s) && !conversationFree(tx.sql, s, personKey(p.subject))) return refuse("refused", "conversation_taken");
   const ofThread = need.id === needOfThread(s.id);
@@ -123,7 +129,7 @@ const needWithdraw: MutationFn = (tx, p, args) => {
   const found = needOf(tx, p, args.needId);
   if ("ok" in found) return found;
   const { need, s } = found;
-  if (!(p.kind === "platform" || isOwnSession(p, s.id)) || need.id === needOfThread(s.id)) return refuse("not_found");
+  if (!(p.kind === "platform" || isOwnSession(p, s.id)) || need.id === needOfThread(s.id) || need.proposal !== null) return refuse("not_found");
   if (need.state !== "open") return need.state === "withdrawn" ? applied() : refuse("refused", "not_open", { state: need.state });
   closeNeed(tx, need, "withdrawn", byOf(p));
   settle(tx, s.id);

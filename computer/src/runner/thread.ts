@@ -6,16 +6,16 @@
 
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import path from 'node:path';
 import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { log } from '../log.js';
+import { statusCall } from '../../contracts/slack/slack-call.js';
 import type { Target } from './segment.js';
 import type { FileUpload } from './send-file.js';
-import { fileCalls } from './file-calls.js';
+import { fileCalls } from '../../contracts/slack/file-calls.js';
 import { describeChannel, type Names } from './names.js';
 import { gitBranch } from '../workspace.js';
-import { fmtTokens } from './format.js';
+import { barCall, contextBar, type ContextBarItem } from '../../contracts/slack/context-bar.js';
 import { accessButtonBlock } from '../access-views.js';
 
 /** A name lookup never holds a message longer than this; the id stands in (p90 is ~240 ms). */
@@ -40,11 +40,7 @@ export interface ThreadInfo {
 
 export type SessionStatus = 'processing' | 'active' | 'suspended' | 'closed';
 
-export interface ContextBarItem {
-  key: string;
-  label: string;
-  icon: string;
-}
+export type { ContextBarItem };
 
 export class SlackThread implements Names {
   private warned = new Set<string>();
@@ -146,14 +142,9 @@ export class SlackThread implements Names {
 
   /** The agent session status Slack shows (`is thinking…`, the stop button). */
   async setStatus(status: SessionStatus) {
+    const { args } = statusCall({ channel: this.info.channel, threadTs: this.target.threadTs, title: this.info.title, userId: this.info.userId }, status);
     await this.client.agents.sessions
-      .setStatus({
-        channel_id: this.info.channel,
-        status,
-        ...this.thread,
-        title: this.info.title.slice(0, 200),
-        initiator_user_id: this.info.userId,
-      })
+      .setStatus(args as unknown as Parameters<WebClient['agents']['sessions']['setStatus']>[0])
       .catch((e) => this.warn('agents.sessions.setStatus', e));
   }
 
@@ -168,20 +159,13 @@ export class SlackThread implements Names {
   /** A code channel's context bar from the session's state: folder, branch, model, mode, cost and context. */
   async showContext(s: { cwd: string; model?: string; mode: string; costUsd: number; ctxTokens: number }) {
     const branch = await gitBranch(s.cwd);
-    await this.setContextBar([
-      { key: 'cwd', label: path.basename(s.cwd), icon: 'folder' },
-      ...(branch ? [{ key: 'branch', label: branch, icon: 'branch' }] : []),
-      { key: 'model', label: (s.model ?? 'default').replace(/^claude-/, ''), icon: 'code' },
-      // Bypass is the default and not something users need to see; other modes change behavior, so they show.
-      ...(s.mode !== 'bypassPermissions' ? [{ key: 'mode', label: s.mode, icon: 'terminal' }] : []),
-      { key: 'cost', label: `$${s.costUsd.toFixed(2)} · ctx ${fmtTokens(s.ctxTokens)}`, icon: 'hierarchy' },
-    ]);
+    await this.setContextBar(contextBar({ ...s, ...(branch ? { branch } : {}) }));
   }
 
   /** A code channel's context bar. */
   async setContextBar(items: ContextBarItem[]) {
     await this.client.agents.conversations
-      .setProperties({ channel_id: this.info.channel, code_channel: { context_bar_items: items } })
+      .setProperties(barCall(this.info.channel, items).args as unknown as Parameters<WebClient['agents']['conversations']['setProperties']>[0])
       .catch((e) => this.warn('agents.conversations.setProperties', e));
   }
 

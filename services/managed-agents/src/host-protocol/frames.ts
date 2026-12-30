@@ -25,7 +25,7 @@ import type { CalvinPerson } from "./person.js";
 import type { CalvinPreviewConfig, CalvinPreviewRequest, CalvinPreviewResult } from "./previews.js";
 import type { SecretRequest, SessionSecret } from "./secrets.js";
 import type { CalvinApiSessionStatus, CalvinHarness, CalvinRoleSpec, CalvinSessionAccess, CalvinSessionReport, CalvinSessionSpec } from "./session.js";
-import type { WorkspaceDefinition } from "./workspace.js";
+import type { PublishedBot, WorkspaceDefinition } from "./workspace.js";
 
 /**
  * The newest protocol this gateway takes, which is ahead of the hosts' while a new one is on its way: it ships here
@@ -69,7 +69,8 @@ export type CalvinGatewayToHost =
   | { t: "people"; people: CalvinPerson[] }
   /** `models` replaces the whole map of the `welcome`. */
   | { t: "credentials"; credentials: CalvinHostCredentials; models?: Partial<Record<CalvinHarness, ModelRoute>> }
-  | { t: "secrets"; sessionKey: string; secrets: SessionSecret[] }
+  /** `secretsRev`: which state of the secrets it is (computer/contracts/host/frames.ts), here and on `start` and `api`. */
+  | { t: "secrets"; sessionKey: string; secrets: SessionSecret[]; secretsRev?: number }
   /** Work 080: a connection was granted to a session from the app; its runner closes the matching connection ask. */
   | { t: "connection-granted"; sessionKey: string; service: string }
   /**
@@ -133,6 +134,8 @@ export type CalvinHostToGateway =
       t: "token";
       id: string;
       sessionKey?: string;
+      /** The published bot whose folder the token is for, where no one session asks. */
+      bot?: string;
       repos?: string[];
       history?: string;
       kind?: "github" | "opencomputer" | "automation-repo" | "memory-repo" | "thread-mirror" | "thread-history";
@@ -193,11 +196,14 @@ export type CalvinGatewayToHostV4 =
       t: "start";
       id: string;
       session: CalvinSessionSpec;
+      /** Set for every session beneath a published bot, whose spec's owner is the bot. Only to a host that names `published-bots`. */
+      bot?: PublishedBot;
       role?: CalvinRoleSpec | null;
       epoch: number;
       lastSeq: number;
       credentials?: CalvinHostCredentials;
       secrets?: SessionSecret[];
+      secretsRev?: number;
       model?: ModelRoute;
     }
   /** An HTTP route's operation, named by its WebSocket method; answered by `api-result` (15 s here). */
@@ -214,15 +220,20 @@ export type CalvinGatewayToHostV4 =
       idempotencyKey?: string;
       requestId?: string;
       session?: CalvinSessionSpec;
+      /** With `session`, as in `start`. */
+      bot?: PublishedBot;
       epoch?: number;
       lastSeq?: number;
       credentials?: CalvinHostCredentials;
       secrets?: SessionSecret[];
+      secretsRev?: number;
       model?: ModelRoute;
       /** Design 022 3.1: the surface the message came from; absent when none did (the runner writes null). */
       surfaceId?: string;
       /** Design 022 3.1: the session's surfaces, as Org last gave them. */
       surfaces?: CalvinApiSurface[];
+      /** Passes to a Slack message's files, by file id (slack-api/file-pass.ts): the bridge's, which puts them in `input`. No host reads this. */
+      filePasses?: Record<string, string>;
     }
   /** Protocol 6: someone watches the session until `until` (ms): its deltas come up as `delta` frames until then. */
   | { t: "watch"; sessionId: string; until: number }
@@ -230,6 +241,8 @@ export type CalvinGatewayToHostV4 =
   | { t: "block"; sessionId: string; blockId: string }
   /** The SessionLog stored every event of `epoch` up to `seq`. */
   | { t: "journal-ack"; sessionId: string; epoch: number; seq: number }
+  /** A proven successor owns the thread. Stop this replay without advancing the ACK. */
+  | { t: "journal-retired"; sessionId: string; epoch: number; lastSeq: number; unstoredTail: number }
   /**
    * The only frame that moves a session's epoch on a host (recovery-fix.md): the log is at `epoch`,
    * begun at `startSeq`; `tail` is every stored event `startSeq..lastSeq`, verbatim (≤ 1000). Sent
@@ -243,6 +256,8 @@ export type CalvinGatewayToHostV4 =
 export type CalvinHostToGatewayV4 =
   | { t: "started"; id: string; sessionId: string; status: CalvinApiSessionStatus; error?: CalvinApiError }
   | { t: "api-result"; id: string; result?: unknown; error?: CalvinApiError }
+  /** A session checked repositories out: `owner/name` of each that is at GitHub. Answered by nothing. */
+  | { t: "checked-out"; sessionId: string; repos: string[] }
   /** The mirror: the next events of `sessionId` under `epoch`, in seq order, at least once. */
   | { t: "journal"; sessionId: string; epoch: number; events: CalvinJournalEvent[] }
   /**

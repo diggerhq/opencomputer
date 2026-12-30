@@ -26,44 +26,9 @@ import { HIDDEN_TOOLS } from './format.js';
 import { NOT_WORK } from './page.js';
 import { POST_CARD_TOOL } from './post-card.js';
 import { SEND_FILE_TOOL } from './send-file.js';
-import { SILENT } from './system-prompt.js';
+import { SILENT, unmarked } from '../../contracts/slack/silent.js';
 
-/** `text` without a SILENT that begins or ends it: SILENT is never shown. */
-export function unmarked(text: string): string {
-  const led = text.trimStart().startsWith(SILENT);
-  const s = led ? text.trimStart().slice(SILENT.length).trimStart() : text;
-  return s.trimEnd().endsWith(SILENT) ? s.trimEnd().slice(0, -SILENT.length).trimEnd() : s;
-}
-
-/** A block of text as it streams, without the SILENT `unmarked` would take off it: what could still be one is held back. */
-export class Unmarking {
-  private held = '';
-  private led = true;
-  /** Something of it was shown. */
-  shown = false;
-
-  push(t: string, end = false): string {
-    let s = this.held + t;
-    this.held = '';
-    if (this.led) {
-      s = s.trimStart();
-      if (!end && SILENT.startsWith(s)) return (this.held = s), '';
-      this.led = false;
-      if (s.startsWith(SILENT)) s = s.slice(SILENT.length).trimStart();
-    }
-    const kept = end ? unmarked(s) : s.slice(0, mayEnd(s));
-    if (!end) this.held = s.slice(kept.length);
-    if (kept) this.shown = true;
-    return kept;
-  }
-}
-
-/** Where the SILENT that may yet end `s` begins, with the space before it: that space alone, when only it is there yet. */
-function mayEnd(s: string): number {
-  const at = s.lastIndexOf(SILENT[0]);
-  const last = at < 0 ? '' : s.slice(at);
-  return (last && (SILENT.startsWith(last) || last.trimEnd() === SILENT) ? s.slice(0, at) : s).trimEnd().length;
-}
+export { Unmarking, unmarked } from '../../contracts/slack/silent.js';
 
 /** Calls the words before are still the reply after. */
 const NO_STEP = new Set<string>([...NOT_WORK, SEND_FILE_TOOL, POST_CARD_TOOL]);

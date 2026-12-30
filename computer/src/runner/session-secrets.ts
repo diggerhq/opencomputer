@@ -7,7 +7,7 @@
 // points CLAUDE_ENV_FILE (sourced by Claude Code before Bash commands) at a
 // one-line script that sources `values.sh`, which is rewritten on every
 // change: a secret added mid-session is in the next command's environment, and
-// a removed one is unset. A file secret is written to `files/<NAME>` and the
+// a removed one is unset, or what the image had set again. A file secret is written to `files/<NAME>` and the
 // variable holds its path. Everything lives in a per-session directory under
 // SP_RUN (tmpfs on the VM), mode 700, and is deleted when the runner exits.
 // The variables are also set in the runner's own environment, for processes
@@ -18,7 +18,7 @@
 // known, so its Bash tool gets SP_SESSION_KEY, SP_SESSION_ID and the git
 // author only from here. Codex commands source the same file (BASH_ENV).
 // A tool's variables (`layer`: the device tool's Limrun pins) follow them,
-// replaced by name and unset once dropped.
+// replaced by name and gone once dropped, as a secret is.
 //
 // Out of Slack: every known value is replaced with `[secret:NAME]` in what the
 // runner posts. Variables (`!var`, `variable: true`) reach the environment the
@@ -31,8 +31,10 @@ import path from 'node:path';
 import { tool } from './tool.js';
 import { z } from 'zod';
 import type { SecretRequest, SessionSecret, SessionSpec } from '../protocol.js';
+import { askOwner } from './ask-owner.js';
 import { secretNameProblem } from '../secret-names.js';
 import { errorText } from '../log.js';
+import type { Work } from './work.js';
 
 export const REQUEST_SECRET_TOOL = 'mcp__calvin__request_secret';
 
@@ -58,8 +60,11 @@ export class SessionSecrets {
   private current: SessionSecret[] = [];
   private vars: Record<string, string> = {};
   private layers: Record<string, Record<string, string>> = {};
-  /** Every variable a layer ever set: those no layer sets now are unset. */
-  private layered = new Set<string>();
+  /**
+   * Every variable a layer or a secret ever set, with what this process had for it before the first did (the image's, or
+   * nothing). Every file from here on puts that back ahead of what is set now: a process that started with one still has it.
+   */
+  private before = new Map<string, string | undefined>();
   private patterns: { text: string; label: string }[] = [];
   /** Asked of the person (request_secret) and not set yet. */
   readonly wanted = new Set<string>();
@@ -78,9 +83,8 @@ export class SessionSecrets {
   apply(list: SessionSecret[]): boolean {
     const ok = list.filter((s) => !secretNameProblem(s.name));
     this.write(ok);
-    for (const s of this.current) if (!ok.some((n) => n.name === s.name)) delete process.env[s.name];
-    for (const s of ok) process.env[s.name] = s.file ? this.filePath(s.name) : s.value;
     this.current = ok;
+    this.setOwn();
     this.patterns = ok
       .filter((s) => !s.variable)
       .flatMap((s) => [
@@ -99,16 +103,15 @@ export class SessionSecrets {
     this.vars = vars;
     Object.assign(process.env, vars);
     this.write(this.current);
+    this.setOwn();
   }
 
   /** A tool's variables (its `name`), replacing what that layer set before: in every command from the next, and in this process. */
   layer(name: string, vars: Record<string, string>) {
-    for (const k of Object.keys(this.layers[name] ?? {})) delete process.env[k];
     if (Object.keys(vars).length) this.layers[name] = vars;
     else delete this.layers[name];
-    for (const l of Object.values(this.layers)) Object.assign(process.env, l);
-    for (const k of Object.keys(vars)) this.layered.add(k);
     this.write(this.current);
+    this.setOwn();
   }
 
   get names() {
@@ -119,13 +122,29 @@ export class SessionSecrets {
     return path.join(this.dir, 'files', name);
   }
 
+  /** What stands beneath the secrets: every layer's variables. */
+  private layered(): Record<string, string> {
+    return Object.assign({}, ...Object.values(this.layers));
+  }
+
+  /** This process's own environment, as `values.sh` has it for the next command. */
+  private setOwn() {
+    const secrets = Object.fromEntries(this.current.map((s) => [s.name, s.file ? this.filePath(s.name) : s.value]));
+    const now: Record<string, string> = { ...this.vars, ...this.layered(), ...secrets };
+    for (const [k, was] of this.before) {
+      const v = now[k] ?? was;
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+
   private write(list: SessionSecret[]) {
     const lines = ['# written by the runner; replaced on every change'];
+    const set = this.layered();
+    for (const k of [...Object.keys(set), ...list.map((s) => s.name)]) if (!this.before.has(k)) this.before.set(k, process.env[k]);
+    for (const [k, was] of this.before) lines.push(was === undefined ? `unset ${k}` : `export ${k}=${quote(was)}`);
     for (const [k, v] of Object.entries(this.vars)) lines.push(`export ${k}=${quote(v)}`);
-    const set = Object.assign({}, ...Object.values(this.layers)) as Record<string, string>;
-    for (const k of this.layered) if (!(k in set)) lines.push(`unset ${k}`);
     for (const [k, v] of Object.entries(set)) lines.push(`export ${k}=${quote(v)}`);
-    for (const s of this.current) if (!list.some((n) => n.name === s.name)) lines.push(`unset ${s.name}`);
     for (const s of list) {
       if (s.file) {
         const f = this.filePath(s.name);
@@ -220,7 +239,7 @@ export function redactingClient<T extends object>(client: T, redact: (s: string)
 }
 
 /** request_secret: the agent asks its person for a secret it needs; the gateway posts a button in the thread. */
-export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, has: () => string[]) {
+export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, has: () => string[], w?: Work) {
   let asked = 0;
   const fail = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
   return tool(
@@ -235,14 +254,17 @@ export function requestSecretTool(ask: (req: SecretRequest) => Promise<void>, ha
       reason: z.string().min(3).max(200).describe('One line: what it is for, shown to the person'),
       file: z.boolean().optional().describe('Provide it as a file (a service-account JSON, a kubeconfig, a key); $NAME holds the path'),
     },
-    async ({ name, reason, file }) => {
+    async ({ name, reason: said, file }, call) => {
       const problem = secretNameProblem(name);
       if (problem) return fail(`bad name: ${problem}`);
+      const reason = said.replace(/\s+/g, ' ').trim();
+      const owner = w && (await askOwner(w, { kind: 'secret', id: name, reason, ...(file ? { file } : {}) }, call));
+      if (owner) return owner;
       if (has().includes(name))
         return fail(`$${name} is already set for this session. If it is wrong, ask the person to replace it with \`!secret ${name}\`.`);
       if (asked >= 10) return fail('this session already asked for 10 secrets; ask the person in chat before asking for more');
       try {
-        await ask({ name, reason: reason.replace(/\s+/g, ' ').trim(), ...(file ? { file } : {}) });
+        await ask({ name, reason, ...(file ? { file } : {}) });
         asked++;
         return { content: [{ type: 'text' as const, text: `Asked for $${name} in the thread. End your turn now; you get a message when it is set.` }] };
       } catch (e) {

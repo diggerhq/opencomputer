@@ -6,6 +6,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import {
+  CLOSE_BEHIND,
   CLOSE_FORBIDDEN,
   CLOSE_PROTOCOL,
   CLOSE_UNAUTHENTICATED,
@@ -36,6 +37,7 @@ import type { FeedPush } from "../org/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { besideHosts, type HostRegionEnv } from "../../deployment-region.js";
+import { followingIn } from "../../object-moved.js";
 
 export interface LiveEnv extends HostRegionEnv {
   SESSION_LOG: { getByName(name: string): SessionLogWatch };
@@ -122,6 +124,8 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
   private readonly subscribers = new Map<string, Set<WebSocket>>();
   private readonly backlogs = new WeakMap<WebSocket, Backlog>();
   private readonly heads = new Map<string, string>();
+  /** A failed initial watch may detach only its own subscription, never a later one. */
+  private readonly starting = new WeakMap<WebSocket, Map<string, symbol>>();
   private readonly machines = new Map<string, string>();
 
   constructor(ctx: DurableObjectState, env: LiveEnv) {
@@ -180,7 +184,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
 
   // ---------------------------------------------------------------- publishers
 
-  async publish(stream: string, frame: Push): Promise<{ head: string }> {
+  async publish(stream: string, frame: Push): Promise<{ head: string; watched?: boolean }> {
     if ("head" in frame) {
       this.heads.set(stream, frame.head);
       this.fanOut(stream, () => ({ t: "behind", stream, head: frame.head }));
@@ -202,7 +206,8 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
           ...(typeof delta.at === "number" ? { at: delta.at, hops: { ...delta.hops, l: Date.now() } } : {}),
         }));
       }
-      return { head: "" };
+      // A socket is indexed before its watch is sent to the Computer (`subscribe`), so `false` is never said after that watch left.
+      return { head: "", watched: !!this.subscribers.get(stream)?.size };
     }
     const push = frame as EventPush;
     this.heads.set(stream, push.to);
@@ -324,7 +329,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     const before = this.heads.get(`events:${sessionId}`);
     let lease: { head: string; machine?: string } | null;
     try {
-      lease = await this.env.SESSION_LOG.getByName(sessionId).watch(principalOf(a), until);
+      lease = await this.log(sessionId).watch(principalOf(a), until);
     } catch {
       return this.send(socket, { t: "detached", stream, reason: "unavailable" });
     }
@@ -337,9 +342,31 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     if (!fits(now) || !this.save(socket, { ...now, w: { ...now.w, [sessionId]: ((now.w[sessionId] ?? 0) | bit) as 1 | 2 | 3 } })) return tooMany();
     if (lease.machine) this.machines.set(sessionId, lease.machine);
     if (this.heads.get(`events:${sessionId}`) === before) this.heads.set(`events:${sessionId}`, lease.head);
-    if (bit === DELTAS) this.ctx.waitUntil(this.computer(a.p.org, sessionId).watch(sessionId, until).catch(() => undefined));
+    if (bit === DELTAS) this.ctx.waitUntil(this.startWatch(socket, a.p.org, sessionId, until));
     this.send(socket, { t: "subd", stream, head: this.heads.get(`events:${sessionId}`) ?? lease.head });
     await this.arm();
+  }
+
+  /** A missed watch can leave the Computer suppressing text until renewal. Try a fresh stub
+   * once, off the subscribe path, then let the client reconnect and resubscribe. The SDK ignores a deltas-only detach. */
+  private async startWatch(socket: WebSocket, org: string, sessionId: string, until: number): Promise<void> {
+    const pending = this.starting.get(socket) ?? new Map<string, symbol>();
+    this.starting.set(socket, pending);
+    const token = Symbol();
+    pending.set(sessionId, token);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await this.computer(org, sessionId).watch(sessionId, until);
+          return;
+        } catch {
+          if (pending.get(sessionId) !== token || !this.attachment(socket)) return;
+        }
+      }
+      this.close(socket, CLOSE_BEHIND, "Live text unavailable. Reconnect to resume.");
+    } finally {
+      if (pending.get(sessionId) === token) pending.delete(sessionId);
+    }
   }
 
   private unsubscribe(socket: WebSocket, stream: string): void {
@@ -360,6 +387,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     const a = this.attachment(socket);
     if (!a || !a.w[sessionId]) return;
     const w = { ...a.w };
+    if (bit === DELTAS) this.starting.get(socket)?.delete(sessionId);
     const left = w[sessionId]! & ~bit;
     if (left) w[sessionId] = left as 1 | 2;
     else delete w[sessionId];
@@ -412,7 +440,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
         let lease: { head: string; machine: string } | null | void;
         try {
           lease = call.principal
-            ? await this.env.SESSION_LOG.getByName(call.sessionId).watch(call.principal, until)
+            ? await this.log(call.sessionId).watch(call.principal, until)
             : await this.computer(call.org, call.sessionId).watch(call.sessionId, until);
         } catch {
           return this.detach(call, "unavailable");
@@ -493,6 +521,11 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
   private computer(org: string, sessionId: string): ComputerWatch {
     // The organization's first machine is named by the organization's id (section 34.1).
     return besideHosts(this.env.COMPUTERS, this.machines.get(sessionId) ?? org, this.env);
+  }
+
+  /** A session's log by its name, following a move as every other caller of a log does (actors/addresses.ts `logOf`). */
+  private log(sessionId: string): SessionLogWatch {
+    return followingIn("log", this.env.SESSION_LOG, sessionId);
   }
 
   /** The edge's credential check; null when it cannot be asked. */

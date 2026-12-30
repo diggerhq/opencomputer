@@ -444,6 +444,8 @@ describe("a session", () => {
     await t.settled;
     await until(() => w.client.pending().get().length === 0);
     expect(events.held.find((e) => e.type === "message.received" && e.turnId === t.turnId)).toBeDefined();
+    // The turn reaches the session's row after its message reaches the log: until then feed and server agree on `idle`.
+    await until(() => feed.session(sid)?.activeTurnId === t.turnId);
     await converged(w.me, feed);
     expect(feed.session(sid)).toMatchObject({ status: "running", activeTurnId: t.turnId });
   });

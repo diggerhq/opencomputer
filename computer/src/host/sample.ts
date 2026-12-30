@@ -27,6 +27,11 @@ export interface HostFigures {
   podman_bytes?: number;
   /** Seconds the model proxy's control socket has been down (work 097); 0 while up. A host's health fails past 30. */
   model_proxy_down_s?: number;
+  /** Work 216: what the runners slice cannot give back, and its MemoryHigh (memory-pressure.ts), in MiB. */
+  runners_mem_mb?: number;
+  runners_high_mb?: number;
+  /** The runners slice could not be read, or has no MemoryHigh, on a podman host with runners (work 216). */
+  runners_slice_blind?: string;
 }
 
 interface CpuTimes {

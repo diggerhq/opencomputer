@@ -21,11 +21,12 @@ import type { HostCredentials, HostToRunner, Owner, Person } from '../protocol.j
 import type { GatewayToHost } from '../gateway-protocol.js';
 import { send } from '../ipc.js';
 import { log } from '../log.js';
+import { type Receiver, sendCredentials } from './runner-credentials.js';
 import type { SessionNames } from './session-index.js';
 
 export interface UpdateTargets {
   /** The sessions' runners. */
-  runners(): Iterable<SessionNames & { sock: net.Socket; owner?: Owner }>;
+  runners(): Iterable<Receiver & { owner?: Owner }>;
   /** The pool's spares. */
   spares(): Iterable<{ sock: net.Socket }>;
   /** Credentials as the session's runner gets them. */
@@ -43,8 +44,8 @@ type People = Extract<GatewayToHost, { t: 'people' }>;
 export function gatewayUpdates(o: UpdateTargets) {
   let creds: HostCredentials | undefined;
   let people: Person[] = [];
-  const push = (r: SessionNames & { sock: net.Socket }, c: HostCredentials) =>
-    send(r.sock, { t: 'credentials', credentials: o.forRunner(r, c)! } satisfies HostToRunner);
+  const push = (r: Receiver, c: HostCredentials) =>
+    sendCredentials(r, o.forRunner(r, c));
 
   return {
     get creds() {

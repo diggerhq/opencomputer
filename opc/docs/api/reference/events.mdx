@@ -64,7 +64,7 @@ Deltas reach clients subscribed to a session's `deltas:` stream on [Live](https:
 | `message.withdrawn` | A steered message was taken back before the agent read it ([cancel](/api/http/turns#cancel-a-queued-turn) naming its `messageId`). It leaves the turn as if never sent. | `messageSeq`: the `seq` of the message's `message.received`, `messageId` |
 | `turn.started` | The agent began the turn | `model`, `effort`, `mode`, `trigger`, `subagentId`: as on the [Turn](/api/reference/objects#turn); `cwd`: the absolute path of the directory the agent works in. Turns recorded before the field existed do not have it. |
 | `turn.status_changed` | The turn moved to a status that has no event of its own, such as `cancelling` | `from`, `to` |
-| `turn.completed` | The turn finished | `text`: the agent's last message, `durationMs`, `silent`: `true` when the agent chose not to reply, and `text` is `null` |
+| `turn.completed` | The turn finished | `text`: the agent's last message, `durationMs`, `silent`: `true` when the agent chose not to reply, and `text` is `null`.; `refused`: present only when the model provider refused the turn before the agent said or did anything, with the reason (`credits`: there were not enough credits for the request). Such a turn has no reply: `text` is `null` and `silent` is `false` |
 | `turn.failed` | The turn stopped with an error | `error`: a [turn failure](/api/reference/errors#turn-failures) |
 | `turn.cancelled` | The turn was interrupted, was queued when an interrupt came, or was cancelled while queued | `reason`: `interrupted` or `withdrawn`; `forced`: `true` when the agent process had to be restarted to stop it; `input`: the message, so a client can offer it again |
 

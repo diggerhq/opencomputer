@@ -10,13 +10,15 @@
 // Telemetry: one `httpapi.request` per request (request-facts.ts), after the response is made, sent
 // through the caller's `waitUntil` (never awaited here).
 
-import type { RequestIdentity } from "../../edge/auth.js";
+import { isPerson } from "../../auth/principal.js";
+import { NO_USER, type RequestIdentity } from "../../edge/auth.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { orgOf } from "../../actors/addresses.js";
+import { computerOf, orgOf } from "../../actors/addresses.js";
 import { capabilities } from "../../api-objects/capabilities.js";
 import { attachmentsOf } from "../../attachments/store.js";
 import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
-import { isSessionId } from "../../ids/session-ids.js";
+import { errorText } from "../../durable/outbox.js";
+import { isSessionId, workOsUserOf } from "../../ids/session-ids.js";
 import { TICKET_MAX_SESSIONS } from "../../wire/ticket.js";
 import type { ApiOp, ApiReply, ApiRequest, ConnectionsApiOp, SessionComputerOp } from "../../actors/computer/contract.js";
 import type { SecretsApiOp } from "../../actors/computer/held-for-org/secrets/secrets-store.js";
@@ -26,6 +28,7 @@ import { requestFact, timedActors } from "./request-facts.js";
 import { ACTOR_OPS, matchApiRoute, scopeOf } from "./route-table.js";
 import { appFact, emitAppFact } from "./app-telemetry.js";
 import { actorRoute } from "./session-routes.js";
+import { slackFile } from "./slack-file.js";
 import { routeComputerServiceConnections } from "../../edge/computer-service-connections.js";
 
 /** What api-http needs of the Computer DO stub. */
@@ -37,8 +40,13 @@ const REQUEST_ID = /^req_[0-9A-Za-z_-]{4,60}$/;
 
 /** An API error for a refusal made before routing (routes.ts): the same shape, request id and header as the rest. */
 export function apiRefusal(request: Request, status: number, code: string, message: string, extra: Record<string, unknown> = {}): Response {
+  return replyTo(request).error(status, code, message, extra);
+}
+
+/** Replies in the API's shape, under the request's id when it came with one. */
+export function replyTo(request: Request): Reply {
   const incoming = request.headers.get("x-request-id");
-  return new Reply(incoming && REQUEST_ID.test(incoming) ? incoming : crockfordId("req", 12)).error(status, code, message, extra);
+  return new Reply(incoming && REQUEST_ID.test(incoming) ? incoming : crockfordId("req", 12));
 }
 
 /** The header the opencomputer edge sets on its computer mount's requests only, stripping a client's. */
@@ -80,6 +88,37 @@ export async function routeComputerApi(
   }
 }
 
+/** Whom this isolate has told a Computer of, oldest out first: one call per person, not one per request. */
+const NOTED = new Set<string>();
+const NOTED_MAX = 1_024;
+/** How long a person's call waits for that at most. */
+const NOTE_MS = 1_000;
+
+/**
+ * Has the organization's Computer know who is behind a member id nothing inverts, before anything of theirs is made: a
+ * session names its owner by that id alone, and grants and model access look the person up by it. A Computer that does
+ * not answer, or not in time, fails no call; the person's next one tells it again.
+ */
+export async function notePerson(env: ComputerEdgeEnv, { ocPrincipal: p, userId }: RequestIdentity, accountId: string): Promise<void> {
+  if (!p || !isPerson(p) || userId === NO_USER || workOsUserOf(p.subject)) return;
+  const who = `${accountId}\0${userId}`;
+  if (NOTED.has(who)) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      computerOf(env, accountId).notePerson(accountId, userId),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("no answer in time")), NOTE_MS); }),
+    ]);
+  } catch (error) {
+    console.warn(JSON.stringify({ level: "warn", event: "computer.person_not_noted", message: errorText(error) }));
+    return;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (NOTED.size >= NOTED_MAX) NOTED.delete(NOTED.values().next().value!);
+  NOTED.add(who);
+}
+
 async function routeApi(
   request: Request,
   bindings: ComputerEdgeEnv,
@@ -115,6 +154,7 @@ async function routeApi(
   if (scope && !p.scopes.includes(scope)) {
     return out.error(403, "forbidden", `This key does not have the ${scope} scope.`, { reason: "missing_scope", scope });
   }
+  await notePerson(env, identity, accountId);
   if (route.op.startsWith("service-connections.")) {
     // What the computer may use (work 080): the dashboard's route, which judges who may change it, answers as it does there.
     const response = await routeComputerServiceConnections(request, bindings as unknown as Parameters<typeof routeComputerServiceConnections>[1], identity);
@@ -122,6 +162,7 @@ async function routeApi(
     response.headers.set("x-request-id", out.requestId);
     return response;
   }
+  if (route.op === "attachments.slack") return slackFile(request, env.BLUE_CHANNEL_ENCRYPTION_KEY, p, route.sessionId!, out);
   const idem = request.headers.get("idempotency-key") ?? undefined;
   if (idem !== undefined && !/^[\x21-\x7e]{1,255}$/.test(idem)) return out.error(400, "invalid_request", "Idempotency-Key is 1 to 255 printable characters.", { field: "Idempotency-Key" });
   if (ACTOR_OPS.has(route.op)) {
@@ -154,6 +195,10 @@ async function routeApi(
   if (route.op.startsWith("connections.session.")) {
     const sessionId = route.sessionId!;
     if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
+    // What a published bot may use is changed on the bot, never in one of its threads (design 031 3.2).
+    if ((await orgOf(env, p.org).subjectOf(sessionId)).kind !== "owner") {
+      return out.error(403, "forbidden", "What a published bot can use is changed on the bot.", { reason: "published_bot" });
+    }
     if (route.op === "connections.session.get") return call({ op: "connections.session.get", sessionId, service: route.sub! });
     const parsed = await bodyOf(request);
     if ("error" in parsed) return out.error(...parsed.error);
@@ -163,6 +208,10 @@ async function routeApi(
     // A session's own layer: Org judges who may see the session (else 404); the Computer holds its runner.
     const sessionId = route.sessionId!;
     if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
+    // A published bot has no secrets, and none are kept on its threads (design 031 3.2).
+    if ((await orgOf(env, p.org).subjectOf(sessionId)).kind !== "owner") {
+      return out.error(403, "forbidden", "A published bot has no secrets.", { reason: "published_bot" });
+    }
     if (route.op === "secrets.session.list") return call({ op: "secrets.session.list", sessionId });
   }
   if (route.op.startsWith("secrets.")) {

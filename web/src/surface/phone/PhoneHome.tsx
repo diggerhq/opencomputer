@@ -7,7 +7,7 @@ import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, emptyList, failureLine, ixOf, nameOf, openTops, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
 import { Clear, Examples } from '../ui/Home'
-import { accepts, meta, since, suggests, usePath } from '../ui/home-row'
+import { accepts, meta, readFirst, since, usePath, useSuggests } from '../ui/home-row'
 import { TitleMk } from '../ui/Mark'
 import { Receipts } from '../ui/Receipts'
 import { useKeptScroll } from './context'
@@ -143,7 +143,8 @@ function Row(props: { mark?: 'needs' | 'failed' | 'working'; text: string; whole
 function needChoices(need: NeedRow, pick: (i: number) => void, open: () => void, reply: () => void): Act[] {
   const opts = need.options ?? []
   if (!opts.length) return [{ label: 'Answer…', run: reply }]
-  const all = opts.map((o, i) => ({ label: o.label, lead: i === need.recommend, run: () => pick(i) }))
+  const all = opts.map((o, i) => ({ label: o.label, lead: i === need.recommend, run: () => (need.proposal?.kind === 'secret' && i === 0 ? open() : pick(i)) }))
+  // A secret is given where its value is typed.
   if (opts.length <= 3 && opts.every((o) => o.label.length <= 60)) return all
   return [...all.filter((_, i) => i === need.recommend), { label: `All ${opts.length} answers`, quiet: true, run: open }]
 }
@@ -191,15 +192,18 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
 function Suggested({ r }: { r: derive.SuggestedRow }) {
   const surface = useSurface()
   const p = r.proposal
+  const text = useSuggests(p)
   const path = usePath(r.threadId, useS((s) => derive.topOf(ixOf(s.rows), r.threadId)))
   return (
     <Row
       whole
-      text={suggests(p)}
+      text={text}
       meta={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       acts={[
-        { label: accepts(p), lead: true, run: () => surface.accept(p.id) },
+        readFirst(p)
+          ? { label: 'See the change', lead: true, run: () => surface.openThread(p.target) }
+          : { label: accepts(p), lead: true, run: () => surface.accept(p.id) },
         { label: 'Keep as is', quiet: true, run: () => surface.dismissProposal(p.id) },
       ]}
     />

@@ -6,6 +6,7 @@ import type { ComputerDurableObject } from "../src/actors/computer/durable-objec
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { chatgptFallbackKey, modelKey } from "../src/actors/computer/held-for-org/model-access/model-key.js";
 import { seal } from "../src/crypto/seal.js";
+import { apiSessionOf } from "./fixtures/api-session.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 
 /**
@@ -236,6 +237,30 @@ describe("the organization's model fallbacks", () => {
     await inside(stub, (instance) => (instance.verifyFallback = async () => "rejected"));
     await inside(stub, async (instance) => instance.fallbackObserved({ key: await modelKey("anthropic-key", { token: KEY }), status: 401 }));
     expect(await admit()).toEqual({ refused: "You've used this month's Pro credits." });
+    socket.close();
+  }, 30_000);
+
+  it("serve a Codex session of a person who only ever used an API key", async () => {
+    const org = "org_fallbacks_key_person";
+    const { stub, socket } = await setUp(org, "T0FBKEYP");
+    expect((await as(org)("admin", "POST", "/openai", { kind: "api_key", key: OPENAI })).status).toBe(201);
+    // The hosted router, down to its choice for a person with no seat of their own (org-model-key.ts).
+    const owners: string[] = [];
+    await inside(stub, (instance) => {
+      instance.access.models.forDelivery = async (session: { ownerId: string }) => {
+        owners.push(session.ownerId);
+        return { route: await instance.orgCodexRoute(), reason: "no_subscription" };
+      };
+    });
+    socket.addEventListener("message", (event) => {
+      const frame = JSON.parse(String(event.data));
+      if (frame.t === "api") socket.send(JSON.stringify({ t: "api-result", id: frame.id, result: { accepted: true } }));
+    });
+    const sent = nextMessage(socket, "model");
+    const user = "6f0c2a4e-1111-4222-8333-444455557777"; // No WorkOS id: only its hash names a session's owner.
+    const id = await apiSessionOf(org, user, { model: "gpt-6.3-astra" });
+    expect(await sent).toMatchObject({ sessionKey: id, model: { mode: "profile", profile: "openai-key", vars: { token: OPENAI } } });
+    expect(new Set(owners)).toEqual(new Set([`web:${user}`]));
     socket.close();
   }, 30_000);
 

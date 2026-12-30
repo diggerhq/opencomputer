@@ -13,24 +13,23 @@
 // `card.posted` (api/cards.ts) once per call, and a reader can draw the card from
 // that record; then, when connected, it goes to Slack.
 
-import { cardToBlockKit, cardToFallbackText, type SlackCardElement } from '@chat-adapter/slack/blocks';
-import { type CardLimits, CardSpecError, schema, standardComponentDefinitions, toCard } from '@json-render/chat';
+import { cardRenderer } from '../../contracts/slack/card-renderer.js';
+import * as tools from '../../contracts/slack/tool-titles.js';
+import { cardToBlockKit, cardToFallbackText } from '@chat-adapter/slack/blocks';
+import { CardSpecError, schema, standardComponentDefinitions, toCard } from '@json-render/chat';
 import { defineCatalog, type Spec } from '@json-render/core';
 import type { KnownBlock } from '@slack/web-api';
 import { z } from 'zod';
 import type { CardLog } from './api/cards.js';
 import { tool } from './tool.js';
 
-export const POST_CARD_TOOL = 'mcp__calvin__post_card';
+export const POST_CARD_TOOL = tools.POST_CARD_TOOL;
 /** Bounds cards per runner, as send_file bounds files. */
 const MAX_CARDS = 50;
 
-const { Button: _, ...components } = standardComponentDefinitions;
+const { components, toSlack: render } = cardRenderer(standardComponentDefinitions, toCard, cardToBlockKit, cardToFallbackText, CardSpecError);
 
-/** Slack's per-message caps (Chat SDK's Slack adapter degrades past them; we refuse instead). */
-const LIMITS: CardLimits = { tables: 1, charts: 2, fields: 10, tableRows: 100, tableColumns: 20, chartTitle: 50, chartLabel: 20, chartSeries: 12, chartPoints: 20 };
-
-/** `card.posted.catalog`: which components and limits a spec was written against. Changed when `components` or `LIMITS` change. */
+/** `card.posted.catalog`: which components and limits a spec was written against. Changed when `components` or card limits change. */
 const CATALOG = '1';
 /** The largest spec the log takes, as JSON (022 5.2). */
 const MAX_SPEC_BYTES = 16 * 1024;
@@ -44,11 +43,7 @@ export function componentList(): string {
 
 /** Spec → Slack blocks and fallback text; throws CardSpecError with the issues. */
 export function toSlack(spec: Spec): { blocks: KnownBlock[]; text: string } {
-  // Chat SDK and its Slack adapter type the same card separately; the adapter converts what Chat SDK builds.
-  const card = toCard(spec, { components, limits: LIMITS }) as unknown as SlackCardElement;
-  const blocks = cardToBlockKit(card) as KnownBlock[];
-  if (blocks.length > 50) throw new CardSpecError([`the card renders to ${blocks.length} Slack blocks; a message holds at most 50`]);
-  return { blocks, text: cardToFallbackText(card) || ' ' };
+  return render(spec) as { blocks: KnownBlock[]; text: string };
 }
 
 /** What the sender reaches; the log and Slack are read at each call (the API attaches after the start). */

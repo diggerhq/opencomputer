@@ -5,7 +5,8 @@
 // the same method; what Codex sent after it, up to the client's next
 // recorded message, is replayed, with the response's id rewritten to the
 // client's. A recorded server request waits for the client's answer.
-// model/list and thread/resume are answered here (not in the recordings).
+// model/list, thread/resume and config/read (FAKE_CODEX_CONFIG, its answer's
+// result or error) are answered here (not in the recordings).
 // FAKE_CODEX_LOG: every received line, after one line of the environment it
 // saw. FAKE_CODEX_EXIT_ON: exit (code 3) instead of sending that method.
 import fs from 'node:fs';
@@ -57,6 +58,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 
 async function serve(m) {
   if (m.method === 'model/list') return send({ id: m.id, result: CATALOG });
+  if (m.method === 'config/read') return send({ id: m.id, ...(process.env.FAKE_CODEX_CONFIG ? JSON.parse(process.env.FAKE_CODEX_CONFIG) : { result: { config: {} } }) });
   if (m.method === 'thread/resume') {
     if (process.env.FAKE_CODEX_RESUME && thread) return send({ id: m.id, result: { thread } });
     return send({ id: m.id, error: { code: -32600, message: `no rollout found for thread id ${m.params.threadId}` } });

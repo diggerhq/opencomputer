@@ -6,7 +6,7 @@ import { base64url, SignJWT } from "jose";
 
 import worker, { type Env, LiveCredentials } from "./index";
 import { hashAPIKey } from "./api_keys";
-import { memberId } from "./principal";
+import { keyPrincipal, memberId } from "./principal";
 import { mintSessionKey } from "./session_key";
 import { mintSessionJWT, signJWT, verifySessionJWT } from "./jwt";
 import { mintAppToken, verifyAppToken } from "./app_auth";
@@ -123,6 +123,12 @@ describe("the principal in the assertion", () => {
     expect(claims(new Headers(init.headers).get("x-opencomputer-agent-token")!).role).toBeUndefined();
   });
 
+  it("names the member of no id for a key that records no creator, which managed agents refuses where an owner is asked for", async () => {
+    const key = { org: ORG, admin: false, keyId: "key-1", scopes: ["sessions:write"], expiresAt: null };
+    expect((await keyPrincipal({ ...key, createdBy: null }))!.subject).toBe(await memberId(""));
+    expect((await keyPrincipal({ ...key, createdBy: USER }))!.subject).toBe(SUBJECT);
+  });
+
   it.each([
     ["for a session", SESSION],
     ["with no session", null],
@@ -167,6 +173,25 @@ describe("a session's signed key", () => {
     };
     expect(assertedPrincipal(fetchMock)).toEqual(expected);
     expect(await new LiveCredentials(ctx(), env).principal(key)).toMatchObject({ subject: SESSION, kind: "agent" });
+  });
+
+  it("says it is a person's thread only when signed so, and no change to it does", async () => {
+    const env = noDB(seeded().env);
+    const asserted = async (key: string) => {
+      const { status, fetchMock } = await call(key, env);
+      if (status !== 200) return status;
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      return claims(new Headers(init.headers).get("x-opencomputer-agent-token")!).session_person ?? null;
+    };
+    const { key: bots } = await mintSessionKey(SECRET, ORG, SESSION);
+    const { key: persons } = await mintSessionKey(SECRET, ORG, SESSION, true);
+    expect(await asserted(persons)).toBe(true);
+    expect(await asserted(bots)).toBeNull();
+    // The word added to a key without it, and one key's body under the other's signature.
+    const [header, payload, signature] = bots.slice("osb_s1_".length).split(".");
+    const said = JSON.parse(new TextDecoder().decode(base64url.decode(payload)));
+    expect(await asserted(`osb_s1_${header}.${base64url.encode(JSON.stringify({ ...said, person: true }))}.${signature}`)).toBe(401);
+    expect(await asserted(`osb_s1_${header}.${persons.split(".")[1]}.${signature}`)).toBe(401);
   });
 
   it("is refused when changed, signed by another secret, of another kind or past its hour", async () => {

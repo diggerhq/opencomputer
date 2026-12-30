@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createTelemetry } from '../telemetry/emitter.js';
 import type { HostToGateway } from '../gateway-protocol.js';
 import { tokenSocketFor } from '../ipc.js';
-import { freshTokenDir, tokenRelay } from './tokens.js';
+import { HOLD_MS, freshTokenDir, tokenRelay } from './tokens.js';
 
 describe('token relay', () => {
   it("gives each runner its own socket in a setgid directory it cannot write, gone when the runner goes", async () => {
@@ -93,5 +93,163 @@ describe('token relay', () => {
       server.close();
       session.close();
     }
+  });
+
+  // What a grant removed on GitHub can be outlived by: a token is good for its hour, and none is handed out twice past its 55th minute.
+  it('hands a token out again until 5 minutes before it expires, then asks for another', async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const relay = tokenRelay((m) => {
+        relay.answer({ id: m.id, result: { token: `t${++asked}`, expiresAt: new Date(Date.now() + 3600_000).toISOString() } });
+        return true;
+      }, createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} }));
+      const token = async () => (await relay.request('cs_bot', ['acme/site'])).token;
+      expect(await token()).toBe('t1');
+      await vi.advanceTimersByTimeAsync(55 * 60_000 - 1000);
+      expect(await token()).toBe('t1'); // being asked for does not lengthen it
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await token()).toBe('t2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Work 211: a host's link closes at every deploy and every move of its Computer; no asker of a token retries.
+  describe('over a redial', () => {
+    const tm = () => createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} });
+    const good = (token: string) => ({ token, expiresAt: new Date(Date.now() + 3600_000).toISOString() });
+    /** A relay on a link the test opens and closes: `asked` is what reached the gateway. */
+    function onLink(dialed = true) {
+      const asked: string[] = [];
+      const link = { up: false };
+      const relay = tokenRelay((m) => link.up && (asked.push(m.id), true), tm());
+      if (dialed) relay.dialing();
+      return { asked, link, relay };
+    }
+
+    it('holds a request made with no link and sends it on welcome', async () => {
+      vi.useFakeTimers();
+      try {
+        const { asked, link, relay } = onLink();
+        const p = relay.request('s', ['acme/site']);
+        await vi.advanceTimersByTimeAsync(1300);
+        expect(asked).toEqual([]);
+        link.up = true;
+        relay.linked();
+        expect(asked.length).toBe(1);
+        relay.answer({ id: asked[0]!, result: good('t1') });
+        expect((await p).token).toBe('t1');
+        await vi.advanceTimersByTimeAsync(HOLD_MS); // the hold's end does nothing to an answered request
+        expect((await relay.request('s', ['acme/site'])).token).toBe('t1');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('counts the 5 s of a request made during boot from the first dial', async () => {
+      vi.useFakeTimers();
+      try {
+        const { asked, link, relay } = onLink(false);
+        let failed: string | undefined;
+        const p = relay.request('s', ['acme/site']);
+        p.catch((e) => (failed = e.message));
+        await vi.advanceTimersByTimeAsync(HOLD_MS + 2000); // boot outlasts the hold
+        expect(failed).toBeUndefined();
+        relay.dialing();
+        await vi.advanceTimersByTimeAsync(1000);
+        link.up = true;
+        relay.linked();
+        relay.answer({ id: asked[0]!, result: good('t1') });
+        expect((await p).token).toBe('t1');
+        // With no link after the dial, a second one fails 5 s after the dial, and the whole request still ends at 15 s.
+        link.up = false;
+        relay.request('s2', ['acme/site']).catch((e) => (failed = e.message));
+        await vi.advanceTimersByTimeAsync(HOLD_MS);
+        expect(failed).toBe('gateway not connected');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('fails a request held for 5 s, not sooner, and does not cache the failure', async () => {
+      vi.useFakeTimers();
+      try {
+        const { asked, link, relay } = onLink();
+        let failed: string | undefined;
+        relay.request('s', ['acme/site']).catch((e) => (failed = e.message));
+        await vi.advanceTimersByTimeAsync(HOLD_MS - 1);
+        expect(failed).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(failed).toBe('gateway not connected');
+        link.up = true;
+        relay.linked(); // nothing left to send
+        expect(asked).toEqual([]);
+        const again = relay.request('s', ['acme/site']);
+        relay.answer({ id: asked[0]!, result: good('t2') });
+        expect((await again).token).toBe('t2');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends again, after welcome, a request the closed link left unanswered; later askers of the key get that answer', async () => {
+      vi.useFakeTimers();
+      try {
+        const { asked, link, relay } = onLink();
+        link.up = true;
+        const first = relay.request(undefined, undefined, 'memory-repo');
+        expect(asked.length).toBe(1);
+        link.up = false;
+        relay.unlinked();
+        const later = relay.request(undefined, undefined, 'memory-repo'); // shares the pending answer
+        await vi.advanceTimersByTimeAsync(1300);
+        link.up = true;
+        relay.linked();
+        expect(asked).toEqual([asked[0], asked[0]]); // the same request, once more
+        relay.linked(); // a second welcome on the same link asks nothing
+        expect(asked.length).toBe(2);
+        relay.answer({ id: asked[1]!, result: good('t3') });
+        expect((await first).token).toBe('t3');
+        expect((await later).token).toBe('t3');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('fails a request in flight at the close 5 s after it when no link comes back, not at its 15 s', async () => {
+      vi.useFakeTimers();
+      try {
+        const { link, relay } = onLink();
+        link.up = true;
+        let failed: string | undefined;
+        relay.request('s').catch((e) => (failed = e.message));
+        await vi.advanceTimersByTimeAsync(2000);
+        link.up = false;
+        relay.unlinked();
+        await vi.advanceTimersByTimeAsync(HOLD_MS - 1);
+        expect(failed).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(failed).toBe('gateway not connected');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a request sent before welcome is not sent twice, and one never answered still ends at 15 s', async () => {
+      vi.useFakeTimers();
+      try {
+        const { asked, link, relay } = onLink();
+        link.up = true;
+        let failed: string | undefined;
+        relay.request('s').catch((e) => (failed = e.message));
+        relay.linked();
+        expect(asked.length).toBe(1);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(failed).toBe('token request timed out');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

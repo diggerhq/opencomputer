@@ -7,7 +7,8 @@
 // `inverse` the values before it. So the Undo of a Done restores exactly what that Done closed.
 
 import { recheckSources } from "../actor.js";
-import { becomeBot, conversationsOf, isSelf } from "../conversations.js";
+import { admissionChanged, madePrivate } from "../bot-state.js";
+import { becomeBot, conversationsOf, isSelf, ofSpeaker } from "../conversations.js";
 import { trackLeft } from "../legacy-projection.js";
 import { descendantsOf, readSession, type SessionRec } from "../records.js";
 import { setRows } from "../sessions.js";
@@ -90,6 +91,7 @@ export class Changes {
       this.endedAs(self);
       // One open again that was Done since before it had conversations has its owner's at once, not at the hourly pass.
       if (self.done_at === null && isSelf(self)) becomeBot(tx, self);
+      if (isSelf(self)) admissionChanged(tx, self);
     }
     // Whether its log takes a person's words, and who reaches what is beneath it, however deep, follow from whether it
     // is a bot (design 028 4.1, 5.1). Whatever makes it one, an Undo too, gives it its conversations (`becomeBot`).
@@ -98,11 +100,16 @@ export class Changes {
         // The keyed threads that stayed beneath it are ended or open as it is, in this op, before `becomeBot` would do it outside one.
         const self = readSession(tx.sql, key)!;
         this.endedAs(self);
-        // And shared as it is, the same way: Undo gives each back to who read and wrote it.
+        // It is its owner's alone from here on (design 031 1), and what was shared with it: Undo gives each back to who read and wrote it.
+        for (const { s, rows } of madePrivate(tx.sql, self)) {
+          if (s.conversation_key !== null) this.conversations.add(s.id);
+          this.set("session", s.id, rows);
+        }
+        const { audience, writers } = readSession(tx.sql, key)!;
         for (const c of conversationsOf(tx.sql, self)) {
-          if (c.audience === self.audience && c.writers === self.writers) continue;
+          if (ofSpeaker(c) || (c.audience === audience && c.writers === writers)) continue;
           this.conversations.add(c.id);
-          this.set("session", c.id, { audience: self.audience, writers: self.writers });
+          this.set("session", c.id, { audience, writers });
         }
         // What was scheduled on one while it was a thread of its own ends: a conversation's schedules are its bot's (5.1), and
         // none could be changed or ended where it stands. Rows of this op, so Undo sets them going again.
@@ -119,10 +126,11 @@ export class Changes {
     if (table === "session" && "writers" in values) {
       tx.sendAccess(key);
       recheckSources(tx, key);
-      // A bot's writers are each of its conversations' (design 028 5.1), one made since the op an Undo replays too.
+      // A bot's writers are each of its conversations' (design 028 5.1), one made since the op an Undo replays too; a
+      // published bot's conversations have their own (design 031 2, conversations.ts).
       const self = readSession(tx.sql, key)!;
       for (const c of conversationsOf(tx.sql, self)) {
-        if (c.writers === self.writers) continue;
+        if (ofSpeaker(c) || c.writers === self.writers) continue;
         this.conversations.add(c.id);
         this.set("session", c.id, { writers: self.writers });
       }

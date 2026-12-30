@@ -13,6 +13,7 @@
 import { ApiError } from './errors'
 import { workMock } from './mock-work'
 import { ciMock } from './mock-ci'
+import { connectorsMock } from './mock-connectors'
 
 // Fixed clock so screenshots are deterministic.
 const BASE = new Date('2026-06-26T17:00:00Z').getTime()
@@ -1176,6 +1177,8 @@ function mockFetchNow<T>(path: string, options: RequestInit = {}): T {
   if (work !== undefined) return work as T
   const ci = ciMock(path, method, options.body)
   if (ci !== undefined) return ci as T
+  const connectors = connectorsMock(path, method, options.body)
+  if (connectors !== undefined) return connectors as T
   if (path.startsWith('/managed-agents/computer/model-fallbacks'))
     return previewFallbackRequest(path, method, options.body) as T
   if (

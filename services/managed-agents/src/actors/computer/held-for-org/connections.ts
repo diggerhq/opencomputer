@@ -14,7 +14,15 @@
 // straight away; the connection is owned by their Slack user (`slackOwner`)
 // and granted when the provider confirms it. Once they `!link`, the
 // connections their Slack user owns move to their dashboard user (`adopt`).
+//
+// The button may carry a connector's id (design 032) instead of a service. A
+// connector is connected and its tools approved in the app, so somebody with
+// nothing to grant is sent there; and only the session's owner grants one, as
+// in the app (app-connections.ts, which says how such a grant is named).
 
+import { plainName } from "../../../../../../computer/contracts/plain-name.js";
+import { isConnectorId, serviceName } from "../../../connections/service-name.js";
+import { isSessionId } from "../../../ids/session-ids.js";
 import { base64url } from "../../../encoding/base64url.js";
 import { noReplyGitEmail } from "../../../host-protocol/person.js";
 import { LOOKUP_FAILED_TEXT } from "../../../slack-api/threads.js";
@@ -31,6 +39,8 @@ export const REVOKE_PREFIX = "cx:";
 
 /** Ephemeral or modal error: the clicker cannot drive the session that asked. */
 export const driversOnlyText = (name: string) => `Only people who can drive this session can grant it ${name}. Ask its owner to share it with you first.`;
+export const ownerOnlyText = (name: string) => `Only the owner of this session can give it ${name}.`;
+export const PUBLISHED_BOT_TEXT = "This thread is a published bot's. What it can use is changed on the bot, not in a thread.";
 
 export interface ConnectionRequest {
   service: string;
@@ -58,8 +68,12 @@ export interface ConnectionDeps {
   session: (key: string) => Session | undefined;
   /** Whether the Slack user can drive (instruct) the session: its owner or a driver. May throw when Slack cannot be asked. */
   instructs: (sessionKey: string, slackUserId: string) => Promise<boolean>;
+  /** Whether the session is a published bot's, whose connections are changed only on the bot (design 031 3.2). May throw. */
+  publishedBot: (sessionKey: string) => Promise<boolean>;
   /** The dashboard user a Slack user linked with `!link`. */
   linkOfSlack: (slackUserId: string) => string | undefined;
+  /** A connector's name; null when there is no such connector. */
+  connectorName: (id: string) => Promise<string | null>;
   grantable: (dashboardUserId: string, service: string) => Promise<GrantableConnection[]>;
   /** Grants a connection the dashboard user owns; throws when they do not, or it cannot be granted. */
   grant: (input: { connectionId: string; ownerUserId: string; scope: GrantScope; subject: string; grantedBy: string }) => Promise<void>;
@@ -108,7 +122,7 @@ export interface SlackConnect {
 /** One of a Slack user's own connections, and which of their identities owns it. */
 type OwnConnection = GrantableConnection & { ownerUserId: string };
 
-/** What the button carries: the session and the service. */
+/** What the button carries: the session, and the service or the connector's id. */
 interface ButtonData {
   k: string;
   s: string;
@@ -127,7 +141,7 @@ export function decodeConnectionButtonId(actionId: string): ButtonData | null {
   if (!actionId.startsWith(PREFIX)) return null;
   try {
     const d = JSON.parse(base64url.text(actionId.slice(PREFIX.length)) ?? "null") as ButtonData | null;
-    return typeof d?.k === "string" && isService(d.s) ? { k: d.k, s: d.s } : null;
+    return typeof d?.k === "string" && isGrantable(d.s) ? { k: d.k, s: d.s } : null;
   } catch {
     return null;
   }
@@ -135,9 +149,7 @@ export function decodeConnectionButtonId(actionId: string): ButtonData | null {
 
 export const isService = (s: unknown): s is string => typeof s === "string" && (CONNECTION_SERVICES as readonly string[]).includes(s);
 
-export function serviceName(service: string): string {
-  return { linear: "Linear", gmail: "Gmail", calendar: "Google Calendar", drive: "Google Drive", sheets: "Google Sheets" }[service] ?? service;
-}
+const isGrantable = (s: unknown): s is string => isService(s) || (typeof s === "string" && isConnectorId(s));
 
 type Block = Record<string, unknown>;
 const text = (t: string) => ({ type: "mrkdwn", text: t });
@@ -145,10 +157,9 @@ const plain = (t: string) => ({ type: "plain_text", text: t.slice(0, 75) });
 /** The agent's reason, as text: no mentions, links or channel pings of its own on the bot's card. */
 const escapeMrkdwn = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-export function requestBlocks(d: ButtonData, reason: string): Block[] {
-  const name = serviceName(d.s);
+export function requestBlocks(d: ButtonData, name: string, reason: string): Block[] {
   return [
-    { type: "section", text: text(`:link: *This session asks to use ${name}*\n${escapeMrkdwn(reason.slice(0, 500))}`) },
+    { type: "section", text: text(`:link: *This session asks to use ${escapeMrkdwn(name)}*\n${escapeMrkdwn(reason.slice(0, 500))}`) },
     { type: "actions", elements: [{ type: "button", text: plain(`Grant ${name}`), action_id: connectionButtonId(d), value: d.s, style: "primary" }] },
     { type: "context", elements: [text("Opens a private form listing your own connections. Nothing is granted until you choose.")] },
   ];
@@ -168,8 +179,7 @@ function infoModal(title: string, body: string, links: { label: string; url: str
   };
 }
 
-export function grantModal(meta: ModalData, connections: GrantableConnection[], otherOwner?: string): Record<string, unknown> {
-  const name = serviceName(meta.s);
+export function grantModal(meta: ModalData, name: string, connections: GrantableConnection[], otherOwner?: string): Record<string, unknown> {
   const conns = connections.map((c) => ({
     value: c.id,
     text: plain(c.label),
@@ -189,7 +199,7 @@ export function grantModal(meta: ModalData, connections: GrantableConnection[], 
     blocks: [
       { type: "input", block_id: "conn", label: plain("Connection"), element: { type: "radio_buttons", action_id: "v", options: conns, initial_option: conns[0] } },
       { type: "input", block_id: "scope", label: plain("For"), element: { type: "radio_buttons", action_id: "v", options: scopes, initial_option: scopes[0] } },
-      { type: "context", elements: [text("The computer calls the service as you, for the sessions you choose. Revoke it any time.")] },
+      { type: "context", elements: [text(`The computer calls the service as you, for the sessions you choose. Revoke it any time${isConnectorId(meta.s) ? " on the Connections page" : ""}.`)] },
     ],
   };
 }
@@ -213,13 +223,16 @@ export class ComputerConnections {
   async request(sessionKey: string, req: ConnectionRequest): Promise<void> {
     const session = this.deps.session(sessionKey);
     if (!session) throw new Error(`unknown session ${sessionKey}`);
-    if (!isService(req.service)) throw new Error(`unknown service ${String(req.service)}: use one of ${CONNECTION_SERVICES.join(", ")}`);
+    // The runner asks the bot's owner instead (design 031 5); this is for one that did not.
+    if (await this.deps.publishedBot(session.key)) throw new Error(PUBLISHED_BOT_TEXT);
+    const name = isGrantable(req.service) ? await this.nameOf(req.service) : null;
+    if (name === null) throw new Error(`unknown service ${String(req.service)}: use one of ${CONNECTION_SERVICES.join(", ")}`);
     const reason = typeof req.reason === "string" ? req.reason : "";
     const r = await this.deps.slack("chat.postMessage", {
       channel: session.channelId,
       thread_ts: session.threadTs,
-      text: `This session asks to use ${serviceName(req.service)}: ${escapeMrkdwn(reason.slice(0, 500))}`,
-      blocks: requestBlocks({ k: session.key, s: req.service }, reason),
+      text: `This session asks to use ${escapeMrkdwn(name)}: ${escapeMrkdwn(reason.slice(0, 500))}`,
+      blocks: requestBlocks({ k: session.key, s: req.service }, name, reason),
     });
     if (!r.ok) throw new Error(`Slack post failed: ${r.error ?? "unknown_error"}`);
   }
@@ -229,15 +242,18 @@ export class ComputerConnections {
     const d = decodeConnectionButtonId(actionId);
     if (!d) return;
     const session = this.deps.session(d.k);
-    const name = serviceName(d.s);
-    if (session) {
-      const refusal = await this.driverRefusal(session.key, ctx.userId, name);
+    const connector = isConnectorId(d.s);
+    const name = await this.nameOf(d.s);
+    if (session && name !== null) {
+      const refusal = await this.refusal(session, ctx.userId, d.s, name);
       if (refusal) return this.ephemeral(ctx, session, refusal);
     }
     let view: Record<string, unknown>;
-    const connections = session ? await this.own(ctx.userId, d.s) : [];
+    const connections = session && name !== null ? await this.own(ctx.userId, d.s) : [];
     if (!session) {
       view = infoModal("Session ended", "That session has ended; nothing to grant.");
+    } else if (name === null) {
+      view = infoModal("Connector removed", "Your organization no longer has that connector; nothing to grant.");
     } else if (connections.length) {
       const meta: ModalData = {
         ...d,
@@ -245,7 +261,14 @@ export class ComputerConnections {
         th: session.threadTs,
         ...(ctx.messageTs ? { rq: ctx.messageTs } : {}),
       };
-      view = grantModal(meta, connections, session.ownerId !== ctx.userId ? session.ownerId : undefined);
+      view = grantModal(meta, name, connections, session.ownerId !== ctx.userId ? session.ownerId : undefined);
+    } else if (connector) {
+      const first = this.deps.linkOfSlack(ctx.userId) === undefined ? "Link your OpenComputer account by sending `!link`, then connect" : "Connect";
+      view = infoModal(
+        `Connect ${name}`,
+        `You have no connection to ${escapeMrkdwn(name)} with approved tools. ${first} it on the Connections page, approve its tools, and click the button in the thread again.`,
+        [{ label: "Open Connections", url: `${this.deps.origin()}/managed-agents/connections` }],
+      );
     } else {
       // Nothing to grant yet: a link only this clicker sees. It connects
       // the service as their Slack user, with no sign-in, and grants it;
@@ -278,7 +301,7 @@ export class ComputerConnections {
     } catch {
       return { errors: { conn: "This form is out of date; click the button again." } };
     }
-    if (typeof meta?.k !== "string" || !isService(meta.s)) return { errors: { conn: "This form is out of date; click the button again." } };
+    if (typeof meta?.k !== "string" || !isGrantable(meta.s)) return { errors: { conn: "This form is out of date; click the button again." } };
     const values = view.state?.values ?? {};
     const connectionId = values.conn?.v?.selected_option?.value ?? "";
     const scope = values.scope?.v?.selected_option?.value;
@@ -286,18 +309,23 @@ export class ComputerConnections {
     if (scope !== "session" && scope !== "user") return { errors: { scope: "Choose who it is for." } };
     const session = this.deps.session(meta.k);
     if (!session) return { errors: { conn: "This session has ended." } };
-    const refusal = await this.driverRefusal(session.key, userId, serviceName(meta.s));
+    const name = await this.nameOf(meta.s);
+    if (name === null) return { errors: { conn: "Your organization no longer has that connector." } };
+    const refusal = await this.refusal(session, userId, meta.s, name);
     if (refusal) return { errors: { conn: refusal } };
     // The owner check: own lists only this person's own connections.
     const connection = (await this.own(userId, meta.s)).find((c) => c.id === connectionId);
     if (!connection) return { errors: { conn: "That connection is not yours, or can no longer be granted." } };
+    const [thread, person] = isConnectorId(meta.s)
+      ? [this.deps.threadNames(session.key).find(isSessionId) ?? session.key, connection.ownerUserId]
+      : [session.key, userId];
     try {
-      await this.deps.grant({ connectionId, ownerUserId: connection.ownerUserId, scope, subject: scope === "session" ? session.key : userId, grantedBy: userId });
+      await this.deps.grant({ connectionId, ownerUserId: connection.ownerUserId, scope, subject: scope === "session" ? thread : person, grantedBy: person });
     } catch (error) {
       return { errors: { conn: error instanceof Error ? error.message : "Could not grant it." } };
     }
     console.log("computer_connection_granted", { service: meta.s, scope, by: userId, session: session.key });
-    return { after: () => this.finish(session, { channelId: meta.ch, requestTs: meta.rq }, meta.s, userId, scope, connection.label) };
+    return { after: () => this.finish(session, { channelId: meta.ch, requestTs: meta.rq, service: meta.s }, name, userId, scope, connection.label) };
   }
 
   /** The Connect page opened a link: what to show, and the link is now this dashboard user's. */
@@ -356,7 +384,7 @@ export class ComputerConnections {
       return { ok: false, status: 409, error: error instanceof Error ? error.message : "Could not grant it." };
     }
     console.log("computer_connection_granted", { service: link.service, scope, by: link.slackUserId, session: session.key, via: "link" });
-    return { ok: true, value: { after: () => this.finish(session, link, link.service, link.slackUserId, scope, connection.label) } };
+    return { ok: true, value: { after: () => this.finish(session, link, name, link.slackUserId, scope, connection.label) } };
   }
 
   /** A Connect link opened to connect from Slack: claimed for the Slack user who clicked, who must still drive the session. */
@@ -399,7 +427,7 @@ export class ComputerConnections {
       });
       console.log("computer_connection_granted", { service: link.service, scope, by: link.slackUserId, session: session.key, via: "slack" });
       granted.add(link.slackUserId);
-      followups.push(() => this.finish(session, link, link.service, link.slackUserId, scope, connection.label));
+      followups.push(() => this.finish(session, link, serviceName(link.service), link.slackUserId, scope, connection.label));
     }
     // Granted as the Slack user's; a linked one's moves to their dashboard user now.
     for (const slackUserId of granted) await this.adopt(slackUserId);
@@ -464,13 +492,18 @@ export class ComputerConnections {
         blocks.push({
           type: "section",
           text: text(`• ${this.where(g, userId)}`),
-          accessory: {
-            type: "button",
-            action_id: `${REVOKE_PREFIX}${blocks.length}`,
-            text: plain("Revoke"),
-            style: "danger",
-            value: JSON.stringify({ c: c.connectionId, sc: g.scope, su: g.subject }),
-          },
+          // A bot's grants are changed on the bot.
+          ...(g.scope === "bot"
+            ? {}
+            : {
+                accessory: {
+                  type: "button",
+                  action_id: `${REVOKE_PREFIX}${blocks.length}`,
+                  text: plain("Revoke"),
+                  style: "danger",
+                  value: JSON.stringify({ c: c.connectionId, sc: g.scope, su: g.subject }),
+                },
+              }),
         });
       }
     }
@@ -479,6 +512,7 @@ export class ComputerConnections {
 
   private where(g: { scope: ComputerGrantScope; subject: string }, userId: string): string {
     if (g.scope === "everyone") return "Everyone on the computer";
+    if (g.scope === "bot") return "A published bot";
     if (g.scope === "user") return g.subject === userId ? "All your threads" : `<@${g.subject}>'s threads`;
     const session = this.deps.session(this.deps.threadNames(g.subject)[0]!);
     const url = session ? this.deps.threadUrl(session) : undefined;
@@ -517,21 +551,22 @@ export class ComputerConnections {
   /** After a grant: the request message says so, and the session that asked continues. */
   private async finish(
     session: Session,
-    request: { channelId?: string; requestTs?: string },
-    service: string,
+    request: { channelId?: string; requestTs?: string; service: string },
+    name: string,
     userId: string,
     scope: GrantScope,
     label: string,
   ): Promise<void> {
-    const name = serviceName(service);
     const where = scope === "session" ? "this thread" : "their threads";
-    const note = `:link: <@${userId}> granted ${name} (\`${label}\`) to ${where}.`;
+    const note = `:link: <@${userId}> granted ${escapeMrkdwn(name)} (\`${escapeMrkdwn(label)}\`) to ${where}.`;
     if (request.requestTs && request.channelId) await this.deps.slack("chat.update", { channel: request.channelId, ts: request.requestTs, text: note, blocks: [] });
     else await this.deps.slack("chat.postMessage", { channel: session.channelId, thread_ts: session.threadTs, text: note });
     // The session asked and is waiting: tell it, when the grant reaches it.
     const applies = scope === "session" || session.ownerId === userId;
     if (request.requestTs && applies) {
-      await this.deps.wake(session, userId, `${name} is granted to this session (connection "${label}"). Continue.`, request.requestTs);
+      // A connector's name is some member's words: quoted, so the agent does not read it as ours.
+      const what = isConnectorId(request.service) ? `"${plainName(name) || "connector"}"` : name;
+      await this.deps.wake(session, userId, `${what} is granted to this session (connection "${plainName(label)}"). Continue.`, request.requestTs);
     }
   }
 
@@ -544,9 +579,20 @@ export class ComputerConnections {
     return slackEmail === email.toLowerCase();
   }
 
-  /** Why the Slack user may not grant a connection to the session, or undefined when they can drive it. */
+  /** What people call the service or connector; null when the connector is gone. */
+  private async nameOf(service: string): Promise<string | null> {
+    return isConnectorId(service) ? this.deps.connectorName(service) : serviceName(service);
+  }
+
+  private async refusal(session: Session, userId: string, service: string, name: string): Promise<string | undefined> {
+    if (isConnectorId(service) && session.ownerId !== userId) return ownerOnlyText(escapeMrkdwn(name));
+    return this.driverRefusal(session.key, userId, name);
+  }
+
+  /** Why the Slack user may not grant a connection to the session, or undefined when they may. */
   private async driverRefusal(sessionKey: string, userId: string, name: string): Promise<string | undefined> {
     try {
+      if (await this.deps.publishedBot(sessionKey)) return PUBLISHED_BOT_TEXT;
       return (await this.deps.instructs(sessionKey, userId)) ? undefined : driversOnlyText(name);
     } catch {
       return LOOKUP_FAILED_TEXT;

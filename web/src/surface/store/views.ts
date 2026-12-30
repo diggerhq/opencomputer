@@ -50,6 +50,8 @@ export interface ThreadView {
   standIn: boolean
   // For a thing: "2 working · 1 needs you", over its open threads.
   under: string
+  // A conversation with a published bot between its owner and another member: neither one's to end, name or delete.
+  shared: boolean
   done: boolean
   outcome: string | null
   earlier: boolean
@@ -236,6 +238,33 @@ export function pageOf(rows: Rows, me: string, sid: string): string {
   return t?.parentSession && t.conversation === `user:${me}` && derive.isConversation(ix, sid) ? t.parentSession : sid
 }
 
+/**
+ * The teammate's published bot whose conversation with the caller this is, else null: they are never sent a row of the
+ * bot. Not a direct message in Slack: the bot's page shows their chat with it here, and that one is read on its own.
+ */
+export function theirBotOf(rows: Rows, me: string, sid: string): string | null {
+  return rows.session.get(sid)?.conversation?.startsWith('slack:') ? null : withTheirs(rows, me, sid)
+}
+
+/** The same, wherever they talk. */
+function withTheirs(rows: Rows, me: string, sid: string): string | null {
+  const t = rows.session.get(sid)
+  return t?.parentSession && t.owner.id !== me && !rows.session.has(t.parentSession) && derive.holderOf(ixOf(rows), t) === me ? t.parentSession : null
+}
+
+/** The caller's conversation with a teammate's bot, where the rows hold it. */
+export function talkWithTheirs(rows: Rows, me: string, bot: string): SessionRow | null {
+  for (const t of rows.session.values()) if (t.parentSession === bot && theirBotOf(rows, me, t.id)) return t
+  return null
+}
+
+/** Whose conversation with the caller's bot this is, where it is another member's; else null. */
+export function visitorOf(rows: Rows, me: string, sid: string): string | null {
+  const t = rows.session.get(sid)
+  const holder = t && derive.holderOf(ixOf(rows), t)
+  return t && holder && holder !== me && holder !== t.owner.id ? holder : null
+}
+
 /** What a thread is called where it is named: a bot's conversation goes by the bot's name. */
 export function nameIn(rows: Rows, sid: string): string {
   const s = rows.session.get(sid)
@@ -299,6 +328,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     bot,
     standIn: session.wasTrack != null && session.machine === '',
     under,
+    shared: withTheirs(rows, me, sid) !== null || visitorOf(rows, me, sid) !== null,
     done,
     outcome: done ? (session.outcome ?? 'done') : null,
     earlier: state === 'earlier',
@@ -362,6 +392,20 @@ export function listView(rows: Rows, me: string, more: { earlier: number; done: 
     needsYou: homeView(rows, me).needsYou.length,
   }
   lists.set(rows, { me, more, view })
+  return view
+}
+
+const teams = new WeakMap<Rows, { me: string; view: ThreadView[] }>()
+
+// Team (work 221): teammates' open top-level threads the person may open, newest activity first. Access, not
+// presence: they never reach Home, the needs or the badge, and only show in the list in Team mode.
+export function teamView(rows: Rows, me: string): ThreadView[] {
+  const hit = teams.get(rows)
+  if (hit && hit.me === me) return hit.view
+  const ix = ixOf(rows)
+  const theirs = ix.top.filter((t) => t.owner.id !== me && !t.bot && !derive.isDone(t) && !derive.isConversation(ix, t.id))
+  const view = views(rows, me, [...theirs].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt)).slice(0, 30))
+  teams.set(rows, { me, view })
   return view
 }
 

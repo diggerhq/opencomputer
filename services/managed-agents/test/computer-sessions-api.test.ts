@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { DeliveredOutcome, InboxEntry, InboxKind } from "../src/actors/session-log/contract.js";
 import type { ApiEvent, LogSummary } from "../src/api-objects/objects.js";
@@ -13,6 +13,7 @@ import {
   ComputerSessionsApi,
   type Ahead,
   GAP_CLOSE_INTERVAL_MS,
+  JOURNAL_OUT_MOST,
   RECOVER_AFTER_MS,
   PREPARE_WAITS_MS,
   PLAN_AWAITED_MS,
@@ -82,7 +83,35 @@ class FakeLog {
   recovered: RecoverInput[] = [];
   delay = 0;
   constructor(readonly sessionId: string) {}
-  async append(_identity: unknown, epoch: number, events: ApiEvent[]): Promise<AppendResult> {
+  /** Batches it was sent, by first seq, as they came: before any wait. */
+  sent: number[] = [];
+  /** Answers held back, by first seq, until each is called. */
+  held = new Map<number, () => void>();
+  hold = false;
+  /** The next append fails as a call that did not reach the log does. */
+  lose = false;
+  /** The next append is stored and its answer fails. */
+  loseAnswer = false;
+  /** One at a time, as the log's own queue. */
+  private writing: Promise<unknown> = Promise.resolve();
+  async append(identity: unknown, epoch: number, events: ApiEvent[]): Promise<AppendResult> {
+    const first = events[0]!.seq;
+    this.sent.push(first);
+    if (this.lose) {
+      this.lose = false;
+      throw new Error("lost");
+    }
+    const run = this.writing.then(() => this.store(identity, epoch, events));
+    this.writing = run;
+    const result = await run;
+    if (this.loseAnswer) {
+      this.loseAnswer = false;
+      throw new Error("answer lost");
+    }
+    if (this.hold) await new Promise<void>((r) => this.held.set(first, r));
+    return result;
+  }
+  private async store(_identity: unknown, epoch: number, events: ApiEvent[]): Promise<AppendResult> {
     if (this.delay) await new Promise((r) => setTimeout(r, this.delay));
     this.appends.push({ epoch, seqs: events.map((e) => e.seq) });
     if (epoch < this.epoch) return { ok: false, reason: "stale_epoch", logEpoch: this.epoch, ack: this.ack };
@@ -207,6 +236,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     host: () => (state.protocol === null ? undefined : {}),
     routeSession: options.routeSession,
     live: () => ({ publish: async () => ({ head: "" }) }) as never,
+    publishedBot: (bot) => ({ id: bot, revision: 1, repos: [] }),
     ...(options.secretsFor ? { secretsFor: options.secretsFor } : {}),
     send: (frame) => {
       if (state.protocol === null) return false;
@@ -290,6 +320,7 @@ async function created(f: ReturnType<typeof fixture>, id = SID, member = OWNER) 
     },
     settings,
     role: null,
+    bot: null,
   } as never);
 }
 
@@ -302,6 +333,99 @@ describe("journal: single writer, no gaps, no duplicates", () => {
     await Promise.all([f.api.journal(SID, 1, [event(1)]), f.api.journal(SID, 1, [event(2)]), f.api.journal(SID, 1, [event(3)])]);
     expect(f.logOf(SID).appends.map((a) => a.seqs[0])).toEqual([1, 2, 3]);
     expect(f.frames("journal-ack").map((a) => a.seq)).toEqual([1, 2, 3]);
+  });
+
+  it("a burst of batches is with the log before the first is answered, and acked in order", async () => {
+    const f = fixture();
+    await created(f);
+    const log = f.logOf(SID);
+    log.hold = true;
+    const done = Promise.all([1, 2, 3, 4].map((seq) => f.api.journal(SID, 1, [event(seq)])));
+    // Sent as each frame came: none waits for the answer of the one before it.
+    expect(log.sent).toEqual([1, 2, 3, 4]);
+    await vi.waitFor(() => expect(log.held.size).toBe(4));
+    expect(f.frames("journal-ack")).toEqual([]);
+    // The last answers first: nothing is acked past a batch whose answer is not here.
+    log.held.get(4)!();
+    log.held.get(2)!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.frames("journal-ack")).toEqual([]);
+    log.held.get(1)!();
+    await vi.waitFor(() => expect(f.frames("journal-ack").map((a) => a.seq)).toEqual([1, 2]));
+    log.held.get(3)!();
+    await done;
+    expect(f.frames("journal-ack").map((a) => a.seq)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("at most JOURNAL_OUT_MOST appends of a session are out: the batches past it go in order as their turn comes", async () => {
+    const f = fixture();
+    await created(f);
+    const log = f.logOf(SID);
+    log.hold = true;
+    const all = Array.from({ length: JOURNAL_OUT_MOST + 3 }, (_, i) => i + 1);
+    const done = Promise.all(all.map((seq) => f.api.journal(SID, 1, [event(seq)])));
+    const out = all.slice(0, JOURNAL_OUT_MOST);
+    await vi.waitFor(() => expect(log.held.size).toBe(JOURNAL_OUT_MOST));
+    expect(log.sent).toEqual(out);
+    // All but the first answered: nothing is taken, so nothing more is sent.
+    for (const seq of out.slice(1)) log.held.get(seq)!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(log.sent).toEqual(out);
+    expect(f.frames("journal-ack")).toEqual([]);
+    log.held.get(1)!();
+    // One held behind another is not sent ahead of it, though fewer than the bound are out by then.
+    for (const seq of all.slice(JOURNAL_OUT_MOST)) {
+      await vi.waitFor(() => expect(log.held.has(seq)).toBe(true));
+      expect(log.sent).toEqual(all.slice(0, seq));
+      log.held.get(seq)!();
+    }
+    await done;
+    expect(log.sent).toEqual(all);
+    expect(f.frames("journal-ack").map((a) => a.seq)).toEqual(all);
+    // The session is at rest: the next burst goes out at once again.
+    log.held.clear();
+    const more = [1, 2].map((n) => f.api.journal(SID, 1, [event(all.length + n)]));
+    expect(log.sent.slice(-2)).toEqual([all.length + 1, all.length + 2]);
+    await vi.waitFor(() => expect(log.held.size).toBe(2));
+    for (const release of log.held.values()) release();
+    await Promise.all(more);
+    expect(f.frames("journal-ack").at(-1)!.seq).toBe(all.length + 2);
+  });
+
+  it("a batch whose answer was lost after the log stored it is acked by the next one's answer", async () => {
+    const f = fixture();
+    await created(f);
+    const log = f.logOf(SID);
+    log.loseAnswer = true;
+    await Promise.all([f.api.journal(SID, 1, [event(1)]), f.api.journal(SID, 1, [event(2)])]);
+    expect(log.ack).toBe(2);
+    expect(f.frames("journal-ack").map((a) => a.seq)).toEqual([2]);
+    expect(f.closed).toEqual([]);
+  });
+
+  it("a batch that did not reach the log: those sent behind it are a gap, none is acked, and the host resends", async () => {
+    const f = fixture();
+    await created(f);
+    await f.api.journal(SID, 1, [event(1)]);
+    f.logOf(SID).lose = true;
+    await Promise.all([f.api.journal(SID, 1, [event(2)]), f.api.journal(SID, 1, [event(3)]), f.api.journal(SID, 1, [event(4)])]);
+    expect(f.frames("journal-ack").map((a) => a.seq)).toEqual([1]);
+    expect(f.closed).toEqual([[4010, "journal gap"]]);
+    // The host resends from its ack.
+    await f.api.journal(SID, 1, [event(2), event(3), event(4)]);
+    expect(f.frames("journal-ack").map((a) => a.seq)).toEqual([1, 4]);
+  });
+
+  it("an epoch asked for behind a batch is read after it", async () => {
+    const f = fixture();
+    await created(f);
+    const log = f.logOf(SID);
+    log.delay = 5;
+    const reads = log.tailReads;
+    await Promise.all([f.api.journal(SID, 1, [event(1)]), f.api.journal(SID, 1, [])]);
+    expect(log.sent).toEqual([1]);
+    expect(log.tailReads).toBe(reads + 1);
+    expect(f.frames("journal-ack").map((a) => a.seq)).toEqual([1]);
   });
 
   it("a gap is never acked: the socket closes (4010) so the host resends from its ack, at most every 30 s", async () => {
@@ -459,6 +583,7 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
         },
         settings,
         role: null,
+    bot: null,
       } as never);
     await start("cs_7f3a9k2m4q8r1t6a", OWNER, "1.1");
     await start("cs_7f3a9k2m4q8r1t6b", "slack:T1:U9", "1.2");
@@ -468,11 +593,10 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(owners[1]).toMatchObject({ slackUserId: "U9" }); // the Slack actor's person, as before
   });
 
-  it("a Slack thread that gains a member keeps the folder its workspace is in, and is theirs in all else (design 029 3.2)", async () => {
-    const f = fixture();
+  function startThread(f: ReturnType<typeof fixture>) {
     const at = new Date(f.now()).toISOString();
     const settings = { model: null, effort: null, mode: "auto", speed: null };
-    const start = (id: string, owner: string) =>
+    return (id: string, owner: string) =>
       f.api.start({
         session: {
           id, title: "A thread", status: "idle", archived: false,
@@ -482,14 +606,57 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
         },
         settings,
         role: null,
+    bot: null,
       } as never);
+  }
+
+  it("a Slack thread that gains a member keeps the folder its workspace is in, and is theirs in all else (design 029 3.2)", async () => {
+    const f = fixture();
+    const start = startThread(f);
     // Started before anyone knew whose it is, then adopted by a member's session.
     await start("cs_7f3a9k2m4q8r1t6a", "unknown");
+    // The first start is sent before the thread is adopted: its drain is dropped once the row names the second session.
+    await Promise.all(f.pending());
     await start("cs_7f3a9k2m4q8r1t6b", OWNER);
     await Promise.all(f.pending());
     const owners = f.frames("start").map((frame) => frame.session.owner);
     expect(owners.map((o) => o.dir)).toEqual(["slack-", "slack-"]);
     expect(owners[1]).toMatchObject({ userId: OWNER });
+  });
+
+  it.each(["inbox", "routing"])("drops a superseded Slack start held at %s without sending or retrying it", async (phase) => {
+    const first = "cs_7f3a9k2m4q8r1t6a";
+    const second = "cs_7f3a9k2m4q8r1t6b";
+    let reached!: () => void;
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { reached = resolve; });
+    const released = new Promise<void>((resolve) => { resume = resolve; });
+    const f = fixture({
+      routeSession: async (session) => {
+        if (phase === "routing" && session.sessionId === first) {
+          reached();
+          await released;
+        }
+        return { session };
+      },
+    });
+    if (phase === "inbox") {
+      const log = f.logOf(first);
+      const read = log.inbox.bind(log);
+      log.inbox = async () => {
+        reached();
+        await released;
+        return read();
+      };
+    }
+    const start = startThread(f);
+    await start(first, "unknown");
+    await held;
+    await start(second, OWNER);
+    resume();
+    await Promise.all(f.pending());
+    expect(f.frames("start").map((frame) => frame.session.sessionId)).toEqual([second]);
+    expect(f.api.owes()).toBe(false);
   });
 
   it("a host's error keeps its code, status and fields through the drain and the inbox", async () => {
@@ -626,6 +793,8 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     await created(f);
     f.answers.set("sessions.suspend", () => ({ result: {} }));
     f.answers.set("turns.cancel", () => ({ error: { code: "turn_not_cancellable", message: "no", status: 409, retryable: false } }));
+    // A Slack thread's row: its origin and the thread's address. Its runner key is not the session's id.
+    f.sql.exec("UPDATE sessions SET runner_key = 'T1:C1:1.1', origin_type = 'slack', channel_id = 'C1', thread_ts = '1.1' WHERE session_id = ?", SID);
     // The start's drain is still in flight (it read an empty inbox) when the host goes and this drain is owed:
     // its re-owe must not push this one out, so the entries are reported parked now, not at the next hello.
     f.state.protocol = null;
@@ -637,10 +806,11 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     const of = (name: string) => events.filter((e) => e.event_name === name);
     // The no-host rule's two sides, keyed by the inbox entry.
     expect(of("dispatch.parked").map((e) => e.dispatch_id)).toEqual(["ie_0000000000000001", "ie_0000000000000002"]);
-    expect(of("dispatch.parked")[0]).toMatchObject({ org_id: ORG, session_key: SID });
-    expect(of("dispatch.sent").map((e) => [e.dispatch_id, JSON.parse(e.data).method])).toEqual([
-      ["ie_0000000000000001", "sessions.suspend"],
-      ["ie_0000000000000002", "turns.cancel"],
+    // Every one names the session by its id, and says it is a Slack thread's.
+    for (const e of events) expect(e).toMatchObject({ org_id: ORG, session_key: SID, surface: "slack", service_name: "gateway" });
+    expect(of("dispatch.sent").map((e) => [e.dispatch_id, JSON.parse(e.data).method, JSON.parse(e.data).session_kind, JSON.parse(e.data).via])).toEqual([
+      ["ie_0000000000000001", "sessions.suspend", "thread", "opc"],
+      ["ie_0000000000000002", "turns.cancel", "thread", "opc"],
     ]);
     expect(of("dispatch.replied").map((e) => [e.dispatch_id, e.outcome])).toEqual([
       ["ie_0000000000000001", "completed"],
@@ -944,6 +1114,27 @@ describe("telemetry hooks (work 084 instrumentation): one event per unit of work
     expect(r.events[0]!.data).toHaveProperty("do_pre_ms");
     expect(r.events[1]!.data).toMatchObject({ kind: "gap_4010", epoch: 1 });
     expect(r.events[2]).toMatchObject({ outcome: "failed", error_code: "gap" });
+  });
+
+  it("sessionlog.append says how many other sessions of the Computer had an append out when it was sent", async () => {
+    const r = recorded();
+    const f = fixture({ telemetry: r.telemetry });
+    const OTHER = "cs_2222222222222222";
+    await created(f);
+    await created(f, OTHER);
+    f.logOf(OTHER).hold = true;
+    const other = Promise.all([f.api.journal(OTHER, 1, [event(1)]), f.api.journal(OTHER, 1, [event(2)])]);
+    await vi.waitFor(() => expect(f.logOf(OTHER).held.size).toBe(2));
+    // Two appends of one other session are one session out; its own are not counted.
+    await f.api.journal(SID, 1, [event(1)]);
+    for (const release of f.logOf(OTHER).held.values()) release();
+    await other;
+    await f.api.journal(SID, 1, [event(2)]);
+    await tick();
+    const appends = r.events.filter((e) => e.event_name === "sessionlog.append");
+    const of = (id: string) => appends.filter((e) => e.session_key === id).map((e) => e.data.do_sessions_out);
+    expect(of(OTHER)).toEqual([0, 0]);
+    expect(of(SID)).toEqual([1, 0]);
   });
 
   it("prepare asks a running machine for the caller's clones, and says what became of it on prepare.asked", async () => {

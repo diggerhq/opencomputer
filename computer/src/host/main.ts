@@ -77,8 +77,11 @@ import { offloadRelay } from './offload-relay.js';
 import { hostPreviews } from './previews.js';
 import { startHostTelemetry, workspaceTelemetry } from './telemetry.js';
 import { diskReport, hostSampler } from './sample.js';
+import { blindness, CHECK_MS, memoryRelief, readCgroupMemory, runnersSlice, sliceFigures as mb } from './memory-pressure.js';
+import { unitName } from './sandbox/podman-args.js';
 import { runnerGone, traceFields } from './trace.js';
 import { startGate } from './start-gate.js';
+import { sessionStart } from './start-session.js';
 import { type SessionNames, sessionIndex } from './session-index.js';
 import type { Dimensions } from '../telemetry/envelope.js';
 import { assignedIdentity, codeVersion, identityFile, loadIdentity, saveIdentity } from './identity.js';
@@ -89,9 +92,10 @@ import { runnerUser } from './runner-user.js';
 import { gatewayLink } from './gateway-link.js';
 import { OLD_RELEASE_IDLE_MS, OLD_RELEASE_JITTER_MS, Fenced, ofAnotherRelease, runnerWire, updateOnClose, updateOnWelcome } from './release.js';
 import { gatewayUpdates } from './gateway-updates.js';
+import { sayCheckedOut } from './repository-use.js';
 import { callRunner as call } from './runner-call.js';
 import { relayed } from './spare-frames.js';
-import { apiHost, type StartOptions } from './api-host.js';
+import { apiHost } from './api-host.js';
 import { wireFor } from './api-wire.js';
 import { sandboxHost, sandboxWorkspace } from './sandbox/host.js';
 import { sessionOf } from './sandbox/records.js';
@@ -195,7 +199,7 @@ const sandbox = LAUNCH === 'podman'
   ? sandboxHost({ env, image: config.image, abi: config.imageAbi, systemdRun: config.systemdRun, run: HOST_RUN, data: HOST_DATA, root: ROOT, version: VERSION, tm,
       modelSocket: config.modelSocket ?? MODEL_SOCKET, models: subs,
       mint: (spec, id, run) => api.mint(spec, id, run), serveTokens: runnerSockets,
-      serveHelper: (socket, allowed, memory) => tokens.serveHelper(socket, allowed, memory), historyUrls: (object) => tokens.request('', undefined, 'thread-history', object), running: (id) => allRunners().some((r) => r.id === id),
+      serveHelper: (socket, allowed, memory) => tokens.serveHelper(socket, allowed, memory), serveBotHelper: (socket, allowed, session) => tokens.serveBotHelper(socket, allowed, session), historyUrls: (object) => tokens.request('', undefined, 'thread-history', object), running: (id) => allRunners().some((r) => r.id === id), starting,
       adopt: (record, run, sock) => starts.adopt(record.id, sock, { verify: true, sandbox: { record, run } }),
       unpreview: (name, from) => previews.forget(name, from), sweepAgeMs: config.sweepAgeMs })
   : undefined;
@@ -292,7 +296,7 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       if (!workspacesEnabled()) return fail('this host has no workspace definition; there is nothing to check out');
       if (!r.sandbox && !forkPath) return fail('the session has not reported its fork yet');
       // A container's worktrees are added inside it, from its record (sandbox/workspace.ts); the reported path is never used.
-      return (r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
+      return sayCheckedOut(link, r, r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
         (result) => send(r.sock, { t: 'checked-out', id: m.id, result } satisfies HostToRunner),
         (e) => fail(String(e?.message ?? e)),
       );
@@ -327,36 +331,61 @@ function ensureRunner(spec: SessionSpec, f: Fields, first?: HostCredentials): Pr
   return s.runner;
 }
 
-setInterval(() => {
+/** Runners that may be asked to exit for idleness, with how long each has been idle. */
+function idleRunners() {
+  const out: { r: Runner; idleMs: number; kept?: number }[] = [];
   for (const r of runners.values()) {
     if (api.workRunning(r.report)) r.lastDelivery = Date.now(); // idle counts from the end of the last subagent or upload
     // A kept runner of another release (release.ts) goes sooner, idle counted from this host's start at the earliest.
     const kept = keptIdleMs.get(r.id);
-    const idleFor = Date.now() - (kept === undefined ? r.lastDelivery : Math.max(r.lastDelivery, HOST_STARTED));
-    if (!r.exiting && r.report?.status !== 'busy' && idleFor > (kept ?? IDLE_MS) && !api.terminalsOpen(api.sessionOf(r.id))) {
-      log.info(kept === undefined ? 'idle, asking runner to exit' : 'idle runner of the release before, asking it to exit', r.sessionId);
-      r.exiting = true;
-      send(r.sock, { t: 'exit' } satisfies HostToRunner);
-    }
+    const idleMs = Date.now() - (kept === undefined ? r.lastDelivery : Math.max(r.lastDelivery, HOST_STARTED));
+    if (!r.exiting && r.report?.status !== 'busy' && !api.terminalsOpen(api.sessionOf(r.id))) out.push({ r, idleMs, kept });
+  }
+  return out;
+}
+const exitIdle = (r: Runner) => ((r.exiting = true), send(r.sock, { t: 'exit' } satisfies HostToRunner));
+setInterval(() => {
+  for (const { r, idleMs, kept } of idleRunners()) {
+    if (idleMs <= (kept ?? IDLE_MS)) continue;
+    log.info(kept === undefined ? 'idle, asking runner to exit' : 'idle runner of the release before, asking it to exit', r.sessionId);
+    exitIdle(r);
   }
 }, Math.min(60_000, Math.max(1000, IDLE_MS / 4))).unref();
+// Work 216: the runners slice near its MemoryHigh stalls the whole host; idle runners go early (memory-pressure.ts).
+const RUNNERS_SLICE = runnersSlice(runnerUser(RUNNER_USER)?.uid ?? process.getuid?.() ?? 0);
+const sliceExpected = () => LAUNCH === 'podman' && runners.size > 0; // the slice may be missing before the first runner
+setInterval(memoryRelief({
+  slice: RUNNERS_SLICE, unit: (id) => (LAUNCH === 'podman' ? unitName(id) : undefined),
+  idle: () => idleRunners().map(({ r, idleMs }) => ({ id: r.id, r, idleMs, used: undefined as number | undefined, background: !!r.report?.background,
+    previewing: !!sandbox?.previews.ports.all().some((e) => e.id === r.id && e.name) })),
+  stop: ({ r, idleMs, used, previewing, background }, m) => {
+    log.info(`runners slice at ${mb(m).runners_mem_mb} of ${mb(m).runners_high_mb} MiB: asking an idle runner to exit`, r.sessionId);
+    tm.emit('runner.reclaimed', { ...traceFields(r), data: { idle_s: Math.round(idleMs / 1000), previewing, background,
+      ...(used !== undefined && { runner_mem_mb: Math.round(used / 2 ** 20) }), ...mb(m) } });
+    exitIdle(r);
+  },
+  unrelieved: (bytes, m) => (log.warn(`runners slice at ${mb(m).runners_mem_mb} of ${mb(m).runners_high_mb} MiB and no idle runner left to ask`),
+    tm.emit('runner.reclaim_unrelieved', { data: { short_mb: Math.round(bytes / 2 ** 20), ...mb(m) } })),
+  expected: sliceExpected, blind: (why) => log.warn(`runners slice ${RUNNERS_SLICE} ${why}: idle runners are not stopped under memory pressure`),
+}), CHECK_MS).unref();
 
 // ---------------------------------------------------------------- gateway link (gateway-link.ts)
 
 const link = gatewayLink({
   url: () => identity.gatewayUrl,
   token: () => identity.token,
-  hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover', 'typed-input'], hostId: identity.hostId, version: VERSION,
+  // `published-bots` only with containers: nothing else keeps a bot's session from what is a person's (start-session.ts).
+  hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover', 'typed-input', 'journal-retired', ...(sandbox ? ['published-bots'] : [])], hostId: identity.hostId, version: VERSION,
     sessions: [...runners.values()].flatMap((r) => (r.report ? [gatewayReport(r.report)] : [])), profiles: subs.profiles(), journals: api.journals() }),
   message: (m) => void onGateway(m).catch((e) => log.error('gateway message', m.t, e)),
-  closed: (code) => void updateOnClose(code, HOST_RUN),
+  closed: (code) => (tokens.unlinked(), void updateOnClose(code, HOST_RUN)),
 });
 function toGateway(m: HostToGateway) {
   link.send(m);
 }
 const ci = ciLink({ ask: (req) => askCi(req), send: toGateway, want: (state) => writeFileSync(path.join(HOST_RUN, 'ci-want'), `${state}\n`), warn: (m) => log.warn(m) });
 const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'state', 'host-api'), // the host's own (`/data` is root's)
-  send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: startSession, retire: retireRunner,
+  send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: (spec, o) => startSession(spec, o), retire: retireRunner,
   // A runner of the session the API side does not hold (kept across a restart) is retired too when the session's epoch moves on.
   retireSession: async (sessionId, skip) => {
     const found = [...runners.values()].filter((r) => !skip.has(r.id) && (api.sessionOf(r.id) === sessionId || r.sessionId === sessionId));
@@ -381,6 +410,7 @@ setInterval(() => {
 
 async function onGateway(m: GatewayToHost) {
   if (m.t === 'welcome' && updateOnWelcome(m.protocol, PROTOCOL_VERSION, HOST_RUN)) return link.refuse();
+  if (m.t === 'welcome') tokens.linked(); // requests held over the redial, and those the closed link left unanswered (tokens.ts)
   if (ci.onGateway(m)) return; // `ci-assign`, `ci-status`, `ci-drain`, `ci-marker` (work 168, ci-link.ts)
   if (subs.onGateway(m)) return; // `model`, `model-request` (work 097); reads `models` from `welcome` and `credentials`
   if (await api.onGateway(m)) return; // `start`, `api`, `open-blocks`, `journal-ack`, `access`, `revoked` (work 084, api-host.ts)
@@ -409,9 +439,9 @@ async function onGateway(m: GatewayToHost) {
     }
     case 'people': return org.peopleChanged(m);
     case 'secrets': {
-      // A session without a runner gets them with its next start.
+      // A session without a runner gets them with its next start, one whose start is under way with that (secret-sets.ts).
       const r = runners.find(m);
-      if (r) send(r.sock, { t: 'secrets', secrets: m.secrets } satisfies HostToRunner);
+      if (r) send(r.sock, { t: 'secrets', secrets: api.secrets(m.sessionId) ?? m.secrets } satisfies HostToRunner);
       return;
     }
     case 'connection-granted': {
@@ -447,43 +477,12 @@ async function onGateway(m: GatewayToHost) {
   }
 }
 
-/** Work 084: start the session's runner for the API (`start`, an `api` call that needs the agent), or find it running; tell it the credentials, secrets and preview ports; its status. */
-async function startSession(spec: SessionSpec, o: StartOptions) {
-  const f = traceFields(spec);
-  const credentials = await subs.delivered(spec, o.model, spec.harness);
-  for (let attempt = 0; ; attempt++) {
-    let r = await ensureRunner(spec, f, credentials);
-    if (r.switching || (r.harness ?? 'claude') !== (spec.harness ?? 'claude')) {
-      // On the other harness or route still (busy past the switch's wait, or started before it): not told this start.
-      if (attempt) throw new Error(`session ${spec.sessionId}: its runner is still on its previous agent or model; try again when its turn ends`);
-      switchRunner(spec, r);
-      await closed(r.sock); // at most 5 s
-      continue;
-    }
-    // Reported `stopped` (idle exit, !restart): let it go, then start a new one from the current release.
-    if (r.report?.status === 'stopped') {
-      await closed(r.sock);
-      r = await ensureRunner(spec, f, credentials);
-    }
-    await subs.ready(r); // its bind answered: its first model request finds it
-    const cold = r.cold;
-    r.cold = undefined;
-    if (credentials) send(r.sock, { t: 'credentials', credentials } satisfies HostToRunner);
-    // Ahead of its calls on the same socket, so the turn starts with them.
-    if (o.secrets) send(r.sock, { t: 'secrets', secrets: o.secrets } satisfies HostToRunner);
-    // A container that started for this call serves no preview yet: its runner is told the ports its thread had (work 103, "Previews").
-    const ports = cold && r.sandbox ? sandbox!.previews.ports.all().flatMap((e) => (e.id === r.id && e.name ? [{ port: e.port, name: e.name }] : [])) : [];
-    if (ports.length) send(r.sock, { t: 'preview-ports', ports } satisfies HostToRunner);
-    r.lastDelivery = Date.now();
-    r.owner = spec.owner;
-    // Retention counts from the latest use; never awaited, so the start doesn't wait on the disk.
-    const { forkPath } = r.report ?? {};
-    if (r.sandbox) sandbox!.touch(r.id); // its record is its fork record
-    else if (forkPath && workspacesEnabled()) void touchFork(forkPath);
-    r.exiting = false;
-    return runners.find(spec)?.report?.status; // its turns come through the session's writer (`api`)
-  }
-}
+/** Work 084: a session's start for the API (start-session.ts). */
+const startSession = sessionStart({
+  sandbox, credentials: (spec, model) => subs.delivered(spec, model, spec.harness), runner: (spec, first) => ensureRunner(spec, traceFields(spec), first),
+  leave: switchRunner, closed, ready: (r) => subs.ready(r), touchFork: (forkPath) => workspacesEnabled() && void touchFork(forkPath),
+  status: (spec) => runners.find(spec)?.report?.status,
+});
 
 let housekeeper: { now(): void; stop(): void } | undefined;
 function housekeeping() {
@@ -521,6 +520,7 @@ for (const r of ofAnotherRelease(runners.values(), VERSION)) {
 }
 tm.emit('host.release_runners', { data: { kept: keptIdleMs.size, stopped: fenced, wire: WIRE ?? '' } });
 log.info(`host ${identity.hostId} (${VERSION}) run=${HOST_RUN} launch=${LAUNCH} ${workspacesEnabled() ? 'workspaces' : 'laptop'} mode, ${runners.size} live runner(s), pool ${POOL_SIZE}`);
+tokens.dialing(); // a request made during boot is held from here, not from when it was made (tokens.ts)
 link.dial();
 setInterval(fillPool, 30_000).unref();
 // The first Codex session after a boot would page in Codex's binaries as it starts (codex-preread.ts).
@@ -544,6 +544,7 @@ const emitSample = () =>
     telemetry_dropped: telemetry.dropped,
     ...sandbox?.health(),
     model_proxy_down_s: subs.downS(),
+    ...((m) => ({ ...mb(m), ...(sliceExpected() && { runners_slice_blind: blindness(m) }) }))(readCgroupMemory(RUNNERS_SLICE)),
   }) });
 emitSample();
 setInterval(emitSample, 60_000).unref();
