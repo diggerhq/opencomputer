@@ -1124,6 +1124,135 @@ describe("the Computer actor of tracks and threads", () => {
     expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT at, firing, again FROM alarms WHERE purpose = 'recover'").toArray())).toEqual([{ at, firing: null, again: 0 }]);
   });
 
+  it("a due purpose nobody handles (a retired one's row) is dropped, not claimed for ever", async () => {
+    const { stub } = await computer("tt-claims-unknown");
+    await dueWithLifecycleFirst(stub, "recover");
+    await inside(stub, async (instance, state) => {
+      instance.lifecycle.tick = async () => {};
+      state.storage.sql.exec("INSERT INTO alarms (purpose, at) VALUES ('retired-purpose', ?)", Date.now() - 5);
+      await instance.alarm();
+    });
+    expect(await rows(stub, "'retired-purpose'")).toEqual([]);
+  });
+
+  it("a handler that set its purpose for later and then threw keeps that time", async () => {
+    const { stub } = await computer("tt-claims-again-throw");
+    const at = Date.now() + 60_000;
+    await dueWithLifecycleFirst(stub, "recover");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await inside(stub, async (instance) => {
+        instance.lifecycle.tick = async () => {};
+        instance.api.recoverTick = async () => {
+          await instance.schedule("recover", at);
+          throw new Error("after the reschedule");
+        };
+        await instance.alarm();
+      });
+    } finally {
+      error.mockRestore();
+    }
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT at, firing, again, tries FROM alarms WHERE purpose = 'recover'").toArray())).toEqual([{ at, firing: null, again: 0, tries: 1 }]);
+  });
+
+  it("a handler that dropped its row, had it set afresh, and threw leaves the fresh row alone", async () => {
+    const { stub } = await computer("tt-claims-fresh");
+    const at = Date.now() + 60_000;
+    await dueWithLifecycleFirst(stub, "recover");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await inside(stub, async (instance, state) => {
+        instance.lifecycle.tick = async () => {};
+        instance.api.recoverTick = async () => {
+          state.storage.sql.exec("DELETE FROM alarms WHERE purpose = 'recover'");
+          await instance.schedule("recover", at);
+          throw new Error("after");
+        };
+        await instance.alarm();
+      });
+    } finally {
+      error.mockRestore();
+    }
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT at, firing, again, tries FROM alarms WHERE purpose = 'recover'").toArray())).toEqual([{ at, firing: null, again: 0, tries: 0 }]);
+  });
+
+  it("a lost instance's claim: set for later it is released, set for now it runs", async () => {
+    const { stub } = await computer("tt-claims-lost-again");
+    const ran = await dueWithLifecycleFirst(stub, "recover");
+    const later = Date.now() + 60_000;
+    await inside(stub, async (instance, state) => {
+      instance.lifecycle.tick = async () => void (ran.lifecycle += 1);
+      state.storage.sql.exec("UPDATE alarms SET firing = ?, again = 1, at = ? WHERE purpose = 'recover'", Date.now() - RECOVER_MS, later);
+      state.storage.sql.exec("UPDATE alarms SET firing = ?, again = 1 WHERE purpose = 'lifecycle'", Date.now() - RECOVER_MS);
+      await instance.alarm();
+    });
+    expect([ran.lifecycle, ran.second]).toEqual([1, 0]);
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT purpose, at, firing, again FROM alarms WHERE purpose IN ('recover','lifecycle')").toArray())).toEqual([{ purpose: "recover", at: later, firing: null, again: 0 }]);
+  });
+
+  it("a pool kick during a refill that finds nothing more runs the refill again", async () => {
+    const { stub } = await computer("tt-claims-pool");
+    let refills = 0;
+    let release = (_: number | null) => {};
+    await inside(stub, async (instance, state) => {
+      state.storage.sql.exec("DELETE FROM alarms");
+      state.storage.sql.exec("INSERT INTO alarms (purpose, at) VALUES ('pool', ?)", Date.now() - 1);
+      instance.poolTable = () => ({ refill: () => new Promise<number | null>((resolve) => ((refills += 1), (release = resolve))) });
+      void instance.alarm();
+      await Promise.resolve();
+      await instance.poolKick();
+    });
+    expect(refills).toBe(1);
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT firing IS NOT NULL AS claimed, again FROM alarms WHERE purpose = 'pool'").toArray())).toEqual([{ claimed: 1, again: 1 }]);
+    // The refill returns with nothing more to do: the kick's row stays, and the alarm comes for it at once.
+    await inside(stub, () => release(null));
+    await until(() => refills, (count) => count === 2, "the kicked refill ran");
+    await inside(stub, () => release(null));
+    await until(() => rows(stub, "'pool'"), (all) => all.length === 0, "the pool's row went");
+  });
+
+  it("a claim held by a running handler never arms the alarm in the past on every pass", async () => {
+    const { stub } = await computer("tt-claims-hot");
+    const ran = await dueWithLifecycleFirst(stub, "billing");
+    let held = () => {};
+    const gaps: number[] = [];
+    await inside(stub, async (instance, state) => {
+      instance.billingTick = () => new Promise<void>((resolve) => ((ran.second += 1), (held = resolve)));
+      instance.lifecycle.tick = async () => {};
+      await instance.alarm();
+      for (let pass = 0; pass < 3; pass += 1) {
+        state.storage.sql.exec("UPDATE alarms SET firing = firing - ? WHERE purpose = 'billing'", RECOVER_MS + 5);
+        await instance.schedule("idle", Date.now() + 3_600_000); // any arm from outside sees the stale deadline
+        gaps.push((await state.storage.getAlarm())! - Date.now());
+        await instance.alarm();
+        gaps.push((await state.storage.getAlarm())! - Date.now());
+      }
+      held();
+    });
+    expect(ran.second).toBe(1);
+    expect(gaps.filter((_, i) => i % 2 === 1).every((gap) => gap > RECOVER_MS - 5_000)).toBe(true);
+  });
+
+  it("an evicted instance's claims run in the next one, on the alarm it left armed", async () => {
+    const { stub } = await computer("tt-claims-evicted");
+    const ran = await dueWithLifecycleFirst(stub, "recover");
+    const armed = await inside(stub, (instance, state) => {
+      void instance.alarm(); // held in the lifecycle purpose
+      return state.storage.getAlarm();
+    });
+    expect(ran.lifecycle).toBe(1);
+    await evictDurableObject(stub);
+    // The new instance: its own handlers, nothing running in memory, the same rows and the same alarm.
+    const after = await inside(stub, async (instance, state) => {
+      const before = [state.storage.sql.exec("SELECT purpose FROM alarms WHERE firing IS NOT NULL AND purpose IN ('lifecycle', 'recover') ORDER BY purpose").toArray(), await state.storage.getAlarm(), instance.alarmRunning.size];
+      state.storage.sql.exec("UPDATE alarms SET firing = firing - ?", RECOVER_MS);
+      await instance.alarm();
+      return before;
+    });
+    expect(after).toEqual([[{ purpose: "lifecycle" }, { purpose: "recover" }], armed, 0]);
+    expect(await rows(stub, "'lifecycle', 'recover'")).toEqual([]);
+  });
+
   it("orders turns with the same log head across a rebuilt session row and a clock step back", async () => {
     const org = "tt-dispatch-clock";
     const { stub, fakes } = await computer(org);

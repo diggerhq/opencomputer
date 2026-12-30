@@ -54,7 +54,11 @@ export function claimDue(sql: SqlStorage, now: number, rules: ClaimRules): strin
   for (const row of [...sql.exec<Row & Record<string, SqlStorageValue>>("SELECT purpose, at, firing, again FROM alarms WHERE at <= ? OR firing IS NOT NULL", now)]) {
     if (rules.skip(row.purpose)) continue;
     if (row.firing !== null && rules.running(row.purpose)) {
-      if (row.firing + RECOVER_MS <= now) sql.exec("UPDATE alarms SET firing = ? WHERE purpose = ?", now, row.purpose);
+      if (row.firing + RECOVER_MS <= now) {
+        // Seen every RECOVER_MS for as long as it lasts: a handler that never returns is not silent.
+        console.log(JSON.stringify({ level: "warn", event: "computer.alarm_held", purpose: row.purpose, claimed_ms_ago: now - row.firing }));
+        sql.exec("UPDATE alarms SET firing = ? WHERE purpose = ?", now, row.purpose);
+      }
     } else if (rules.unhandled(row.purpose)) {
       sql.exec("DELETE FROM alarms WHERE purpose = ?", row.purpose);
     } else if (row.firing !== null && row.again && row.at > now) {

@@ -1262,9 +1262,35 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const sql = this.ctx.storage.sql;
     // A due purpose is claimed, not deleted (alarm-claims.ts): its row goes when its handler has returned, so an
     // instance lost in a handler leaves the purpose owed. `owed` is claimed by the shared module below, in its own table.
+    const handlers: Partial<Record<AlarmPurpose, () => unknown>> = {
+      lifecycle: async () => {
+        const before = this.lifecycle.row()?.state;
+        await this.lifecycle.tick();
+        this.noteUnpaidPark(before);
+        // A wake that failed for good (spec 36.3): the waiting entries are reported, not kept.
+        if (this.lifecycle.row()?.state === "failed" && this.api.owes()) await this.api.wakeFailed();
+        this.api.lostWithMachine();
+      },
+      idle: () => this.idleCheck(),
+      pool: async () => {
+        const next = await this.poolTable().refill();
+        if (next !== null) await this.schedule("pool", next);
+      },
+      assign: () => this.assignCheck(),
+      model: () => this.access.models.expire(),
+      agent: () => this.access.agents.expire(),
+      recover: () => this.api.recoverTick(),
+      dial: () => this.dialCheck(),
+      fallback: () => this.fallbackRecovered(),
+      "org-codex": () => this.access.orgCodex?.expire(),
+    };
+    // Periodic, idempotent and unordered against the queue: run after it, off the alarm's path.
+    const apart: Partial<Record<AlarmPurpose, () => unknown>> = { billing: () => this.billingTick(), size: () => this.reconcileSize() };
+    // A row with no handler here (a retired purpose, or a later version's after a rollback) is dropped when due,
+    // as it always was: claimed, nothing would ever end its claim, and the alarm would come back for it for ever.
     const due = claimDue(sql, now, {
       skip: (purpose) => purpose === OWED_PURPOSE,
-      unhandled: (purpose) => purpose === "machine" || purpose === "slack",
+      unhandled: (purpose) => !Object.hasOwn(handlers, purpose) && !Object.hasOwn(apart, purpose),
       running: (purpose) => this.alarmRunning.has(purpose),
     }) as AlarmPurpose[];
     const owedDue = [...sql.exec("SELECT 1 FROM alarms WHERE purpose = ? AND at <= ?", OWED_PURPOSE, now)].length > 0;
@@ -1275,7 +1301,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (owedDue) this.ctx.waitUntil(alarms.run(this.store, now, { [OWED_PURPOSE]: () => this.api.runOwed() }, (_purpose, error) => log(OWED_PURPOSE, error)));
     // The alarm that brought us here is spent. The claims' recovery deadline and what is not due yet are armed now,
     // in the step that claimed, not after the purposes below: an instance lost in one of them leaves an alarm set.
-    void this.armAlarm().catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.alarm_arm_failed", message: errorText(error) })));
+    const armFailed = (error: unknown) => console.error(JSON.stringify({ level: "error", event: "computer.alarm_arm_failed", message: errorText(error) }));
+    void this.armAlarm().catch(armFailed);
     /** Runs one claimed purpose to its end: done, or due again later with the attempt logged. Never rejects. */
     const run = async (purpose: AlarmPurpose, handler: () => unknown): Promise<void> => {
       this.alarmRunning.add(purpose);
@@ -1289,33 +1316,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       }
     };
     for (const purpose of due) {
-      if (purpose === "lifecycle")
-        await run(purpose, async () => {
-          const before = this.lifecycle.row()?.state;
-          await this.lifecycle.tick();
-          this.noteUnpaidPark(before);
-          // A wake that failed for good (spec 36.3): the waiting entries are reported, not kept.
-          if (this.lifecycle.row()?.state === "failed" && this.api.owes()) await this.api.wakeFailed();
-          this.api.lostWithMachine();
-        });
-      else if (purpose === "idle") await run(purpose, () => this.idleCheck());
-      else if (purpose === "pool")
-        await run(purpose, async () => {
-          const next = await this.poolTable().refill();
-          if (next !== null) await this.schedule("pool", next);
-        });
-      else if (purpose === "assign") await run(purpose, () => this.assignCheck());
-      else if (purpose === "model") await run(purpose, () => this.access.models.expire());
-      else if (purpose === "agent") await run(purpose, () => this.access.agents.expire());
-      else if (purpose === "recover") await run(purpose, () => this.api.recoverTick());
-      else if (purpose === "dial") await run(purpose, () => this.dialCheck());
-      else if (purpose === "fallback") await run(purpose, () => this.fallbackRecovered());
-      else if (purpose === "org-codex") await run(purpose, () => this.access.orgCodex?.expire());
+      const handler = handlers[purpose];
+      if (handler) await run(purpose, handler);
     }
-    // Periodic, idempotent and unordered against the queue: after it, off the alarm's path. Their claims end when
-    // they do, and the alarm is armed again then for whatever that left.
-    if (due.includes("billing")) this.ctx.waitUntil(run("billing", () => this.billingTick()).then(() => this.armAlarm()));
-    if (due.includes("size")) this.ctx.waitUntil(run("size", () => this.reconcileSize()).then(() => this.armAlarm()));
+    // Their claims end when they do, and the alarm is armed again then for whatever that left. One that never
+    // settles holds its purpose for as long as this instance lives (as `billingRun` and `reconciling` always did),
+    // and its claim's renewal is logged every RECOVER_MS (`computer.alarm_held`).
+    for (const purpose of due) {
+      const handler = apart[purpose];
+      if (handler) this.ctx.waitUntil(run(purpose, handler).then(() => this.armAlarm()).catch(armFailed));
+    }
     // Tracks and threads: Org hears a changed state or preview list.
     this.ctx.waitUntil(this.publishMachine());
     // A ready computer is always being watched for idleness (pool computers never park).
