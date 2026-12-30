@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -297,6 +297,35 @@ describe('apiHost', () => {
     expect(results(f.sent)).toMatchObject([{ id: 'a2', error: { code: 'unavailable', message: 'The agent could not be started: no runner came', retryable: true } }]);
     await t.a.stop();
     await f.a.stop();
+  });
+
+  it('stops replay only for the retired idle journal, without an ACK or a disk change', async () => {
+    const t = setup({ scan: async () => [{ sessionId: S, file: '', epoch: 2, lastSeq: 1, closedTurns: [] }] });
+    const dir = path.join(t.root, 'data', 'journals', S);
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${S}.jsonl`);
+    const lines = [{ k: 'epoch', sessionId: S, epoch: 2, startSeq: 1, at: 0 },
+      { id: 'ev_1', seq: 1, sessionId: S, turnId: null, createdAt: '', type: 'runtime.suspended', data: {}, actor: null }];
+    const original = lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
+    writeFileSync(file, original);
+    await t.a.boot();
+    const refusal = { t: 'journal-retired', sessionId: S, epoch: 2, lastSeq: 1, unstoredTail: 1 } as const;
+    t.a.onGateway({ ...refusal, epoch: 1 });
+    t.a.onGateway({ ...refusal, lastSeq: 2 });
+    t.sent.length = 0;
+    t.a.onGateway(welcome());
+    expect(t.sent.filter((m) => m.t === 'journal')).toHaveLength(1);
+    t.a.onGateway(refusal);
+    t.a.onGateway(refusal);
+    t.sent.length = 0;
+    await t.a.boot();
+    t.a.onGateway(welcome());
+    expect(t.sent.filter((m) => m.t === 'journal')).toHaveLength(0);
+    expect(t.a.journals()).toEqual([]);
+    expect(readFileSync(file, 'utf8')).toBe(original);
+    t.a.bridge.backlog(S, 2, 2);
+    expect(t.a.bridge.state(S)).toMatchObject({ received: 2, acked: 0 });
+    await t.a.stop();
   });
 
   it('at boot mirrors what the scan left in journals no writer holds, and sends it again on a new link', async () => {

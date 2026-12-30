@@ -230,6 +230,7 @@ export const CATALOG = {
   'mirror.batch': host('events', 'first_seq', 'last_seq', 'oldest_age_ms', 'newest_age_ms', 'resent', 'urgent', 'held_ms'),
   // One per journal-ack covering a sent batch (Q3): the DO commit round trip and end-to-end age at the DO.
   'mirror.ack': host('seq', 'batches', 'events', 'commit_ms', 'age_ms'),
+  'mirror.retired': host('epoch', 'last_seq', 'unstored_tail'),
   // One per frame held for an epoch adoption, when it goes (Q6); duration_ms = held → released.
   'api.held': host('asked'),
   // One per session per stale epoch seen (Q6).
@@ -358,8 +359,10 @@ export const CATALOG = {
   'sessionlog.spill': gateway('spills', 'spill_bytes', 'spill_ms_max', 'failed'),
   // Q6, one per occurrence. kind gap_4010 (host closed 4010) | stale_epoch (a stale batch, the epoch resent) |
   // recover_alarm (the recover alarm acted; reason host_gone|runner_stopped) | session_recovered | epoch_sent (reason
-  // recover|stale|hello) | tail_retry (an epochTail read failed). duration_ms and outcome where the step has them.
-  'sessionlog.recovery': gateway('kind', 'reason', 'sessions', 'deferred', 'events', 'epoch', 'attempt', 'final'),
+  // recover|stale|hello) | tail_retry (an epochTail read failed) | journal_retired (a replaced Slack session's journal refused,
+  // unstored_tail events never stored) | journal_kept (a rowless journal not proven retired; reason no_origin|log_differs|
+  // canonical|no_successor|successor_differs|row_changed|error). duration_ms and outcome where the step has them.
+  'sessionlog.recovery': gateway('unstored_tail', 'kind', 'reason', 'sessions', 'deferred', 'events', 'epoch', 'attempt', 'final'),
   // One per outage seen by the API: the first 503 computer_unavailable → the host's hello (Q4).
   'computer.unavailable': gateway('wait_ms'),
   // One per POST /v1/computer/tickets (Q5): result minted | api_key_required | project_key | not_configured | invalid |

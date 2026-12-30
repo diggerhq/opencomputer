@@ -974,6 +974,23 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     });
   }
 
+  /** Read only the committed creation event. A missing origin or an old/incomplete log proves nothing. */
+  async slackJournal(identity: SessionLogIdentity) {
+    return this.exclusive(async () => {
+      const m = this.meta;
+      if (m.organizationId !== identity.organizationId || m.sessionId !== identity.sessionId || m.ack < 1) return null;
+      const rows = this.sql.exec<EventRow>("SELECT * FROM events WHERE seq = 1 AND type = 'session.created'").toArray();
+      if (!rows.length) return null;
+      const first = (await this.inflate(rows)).events[0]!;
+      const origin = obj(obj(first.data).origin);
+      const { teamId, channelId, threadTs } = obj(origin.slack);
+      const createdAt = Date.parse(first.createdAt);
+      if (origin.type !== "slack" || !Number.isFinite(createdAt) || typeof teamId !== "string" || typeof channelId !== "string" || typeof threadTs !== "string") return null;
+      if (!teamId || !channelId || !threadTs || [teamId, channelId, threadTs].some((s) => s.includes(":"))) return null;
+      return { teamId, channelId, threadTs, createdAt, epoch: m.logEpoch, ack: m.ack };
+    });
+  }
+
   async epochTail(identity: SessionLogIdentity): Promise<EpochTail | null> {
     // After the writes queued before it, so the tail is never older than an ack already sent.
     return this.exclusive(async () => {
