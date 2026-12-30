@@ -183,6 +183,7 @@ import {
 } from "./held-for-org/connections.js";
 import {
   AGENT_ERRORS,
+  MODEL_ACCESS_UNAVAILABLE,
   type AgentChoice,
   type AgentView,
   CODEX_CONNECT_ACTION,
@@ -1804,6 +1805,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!r.ok) return r;
     this.ctx.waitUntil(r.value.after().catch((error) => console.error("computer.connection_followup_failed", errorText(error))));
     return { ok: true };
+  }
+
+  async agentClaudePlanCode(accountId: string, userId: string, label: unknown, planId?: unknown) {
+    this.bind(accountId);
+    await this.noteDashboardUser(userId);
+    if (this.access.agents.needsLink(userId)) return { ok: false as const, ...AGENT_ERRORS.connectInSlack };
+    if (!this.access.codes.mintClaudePlan) return { ok: false as const, ...MODEL_ACCESS_UNAVAILABLE };
+    return this.access.codes.mintClaudePlan(userId, label, planId);
   }
 
   async agentConnectCode(

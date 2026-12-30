@@ -58,6 +58,7 @@ import {
   connectClaudeSubscription,
   connectCommand,
   createConnectCode,
+  createClaudePlanCode,
   disconnectClaudeSubscription,
   disconnectCodexSubscription,
   getComputer,
@@ -984,6 +985,97 @@ export function LinkSlack() {
   )
 }
 
+function PlanCommand({
+  label,
+  replaceId,
+  onDone,
+}: {
+  label: string
+  replaceId?: string
+  onDone?: () => void
+}) {
+  const [started, setStarted] = useState(() => Date.now())
+  const code = useQuery({
+    queryKey: ['claude-plan-command', replaceId, label, started],
+    queryFn: () => createClaudePlanCode(label, replaceId),
+    retry: false,
+    gcTime: 0,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  })
+  const [expired, setExpired] = useState<string>()
+  const receipt = code.data?.receipt
+  const expiresAt = code.data?.expiresAt
+  const elapsed = !!receipt && expired === receipt
+  useEffect(() => {
+    if (!receipt || !expiresAt) return
+    const timer = window.setTimeout(
+      () => setExpired(receipt),
+      Date.parse(expiresAt) - Date.now(),
+    )
+    return () => window.clearTimeout(timer)
+  }, [receipt, expiresAt])
+  const status = useQuery({
+    queryKey: computerQueryKey,
+    queryFn: getComputer,
+    enabled: !!receipt && !elapsed,
+    refetchInterval: () =>
+      Date.now() - started < WAIT_FAST_FOR_MS ? WAIT_FAST_MS : WAIT_SLOW_MS,
+  })
+  const connected =
+    !!receipt &&
+    status.data?.agent?.subscriptions?.claude?.plans?.some(
+      (p) => p.receipt === receipt,
+    )
+  useEffect(() => {
+    if (!connected) return
+    notifySuccess(replaceId ? 'Claude plan reconnected.' : 'Claude plan added.')
+    onDone?.()
+  }, [connected, replaceId, onDone])
+
+  if (elapsed || code.isError)
+    return (
+      <div className="space-y-2">
+        <p role="alert">
+          {elapsed
+            ? 'This command expired.'
+            : 'Couldn’t get a sign-in command.'}
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setStarted(Date.now())}
+        >
+          Get a new command
+        </Button>
+      </div>
+    )
+  if (!code.data) return <p role="status">Getting your command…</p>
+  return (
+    <div className="space-y-3 [&_code]:wrap-anywhere [&_code]:whitespace-pre-wrap">
+      <CopyCommand
+        value={connectCommand('claude', code.data.code)}
+        lead={
+          <>
+            Run in your terminal to sign in to{' '}
+            <strong className="wrap-anywhere">{label}</strong>.
+          </>
+        }
+      />
+      <p
+        className="text-muted-foreground flex items-center gap-2 text-xs"
+        role="status"
+      >
+        <Spinner size={12} /> Waiting for sign-in · Expires at{' '}
+        {new Date(code.data.expiresAt).toLocaleTimeString(undefined, {
+          hour: 'numeric',
+          minute: '2-digit',
+        })}
+      </p>
+    </div>
+  )
+}
+
 /**
  * The paste form. The token lives in the field only until it is sent, and
  * then in a ref only until the server answers: the field is a password
@@ -1011,6 +1103,8 @@ function ClaudeConnect({
 }) {
   const { setAgent, reread } = useAgentCache()
   const [label, setLabel] = useState('')
+  const [command, setCommand] = useState(replace?.label)
+  const [paste, setPaste] = useState(false)
   const fieldId = useId()
   const [token, setToken] = useState('')
   const [formatChecked, setFormatChecked] = useState(false)
@@ -1079,6 +1173,55 @@ function ClaudeConnect({
       : FORMAT_ERROR
     : failure
 
+  const nameField = adding && !replace && (
+    <label className="block space-y-2">
+      Plan name
+      <Input
+        required
+        maxLength={48}
+        placeholder="Work, Personal, Side projects…"
+        disabled={pending}
+        value={label}
+        onChange={(e) => setLabel(e.target.value)}
+      />
+      {duplicate && (
+        <span role="alert" className="text-destructive text-xs">
+          That name is already in use.
+        </span>
+      )}
+    </label>
+  )
+  if (adding && !paste)
+    return (
+      <div className="min-w-0 space-y-4">
+        {command ? (
+          <PlanCommand
+            label={command}
+            replaceId={replace?.id}
+            onDone={onDone}
+          />
+        ) : (
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!duplicate && !missingName) setCommand(label.trim())
+            }}
+          >
+            {nameField}
+            <div className="flex justify-end">
+              <Button type="submit" disabled={duplicate || !!missingName}>
+                Get command
+              </Button>
+            </div>
+          </form>
+        )}
+        <Button variant="link" size="sm" onClick={() => setPaste(true)}>
+          Paste a setup token instead
+        </Button>
+      </div>
+    )
+
   return (
     <form
       className="space-y-4"
@@ -1098,23 +1241,21 @@ function ClaudeConnect({
         connect.mutate()
       }}
     >
-      {adding && !replace && (
-        <label className="block space-y-2">
-          Plan name
-          <Input
-            required
-            maxLength={48}
-            placeholder="Work, Personal, Side projects…"
-            disabled={pending}
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-          />
-          {duplicate && (
-            <span role="alert" className="text-destructive text-xs">
-              That name is already in use.
-            </span>
-          )}
-        </label>
+      {nameField}
+      {adding && (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          disabled={pending}
+          onClick={() => {
+            setCommand(replace?.label)
+            setPaste(false)
+            setToken('')
+          }}
+        >
+          Use the sign-in command
+        </Button>
       )}
       <ol className="bg-muted/60 text-foreground space-y-3 rounded-lg p-4">
         <li className="flex gap-3">
@@ -1366,6 +1507,114 @@ function ProviderRow({
       ? 'Not connected'
       : "Coming soon. We'll let you know."
 
+  const grouped =
+    provider === 'claude' && subscription && !locked && !connecting
+  const header = (add?: ReactNode) => (
+    <div className="flex items-center gap-2">
+      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 has-disabled:cursor-default">
+        <RadioGroupItem
+          value={provider}
+          aria-label={name}
+          aria-describedby={`${groupName}-${provider}-status`}
+          disabled={
+            locked || connecting || switching || !subscription || !available
+          }
+        />
+        {!grouped && (
+          <span className="bg-background flex size-9 shrink-0 items-center justify-center rounded-md border">
+            <ServiceLogo
+              service={PROVIDER_ROW[provider].logo}
+              className="text-foreground size-5"
+            />
+          </span>
+        )}
+        <span className="min-w-0 space-y-0.5">
+          <span className="text-foreground block font-medium">{name}</span>
+          <span
+            id={`${groupName}-${provider}-status`}
+            className={cn(
+              grouped ? 'sr-only' : 'block text-xs',
+              provider === 'codex' &&
+                subscription?.health === 'invalid' &&
+                'text-destructive',
+            )}
+          >
+            {subscription?.plan
+              ? `ChatGPT ${subscription.plan.charAt(0).toUpperCase()}${subscription.plan.slice(1)} · ${status}`
+              : subscription
+                ? status
+                : `${PROVIDER_ROW[provider].plans} · ${status}`}
+          </span>
+        </span>
+      </label>
+      {selecting ? (
+        <span
+          role="status"
+          className="text-muted-foreground flex items-center gap-1.5 text-xs"
+        >
+          <Spinner size={14} />
+          <span className="sr-only sm:not-sr-only">Switching…</span>
+        </span>
+      ) : null}
+      {locked || connecting ? null : (
+        <div className="flex shrink-0 items-center gap-1">
+          {add}
+          {canResume ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => resume.mutate()}
+              disabled={resume.isPending || switching}
+            >
+              {resume.isPending ? <Spinner /> : null}
+              Resume
+            </Button>
+          ) : null}
+          {!subscription && available ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={switching}
+              onClick={() => setConnecting(true)}
+            >
+              Connect
+            </Button>
+          ) : null}
+          {subscription ? (
+            // Let pointer dismissal keep focus where the user clicked;
+            // Radix still restores the trigger for keyboard dismissal.
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={`Manage ${name} subscription`}
+                  disabled={switching || resume.isPending}
+                >
+                  <Ellipsis aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-40">
+                {available && provider === 'codex' ? (
+                  <DropdownMenuItem onSelect={() => setConnecting(true)}>
+                    Reconnect
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => setConfirmDisconnect(true)}
+                >
+                  {(subscription.plans?.length ?? 0) > 1
+                    ? 'Disconnect all plans'
+                    : 'Disconnect'}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </div>
+      )}
+    </div>
+  )
   return (
     <section
       aria-label={name}
@@ -1374,110 +1623,9 @@ function ProviderRow({
         runs && 'bg-muted/40',
       )}
     >
-      <div className="flex items-center gap-2">
-        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 has-disabled:cursor-default">
-          <RadioGroupItem
-            value={provider}
-            aria-label={name}
-            aria-describedby={`${groupName}-${provider}-status`}
-            disabled={
-              locked || connecting || switching || !subscription || !available
-            }
-          />
-          <span className="bg-background flex size-9 shrink-0 items-center justify-center rounded-md border">
-            <ServiceLogo
-              service={PROVIDER_ROW[provider].logo}
-              className="text-foreground size-5"
-            />
-          </span>
-          <span className="min-w-0 space-y-0.5">
-            <span className="text-foreground block font-medium">{name}</span>
-            <span
-              id={`${groupName}-${provider}-status`}
-              className={cn(
-                'block text-xs',
-                provider === 'codex' &&
-                  subscription?.health === 'invalid' &&
-                  'text-destructive',
-              )}
-            >
-              {subscription?.plan
-                ? `ChatGPT ${subscription.plan.charAt(0).toUpperCase()}${subscription.plan.slice(1)} · ${status}`
-                : subscription
-                  ? status
-                  : `${PROVIDER_ROW[provider].plans} · ${status}`}
-            </span>
-          </span>
-        </label>
-        {selecting ? (
-          <span
-            role="status"
-            className="text-muted-foreground flex items-center gap-1.5 text-xs"
-          >
-            <Spinner size={14} />
-            <span className="sr-only sm:not-sr-only">Switching…</span>
-          </span>
-        ) : null}
-        {locked || connecting ? null : (
-          <div className="flex shrink-0 items-center gap-1">
-            {canResume ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => resume.mutate()}
-                disabled={resume.isPending || switching}
-              >
-                {resume.isPending ? <Spinner /> : null}
-                Resume
-              </Button>
-            ) : null}
-            {!subscription && available ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={switching}
-                onClick={() => setConnecting(true)}
-              >
-                Connect
-              </Button>
-            ) : null}
-            {subscription ? (
-              // Let pointer dismissal keep focus where the user clicked;
-              // Radix still restores the trigger for keyboard dismissal.
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={`Manage ${name} subscription`}
-                    disabled={switching || resume.isPending}
-                  >
-                    <Ellipsis aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-40">
-                  {available &&
-                  (provider === 'codex' || !subscription.plans?.length) ? (
-                    <DropdownMenuItem onSelect={() => setConnecting(true)}>
-                      {provider === 'codex' ? 'Reconnect' : 'Replace account'}
-                    </DropdownMenuItem>
-                  ) : null}
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onSelect={() => setConfirmDisconnect(true)}
-                  >
-                    {(subscription.plans?.length ?? 0) > 1
-                      ? 'Disconnect all plans'
-                      : 'Disconnect'}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : null}
-          </div>
-        )}
-      </div>
-      {provider === 'claude' && subscription && !locked && !connecting && (
+      {grouped ? (
         <ClaudePlans
+          header={header}
           subscription={subscription}
           available={available}
           runs={runs}
@@ -1492,6 +1640,8 @@ function ProviderRow({
             />
           )}
         />
+      ) : (
+        header()
       )}
       {connecting ? (
         <SubscriptionConnect

@@ -156,7 +156,7 @@ function publicSubscription(
           if (!plan || typeof plan.id !== "string" || !/^(initial|[a-f0-9-]{36})$/.test(plan.id) ||
               typeof plan.label !== "string" || plan.label.length > 48 ||
               typeof plan.health !== "string" || !SUBSCRIPTION_HEALTH.has(plan.health)) return [];
-          return [{ id: plan.id, label: plan.label, health: plan.health, active: plan.active === true,
+          return [{ id: plan.id, label: plan.label, health: plan.health, active: plan.active === true, ...publicReceipt(plan.receipt),
             ...(typeof plan.limitedUntil === "string" ? { limitedUntil: plan.limitedUntil } : {}) }];
         }) }
       : {}),
@@ -358,6 +358,11 @@ function publicOrgModelKeys(body: Record<string, unknown>) {
   };
 }
 
+function publicReceipt(receipt: unknown) {
+  return typeof receipt === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(receipt)
+    ? { receipt } : {};
+}
+
 function publicConnectCode(body: Record<string, unknown>) {
   if (
     typeof body.code !== "string" ||
@@ -366,7 +371,7 @@ function publicConnectCode(body: Record<string, unknown>) {
   ) {
     throw new Error("Invalid computer connect code response");
   }
-  return { code: body.code, expiresAt: body.expiresAt };
+  return { code: body.code, expiresAt: body.expiresAt, ...publicReceipt(body.receipt) };
 }
 
 const CONNECTION_SERVICES = new Set(["linear", "gmail", "calendar", "drive", "sheets"]);

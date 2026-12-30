@@ -53,6 +53,7 @@ const agentSubscriptionSchema = z.object({
         label: z.string(),
         active: z.boolean(),
         health: agentSubscriptionHealthSchema,
+        receipt: z.string().uuid().optional(),
         limitedUntil: z.string().optional(),
       }),
     )
@@ -336,6 +337,17 @@ export function createConnectCode(purpose: ConnectCodePurpose = 'connect') {
       body: JSON.stringify(purpose === 'link' ? { purpose } : {}),
     },
     computerConnectCodeSchema,
+  )
+}
+
+export function createClaudePlanCode(label: string, replaceId?: string) {
+  return apiFetch(
+    '/managed-agents/computer/agent/connect-code',
+    {
+      method: 'POST',
+      body: JSON.stringify({ purpose: 'claude_plan', label, replaceId }),
+    },
+    computerConnectCodeSchema.extend({ receipt: z.string().uuid() }),
   )
 }
 

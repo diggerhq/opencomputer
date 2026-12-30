@@ -205,7 +205,7 @@ export type AgentChoice = (typeof AGENT_CHOICES)[number];
 export type AgentHealth = ModelHealth | "unchecked";
 
 /** `agent` in GET /v1/computer (work 081, API). Usage figures stay off this org-scoped body. */
-export type AgentSubscriptionView = { provider: "claude" | "codex"; health: AgentHealth; plans?: { id: string; label: string; health: AgentHealth; active: boolean; limitedUntil?: string }[]; limitedUntil?: string; setAt: string; plan?: string };
+export type AgentSubscriptionView = { provider: "claude" | "codex"; health: AgentHealth; plans?: { id: string; label: string; health: AgentHealth; active: boolean; receipt?: string; limitedUntil?: string }[]; limitedUntil?: string; setAt: string; plan?: string };
 
 export interface AgentView {
   choice: AgentChoice | null;
@@ -350,6 +350,8 @@ export interface ModelAccessAgents {
 
 /** The one-command connect codes (work 082) and link codes (work 083). */
 export interface ModelAccessCodes {
+  /** One-time command scoped to a specific add or reconnect. */
+  mintClaudePlan?(userId: string, label: unknown, planId?: unknown): Promise<MintResult & { receipt?: string }>;
   mint(person: Person, via: ConnectCodeVia, purpose?: ConnectCodePurpose): Promise<MintResult>;
   /** A code that can't be used: logged with why, answered with CONNECT_CODE_INVALID. */
   refuse(reason: RefusalReason, provider?: CalvinHarness): { ok: false } & AgentError;
