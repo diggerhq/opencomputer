@@ -104,6 +104,21 @@ systemctl restart slack-presence-wire     # clients see 1012 and reconnect
 systemctl stop slack-presence-wire        # the API's live wire is down; HTTP reads still work (served by blue)
 ```
 
+By hand on one host, when nothing else reaches it (as root, over SSH or the
+serial console; no network needed):
+
+```sh
+sp-rollback list      # the releases built here, the current one, what is refused
+sp-rollback           # back to the release replaced last; restarts the host agent
+sp-rollback allow     # let self-update pull the refused release again
+```
+
+`sp-rollback` (`deploy/vm/rollback.sh`) is the copy of the release that ran
+before the current one, so the current release cannot have broken it. The
+release it leaves is refused: `self-update.sh` does not pull it again, and
+pulls the next one as usual. Every host at once is the deploy repository's
+rollback.
+
 A release rollback (`self-update.sh` to an older commit) restarts the relay
 with that release's bundle. The relay keeps no state of its own: restarting it
 never loses an event.
