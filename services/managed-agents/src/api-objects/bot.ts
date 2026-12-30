@@ -106,6 +106,8 @@ export interface BotCard {
   canUse: Pick<BotGrant, "kind" | "label" | "rights" | "available">[];
   /** Who reads what they say, and where it may be used: shown where they write. */
   notice: string;
+  /** The workspace it is in with a Slack app of its own, and the app's address there; null while it is in none. */
+  slack: { team: { id: string; name: string }; url: string } | null;
   createdAt: string;
   endedAt: string | null;
 }

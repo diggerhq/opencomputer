@@ -351,6 +351,7 @@ describe("the install of a bot's own Slack app", () => {
     expect(calls("oauth.v2.access")[0]!.body).toMatchObject({ code: "good", client_id: "1.2", client_secret: SECRETS.client_secret, redirect_uri: expect.stringMatching(/\/computer\/slack\/apps\/callback$/) });
     const { body } = await w.get();
     expect(body).toMatchObject({ state: "active", team: { id: "T1", name: "Acme" }, app: { id: "A0BOT", url: expect.stringContaining("A0BOT") } });
+    expect((await w.call("GET", `/bots/${w.bot}/card`)).body.slack).toEqual({ team: body.team, url: body.app.url });
     expect(body).not.toHaveProperty("installUrl");
     // The first return: no other can have taken the app out, so Slack is not asked whether it is there.
     expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE call = 'botAppGone'"))).toHaveLength(0);
@@ -437,6 +438,7 @@ describe("the install of a bot's own Slack app", () => {
     };
     await back(w.state, w.session);
     await vi.waitFor(async () => expect((await w.get()).body).toMatchObject({ state: "failed", failure: { code: "removed_from_slack" }, installUrl: expect.any(String) }));
+    expect((await w.call("GET", `/bots/${w.bot}/card`)).body.slack).toBeNull();
     expect(await w.row()).toMatchObject({ bot_token: null });
   });
 
