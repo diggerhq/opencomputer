@@ -721,8 +721,9 @@ export async function acceptPendingInvitations(
 
 /**
  * Upserts the WorkOS user and guarantees at least one local membership.
- * Browser login deliberately preserves its historical "first membership"
- * selection; CLI login uses the deterministic policy in work 031 §3.2.
+ * Browser login lands in the org picked in WorkOS's organization picker when
+ * the user is a member of it, else its historical "first membership"; CLI
+ * login uses the deterministic policy in work 031 §3.2.
  */
 async function provisionWorkOSIdentity(
   req: Request,
@@ -795,7 +796,22 @@ async function provisionWorkOSIdentity(
       .bind(userID, orgID)
       .first<MembershipRow>();
 
-  const selectBrowserMembership = () =>
+  const selectPickedMembership = async (): Promise<MembershipRow | null> =>
+    workosOrgID
+      ? env.OPENCOMPUTER_DB.prepare(
+          `SELECT o.id, o.name, o.plan, o.is_personal, o.workos_org_id,
+                  m.created_at AS membership_created_at, o.created_at AS org_created_at
+             FROM orgs o
+             JOIN org_memberships m ON m.org_id = o.id
+            WHERE m.user_id = ?1 AND o.workos_org_id = ?2
+            LIMIT 1`,
+        )
+          .bind(userID, workosOrgID)
+          .first<MembershipRow>()
+      : null;
+
+  const selectBrowserMembership = async (): Promise<MembershipRow | null> =>
+    (await selectPickedMembership()) ??
     env.OPENCOMPUTER_DB.prepare(
       `SELECT o.id, o.name, o.plan, o.is_personal, o.workos_org_id,
               m.created_at AS membership_created_at, o.created_at AS org_created_at
@@ -934,7 +950,8 @@ async function provisionWorkOSIdentity(
   const invitedOrgID = await acceptPendingInvitations(env, userID, profile.email, nowSec);
   if (invitedOrgID) {
     if (selection === "browser") {
-      orgRow = (await selectMembershipByOrg(invitedOrgID)) ?? orgRow;
+      // An org picked in WorkOS still wins over the invitation just redeemed.
+      orgRow = (await selectPickedMembership()) ?? (await selectMembershipByOrg(invitedOrgID)) ?? orgRow;
     } else {
       orgRow = (await selectCLIMembership()) ?? orgRow;
     }
