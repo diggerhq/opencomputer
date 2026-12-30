@@ -584,7 +584,7 @@ function ThreadsLabel({ flip }: { flip: boolean }) {
   )
 }
 
-// Mine is the person's own threads; Team adds teammates' threads below them (work 221). Kept per device.
+// Mine is the person's own threads; Team is only shared ones, theirs then teammates' (work 221). Kept per device.
 function ListFlip() {
   const surface = useSurface()
   const mode = useS((s) => s.listMode)
@@ -682,11 +682,17 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     rows.push({ kind: 'top', key: `t:${t.id}`, t, open, kids, apart: levels(rows[rows.length - 1]) > 0, dim })
     if (open) under(t.id, 1)
   }
-  rows.push({ kind: 'bots', key: 'sec:bots', none: !list.bots.length })
-  for (const t of list.bots) top(t)
-  if (list.pinned.length) rows.push({ kind: 'pinned', key: 'sec:pinned' })
-  for (const t of list.pinned) top(t, !t.thing)
-  const threads = threadsOf(list)
+  // Team shows only what the team shares: one's own shared threads, then teammates'.
+  // Personal threads and bots, which are always personal, stay in Mine.
+  const shared = (t: ThreadView) => !s.team || t.session.access?.mode === 'org'
+  if (!s.team) {
+    rows.push({ kind: 'bots', key: 'sec:bots', none: !list.bots.length })
+    for (const t of list.bots) top(t)
+  }
+  const pinned = list.pinned.filter(shared)
+  if (pinned.length) rows.push({ kind: 'pinned', key: 'sec:pinned' })
+  for (const t of pinned) top(t, !t.thing)
+  const threads = threadsOf(list).filter(shared)
   // The Mine/Team flip is on the Threads label, there with no thread of one's own too, so Team can be found.
   rows.push({ kind: 'threads', key: 'sec:threads', flip: true })
   for (const t of threads) top(t, !t.thing)
@@ -696,21 +702,26 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     for (const t of mates) rows.push({ kind: 'mate', key: `m:${t.id}`, t })
   }
   rows.push({ kind: 'gap', key: 'gap:scheduled' }, { kind: 'scheduled', key: 'scheduled', n: scheduledView(s.rows, s.me).length })
-  if (list.earlier.length + list.earlierMore + list.done.length + list.doneMore) rows.push({ kind: 'gap', key: 'gap' })
-  const earlier = list.earlier.length + list.earlierMore
+  // In Team the folds hold only shared threads, of those loaded so far.
+  const earlierList = list.earlier.filter(shared)
+  const doneList = list.done.filter(shared)
+  const earlierMore = s.team ? 0 : list.earlierMore
+  const doneMore = s.team ? 0 : list.doneMore
+  if (earlierList.length + earlierMore + doneList.length + doneMore) rows.push({ kind: 'gap', key: 'gap' })
+  const earlier = earlierList.length + earlierMore
   if (earlier > 0) {
     rows.push({ kind: 'fold', key: 'fold:earlier', what: 'earlier', n: earlier, open: s.earlierOpen })
     if (s.earlierOpen) {
-      for (const t of list.earlier) rows.push({ kind: 'old', key: `t:${t.id}`, t })
-      if (s.more !== null && list.earlierMore > 0) rows.push({ kind: 'more', key: 'more', n: list.earlierMore, what: 'earlier' })
+      for (const t of earlierList) rows.push({ kind: 'old', key: `t:${t.id}`, t })
+      if (s.more !== null && earlierMore > 0) rows.push({ kind: 'more', key: 'more', n: earlierMore, what: 'earlier' })
     }
   }
-  const done = list.done.length + list.doneMore
+  const done = doneList.length + doneMore
   if (done > 0) {
     rows.push({ kind: 'fold', key: 'fold:done', what: 'done', n: done, open: s.doneOpen })
     if (s.doneOpen) {
-      for (const t of list.done) rows.push({ kind: 'old', key: `t:${t.id}`, t })
-      if (s.doneNext !== null && list.doneMore > 0) rows.push({ kind: 'more', key: 'more:done', n: list.doneMore, what: 'done' })
+      for (const t of doneList) rows.push({ kind: 'old', key: `t:${t.id}`, t })
+      if (s.doneNext !== null && doneMore > 0) rows.push({ kind: 'more', key: 'more:done', n: doneMore, what: 'done' })
     }
   }
   return rows
