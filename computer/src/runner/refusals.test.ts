@@ -2,6 +2,7 @@
 // anything that is no refusal of Org's as it came, so a server that lacks a route is not told as a rule.
 
 import { describe, expect, it } from 'vitest';
+import { CloudError } from './cloud.js';
 import { reachTools } from './reach-tools.js';
 import { invoke } from './tool.js';
 import type { Work } from './work.js';
@@ -21,5 +22,45 @@ describe('tell_thread to the thread above', () => {
     const tool = reachTools(w, { is }).find((t) => t.name === 'tell_thread')!;
     expect((await invoke(tool, { thread: OTHER, message: 'May I?' }, { id: 'toolu_1' })).isError).toBeFalsy();
     expect(sent).toEqual([{ input: 'May I?', ifBusy }]);
+  });
+});
+
+describe('mark_done', () => {
+  const id = (n: number) => `cs_${String(n).padStart(16, '0')}`;
+  /** Org answers each thread's Done with its reason in `no`, or does it. */
+  const rig = (no: Record<string, string> = {}) => {
+    const sent: { path: string; body?: unknown; key?: string }[] = [];
+    const call = async (_method: string, path: string, opts?: { body?: unknown; key?: string }) => {
+      sent.push({ path, ...opts });
+      const reason = path.endsWith('/done') ? no[path.split('/').at(-2)!] : undefined;
+      if (reason) throw new CloudError(409, 'refused', 'Refused', reason);
+      return {};
+    };
+    const w = { api: { call }, session: () => ({ id: ME }), role: () => null } as unknown as Work;
+    const tool = reachTools(w).find((t) => t.name === 'mark_done')!;
+    return { sent, end: (...ids: string[]) => invoke(tool, { threads: ids.map((thread) => ({ thread, outcome: 'Shipped' })) }, { id: 'toolu_1' }) };
+  };
+  const text = (r: Awaited<ReturnType<typeof invoke>>) => (r.content[0] as { text: string }).text.split('\n');
+
+  it('ends several, each its own write, and goes on past one it cannot', async () => {
+    const { sent, end } = rig({ [id(4)]: 'working' });
+    const r = await end(id(3), id(4), id(5), ME);
+    expect(r.isError).toBeFalsy();
+    expect(text(r)).toEqual([`${id(3)}: Done.`, expect.stringContaining('still at work'), `${id(5)}: Done.`, expect.stringContaining('propose_done')]);
+    expect(new Set(sent.map((s) => s.key)).size).toBe(3);
+  });
+
+  it.each(['user_set', 'waits_on_them'])('offers the person one that is theirs to end: %s', async (reason) => {
+    const { sent, end } = rig({ [id(3)]: reason });
+    const r = await end(id(3));
+    expect(r.isError).toBeFalsy();
+    expect(text(r)).toEqual([expect.stringContaining('offered to the person')]);
+    expect(sent.at(-1)!.body).toMatchObject({ kind: 'done', what: 'Shipped', args: { outcome: 'Shipped' } });
+  });
+
+  it('fails when none was ended or offered', async () => {
+    const { sent, end } = rig({ [id(3)]: 'scheduled' });
+    expect((await end(id(3))).isError).toBe(true);
+    expect(sent).toHaveLength(1);
   });
 });

@@ -839,17 +839,17 @@ describe("bots (design 028 5.7, 7)", () => {
     });
   });
 
-  it("ends a thread it started directly under it, with an outcome, once nothing there waits or works", async () => {
+  it("ends a thread beneath it, with an outcome, once nothing there waits or works, a bot or not", async () => {
     await withOrg((sql) => {
       seedThread(sql, BOT);
       seedThread(sql, sid(2), "usr_a", { parent: BOT });
       seedThread(sql, sid(3), "usr_a", { parent: sid(2) });
       seedThread(sql, sid(4), "usr_a", { parent: BOT });
       const done = (id: string, outcome: string | undefined = "Shipped") => run(sql, agent(BOT), "thread.done", { sid: id, ...(outcome ? { outcome } : {}) });
-      expect(done(sid(2))).toMatchObject({ ok: false, code: "not_found" }); // not a bot yet
+      ok(run(sql, A, "undo", { opId: opOf(done(sid(3))) })); // at any depth, and not a bot
+      sql.exec("UPDATE session SET brought_back_at = NULL");
       ok(setBot(sql));
       expect(run(sql, agent(BOT), "thread.done", { sid: sid(2) })).toMatchObject({ ok: false, code: "invalid_request" });
-      expect(done(sid(3))).toMatchObject({ ok: false, code: "not_found" }); // its child's
       ok(run(sql, agent(sid(3)), "thread.attention", { sid: sid(3), what: "Which branch?" }));
       expect(done(sid(2))).toMatchObject(refused("waits_on_them"));
       sql.exec("UPDATE need SET state = 'answered'");
@@ -863,10 +863,41 @@ describe("bots (design 028 5.7, 7)", () => {
       // One a person put there is the person's to end.
       seedThread(sql, sid(5));
       ok(run(sql, A, "thread.place", { sid: sid(5), parent: BOT }));
-      expect(done(sid(5))).toMatchObject({ ok: false, code: "not_found" });
+      expect(done(sid(5))).toMatchObject(refused("user_set"));
       ok(run(sql, A, "thread.place", { sid: sid(4), parent: null }));
       ok(run(sql, A, "thread.place", { sid: sid(4), parent: BOT }));
       expect(done(sid(4))).toMatchObject(refused("user_set"));
+    });
+  });
+
+  it("is not ended from below, from beside, by a conversation of its bot, or with another person's thread under it", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, BOT);
+      seedThread(sql, sid(2), "usr_a", { parent: BOT });
+      seedThread(sql, sid(3), "usr_a", { parent: BOT });
+      const done = (by: string, id: string) => run(sql, agent(by), "thread.done", { sid: id, outcome: "Shipped" });
+      for (const [by, id] of [[sid(2), BOT], [sid(2), sid(3)], [sid(2), sid(2)]] as const) expect(done(by, id)).toMatchObject({ ok: false, code: "not_found" });
+      ok(setBot(sql));
+      const talk = sql.exec<{ id: string }>("SELECT id FROM session WHERE parent_session = ? AND conversation_key IS NOT NULL", BOT)[0]!.id;
+      expect(done(talk, sid(2))).toMatchObject({ ok: false, code: "not_found" });
+      expect(done(BOT, talk)).toMatchObject(refused("is_conversation"));
+      seedThread(sql, sid(4), "usr_b", { parent: sid(2) });
+      expect(done(BOT, sid(2))).toMatchObject(refused("user_set"));
+      ok(done(BOT, sid(3)));
+    });
+  });
+
+  it("offered Done by the thread above, keeps what it said itself when it finished", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, BOT);
+      seedThread(sql, sid(2), "usr_a", { parent: BOT });
+      const offer = (by: string, n: number, what: string) => ok(run(sql, agent(by), "proposal.create", { proposalId: `prp_${String(n).padStart(16, "0")}`, kind: "done", target: sid(2), what }));
+      const open = () => sql.exec("SELECT by, what FROM proposal WHERE state = 'open'");
+      offer(BOT, 1, "No longer needed");
+      expect(open()).toEqual([{ by: `agent:${BOT}`, what: "No longer needed" }]);
+      offer(sid(2), 2, "Shipped");
+      offer(BOT, 3, "No longer needed");
+      expect(open()).toEqual([{ by: `agent:${sid(2)}`, what: "Shipped" }]);
     });
   });
 

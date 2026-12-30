@@ -9,9 +9,9 @@ import { startCheckIns, thought } from "../check-in.js";
 import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
-import { conversationFree, conversationsOf, heldAudience, isSelf, personKey, selfOf } from "../conversations.js";
+import { conversationFree, heldAudience, isSelf, personKey, selfOf } from "../conversations.js";
 import { childrenOf, descendantsOf, isConversation, readSession, threadOfTrack, type SessionRec } from "../records.js";
-import { liveSchedules, readRun, readSchedule } from "../schedule-rows.js";
+import { liveSchedules } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
 import { holdsSession, isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
@@ -89,24 +89,23 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
 // ------------------------------------------------------------------ done, reopen, keep, bot
 
 /**
- * Whether the agent `p` is a bot, and `s` is directly under it and began with it, one of its conversations or a schedule
- * of its: its to end (design 028 5.1, 7). Never a conversation, and never a conversation's to end.
+ * Whether `p` is an agent and `s` a thread beneath its own, at any depth: its to end (design 026 5.4), but for what `notForAgent`
+ * says. Never its own thread; and never a bot's conversation's to end, which speaks for the bot with one person (design 028 5.1).
  */
-function botStarted(tx: Tx, p: Principal, s: SessionRec): boolean {
-  const bot = p.kind === "agent" && p.session && s.parent_session === p.session ? readSession(tx.sql, p.session) : null;
-  if (!bot || bot.bot !== 1 || s.conversation_key !== null) return false;
-  if (s.created_by === `agent:${bot.id}` || conversationsOf(tx.sql, bot).some((c) => s.created_by === `agent:${c.id}`)) return true;
-  const run = readRun(tx.sql, s.run_of);
-  return run !== null && readSchedule(tx.sql, run.schedule_id)?.session_id === p.session;
+function agentEnds(tx: Tx, p: Principal, s: SessionRec): boolean {
+  const own = p.kind === "agent" && p.session && p.session !== s.id ? readSession(tx.sql, p.session) : null;
+  return own !== null && !isConversation(tx.sql, own) && reach(tx.sql, p, s) === "act";
 }
 
 /**
- * Why a bot may not end a thread of its, looking at it and every open thread under it, as all of them would end: a person
- * started one, put it there or opened it again; one has a schedule, which would end with it; or one waits on the person or is at work.
+ * Why an agent may not end a thread beneath it, looking at it and every open thread under it, as all of them would end: a person
+ * started one, put it there or opened it again, or it is another person's; one has a schedule, which would end with it; or one
+ * waits on the person or is at work.
  */
-function notForBot(tx: Tx, s: SessionRec): string | null {
+function notForAgent(tx: Tx, p: Principal, s: SessionRec): string | null {
+  const owner = readSession(tx.sql, p.session!)!.owner;
   const open = [s, ...descendantsOf(tx.sql, s.id)].filter((t) => t.done_at === null);
-  if (open.some((t) => isPerson(t.created_by) || isPerson(t.placed_by) || t.brought_back_at !== null)) return "user_set";
+  if (open.some((t) => t.owner !== owner || isPerson(t.created_by) || isPerson(t.placed_by) || t.brought_back_at !== null)) return "user_set";
   if (open.some((t) => liveSchedules(tx.sql, t.id).length > 0)) return "scheduled";
   if (open.some((t) => t.blocked === 1 || openNeeds(tx.sql, t.id).length > 0)) return "waits_on_them";
   return open.some((t) => working(summaryOf(t))) ? "working" : null;
@@ -121,14 +120,14 @@ const threadDone: MutationFn = (tx, p, args) => {
   if (!optStr(args.outcome, 500)) return refuse("invalid_request", "outcome");
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
-  const bot = botStarted(tx, p, t.s);
+  const byAgent = agentEnds(tx, p, t.s);
   // It ends with its bot and no other way (design 028 3.4).
   if (isConversation(tx.sql, t.s)) return refuse("refused", "is_conversation");
-  if (!ownerOnly(p, t.s) && !bot) return refuse("not_found");
+  if (!ownerOnly(p, t.s) && !byAgent) return refuse("not_found");
   if (t.s.done_at !== null) return applied();
-  if (bot) {
+  if (byAgent) {
     if (!isStr(args.outcome, 500)) return refuse("invalid_request", "outcome");
-    const no = notForBot(tx, t.s);
+    const no = notForAgent(tx, p, t.s);
     if (no) return refuse("refused", no);
   }
   const by = byFor(p, args);
