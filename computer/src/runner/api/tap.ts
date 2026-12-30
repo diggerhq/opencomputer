@@ -346,6 +346,7 @@ export class Tap implements SessionTap {
     const t = this.cur;
     if (!t) return;
     const reason = this.cancelling;
+    failure ??= t.error?.code === 'insufficient_credits' ? 'insufficient_credits' : undefined;
     const cancelled = failure === 'interrupted' || (failure === 'error_during_execution' && (reason || !t.error));
     const ending = !failure ? 'turn.completed' : cancelled ? 'turn.cancelled' : 'turn.failed';
     for (const id of [...this.unmarking.keys()]) this.rest(id, t.id); // a stopped turn never sees its text block end
@@ -356,7 +357,6 @@ export class Tap implements SessionTap {
     else this.append('turn.failed', { error: { ...this.failure(failure!, t), ...(detail ? { detail } : {}) }, text: said(t) }, t.id);
     this.closeTurn();
   }
-
   /**
    * A message the runner may not run (no model route: model-access.ts's refusal): its turn starts and fails at once
    * with the reason, `model_unavailable`, and the harness never sees it.
@@ -407,10 +407,10 @@ export class Tap implements SessionTap {
     if (t.context) return { code: 'context_too_long', message };
     if (e?.kind === 'network') return { code: 'model_stream_failed', message };
     if (e?.kind === 'model') return { code: /not.?found|unavailable|overloaded/i.test(`${e.code} ${e.message}`) ? 'model_unavailable' : 'model_rejected', message };
+    if (e?.code === 'insufficient_credits') return { code: 'insufficient_credits', message };
     if (e?.kind === 'auth') return { code: 'model_rejected', message };
     return { code: 'agent_failed', message };
   }
-
   event(e: HarnessEvent) {
     try {
       this.record(e);
@@ -543,6 +543,7 @@ export class Tap implements SessionTap {
         this.subagents.onTask(e);
         return;
       case 'limit':
+        if (e.kind === 'credits' && t) t.error = { t: 'error', kind: 'auth', code: 'insufficient_credits', message: 'The model provider refused this turn because its credit limit was reached. Check billing or your connected model key.' };
         if (e.kind === 'context' && t) t.context = true;
         if (e.kind === 'rate')
           this.append('model.rate_limited', { model: this.h.settings().model, retryAfterMs: e.resetAt ? count(e.resetAt - this.now()) : null, attempt: ++this.rateAttempt }, turnId);
