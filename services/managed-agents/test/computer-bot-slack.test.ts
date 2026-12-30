@@ -11,6 +11,7 @@ import { routeSlackPublic } from "../src/http/slack/webhooks.js";
 import { sealAddress } from "../src/slack-api/bot-address.js";
 import { seal } from "../src/crypto/seal.js";
 import { sqlOf } from "../src/durable/sql.js";
+import { connectAPlan } from "./plan-connected.js";
 import { open, publish } from "./published-bot.js";
 
 /**
@@ -173,7 +174,7 @@ async function host(org: string): Promise<{ frames: string[]; inputs: string[]; 
     if (!line.includes("take your time")) return finish();
     running.set(sessionId, { turnId, lines, finish });
   });
-  send({ t: "hello", protocol: 9, hostId: org, version: "test", sessions: [], features: ["published-bots"] });
+  send({ t: "hello", protocol: 9, hostId: org, version: "test", sessions: [], features: ["published-bots"], profiles: [{ name: "claude-oauth", vars: ["token"], harness: { claude: {} } }, { name: "chatgpt", vars: ["token", "accountId"], harness: { codex: {} } }] });
   await vi.waitFor(() => expect(frames!.some((f) => JSON.parse(f).t === "welcome")).toBe(true), { timeout: 5_000 });
   return { frames: frames!, inputs: inputs!, finish: () => [...running.values()].forEach((t) => t.finish()) };
 }
@@ -222,6 +223,7 @@ async function world() {
     computer.bind(ORG);
     computer.admission = async () => ({ deliver: true });
     computer.wakeForApi = async () => undefined;
+    computer.wiredRoute = computer.api.deps.routeSession;
     computer.api.deps.routeSession = async (session: unknown) => ({ session, model: { mode: "managed" } });
     computer.actors.live = () => ({ publish: async () => ({ head: "1" }) });
   }) as never);
@@ -381,6 +383,39 @@ it("says in its place that a message it took will not run, once for each, and ta
   expect(w.byWriters()).not.toHaveLength(0);
   await off(1, 2, 3, 4, 5);
   expect(w.inputs).toHaveLength(2);
+}, 40_000);
+
+it.each([
+  { model: "claude-opus-5-6", provider: "anthropic", route: { profile: "claude-oauth", vars: { token: "sk-ant-oat01-the-organizations-plan-0123456789" } } },
+  { model: "gpt-6.3-astra", provider: "openai", route: { profile: "chatgpt", vars: { token: "the-organizations-login", accountId: "acct_org" } } },
+])("out of credits, runs $model on the subscription its organization connected, and on no member's own", async ({ model, provider, route }) => {
+  const w = await world();
+  // biome-ignore lint/suspicious/noExplicitAny: as above
+  const inComputer = (fn: (computer: any, sql: SqlStorage) => unknown) => runInDurableObject(bindings.COMPUTERS.getByName(w.org), ((computer: any, state: DurableObjectState) => fn(computer, state.storage.sql)) as never);
+  // The real admission of a turn and the real route, of a free organization billing refuses, where a member has a plan.
+  await inComputer((computer, sql) => {
+    computer.api.deps.routeSession = (session: object, ...rest: unknown[]) => computer.wiredRoute({ ...session, model }, ...rest);
+    computer.access.models.forDelivery = async () => { throw new Error("a member's seat was asked"); };
+    computer.knownPlan = async () => ({ plan: "free", known: true, trialEndsAt: null, haltedAt: null });
+    computer.admission = async () => ({ deliver: false, reason: "no_credits" });
+    computer.verifyFallback = async () => "unknown";
+    connectAPlan(sql, ANA);
+  });
+  await w.say(1, `<@${ONE.user}> what shipped?`);
+  const refused = { by: ONE, channel: "C1", under: 1, text: "/managed-agents/connections" };
+  await w.shown(refused);
+  expect(messages.find((m) => m.text.includes(refused.text))!.text).toMatch(/no OpenComputer credits left.*no Claude plan, ChatGPT plan or API key.*\/billing/);
+  expect(w.inputs).toEqual([]);
+
+  const added = await inComputer((computer) =>
+    provider === "anthropic"
+      ? computer.fallbacks.add(provider, "subscription", "Team", route.vars.token, "Ana")
+      : computer.fallbacks.addChatgpt("Team", { accessToken: route.vars.token, refreshToken: "r", accountId: "acct_org", expiresAt: Date.now() + 3_600_000 }, "Ana"),
+  );
+  expect(added).toMatchObject({ ok: true });
+  await w.say(2, `<@${ONE.user}> and now?`);
+  await w.shown(refused, { by: ONE, channel: "C1", under: 2, text: "Re: and now?" });
+  expect(w.frames.map((f) => JSON.parse(f)).filter((f) => f.t === "model").at(-1)).toMatchObject({ model: { mode: "profile", ...route } });
 }, 40_000);
 
 it.each(["refused", "gone", "deleted"] as const)("ends a bot notice when its writer is %s", async (outcome) => {

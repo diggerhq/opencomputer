@@ -208,12 +208,12 @@ export class OrgFallbacks {
     return [...this.deps.sql.exec("SELECT 1 FROM org_model_fallbacks LIMIT 1")].length > 0;
   }
 
-  /** The value sessions of `provider` run on now (the first healthy fallback, of `kind` when given), with its kind; undefined when none is. */
-  async serving(provider: OrgKeyProvider, kind?: OrgFallbackKind): Promise<{ id: string; value: string; kind: OrgFallbackKind; position: number } | undefined> {
+  /** The value sessions of `provider` run on now (the first healthy fallback), with its kind; undefined when none is. */
+  async serving(provider: OrgKeyProvider): Promise<{ id: string; value: string; kind: OrgFallbackKind; position: number } | undefined> {
     await this.migrate();
     const now = this.now();
     for (const row of this.rows(provider)) {
-      if (serving([row], now) !== row || (kind && row.kind !== kind)) continue;
+      if (serving([row], now) !== row) continue;
       try {
         return { id: row.id, value: await this.open(row), kind: row.kind, position: row.position };
       } catch {

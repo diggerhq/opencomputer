@@ -116,7 +116,7 @@ import { botPermissions, BotTokens } from "./held-for-org/bot-tokens.js";
 import { PublishedBots } from "./held-for-org/published-bots.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
-import { CLAUDE_OAUTH_PROFILE, MANAGED_MODEL_PROVIDER, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, type ModelCredentials, BOT_FREE_PLAN_REFUSAL, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
+import { CHATGPT_PROFILE, MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, BOT_FREE_PLAN_REFUSAL, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
 import { apiSubscriptionOwner, linkedSlackUser, memberSubscription, routeApiSession, routeBotSession, type RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
@@ -2301,7 +2301,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return "up";
     }
     if (state !== "parked" && state !== "parking") return "not_set_up";
-    const allowed = async () => !(await this.needsSubscription()) && ((await this.admission()).deliver || (await this.onFallbackOnly(false)));
+    const allowed = async () => !(await this.needsSubscription()) && ((await this.admission()).deliver || (await this.onFallbackOnly()));
     if (!(await allowed().catch(() => false))) return "asleep";
     console.log(JSON.stringify({ level: "info", event: "computer.wake_ahead", accountId: this.setting("accountId") }));
     // lifecycle.wake answers false when a wake is already in flight: still on its way up.
@@ -2339,7 +2339,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     // Out of credits, with a healthy fallback of its own connected: the turn runs on it (2026-12-24, Mo: "Run on
     // the fallback"). The paywall stays as told, so credits coming back is still news.
-    if (await this.onFallbackOnly(row.bot !== null)) {
+    if (await this.onFallbackOnly()) {
       console.log(JSON.stringify({ level: "info", event: "computer.delivery_on_fallback", accountId: this.accountId(), haltReason: admission.haltReason ?? null }));
       return true;
     }
@@ -2350,12 +2350,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /**
    * Whether an organization billing refuses can still run: it has a healthy fallback of its own (work 164), for
-   * either harness, which its sessions' model calls go to before the platform's (org-model-key.ts). A published
-   * bot's go to a key only (`botModelRoute`).
+   * either harness, which its sessions' model calls go to before the platform's (org-model-key.ts), a published
+   * bot's too (`botModelRoute`).
    */
-  private async onFallbackOnly(bot: boolean): Promise<boolean> {
+  private async onFallbackOnly(): Promise<boolean> {
     if (!this.setting("accountId")) return false;
-    for (const provider of ORG_KEY_PROVIDERS) if (await this.fallbacks.serving(provider, bot ? "api_key" : undefined)) return true;
+    for (const provider of ORG_KEY_PROVIDERS) if (await this.fallbacks.serving(provider)) return true;
     return false;
   }
 
@@ -3303,19 +3303,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   /**
-   * A published bot's model (design 031 3.2): an API key the organization connected, then for Claude the platform's
-   * models as its plan and policy allow. A subscription does not count, an organization's no more than its owner's.
+   * A published bot's model (design 031 3.2): what the organization connected for itself, a plan or an API key, in its
+   * order, then for Claude the platform's models as its plan and policy allow. No member's own seat is ever asked.
    */
   private async botModelRoute(harness: CalvinHarness): Promise<ModelRoute> {
     if (harness === "codex") {
-      const key = (await this.fallbacks.serving("openai", "api_key"))?.value;
-      return (await orgCodexRoute(this.liveHost()?.profiles, key)) ?? { mode: "refuse", reason: "A published bot runs GPT models on an OpenAI API key the organization connects, and none is." };
+      return (await this.orgCodexRoute()) ?? { mode: "refuse", reason: "A published bot runs GPT models on a ChatGPT plan or an OpenAI API key its organization connected, and none can serve it now." };
     }
-    const key = (await this.fallbacks.serving("anthropic", "api_key"))?.value ?? null;
-    if (!key && this.platformModelsOff()) return { mode: "refuse", reason: "This organization keeps its sessions off OpenComputer's models, and has connected no Anthropic API key a published bot could run on." };
-    const { route } = await this.managedModel(key ? null : (await this.organizationModelKey()).key, key, BOT_FREE_PLAN_REFUSAL);
-    // A self-hosted gateway's own key may be a subscription's token too.
-    return route.mode === "profile" && route.profile === CLAUDE_OAUTH_PROFILE ? { mode: "refuse", reason: NO_MODEL_CREDENTIAL } : route;
+    const key = await this.orgModelKey("anthropic");
+    if (!key && this.platformModelsOff()) return { mode: "refuse", reason: "This organization keeps its sessions off OpenComputer's models, and has connected no Claude plan or Anthropic API key that can serve a published bot now." };
+    return (await this.managedModel(key ? null : (await this.organizationModelKey()).key, key, BOT_FREE_PLAN_REFUSAL)).route;
   }
 
   /** `!claude fallback none`: kept by the subscriptions overlay's table; a build without it has no such policy. */
@@ -3523,7 +3520,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       let credential = routeCredential(route, routed.reason, orgServing?.kind);
       // The managed route of a free organization without its own Anthropic key is the plan refusal: nothing is spent.
       if (credential === "platform_fallback" && (await this.freePlanKnown().catch(() => false))) credential = "none";
-      const codexKey = route.mode === "profile" && (route as { profile?: string }).profile === OPENAI_KEY_PROFILE;
+      const profile = (route as { profile?: string }).profile;
+      const codexKey = profile === OPENAI_KEY_PROFILE || profile === CHATGPT_PROFILE;
       const position = credential === "org_api_key" || credential === "org_subscription" ? (codexKey ? (await this.fallbacks.serving("openai"))?.position : orgServing?.position) : undefined;
       t.emit("model.route_resolved", {
         ...(sessionId ? { session_key: sessionId } : {}),

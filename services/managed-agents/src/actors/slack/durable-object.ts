@@ -1289,7 +1289,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   private async botProgress(sessionId: string, said: MessageProgress[]): Promise<void> {
     if (!placeOf(this.sql, sessionId)) return;
     const ids = await marks.ids(this.sql, sessionId);
-    this.sql.transaction(() => became(this.sql, sessionId, ids, said, `${this.publicOrigin()}/billing`));
+    this.sql.transaction(() => became(this.sql, sessionId, ids, said, this.publicOrigin()));
     this.ctx.waitUntil(this.sendOwedNow());
   }
 
