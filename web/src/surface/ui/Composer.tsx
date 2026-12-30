@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
+import { AudioLines } from 'lucide-react'
 import { PhoneSend } from '../phone/PhoneSend'
 import { AttachButton, DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
@@ -36,6 +37,7 @@ export function Composer({
   noFiles,
   onStop,
   onUp,
+  onCall,
 }: {
   draftKey: string
   placeholder: string
@@ -56,6 +58,8 @@ export function Composer({
   onStop?: () => void
   // ↑ in an empty box: true when it took a waiting message back to edit.
   onUp?: () => boolean
+  // A voice call (design 035): in an empty box, Call stands where Send does.
+  onCall?: () => void
 }) {
   const surface = useSurface()
   const phone = useIsPhone()
@@ -79,7 +83,11 @@ export function Composer({
     surface.setDraft(draftKey, '')
     onElsewhere?.(text.trim())
   }
-  const button = (
+  const button = onCall && !ready && !failed && !text.trim() ? (
+    <Button size="icon-sm" variant="default" shape="pill" aria-label="Call" title="Talk to this thread" onClick={onCall}>
+      <AudioLines />
+    </Button>
+  ) : (
     // Filled once there is something to send: text, or a file that uploaded.
     <Button
       size="icon-sm"
