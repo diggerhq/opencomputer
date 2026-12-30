@@ -352,6 +352,14 @@ describe("the install of a bot's own Slack app", () => {
     const { body } = await w.get();
     expect(body).toMatchObject({ state: "active", team: { id: "T1", name: "Acme" }, app: { id: "A0BOT", url: expect.stringContaining("A0BOT") } });
     expect((await w.call("GET", `/bots/${w.bot}/card`)).body.slack).toEqual({ team: body.team, url: body.app.url });
+    // A card is still read when Slack's object fails.
+    await runInDurableObject(bindings.ORGS.getByName(w.org), (o) => {
+      const out = o.out;
+      o.out = { ...out, slack: () => ({ ...out.slack(), botsInSlack: () => Promise.reject(new Error("down")) }) };
+    });
+    expect(await w.call("GET", `/bots/${w.bot}/card`)).toMatchObject({ status: 200, body: { id: w.bot, slack: null } });
+    expect((await w.call("GET", "/bots/cards")).body.cards).toMatchObject([{ id: w.bot, slack: null }]);
+    expect(logged.join()).toContain("org.cards_slack_failed");
     expect(body).not.toHaveProperty("installUrl");
     // The first return: no other can have taken the app out, so Slack is not asked whether it is there.
     expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE call = 'botAppGone'"))).toHaveLength(0);

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Bot, BotCard } from '@opencomputer/sdk/computer'
 import { SlackMark } from '@/components/slack-mark'
@@ -10,13 +10,14 @@ import { useHome, useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { isUnfinished } from '../store/bot-calls'
 import { asksOf, botsByActivity, looksAfter, type ThreadView } from '../store/views'
+import { Section } from './Home'
 import { LIST } from './home-row'
 import { I } from './icons'
 import { Monogram } from './Monogram'
 import { NewBot } from './NewBot'
 import { IN, MEASURE, PLACE } from './pane-classes'
 import { PlaceHead } from './PlaceHead'
-import { usePeople } from './publish/people'
+import { audienceLine } from './publish/bot-words'
 import { A_BOT } from './start-thread'
 
 // Bots (design 033 3): the person's own, from the feed, and the published ones of others they may talk to, which the
@@ -55,18 +56,22 @@ export function Bots() {
         ) : (
           <>
             {own.length > 0 && (
-              <Group title="Yours">
-                {own.map((t) => (
-                  <Own key={t.id} t={t} about={about[t.id]} asks={asksOf(needs, t.id)} slack={inSlack.has(t.id)} />
-                ))}
-              </Group>
+              <Section title="Yours">
+                <div className={LIST}>
+                  {own.map((t) => (
+                    <Own key={t.id} t={t} about={about[t.id]} asks={asksOf(needs, t.id)} slack={inSlack.has(t.id)} />
+                  ))}
+                </div>
+              </Section>
             )}
             {theirs.length > 0 && (
-              <Group title="From your team">
-                {theirs.map((c) => (
-                  <Theirs key={c.id} card={c} />
-                ))}
-              </Group>
+              <Section title="From your team">
+                <div className={LIST}>
+                  {theirs.map((c) => (
+                    <Theirs key={c.id} card={c} />
+                  ))}
+                </div>
+              </Section>
             )}
             {cards.isError && (
               <div className="flex items-center justify-between gap-3 px-3.5" role="alert">
@@ -90,32 +95,20 @@ export function Bots() {
   )
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section aria-label={title}>
-      <h2 className="text-muted-foreground text-meta px-3.5 pb-1 font-medium">{title}</h2>
-      <div className={LIST}>{children}</div>
-    </section>
-  )
-}
-
 function Own({ t, about, asks, slack }: { t: ThreadView; about: Bot | undefined; asks: number; slack: boolean }) {
-  const people = usePeople(about?.audience === 'org')
-  return <Line id={t.id} name={t.title} summary={looksAfter(t.session)} says={whoFor(t, about, people?.org)} asks={asks} slack={slack} />
+  const { host } = useSurface()
+  return <Line id={t.id} name={t.title} summary={looksAfter(t.session)} says={whoFor(t, about, host.orgName)} asks={asks} slack={slack} />
 }
 
 const Theirs = ({ card }: { card: BotCard }) => (
-  <Line id={card.id} name={card.name ?? 'New bot'} summary={card.summary} says={`by ${card.maker.name ?? 'someone who left'}`} slack={!!card.slack} />
+  <Line id={card.id} name={card.name ?? 'New bot'} summary={card.summary} says={card.maker.name && `by ${card.maker.name}`} slack={!!card.slack} />
 )
 
-/** Who can talk to a bot of the person's own; nothing until the server has said, rather than a guess. */
+/** Who can talk to a bot of the person's own; nothing until the server has said, rather than a guess. Those named are counted. */
 function whoFor(t: ThreadView, about: Bot | undefined, org: string | undefined): string | null {
   if (!t.session.published) return 'Only you'
   if (!about) return null
-  if (isUnfinished(about)) return 'Not finished'
-  if (about.audience === 'org') return `Everyone at ${org ?? 'your organization'}`
-  const n = about.audience?.people.length ?? 0
-  return n ? `${n} ${n === 1 ? 'person' : 'people'}` : 'Only you'
+  return isUnfinished(about) ? 'Not finished' : audienceLine(about.audience, null, org)
 }
 
 // Focused as it is hovered, with the ring inside, so that it does not cross the lines between rows.
@@ -134,6 +127,7 @@ function Line({ id, name, summary, says, asks = 0, slack }: { id: string; name: 
   const waits = asks > 0 && (
     <span className="bg-status-pending-bg text-status-pending flex-none rounded-full px-2 text-xs leading-5 font-medium tabular-nums">
       {asks} {asks === 1 ? 'ask' : 'asks'}
+      <span className="sr-only">{asks === 1 ? ' waits on you' : ' wait on you'}</span>
     </span>
   )
   const under = (phone ? [says, summary] : [summary]).filter(Boolean).join(' · ')
@@ -142,11 +136,13 @@ function Line({ id, name, summary, says, asks = 0, slack }: { id: string; name: 
       <Pressable className={ROW} data-bot={id} onClick={() => surface.openThread(id)}>
         <Monogram name={name} />
         <span className="flex min-h-10 min-w-0 flex-1 flex-col justify-center">
-          <span className="truncate text-sm font-medium">{name}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-sm font-medium">{name}</span>
+            {mark}
+          </span>
           {under && <span className="text-muted-foreground text-meta truncate">{under}</span>}
         </span>
         {waits}
-        {mark}
         {!phone && says && <span className="text-muted-foreground text-meta max-w-48 flex-none truncate">{says}</span>}
       </Pressable>
     </div>

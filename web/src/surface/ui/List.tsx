@@ -36,8 +36,10 @@ const ROW =
   'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40'
 // A section's label: furniture, quieter than the rows it heads.
 const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
-const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-2 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover phone:min-h-11'
+// What is pressed in the list and is no thread: a fold, the way to a page. Lit while its page is open.
+const GOES = 'hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover rounded-md outline-none'
+const LIT = 'bg-row-selected text-strong'
+const FOLD = cn(GOES, 'text-muted-foreground flex w-full items-center gap-2 px-2.5 text-left text-meta phone:min-h-11')
 const WH = 'text-faint flex-none text-xs tabular-nums'
 
 // The list's geometry, from one dot. Every row's mark is the same size, whatever
@@ -536,7 +538,7 @@ function BotsLabel({ none }: { none: boolean }) {
       {/* The way to the page of them. No `data-nav`: J and K go through threads. */}
       <Pressable
         aria-current={on ? 'page' : undefined}
-        className={cn('relative -mx-1.5 -my-0.5 rounded px-1.5 py-0.5 transition-colors phone:after:absolute phone:after:-inset-x-2.5 phone:after:-inset-y-3', on ? 'bg-row-selected text-strong' : 'hover:text-foreground')}
+        className={cn(GOES, 'relative -mx-1.5 -my-0.5 px-1.5 py-0.5 phone:after:absolute phone:after:-inset-x-2.5 phone:after:-inset-y-3', on && LIT)}
         onClick={() => surface.openBots()}
       >
         Bots
@@ -616,7 +618,7 @@ function Scheduled({ n }: { n: number }) {
     <Pressable
       data-nav="scheduled"
       aria-current={on ? 'page' : undefined}
-      className={cn(FOLD, 'h-8 phone:h-11', on && 'bg-row-selected text-strong')}
+      className={cn(FOLD, 'h-8 phone:h-11', on && LIT)}
       style={{ paddingLeft: chevAt(1) }}
       onClick={() => surface.openScheduled()}
     >

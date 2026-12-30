@@ -213,6 +213,7 @@ export function webBuild(): NonNullable<Host['build']> {
 export function webHost(o: {
   principal: Principal
   name?: string
+  orgName?: string
   api: string
   base: string
   // The login expired while the page is open: off to log in again.
@@ -227,6 +228,7 @@ export function webHost(o: {
     platform: 'web',
     principal: o.principal,
     name: o.name,
+    orgName: o.orgName,
     billing: o.billing,
     connections: o.connections,
     people: o.people,

@@ -253,7 +253,7 @@ A message to a bot that is still `publishing` is `409 refused` with `reason: "bo
 | `DELETE /bots/{bot}/grants/{kind}/{id}` | Takes one away. A `notice` says what is lost with it, and whether a token may still work. The GitHub tokens the bot has for a repository are revoked |
 | `PATCH /bots/{bot}` with `audience` | Changes who can talk to it |
 | `GET /bots/{bot}/card` | The bot as those it talks to see it: who made it, what it can use by name, who reads what they say, and in `slack` the workspace it is in and the address of its app there |
-| `GET /bots/cards` | The cards of all published bots you can talk to, your own and your teammates', the newest first. A [list](#requests) like the others. One that has ended is not in it |
+| `GET /bots/cards` | The cards of the published bots you can talk to now, your own and your teammates', the most recently created first. A [list](#requests) like the others. Bots that have ended, are still `publishing` or are `suspended` are not in it |
 
 These are its owner's alone, with their own API key or signed in, except for the cards, which anyone the bot talks to can read. No agent can use the others.
 
