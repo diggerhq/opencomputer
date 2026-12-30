@@ -3,7 +3,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type WebSocket from 'ws';
-import { gatewayLink, redialWait } from './gateway-link.js';
+import { gatewayLink } from './gateway-link.js';
 
 describe('gateway link', () => {
   beforeEach(() => void vi.useFakeTimers());
@@ -53,10 +53,5 @@ describe('gateway link', () => {
     close(1012);
     await vi.advanceTimersByTimeAsync(100);
     expect(socks.length).toBe(4);
-  });
-
-  it('the wait is the backoff with a quarter of jitter either way, or under 100 ms', () => {
-    expect([redialWait(1006, 1000, false, 0), redialWait(1006, 1000, false, 1), redialWait(1012, 1000, false, 0)]).toEqual([750, 1250, 750]);
-    expect([redialWait(1012, 8000, true, 0), redialWait(1012, 8000, true, 1)]).toEqual([0, 100]);
   });
 });

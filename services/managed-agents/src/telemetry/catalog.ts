@@ -109,6 +109,7 @@ export const CATALOG = {
   'thread.open_refused': gateway('reason', 'public_turn_id'),
   // A post the writer would not send, for good: `code` Slack's, or wrong_place | not_held (it names a place that is not the writer's, or one it does not write).
   'thread.post_refused': gateway('method', 'code'),
+  'slack.bot_notice_refused': gateway('method', 'code'),
   'thread.card_refused': gateway('gateway_session_id', 'card_id', 'reason'),
   // A call of a bot's turn that no `open` told the place of (`PLACE_MS`): not sent, and lost.
   'thread.no_place': gateway('gateway_session_id', 'public_turn_id', 'waited_ms'),
@@ -230,6 +231,7 @@ export const CATALOG = {
   'mirror.batch': host('events', 'first_seq', 'last_seq', 'oldest_age_ms', 'newest_age_ms', 'resent', 'urgent', 'held_ms'),
   // One per journal-ack covering a sent batch (Q3): the DO commit round trip and end-to-end age at the DO.
   'mirror.ack': host('seq', 'batches', 'events', 'commit_ms', 'age_ms'),
+  'mirror.retired': host('epoch', 'last_seq', 'unstored_tail'),
   // One per frame held for an epoch adoption, when it goes (Q6); duration_ms = held → released.
   'api.held': host('asked'),
   // One per session per stale epoch seen (Q6).
@@ -348,9 +350,13 @@ export const CATALOG = {
   // do_ack_ms received → ack sent (acked batches). Workers clocks stand still during synchronous
   // work, so the do_* spans count awaits (I/O, the chain), not CPU: DO CPU comes from Cloudflare GraphQL
   // (durableObjectsInvocationsAdaptiveGroups sum.cpuTime).
+  // append_ms in three, from the log's two stamps (its clock, so log_in_ms and log_out_ms carry the skew, clamped
+  // at 0): log_in_ms sent → `append` called in the log; log_queue_ms called → its turn at the log's write lock;
+  // log_out_ms its turn → the answer back here. do_sessions_out: other sessions of this Computer with an append
+  // out when this one was sent.
   'sessionlog.append': gateway(
     'epoch', 'events', 'turns', 'ended', 'append_ms', 'commit_lag_ms_max', 'commit_lag_ms_min', 'refused',
-    'do_chain_wait_ms', 'do_pre_ms', 'do_post_ms', 'do_ack_ms',
+    'do_chain_wait_ms', 'do_pre_ms', 'do_post_ms', 'do_ack_ms', 'do_sessions_out', 'log_in_ms', 'log_queue_ms', 'log_out_ms',
     'store_ms', 'rows', 'dupes', 'mismatches', 'bytes', 'spills_sync', 'spill_sync_bytes', 'spill_sync_ms', 'spills_due',
     'refolded', 'refold_ms', 'storage_bytes',
   ),
@@ -358,8 +364,10 @@ export const CATALOG = {
   'sessionlog.spill': gateway('spills', 'spill_bytes', 'spill_ms_max', 'failed'),
   // Q6, one per occurrence. kind gap_4010 (host closed 4010) | stale_epoch (a stale batch, the epoch resent) |
   // recover_alarm (the recover alarm acted; reason host_gone|runner_stopped) | session_recovered | epoch_sent (reason
-  // recover|stale|hello) | tail_retry (an epochTail read failed). duration_ms and outcome where the step has them.
-  'sessionlog.recovery': gateway('kind', 'reason', 'sessions', 'deferred', 'events', 'epoch', 'attempt', 'final'),
+  // recover|stale|hello) | tail_retry (an epochTail read failed) | journal_retired (a replaced Slack session's journal refused,
+  // unstored_tail events never stored; reason, the proof: successor|other|no_row) | journal_kept (a rowless journal not proven
+  // retired; reason no_origin|log_differs|canonical|successor_differs|row_changed|error). duration_ms and outcome where the step has them.
+  'sessionlog.recovery': gateway('unstored_tail', 'kind', 'reason', 'sessions', 'deferred', 'events', 'epoch', 'attempt', 'final'),
   // One per outage seen by the API: the first 503 computer_unavailable → the host's hello (Q4).
   'computer.unavailable': gateway('wait_ms'),
   // One per POST /v1/computer/tickets (Q5): result minted | api_key_required | project_key | not_configured | invalid |

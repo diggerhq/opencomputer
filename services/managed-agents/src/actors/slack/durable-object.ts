@@ -58,6 +58,7 @@ import {
   sessionGoneText,
 } from "./access.js";
 import { botApp, type BotAppsAt, dropBotApp, leaveWorkspace, startBotApp } from "./bot-apps.js";
+import { askOwner } from "./bot-asks.js";
 import { checkBotApp, type Eyes, eyesOf, hearBotApp, type Hint, type Notice, putEyes, tellNotice, tokenOfBot } from "./bot-events.js";
 import { placeOf, readHeard } from "./bot-heard.js";
 import { became, waitsForMachine } from "./bot-lines.js";
@@ -908,8 +909,13 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     }
     if (call === "botNotice")
       return tellNotice(this.botApps(), body as Notice, async ({ bot, team, channel, thread }, post) => {
-        const writer = writers.idOf(this.sql, conversationId(bot, slackKey({ team, channel, thread })));
-        return writer !== undefined && (await threadWriterOf(this.env, writer).post({ org: this.org(), thread: { team, channel, ts: thread, bot }, ...post })) === "taken";
+        const session = conversationId(bot, slackKey({ team, channel, thread }));
+        const writer = writers.forNotice(this.sql, session);
+        if (writer === undefined) return "no_writer";
+        const answer = writer === null ? "gone" : await threadWriterOf(this.env, writer).post({ org: this.org(), thread: { team, channel, ts: thread, bot }, ...post });
+        if (answer === "taken" || answer === "said") return answer;
+        this.emit("slack.bot_notice_refused", { session_key: session, method: post.method, code: answer }, "warn");
+        return "refused";
       });
     if (call === "botAppGone") return checkBotApp(this.botApps(), (body as { attempt: string }).attempt);
     console.warn(JSON.stringify({ level: "warn", event: "slack.owed_unknown", call }));
@@ -1553,6 +1559,11 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   async dropBotApp(p: Principal, bot: string): ReturnType<SlackRpc["dropBotApp"]> {
     return dropBotApp(await this.botAppsFor(p), bot);
+  }
+
+  async askOwner(p: Principal, ask: Parameters<SlackRpc["askOwner"]>[1]): Promise<void> {
+    await askOwner(await this.botAppsFor(p), ask);
+    this.ctx.waitUntil(this.sendOwedNow());
   }
 
   async installBotApp(p: Principal, attempt: string, returns: number, back: Parameters<SlackRpc["installBotApp"]>[3]): ReturnType<SlackRpc["installBotApp"]> {

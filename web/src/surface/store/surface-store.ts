@@ -40,7 +40,7 @@ import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { isCompacting } from './transcript'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
+import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, type ListMode, SIDE_WIDTH } from './surface-state'
 import { chatOf, talkOf, homeView, ixOf, listView, pageOf, openTops, pinsOf, PINNED, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
@@ -123,6 +123,8 @@ export function createSurface(o: SurfaceOptions) {
     draftAttachments: {},
     startSession: null,
     startSettings: {},
+    startPersonal: false,
+    listMode: 'mine',
     theme: 'system',
     reviewMode: 'summary',
     previewsHidden: false,
@@ -944,6 +946,12 @@ export function createSurface(o: SurfaceOptions) {
     setScope(scope: string | null, bot = false) {
       set({ scope, startBot: bot })
     },
+    setStartPersonal(startPersonal: boolean) {
+      set({ startPersonal })
+    },
+    setListMode(listMode: ListMode) {
+      set({ listMode })
+    },
     setStartSettings(patch: SettingsPatch) {
       set({ startSettings: { ...get().startSettings, ...patch } })
     },
@@ -1022,10 +1030,13 @@ export function createSurface(o: SurfaceOptions) {
     start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; settings?: SettingsPatch; replace?: boolean }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
-      const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
+      // A new top-level thread, from home's box or the palette, is the organization's to read unless the person made
+      // it personal (work 221). One under a thread takes that thread's access.
+      const access = !opt.parent ? { access: { mode: get().startPersonal ? ('owner' as const) : ('org' as const) } } : {}
+      const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, ...access, attachments })
       meter.sent(r.id, r.turnId, { newThread: true, typingMs: opt.draftKey ? takeDraft(opt.draftKey) : undefined, ...prepare.started() })
       setDraftAttachments('new', [])
-      set({ startSession: null, ...(opt.draftKey === 'new' && { startSettings: {}, startBot: false }) })
+      set({ startSession: null, startPersonal: false, ...(opt.draftKey === 'new' && { startSettings: {}, startBot: false }) })
       settle(r)
       if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true, replace: opt.replace })
       return r.id
@@ -1205,6 +1216,15 @@ export function createSurface(o: SurfaceOptions) {
     setSettings(sid: string, settings: SettingsPatch) {
       const ix = ixOf(get().rows)
       settle(client.settings((derive.isConversation(ix, sid) && ix.threads.get(sid)?.parentSession) || sid, settings))
+    },
+    // Who can open a thread of one's own (work 221): the team, or its owner alone. Said, with an undo.
+    setAccess(sid: string, mode: 'org' | 'owner') {
+      const was = get().rows.session.get(sid)?.access?.mode === 'org' ? 'org' : 'owner'
+      settle(client.settings(sid, { access: { mode } }))
+      toast({
+        text: mode === 'org' ? 'Shared with your team' : 'Now personal: only you can open it',
+        undo: () => settle(client.settings(sid, { access: { mode: was } })),
+      })
     },
     // A secret goes to the session's sealed store, never through the
     // conversation; the agent's next message then closes its ask.

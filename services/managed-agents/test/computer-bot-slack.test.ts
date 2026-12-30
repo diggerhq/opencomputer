@@ -5,6 +5,7 @@ import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { secretContext } from "../src/actors/slack/bot-apps.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
+import { attachmentKey } from "../src/attachments/store.js";
 import type { Principal } from "../src/auth/principal.js";
 import { routeSlackPublic } from "../src/http/slack/webhooks.js";
 import { sealAddress } from "../src/slack-api/bot-address.js";
@@ -18,12 +19,12 @@ import { open, publish } from "./published-bot.js";
  * Slack's API. The order calls arrive in, and the main app beside it, are thread-writer-bot.test.ts's.
  */
 
-const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; COMPUTERS: DurableObjectNamespace; SLACK: DurableObjectNamespace<SlackDurableObject>; BLUE_CHANNEL_ENCRYPTION_KEY: string };
+const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; COMPUTERS: DurableObjectNamespace; SLACK: DurableObjectNamespace<SlackDurableObject>; BLUE_CHANNEL_ENCRYPTION_KEY: string; ATTACHMENTS: R2Bucket };
 const ONE = { bot: "cs_00000000000b0e01", attempt: "bsa_one", app: "A0ONE", user: "UBOTONE01", token: "xoxb-the-first-bots-token", signing: "the-first-signing-secret" };
 const TWO = { bot: "cs_00000000000b0e02", attempt: "bsa_two", app: "A0TWO", user: "UBOTTWO02", token: "xoxb-the-second-bots-token", signing: "the-second-signing-secret" };
 type Bot = typeof ONE;
-/** Linked to usr_a; and someone whose Slack is not. */
-const [ANA, STRANGER] = ["UANAPERS1", "USTRANGE1"];
+/** Linked to usr_a, whose bots they are, and to usr_b; and someone whose Slack is not. */
+const [ANA, BEN, STRANGER] = ["UANAPERS1", "UBENPERS1", "USTRANGE1"];
 
 /** Slack's time, `n` after the test's first. */
 const began = Math.floor(Date.now() / 1_000) - 900;
@@ -35,6 +36,9 @@ let messages: { ts: string; auth: string | null; channel: string; root: string |
 let written: { ts: string; user: string; channel: string; thread_ts?: string; text: string }[] = [];
 let eyes: string[] = [];
 let posted = 0;
+/** The bytes put at Slack to be shared. */
+let uploaded: string[] = [];
+const CHART = "at_00000000000chart";
 const logged: string[] = [];
 
 // biome-ignore lint/suspicious/noExplicitAny: Slack's arguments, as they come
@@ -43,7 +47,9 @@ function land(method: string, auth: string | null, args: any): object {
   const at = messages.find((m) => m.ts === args.ts);
   switch (method) {
     case "conversations.info":
-      return { ok: true, channel: args.channel.startsWith("D") ? { id: args.channel, is_im: true, user: ANA } : { id: args.channel, name: "releases", is_channel: true, is_member: true, is_private: false, is_ext_shared: false, is_org_shared: false } };
+      return { ok: true, channel: args.channel.startsWith("D") ? { id: args.channel, is_im: true, user: args.channel === "D2" ? BEN : ANA } : { id: args.channel, name: "releases", is_channel: true, is_member: true, is_private: false, is_ext_shared: false, is_org_shared: false } };
+    case "conversations.open":
+      return { ok: true, channel: { id: args.users === BEN ? "D2" : "D1" } };
     case "conversations.replies": {
       const byBots = messages.map((m) => ({ ts: m.ts, channel: m.channel, thread_ts: m.root, user: auth === m.auth ? botOf(auth).user : "UOTHERBOT", bot_id: "B1", bot_profile: { name: "Other bot" }, text: m.text }));
       const all = [...written, ...byBots].filter((m) => m.channel === args.channel && (m.ts === args.ts || m.thread_ts === args.ts)).sort((a, b) => (a.ts < b.ts ? -1 : 1));
@@ -70,6 +76,14 @@ function land(method: string, auth: string | null, args: any): object {
     case "chat.update":
       at!.text = said();
       return { ok: true };
+    case "files.getUploadURLExternal":
+      return { ok: true, upload_url: "https://files.slack.com/upload/v1/1", file_id: "F0CHART" };
+    case "files.completeUploadExternal": {
+      const [file] = typeof args.files === "string" ? JSON.parse(args.files) : args.files;
+      const ts = `${began + 500}.${String(++posted).padStart(6, "0")}`;
+      messages.push({ ts, auth, channel: args.channel_id, root: args.thread_ts, text: `${file.id} ${args.initial_comment}`, open: false });
+      return { ok: true, files: [file] };
+    }
     case "chat.delete":
       messages = messages.filter((m) => m !== at);
       return { ok: true };
@@ -81,14 +95,20 @@ function land(method: string, auth: string | null, args: any): object {
 const botOf = (auth: string | null): Bot => [ONE, TWO].find((b) => auth === `Bearer ${b.token}`)!;
 
 beforeEach(() => {
-  [messages, written, eyes, logged.length] = [[], [], [], 0];
+  [messages, written, eyes, uploaded, logged.length] = [[], [], [], [], 0];
   const real = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    if (url.hostname === "files.slack.com") {
+      uploaded.push(await request.text());
+      return new Response("OK");
+    }
     if (url.hostname !== "slack.com") return real(request);
-    const text = await request.text();
+    const text = request.method === "GET" ? url.search : await request.text();
     const auth = request.headers.get("authorization");
+    // An earlier test's line, which goes out after its answer, is not this one's.
+    if (past.has(auth!)) return Response.json({ ok: true, ts: at(0) });
     expect(botOf(auth), "whose token").toBeDefined();
     return Response.json(land(url.pathname.replace("/api/", ""), auth, text.startsWith("{") ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text))));
   });
@@ -140,6 +160,7 @@ async function host(org: string): Promise<{ frames: string[]; inputs: string[]; 
       running.delete(sessionId);
       // What the runner says of a turn the managed model's provider refused for credits.
       if (line.includes("no credits")) return void say("turn.completed", { refused: "credits" });
+      if (line.includes("the chart")) say("attachment.shared", { attachment: { id: CHART, name: "chart.png", mimetype: "image/png", bytes: 5, external: null }, caption: "This week", title: null, alt: null, callId: null });
       const [blockId, text] = [`b_${turnId}`, `Re: ${lines.join(" + ")}`];
       const delta = (part: string, offset: number) => send({ t: "delta", sessionId, epoch, deltas: [{ type: "message.delta", turnId, data: { blockId, text: part }, offset, afterSeq: seqs.get(sessionId) }] });
       delta(text.slice(0, 4), 0);
@@ -157,12 +178,21 @@ async function host(org: string): Promise<{ frames: string[]; inputs: string[]; 
   return { frames: frames!, inputs: inputs!, finish: () => [...running.values()].forEach((t) => t.finish()) };
 }
 
+/** The line that says who can read a conversation. */
+const readable = (m: { text: string }) => m.text.includes("can read this");
+
 let orgs = 0;
+/** What earlier worlds' bots call Slack with. */
+const past = new Set<string>();
 /** An organization of its own, with two published bots in its Slack, and its computer. `say`: someone writes in Slack, and it tells each bot's address of it. */
 async function world() {
   const ORG = `org_botwhole${++orgs}`;
   // A conversation's log is found by its id, which follows from the bot's.
-  for (const b of [ONE, TWO]) b.bot = b.bot.replace(/^cs_./, `cs_${orgs}`);
+  for (const b of [ONE, TWO]) {
+    b.bot = b.bot.replace(/^cs_./, `cs_${orgs}`);
+    past.add(`Bearer ${b.token}`);
+    b.token = b.token.replace(/token.*$/, `token-${orgs}`);
+  }
   const org = bindings.ORGS.getByName(ORG);
   const ana: Principal = { org: ORG, subject: "usr_a", kind: "member", via: "slack", scopes: ["sessions:read", "sessions:write"], audiences: ["org", "member:usr_a"], admin: false, credential: { id: `slack:T1:${ANA}`, expiresAt: null } };
   await org.listBots(ana, {});
@@ -184,7 +214,7 @@ async function world() {
   const inSlack = <T>(fn: (sql: ReturnType<typeof sqlOf>) => T) => runInDurableObject(slack, (_i, { storage }) => fn(sqlOf(storage)));
   await inSlack((sql) => {
     sql.exec("INSERT INTO settings (key, value) VALUES ('slackTeamId', 'T1'), ('slackTeamName', 'Acme')");
-    sql.exec("INSERT INTO link (slack_user, member) VALUES (?, 'usr_a')", ANA);
+    sql.exec("INSERT INTO link (slack_user, member) VALUES (?, 'usr_a'), (?, 'usr_b')", ANA, BEN);
     for (const row of rows) sql.exec("INSERT INTO bot_apps (bot, attempt, name, state, since, started_by, app_id, team_id, bot_user, bot_token, secrets) VALUES (?, ?, 'Docs', 'active', ?, 'usr_a', ?, 'T1', ?, ?, ?)", ...row);
   });
   // biome-ignore lint/suspicious/noExplicitAny: the object's private parts that ask outside of it
@@ -215,9 +245,9 @@ async function world() {
       await waitOnExecutionContext(context);
     }
   };
-  /** Every message the bots wrote, once each is finished. */
+  /** Every message the bots wrote, once each is finished, but for who can read it: `readable`'s. */
   const shown = async (...expected: { by: Bot; channel: string; under?: number; text: string; to?: string }[]) => {
-    const now = () => messages.map((m) => ({ by: botOf(m.auth).app, channel: m.channel, under: m.root, text: m.text, open: m.open, to: m.to }));
+    const now = () => messages.filter((m) => !readable(m)).map((m) => ({ by: botOf(m.auth).app, channel: m.channel, under: m.root, text: m.text, open: m.open, to: m.to }));
     const want = expected.map(({ by, channel, under, text, to }) => ({ by: by.app, channel, under: under === undefined ? undefined : at(under), text: expect.stringContaining(text), open: false, to }));
     await vi.waitFor(() => expect(now(), logged.slice(-12).join("\n")).toEqual(want), { timeout: 8_000, interval: 50 });
   };
@@ -227,8 +257,13 @@ async function world() {
     computer.admission = async () => (what.credits ? { deliver: false, reason: "no_credits" } : { deliver: true });
     computer.api.deps.planRefusal = async () => (what.model ? "No model." : undefined);
   }) as never);
+  /** The bot asks its owner for something, as Org tells it. */
+  const asks = (needId: string, what = "Let Docs use <Linear>?") => slack.askOwner({ ...ana, kind: "platform" } as never, { bot: ONE.bot, owner: "usr_a", needId, what });
+  const posts = vi.spyOn(ThreadWriterDurableObject.prototype, "post");
+  /** The lines this world's writers were given, but for who can read it. */
+  const byWriters = () => posts.mock.calls.filter(([post]) => post.org === ORG && !readable({ text: JSON.stringify(post.args) }));
   const became = (session: string, said: Parameters<SlackDurableObject["progress"]>[1]) => slack.progress(session, said);
-  return { ...machine, say, shown, inSlack, refuse, became, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
+  return { ...machine, org: ORG, say, shown, byWriters, asks, inSlack, refuse, became, machineIs: (session: string, state: "waking" | "ready" | "failed") => slack.notify({ kind: "machine", state, threadKeys: [], conversations: [session] }) };
 }
 
 it("answers a mention in its thread, and a direct message at top level or under the message it replies to", async () => {
@@ -303,18 +338,17 @@ it("a message during a turn joins it, and is answered under that turn's root", a
 it("says why it does not answer to that person alone, by the writer where the bot has one", async () => {
   const w = await world();
   const line = { by: ONE, channel: "C1", text: "Link it here", to: STRANGER };
-  const byWriters = vi.spyOn(ThreadWriterDurableObject.prototype, "post");
   // The bot has no writer there yet.
   await w.say(1, `<@${ONE.user}> hello`, { user: STRANGER });
   await w.shown(line);
-  expect(byWriters).not.toHaveBeenCalled();
+  expect(w.byWriters()).toHaveLength(0);
   await w.say(3, `<@${ONE.user}> what shipped?`);
   const answered = [line, { by: ONE, channel: "C1", under: 3, text: "Re: what shipped?" }];
   await w.shown(...answered);
   // And here it has one.
   await w.say(4, `<@${ONE.user}> and for me?`, { thread: 3, user: STRANGER });
   await w.shown(...answered, { ...line, under: 3 });
-  expect(byWriters).toHaveBeenCalledOnce();
+  expect(w.byWriters()).toHaveLength(1);
   // Slack never shows that line again to who looks for it: it is said once all the same, and holds back no answer.
   await w.say(5, "and then?", { thread: 3 });
   await w.shown(...answered, { ...line, under: 3 }, { by: ONE, channel: "C1", under: 3, text: "Re: and then?" });
@@ -341,13 +375,32 @@ it("says in its place that a message it took will not run, once for each, and ta
   await w.say(4, "hello", { channel: "D1" });
   said.push({ by: ONE, channel: "D1", text: "Re: hello" } as never);
   await w.shown(...said);
-  const byWriters = vi.spyOn(ThreadWriterDurableObject.prototype, "post");
   await w.say(5, "no credits now", { channel: "D1", thread: 2 });
   said.push({ by: ONE, channel: "D1", under: 2, text: "no OpenComputer credits left" });
   await w.shown(...said);
-  expect(byWriters).toHaveBeenCalled();
+  expect(w.byWriters()).not.toHaveLength(0);
   await off(1, 2, 3, 4, 5);
   expect(w.inputs).toHaveLength(2);
+}, 40_000);
+
+it.each(["refused", "gone", "deleted"] as const)("ends a bot notice when its writer is %s", async (outcome) => {
+  const w = await world();
+  await w.say(1, "hello", { channel: "D1" });
+  await w.shown({ by: ONE, channel: "D1", text: "Re: hello" });
+  if (outcome === "deleted") {
+    await w.inSlack((sql) => sql.exec("UPDATE writer SET gone = 1"));
+  } else {
+    vi.mocked(ThreadWriterDurableObject.prototype.post).mockResolvedValue(outcome);
+  }
+  await w.say(2, "no credits now", { channel: "D1" });
+  await vi.waitFor(async () => {
+    expect(w.inputs).toHaveLength(2);
+    expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM bot_notices WHERE place LIKE 'refused:%'"))).toHaveLength(1);
+    expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE call = 'botNotice'"))).toHaveLength(0);
+  }, { timeout: 8_000 });
+  expect(messages.some((m) => m.text.includes("no OpenComputer credits left"))).toBe(false);
+  expect(w.byWriters()).toHaveLength(outcome === "deleted" ? 0 : 1);
+  expect(logged.some((line) => line.includes("slack.bot_notice_refused") && line.includes(outcome === "deleted" ? "gone" : outcome))).toBe(true);
 }, 40_000);
 
 it("says once that its computer is starting to those who wait for it, and to nobody else", async () => {
@@ -372,11 +425,96 @@ it("says once that its computer is starting to those who wait for it, and to nob
   await w.shown(answered, starting, { ...starting, text: "could not start" }, starting);
 }, 40_000);
 
+it("says once in each conversation who else can read it, under its first answer, and not to its owner alone", async () => {
+  const w = await world();
+  const lines = () => messages.filter(readable).map((m) => ({ channel: m.channel, under: m.root, text: m.text }));
+  const answered = [{ by: ONE, channel: "C1", under: 1, text: "Re: in a channel" }, { by: ONE, channel: "D2", text: "Re: directly" }, { by: ONE, channel: "D1", text: "Re: as its owner" }];
+  await w.say(1, `<@${ONE.user}> in a channel`);
+  await w.shown(answered[0]!);
+  await w.say(2, "directly", { channel: "D2", user: BEN });
+  await w.shown(...answered.slice(0, 2));
+  await w.say(3, "as its owner", { channel: "D1" });
+  await w.shown(...answered);
+  const said = [
+    { channel: "C1", under: at(1), text: expect.stringMatching(/"context".*Anyone in <#C1> can read this thread, and so can /) },
+    { channel: "D2", under: undefined, text: expect.stringMatching(/"context".* can read this chat\. /) },
+  ];
+  await vi.waitFor(() => expect(lines()).toEqual(said), { timeout: 8_000, interval: 50 });
+  // Below the answer it is about.
+  for (const { channel } of said) expect(messages.findIndex((m) => m.channel === channel && readable(m))).toBeGreaterThan(messages.findIndex((m) => m.channel === channel && m.text.includes("Re: ")));
+  await w.say(4, "and then?", { thread: 1 });
+  await w.say(5, "again", { channel: "D2", user: BEN });
+  await w.shown(...answered, { by: ONE, channel: "C1", under: 1, text: "Re: and then?" }, { by: ONE, channel: "D2", text: "Re: again" });
+  // Owed under each answer until its writer says that it is there.
+  await vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT DISTINCT readers, answered FROM bot_place"))).toEqual([{ readers: "", answered: 1 }]), { timeout: 8_000, interval: 50 });
+  expect(lines()).toEqual(said);
+}, 40_000);
+
+it("says who else can read it under the next answer when the writer lost the line, and then no more", async () => {
+  const post = ThreadWriterDurableObject.prototype.post;
+  const w = await world();
+  const lines = () => messages.filter(readable).length;
+  const owed = () => w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE grp LIKE '%:readers:%'").length);
+  const kept = () => w.inSlack((sql) => sql.exec<{ readers: string }>("SELECT readers FROM bot_place")[0]!.readers);
+  let lost = 0;
+  vi.spyOn(ThreadWriterDurableObject.prototype, "post").mockImplementation(async function (this: ThreadWriterDurableObject, input) {
+    if (!readable({ text: JSON.stringify(input.args) }) || lost > 0) return post.call(this, input);
+    lost++;
+    return "taken";
+  });
+  const answers: { by: Bot; channel: string; text: string }[] = [];
+  const answer = async (n: number) => {
+    await w.say(n, `message ${n}`, { channel: "D2", user: BEN });
+    answers.push({ by: ONE, channel: "D2", text: `Re: message ${n}` });
+    await w.shown(...answers);
+  };
+  await answer(1);
+  await vi.waitFor(async () => expect([lost, await owed()]).toEqual([1, 0]), { timeout: 8_000, interval: 50 });
+  expect([lines(), await kept()]).toEqual([0, expect.stringContaining("can read this chat")]);
+  await answer(2);
+  await vi.waitFor(() => expect(lines()).toBe(1), { timeout: 8_000, interval: 50 });
+  await answer(3);
+  await vi.waitFor(async () => expect(await kept()).toBe(""), { timeout: 8_000, interval: 50 });
+  expect(lines()).toBe(1);
+}, 40_000);
+
+it("asks its owner in their direct message, once, with a link and nothing to press that Slack would tell us of", async () => {
+  const w = await world();
+  await w.asks("need_1");
+  await w.asks("need_1");
+  const ask = { by: ONE, channel: "D1", text: "Let Docs use &lt;Linear&gt;?" };
+  await w.shown(ask);
+  const [, actions] = JSON.parse(messages[0]!.text);
+  expect(actions.elements).toEqual([{ type: "button", text: { type: "plain_text", text: "Open in OpenComputer" }, url: expect.stringMatching(new RegExp(`^https?://[^/]+/computer/work/t/${ONE.bot}$`)) }]);
+  // Where they talk to it already, by its writer.
+  await w.say(1, "directly", { channel: "D1" });
+  await w.shown(ask, { by: ONE, channel: "D1", text: "Re: directly" });
+  await w.asks("need_2");
+  await w.shown(ask, { by: ONE, channel: "D1", text: "Re: directly" }, ask);
+  expect(w.byWriters()).toHaveLength(1);
+  // Its owner is not linked, then the bot is out of Slack: the ask is in the app alone.
+  await w.inSlack((sql) => sql.exec("DELETE FROM link WHERE member = 'usr_a'"));
+  await w.asks("need_3");
+  await w.inSlack((sql) => sql.exec("INSERT INTO link (slack_user, member) VALUES (?, 'usr_a')", ANA));
+  await w.inSlack((sql) => sql.exec("UPDATE bot_apps SET bot_token = NULL WHERE attempt = ?", ONE.attempt));
+  await w.asks("need_4");
+  expect(await w.inSlack((sql) => sql.exec<{ place: string }>("SELECT place FROM bot_notices ORDER BY place").map((r) => r.place))).toEqual(["ask:need_1", "ask:need_2"]);
+}, 40_000);
+
+it("cuts an ask to what Slack takes in a block, at no half of an escape, and has Slack read no link or mention in it", async () => {
+  const w = await world();
+  await w.asks("need_long", "<".repeat(1_000));
+  await w.shown({ by: ONE, channel: "D1", text: "&lt;" });
+  const [{ text }] = JSON.parse(messages[0]!.text);
+  expect(text).toEqual({ type: "mrkdwn", text: `${"&lt;".repeat(749)}…`, verbatim: true });
+}, 40_000);
+
 it("says once that a turn was refused, however often it is told, and nothing where it does not know the thread", async () => {
   const w = await world();
   await w.say(1, `<@${ONE.user}> in a channel`);
   const answer = { by: ONE, channel: "C1", under: 1, text: "Re: in a channel" };
   await w.shown(answer);
+  await vi.waitFor(() => expect(messages.filter(readable)).toHaveLength(1), { timeout: 5_000 });
   const session = (await w.inSlack((sql) => sql.exec<{ session_id: string }>("SELECT session_id FROM bot_place")))[0]!.session_id;
   const refused = (turnId: string) => [{ is: "began" as const, seq: 90, turnId }, { is: "ended" as const, seq: 91, turnId, refused: "credits" }] as never;
   await w.became(session, refused("tn_again"));
@@ -392,4 +530,71 @@ it("says once that a turn was refused, however often it is told, and nothing whe
   await w.machineIs(session, "failed");
   expect(await w.inSlack((sql) => sql.exec("SELECT call FROM _owed"))).toEqual([]);
   await w.shown(...said);
+}, 40_000);
+
+it("shows a file its agent sends in the thread that asked, and in a direct message at top level", async () => {
+  const w = await world();
+  // The test's Worker has a bucket and no key for its URLs, which is how a deployment says that it stores files.
+  const open = ThreadWriterDurableObject.prototype.open;
+  // biome-ignore lint/suspicious/noExplicitAny: the writer's environment is its own
+  vi.spyOn(ThreadWriterDurableObject.prototype, "open").mockImplementation(function (this: any, input) {
+    this.env = { ...this.env, ATTACHMENTS_URL_KEY: "test-attachments-url-key" };
+    return open.call(this, input);
+  });
+  const stored = async (n: number) => {
+    await vi.waitFor(() => expect(w.inputs).toHaveLength(n), { timeout: 5_000 });
+    const sessions = await w.inSlack((sql) => sql.exec<{ session_id: string }>("SELECT session_id FROM bot_place"));
+    for (const { session_id } of sessions) await bindings.ATTACHMENTS.put(attachmentKey(w.org, session_id, CHART), "chart");
+  };
+  await w.say(1, `<@${ONE.user}> the chart`);
+  // The log says that a file is shared before its bytes are stored.
+  await stored(1);
+  const files = () => messages.filter((m) => m.text.startsWith("F0CHART")).map((m) => [botOf(m.auth).app, m.channel, m.root, m.text]);
+  const inChannel = [ONE.app, "C1", at(1), "F0CHART This week"];
+  await vi.waitFor(() => expect(files()).toEqual([inChannel]), { timeout: 8_000 });
+  await w.say(2, "the chart here", { channel: "D1" });
+  await stored(2);
+  await vi.waitFor(() => expect(files()).toEqual([inChannel, [ONE.app, "D1", undefined, "F0CHART This week"]]), { timeout: 8_000 });
+  // The answer comes as well, before the file or after it: the file waits for its bytes.
+  await vi.waitFor(() => expect(messages.map((m) => m.text)).toEqual(expect.arrayContaining(["Re: the chart", expect.stringContaining("Re: the chart here")])), { timeout: 8_000 });
+  expect(uploaded).toEqual(["chart", "chart"]);
+}, 40_000);
+
+it("says once in a thread that there are no credits, until a turn runs there", async () => {
+  const w = await world();
+  await w.refuse({ credits: true });
+  const line = { by: ONE, channel: "C1", under: 1, text: "no OpenComputer credits left" };
+  const off = (n: number) => vi.waitFor(() => expect(eyes).toContain(`off ${at(n)}`), { timeout: 5_000 });
+  await w.say(1, `<@${ONE.user}> what shipped?`);
+  await w.shown(line);
+  await w.say(2, `<@${ONE.user}> hello?`, { thread: 1 });
+  await off(2);
+  await w.shown(line);
+  await w.refuse({});
+  await w.say(3, `<@${ONE.user}> and now?`, { thread: 1 });
+  const answer = { ...line, text: "Re: and now?" };
+  await w.shown(line, answer);
+  // It ran, so the next time is news.
+  await off(3);
+  await w.refuse({ credits: true });
+  await w.say(4, `<@${ONE.user}> again`, { thread: 1 });
+  await w.shown(line, answer, line);
+}, 40_000);
+
+it("keeps a notice owed while its writer is claimed and not opened, and says it by the writer once it is", async () => {
+  const w = await world();
+  const open = ThreadWriterDurableObject.prototype.open;
+  let opens = true;
+  vi.spyOn(ThreadWriterDurableObject.prototype, "open").mockImplementation(function (this: ThreadWriterDurableObject, input) {
+    return opens ? open.call(this, input) : Promise.reject(new Error("not yet"));
+  });
+  opens = false;
+  await w.say(1, "hello", { channel: "D1" });
+  await vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM writer WHERE id IS NOT NULL"))).toHaveLength(1), { timeout: 8_000 });
+  await w.refuse({ credits: true });
+  await w.say(2, "directly", { channel: "D1" });
+  // Neither dropped nor sent past the writer.
+  await vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT 1 FROM _owed WHERE call = 'botNotice' AND tries > 0"))).toHaveLength(1), { timeout: 8_000 });
+  expect(messages.some((m) => m.text.includes("no OpenComputer credits left"))).toBe(false);
+  expect(logged.some((line) => line.includes("slack.bot_notice_refused"))).toBe(false);
 }, 40_000);

@@ -25,6 +25,7 @@ import { PERSON_SUBTYPES, slackApi, type SlackResult, slackTokenDead, slackUnans
 import { conversationId, type OrgRpc, type SlackMessage, slackKey } from "../org/contract.js";
 import type { BotAppsAt } from "./bot-apps.js";
 import { gone, HEARD_MS, type Hint, type InSlack, type Notice, outOfTime, oweEyes, oweNotice, TOLD_MS, tokenOf } from "./bot-events.js";
+import { readers } from "./bot-readers.js";
 import { above, ABOVE_MAX, byAnApp, type Copy, isSaid, turnText } from "./bot-said.js";
 import { marks } from "./marks.js";
 import type { Names } from "./names.js";
@@ -123,7 +124,11 @@ export async function readHeard(at: BotAppsAt, hint: Hint, to: Takes): Promise<v
     if (!isAsRead(at.sql, attempt, app)) return;
     const answer = await to.take({ user: said.user, member }, { ...place, bot: app.bot, text, id: await turnIdFor(session, ts), ...(direct && inThread ? { root: said.thread } : {}) });
     // Its id is of this message alone: a conflict is the same one, taken before with a name or a reply told otherwise.
-    if (answer.ok || answer.code === "idempotency_conflict") return settle("taken");
+    if (answer.ok) {
+      const { sessionId, readBy } = answer;
+      return settle("taken", (sql) => readers(sql, sessionId, { ...readBy, member, channel }));
+    }
+    if (answer.code === "idempotency_conflict") return settle("taken");
     if ((answer.status ?? 0) >= 500) throw new Error(`takeFromSlack: ${answer.code}`);
     // Out of the audience since it was asked, it is told so like anyone.
     closed = answer.reason ?? answer.code;
@@ -140,7 +145,9 @@ function offered(sql: Sql, session: string, { attempt, channel, ts, signed }: Hi
   const now = Date.now();
   return sql.transaction(() => {
     const was = sql.exec<{ offered: string; read_to: string | null }>("SELECT offered, read_to FROM bot_place WHERE session_id = ?", session)[0];
-    sql.exec("DELETE FROM bot_place WHERE at < ? AND session_id != ?", now - PLACE_MS, session);
+    const old = [now - PLACE_MS, session];
+    sql.exec("DELETE FROM marks WHERE thread_key IN (SELECT session_id FROM bot_place WHERE at < ? AND session_id != ?)", ...old);
+    sql.exec("DELETE FROM bot_place WHERE at < ? AND session_id != ?", ...old);
     sql.exec("INSERT INTO bot_place (session_id, attempt, channel, offered, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET attempt = excluded.attempt, offered = excluded.offered, at = excluded.at", session, attempt, channel, ts, now);
     // Tried again, its turn may have begun since, and taken 👀 off.
     if (was?.offered !== ts) {
@@ -273,10 +280,10 @@ function settled(sql: Sql, hint: Hint, app: InSlack, reason: string, given: stri
 }
 
 /** Owes a line, unless it was said there. `group`: the lines it goes in order with. */
-export function tell(sql: Sql, notice: Omit<Notice, "until">, group = notice.place): void {
+export function tell(sql: Sql, notice: Omit<Notice, "until">, { group = notice.place, ...how }: { group?: string; at?: number; lasts?: number } = {}): void {
   const { attempt, place } = notice;
   const now = Date.now();
   sql.exec("DELETE FROM bot_notices WHERE at < ?", now - TOLD_MS);
   if (!sql.exec("INSERT OR IGNORE INTO bot_notices (attempt, place, at) VALUES (?, ?, ?) RETURNING place", attempt, place, now).length) return;
-  oweNotice(sql, group, notice);
+  oweNotice(sql, group, notice, how);
 }

@@ -454,6 +454,13 @@ export interface OrgExportTooLarge {
 
 export type BotSlackAct = "read" | "add" | "remove";
 
+export interface TakenFromSlack {
+  sessionId: string;
+  made: boolean;
+  /** Who reads what is said to the bot beside who is there: its owner. `bot`: its name. */
+  readBy: { bot: string | null; owner: string; name: string | null };
+}
+
 /** A message someone wrote to a published bot in Slack. `id`: its turn's, which follows from the message, so that Slack's second delivery is the same turn. */
 export interface SlackMessage extends SpokenAt {
   bot: string;
@@ -544,7 +551,7 @@ export interface OrgRpc {
    * Takes a message from Slack into the conversation it is in, made if there is none (design 031 6.2). `p`: the member who wrote it.
    * Refused for each message whose writer may not talk to the bot (`not_in_audience`), or when the bot takes none.
    */
-  takeFromSlack(p: Principal, m: SlackMessage): Promise<Reply<{ sessionId: string; made: boolean }>>;
+  takeFromSlack(p: Principal, m: SlackMessage): Promise<Reply<TakenFromSlack>>;
   /** The Slack actor only: why the bot takes no message of this member's now, null where it does; `member` null for a Slack user linked to none. */
   closedTo(bot: string, member: string | null): Promise<Closed | null>;
   /** Every write of the bots API, under one `Idempotency-Key` rule. */

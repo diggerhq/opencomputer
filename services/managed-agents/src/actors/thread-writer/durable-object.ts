@@ -196,17 +196,21 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
   async post(input: ThreadPost): ReturnType<ThreadWriterRpc["post"]> {
     this.stored();
     if (retired(this.sql)) return "gone";
-    const wrong = misplaced(read(this.sql), input);
+    const state = read(this.sql);
+    // Claimed, and its `open` is still owed: it has no place to compare with yet, which is not a refusal. The caller asks again.
+    if (!state && input.thread.bot !== undefined) throw new Error("the writer has no place yet");
+    const wrong = misplaced(state, input);
     if (wrong) {
       this.emit("thread.post_refused", { method: input.method, code: wrong }, "warn");
       return "refused";
     }
-    if (!took(this.sql, input)) {
+    const before = took(this.sql, input);
+    if (!before) {
       if (read(this.sql)?.holder !== "platform") return "not_holder";
       owePost(this.sql, input);
     }
     this.ctx.waitUntil(this.sendOwed());
-    return "taken";
+    return before ?? "taken";
   }
 
   async city(): Promise<string | null> {

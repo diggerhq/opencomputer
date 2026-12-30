@@ -148,6 +148,18 @@ export interface SenderOptions {
  */
 const NO_THREAD = "invalid_thread_ts";
 
+/** The largest file Slack takes: the runner's limit (send-file-deliver.ts). */
+const SLACK_FILE_MAX = 1_000_000_000;
+const TOO_LARGE = "too_large";
+/** In place of Slack's id of a bot's file that did not get there, with why. Slack's begin with F. */
+const UNSENT = "unsent:";
+
+/** What a bot's thread shows for a file that could not be sent. Its name is the agent's, so nothing in it can name a person or a channel. */
+const unsent = (name: string, code: string): string => {
+  const plain = name.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return code === TOO_LARGE ? `“${plain}” is too large for Slack.` : `“${plain}” could not be sent to Slack.`;
+};
+
 /** Send the fold's calls to the thread. `where`: a bot's place says it for each call (asked.ts); without it every one goes in the thread. */
 export function sender({ dispatch, slack, thread, session, generation, stored, lost }: SenderOptions): (call: Call, where?: Where) => Promise<Outcome> {
   /** Count what was said of the session's status and shown in its bar: only the latest is worth repeating. */
@@ -162,9 +174,26 @@ export function sender({ dispatch, slack, thread, session, generation, stored, l
     const place = { channel: thread.channel, ...(at.threadTs === undefined ? {} : { threadTs: at.threadTs }) };
     if (call.to === "file") {
       const { file } = call;
-      if (call.op === "upload") return dispatch.apart(slack.upload(file, () => stored(file.attachment.id)), generation);
+      const upload = () => dispatch.apart(slack.upload(file, () => stored(file.attachment.id)), generation);
       // By the attachment and not Slack's id: a session taken up again may have uploaded it anew.
-      return dispatch.create(keyed(`file.${file.attachment.id}`), fileCalls(file, place, call.slack)[1], generation);
+      const key = keyed(`file.${file.attachment.id}`);
+      const share = (id: string) => dispatch.create(key, fileCalls(file, place, id)[1], generation);
+      if (thread.bot === undefined) return call.op === "upload" ? upload() : share(call.slack);
+      if (call.op === "upload") {
+        // Said to be uploaded all the same, so that the fold asks for it where it belongs, and the line goes there.
+        const failed = (code: string): Outcome => ({ type: "done", id: UNSENT + code });
+        if (file.attachment.bytes > SLACK_FILE_MAX) return Promise.resolve(failed(TOO_LARGE));
+        return upload().then((outcome) => (outcome.type === "failed" ? failed(outcome.code) : outcome));
+      }
+      const instead = async (code: string): Promise<Outcome> => {
+        const line = `${key}.unsent`;
+        const said = await dispatch.create(line, named(noteCall(place, unsent(file.attachment.name, code)), line), generation);
+        // Of a line that failed too the fold tells the log itself.
+        if (said.type === "done") await lost(key, { what: "file", code, ref: file.attachment.id });
+        return said;
+      };
+      if (call.slack.startsWith(UNSENT)) return instead(call.slack.slice(UNSENT.length));
+      return share(call.slack).then((outcome) => (outcome.type === "failed" ? instead(outcome.code) : outcome));
     }
     if (call.to === "channel") {
       const mine = ++bars;

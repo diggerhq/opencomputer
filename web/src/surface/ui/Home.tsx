@@ -22,6 +22,7 @@ import { NeedAsk } from './NeedAsk'
 import { COMPOSER, IN, MEASURE } from './pane-classes'
 import { SettingsPickers } from './SettingsPickers'
 import { StartAs } from './StartAs'
+import { StartVisibility } from './StartVisibility'
 import { BOT_PLACEHOLDER, tellPlaceholder } from './start-thread'
 
 // Home (design 026 4.2): what waits for the person as small rows, and at the foot the box, placed
@@ -168,6 +169,7 @@ function Box() {
             {!target && (
               <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
             )}
+            {!target && !bot && <StartVisibility />}
           </div>
         }
       />

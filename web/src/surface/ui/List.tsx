@@ -14,7 +14,7 @@ import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { PHONE } from '../phone/use-phone'
 import { isUnfinished, publishedAs } from '../store/bot-calls'
-import { nameOf, pinsOf, scheduledView, threadsOf, threadView, underView, type ListView, type ThreadView } from '../store/views'
+import { nameOf, pinsOf, scheduledView, teamView, threadsOf, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
 import { Hint } from './Acts'
@@ -460,6 +460,35 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
 
 // A thread in a fold (Earlier, Done, finished): its name and when. Its title
 // stands on the column of the fold's label, its mark in the column before it.
+// A teammate's thread in Team (work 221): quiet, with whose it is in place of a mark, as it is theirs to answer.
+function MateRow({ t }: { t: ThreadView }) {
+  const surface = useSurface()
+  const sel = useS((s) => s.loc.thread === t.id)
+  const owner = t.session.owner
+  const who = owner.name || owner.email || 'A teammate'
+  const initials = who.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join('')
+  return (
+    <Pressable
+      className={cn(ROW, 'text-muted-foreground h-7 phone:h-11')}
+      style={{ paddingLeft: markAt(1) }}
+      data-nav={`thread:${t.id}`}
+      data-sel={sel || undefined}
+      onClick={() => surface.openThread(t.id)}
+    >
+      <span
+        title={who}
+        className="bg-muted text-faint -ml-0.5 flex size-4 shrink-0 items-center justify-center rounded-full text-3xs font-medium"
+      >
+        {initials}
+      </span>
+      <span className="min-w-0 flex-1 truncate" onPointerEnter={whole}>
+        {t.title}
+      </span>
+      <span className={WH}>{when(t.session.lastActiveAt)}</span>
+    </Pressable>
+  )
+}
+
 function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: number; guides?: number; on?: number }) {
   const surface = useSurface()
   const name = useRowName(t)
@@ -531,14 +560,40 @@ function BotsLabel({ none }: { none: boolean }) {
 
 const PinnedLabel = () => <div className={SEC}>Pinned</div>
 
-function ThreadsLabel() {
+function ThreadsLabel({ flip }: { flip: boolean }) {
   const surface = useSurface()
   // Dropped here, a thread goes out to the top.
   const drop = useDrop(null, (sid) => surface.place(sid, null))
   return (
-    <div className={cn(SEC, 'rounded-md', drop.over && 'bg-row-selected')} {...drop.props}>
-      Threads
+    <div className={cn(SEC, 'flex items-center rounded-md', drop.over && 'bg-row-selected')} {...drop.props}>
+      <span className="flex-1">Threads</span>
+      {flip && <ListFlip />}
     </div>
+  )
+}
+
+// Mine is the person's own threads; Team adds teammates' threads below them (work 221). Kept per device.
+function ListFlip() {
+  const surface = useSurface()
+  const mode = useS((s) => s.listMode)
+  const opt = (m: 'mine' | 'team', label: string) => (
+    <Pressable
+      type="button"
+      aria-pressed={mode === m}
+      className={cn(
+        'rounded px-1.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        mode === m ? 'bg-row-selected text-strong' : 'hover:text-muted-foreground',
+      )}
+      onClick={() => surface.setListMode(m)}
+    >
+      {label}
+    </Pressable>
+  )
+  return (
+    <span className="-my-0.5 flex gap-0.5" role="group" aria-label="Show">
+      {opt('mine', 'Mine')}
+      {opt('team', 'Team')}
+    </span>
   )
 }
 
@@ -565,7 +620,7 @@ function Scheduled({ n }: { n: number }) {
 type Row =
   | { kind: 'bots'; key: string; none: boolean }
   | { kind: 'pinned'; key: string }
-  | { kind: 'threads'; key: string }
+  | { kind: 'threads'; key: string; flip: boolean }
   | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; apart: boolean; dim?: boolean }
   | { kind: 'kid'; key: string; t: ThreadView; kids: boolean }
   | { kind: 'finished'; key: string; parent: string; n: number; depth: number; open: boolean }
@@ -574,6 +629,8 @@ type Row =
   | { kind: 'more'; key: string; n: number; what: 'earlier' | 'done' }
   | { kind: 'gap'; key: string }
   | { kind: 'scheduled'; key: string; n: number }
+  | { kind: 'team'; key: string; none: boolean }
+  | { kind: 'mate'; key: string; t: ThreadView }
 
 type Shown = {
   rows: Rows
@@ -585,6 +642,7 @@ type Shown = {
   doneOpen: boolean
   more: unknown
   doneNext: unknown
+  team: boolean
 }
 
 function rowsOf(list: ListView, s: Shown): Row[] {
@@ -617,8 +675,14 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   if (list.pinned.length) rows.push({ kind: 'pinned', key: 'sec:pinned' })
   for (const t of list.pinned) top(t, !t.thing)
   const threads = threadsOf(list)
-  if (threads.length) rows.push({ kind: 'threads', key: 'sec:threads' })
+  // The Mine/Team flip is on the Threads label, there with no thread of one's own too, so Team can be found.
+  rows.push({ kind: 'threads', key: 'sec:threads', flip: true })
   for (const t of threads) top(t, !t.thing)
+  if (s.team) {
+    const mates = teamView(s.rows, s.me)
+    rows.push({ kind: 'team', key: 'sec:team', none: !mates.length })
+    for (const t of mates) rows.push({ kind: 'mate', key: `m:${t.id}`, t })
+  }
   rows.push({ kind: 'gap', key: 'gap:scheduled' }, { kind: 'scheduled', key: 'scheduled', n: scheduledView(s.rows, s.me).length })
   if (list.earlier.length + list.earlierMore + list.done.length + list.doneMore) rows.push({ kind: 'gap', key: 'gap' })
   const earlier = list.earlier.length + list.earlierMore
@@ -657,6 +721,8 @@ function sizeOf(r: Row): number {
     case 'pinned':
     case 'threads':
       return 36
+    case 'team':
+      return r.none ? 60 : 36
     case 'bots':
       return r.none ? 60 : 36
     case 'gap':
@@ -729,6 +795,7 @@ export function List() {
     doneOpen: useS((s) => s.doneOpen),
     more: useS((s) => s.earlierNext),
     doneNext: useS((s) => s.doneNext),
+    team: useS((s) => s.listMode === 'team'),
   }
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
@@ -786,7 +853,7 @@ export function List() {
       case 'pinned':
         return <PinnedLabel />
       case 'threads':
-        return <ThreadsLabel />
+        return <ThreadsLabel flip={r.flip} />
       case 'gap':
         return <div className="h-2.5" />
       case 'top':
@@ -797,6 +864,15 @@ export function List() {
         )
       case 'kid':
         return <KidRow t={r.t} kids={r.kids} on={on} />
+      case 'team':
+        return (
+          <>
+            <div className={SEC}>Team</div>
+            {r.none && <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">Threads your teammates share show here.</p>}
+          </>
+        )
+      case 'mate':
+        return <MateRow t={r.t} />
       case 'old':
         return <OldRow t={r.t} depth={r.depth} guides={r.guides} on={on} />
       case 'finished':

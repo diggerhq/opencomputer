@@ -956,9 +956,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   // ---- writes ---------------------------------------------------------------------------------
 
   async append(identity: SessionLogIdentity, epoch: number, events: ApiEvent[]): Promise<AppendResult> {
+    const enteredAt = Date.now();
     return this.exclusive(() => {
       this.claim(identity);
-      return this.store(epoch, events);
+      return this.store(epoch, events, { enteredAt, beganAt: Date.now() });
     });
   }
 
@@ -971,6 +972,23 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       if (input.epoch !== m.logEpoch + 1) return { ok: false, reason: "stale_epoch", logEpoch: m.logEpoch, ack: m.ack };
       const result = await this.store(input.epoch, this.recoveryEvents(input));
       return result.ok ? { ...result, tail: await this.tailOf() } : result;
+    });
+  }
+
+  /** Read only the committed creation event. A missing origin or an old/incomplete log proves nothing. */
+  async slackJournal(identity: SessionLogIdentity) {
+    return this.exclusive(async () => {
+      const m = this.meta;
+      if (m.organizationId !== identity.organizationId || m.sessionId !== identity.sessionId || m.ack < 1) return null;
+      const rows = this.sql.exec<EventRow>("SELECT * FROM events WHERE seq = 1 AND type = 'session.created'").toArray();
+      if (!rows.length) return null;
+      const first = (await this.inflate(rows)).events[0]!;
+      const origin = obj(obj(first.data).origin);
+      const { teamId, channelId, threadTs } = obj(origin.slack);
+      const createdAt = Date.parse(first.createdAt);
+      if (origin.type !== "slack" || !Number.isFinite(createdAt) || typeof teamId !== "string" || typeof channelId !== "string" || typeof threadTs !== "string") return null;
+      if (!teamId || !channelId || !threadTs || [teamId, channelId, threadTs].some((s) => s.includes(":"))) return null;
+      return { teamId, channelId, threadTs, createdAt, epoch: m.logEpoch, ack: m.ack };
     });
   }
 
@@ -1071,7 +1089,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   }
 
   /** The append core; runs inside `exclusive`. */
-  private async store(epoch: number, events: ApiEvent[]): Promise<AppendResult> {
+  private async store(epoch: number, events: ApiEvent[], stamps?: { enteredAt: number; beganAt: number }): Promise<AppendResult> {
     const began = performance.now();
     const m = this.meta;
     if (epoch < m.logEpoch) return { ok: false, reason: "stale_epoch", logEpoch: m.logEpoch, ack: m.ack };
@@ -1227,6 +1245,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       refoldMs,
       spillsDue: this.blobs ? rows.filter((r) => r.spill !== null).length : 0,
       storageBytes,
+      ...stamps,
     };
     return { ok: true, ack: this.meta.ack, summary: this.meta.summary, stats };
   }

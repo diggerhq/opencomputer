@@ -386,6 +386,15 @@ describe("what a message from Slack is answered under", () => {
     ]));
   });
 
+  it("tells Slack who can read it: the bot, its owner and their display name, never an email", async () => {
+    const { wrote, BOT, store } = await slackWorld();
+    await store((sql) => sql.exec("UPDATE session SET title = 'Docs', owner_name = 'Ana Lopez', owner_email = 'ana@example.com' WHERE id = ?", BOT));
+    expect((await wrote(BEN!)).readBy).toEqual({ bot: "Docs", owner: ANA, name: "Ana Lopez" });
+    // One whose name is not known is not called by their address.
+    await store((sql) => sql.exec("UPDATE session SET owner_name = NULL"));
+    expect((await wrote(BEN!)).readBy).toEqual({ bot: "Docs", owner: ANA, name: null });
+  });
+
   it("is refused in a channel, whose thread is the root, and when it is no message's; under one id it is the message's own", async () => {
     const { wrote } = await slackWorld();
     expect(await wrote(BEN!, { root: "10.1" })).toMatchObject({ ok: false, code: "invalid_request", field: "root" });
@@ -441,7 +450,7 @@ describe("a published bot's conversation in a Slack channel's thread", () => {
     const { BOT, store, wrote, writers, call } = await slackWorld();
     const id = "tn_0123456789ab";
     const sid = (await wrote(BEN!, { id })).sessionId as string;
-    expect(await wrote(BEN!, { id })).toEqual({ ok: true, sessionId: sid, made: false });
+    expect(await wrote(BEN!, { id })).toMatchObject({ ok: true, sessionId: sid, made: false });
     for (const other of [() => wrote(CAT!, { id }), () => wrote(CAT!, { id, text: `From ${BEN}` }), () => wrote(BEN!, { id, text: "Else" }), () => wrote(BEN!, { id, thread: "200.2" })])
       expect(await other()).toMatchObject({ ok: false, code: "idempotency_conflict" });
     expect(await writers(sid)).toEqual(["user:usr_b"]);

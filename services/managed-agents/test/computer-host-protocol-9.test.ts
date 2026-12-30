@@ -2,6 +2,7 @@ import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:te
 import { describe, expect, it } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
+import { slackSessionIdNow } from "../src/ids/slack-ids.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
 import { openFilePass } from "../src/slack-api/file-pass.js";
@@ -33,7 +34,7 @@ const ID = "cs_00000000000000000000000001";
 const keyOf = (org: string) => `T${org}:C1:1.2`;
 
 /** An organization's Computer with one Slack thread's session, whose id is not its key's hash, and one message waiting. */
-async function computer(org: string) {
+async function computer(org: string, sessionId = ID) {
   const stub = (env as unknown as { COMPUTERS: DurableObjectNamespace<ComputerDurableObject> }).COMPUTERS.getByName(org);
   await linkSlack(stub, org, { teamId: `T${org}`, teamName: "Nine", botUserId: "UBOT", botToken: "xoxb-nine" });
   const fakes = { entries: [] as InboxEntry[], delivered: [] as { id: string; outcome: DeliveredOutcome }[], wakes: 0 };
@@ -57,16 +58,16 @@ async function computer(org: string) {
   const settings = { model: null, effort: null, mode: "auto", speed: null };
   await stub.start({
     session: {
-      id: ID, title: "A thread", status: "idle", archived: false, owner: { id: `slack:T${org}:U1`, name: "Ada", email: null },
+      id: sessionId, title: "A thread", status: "idle", archived: false, owner: { id: `slack:T${org}:U1`, name: "Ada", email: null },
       origin: { type: "slack", client: null, slack: { teamId: `T${org}`, channelId: "C1", channelName: null, threadTs: "1.2", url: "https://slack.test/t" } },
       settings, metadata: {}, machine: org, role: null, createdAt: now, lastActiveAt: now,
     },
     settings, role: null, bot: null,
   } as never);
-  expect(await inside(stub, (instance) => instance.api.row(ID).key)).toBe(keyOf(org));
+  expect(await inside(stub, (instance) => instance.api.row(sessionId).key)).toBe(keyOf(org));
   const waiting = (id: string) =>
     (fakes.entries = [{ id, kind: "turn", body: { input: "go", turnId: `turn_${id}` }, by: "user:usr_1", actor: { subject: "usr_1", kind: "member", via: "api", admin: false }, trace: "req_1", at: Date.now(), surfaceId: null }]);
-  return { stub, fakes, waiting, status: () => inside(stub, (instance) => instance.api.row(ID).status as string) };
+  return { stub, fakes, waiting, status: () => inside(stub, (instance) => instance.api.row(sessionId).status as string) };
 }
 
 /** A fake host: `hello` at `protocol`, answering each start and api frame. */
@@ -90,6 +91,89 @@ async function host(org: string, protocol: number, hello: Record<string, unknown
 }
 
 describe("a host at protocol 9", () => {
+  it("refuses a replaced Slack journal once on hello, never a miss or a host without support", async () => {
+    const org = "nine-retired";
+    const successor = slackSessionIdNow(keyOf(org));
+    const old = "cs_1111111111111111";
+    const { stub } = await computer(org, successor);
+    const reads: string[] = [];
+    const said: string[] = [];
+    await inside(stub, (instance) => {
+      const telemetry = (instance.api as unknown as { deps: { telemetry: { recovery(kind: string, fields: { sessionId?: string; reason?: string }): void } } }).deps.telemetry;
+      const recovery = telemetry.recovery.bind(telemetry);
+      telemetry.recovery = (kind, fields) => {
+        if (kind.startsWith("journal_")) said.push(`${fields.sessionId} ${kind} ${fields.reason ?? ""}`.trim());
+        recovery(kind as never, fields);
+      };
+      const log = instance.actors.log;
+      instance.actors.log = (id: string) => ({
+        ...log(id),
+        slackJournal: async () => {
+          reads.push(id);
+          if (id === "cs_2222222222222222") return null;
+          return { teamId: `T${org}`, channelId: "C1", threadTs: id === "cs_3333333333333333" ? "1.3" : "1.2",
+            epoch: 1, ack: 5, createdAt: id === successor ? 2 : id === "cs_4444444444444444" ? 3 : 1 };
+        },
+      });
+    });
+    const journal = { sessionId: old, epoch: 1, lastSeq: 8 };
+    const journals = [
+      { ...journal, sessionId: "cs_2222222222222222" }, // missing origin
+      { ...journal, sessionId: "cs_3333333333333333" }, // a thread no row here holds
+      { ...journal, sessionId: "cs_4444444444444444" }, // newer than the row
+      { ...journal, sessionId: "cs_5555555555555555", epoch: 2 },
+      { ...journal, sessionId: "cs_6666666666666666", lastSeq: 4 },
+      journal, journal,
+    ];
+    const before = await host(org, 9, { journals });
+    await before.heard("welcome");
+    const after = await host(org, 9, { journals, features: ["journal-retired"] });
+    await after.heard("journal-retired", 2);
+    expect(before.frames.some((f) => f.t === "journal-retired")).toBe(false);
+    expect(reads.filter((id) => id === old)).toHaveLength(1);
+    expect(after.frames.filter((f) => f.t === "journal-retired" || f.t === "journal-ack")).toEqual([
+      { t: "journal-retired", ...journal, sessionId: "cs_3333333333333333", unstoredTail: 3 },
+      { t: "journal-retired", ...journal, unstoredTail: 3 },
+    ]);
+    // Every journal kept says why, every refusal by which proof (a host without support is not asked at all).
+    expect(said.sort()).toEqual([
+      `${old} journal_retired successor`,
+      "cs_2222222222222222 journal_kept no_origin",
+      "cs_3333333333333333 journal_retired no_row",
+      "cs_4444444444444444 journal_kept successor_differs",
+      "cs_5555555555555555 journal_kept log_differs",
+      "cs_6666666666666666 journal_kept log_differs",
+    ].sort());
+    after.socket.close();
+  });
+
+  it("refuses a Slack journal whose thread's row has another id that is not today's, only when that session is the later one", async () => {
+    const org = "nine-renamed";
+    const holder = "cs_9999999999999999";
+    const { stub } = await computer(org, holder);
+    const said: string[] = [];
+    await inside(stub, (instance) => {
+      const telemetry = (instance.api as unknown as { deps: { telemetry: { recovery(kind: string, fields: { sessionId?: string; reason?: string }): void } } }).deps.telemetry;
+      const recovery = telemetry.recovery.bind(telemetry);
+      telemetry.recovery = (kind, fields) => {
+        if (kind.startsWith("journal_")) said.push(`${fields.sessionId} ${kind} ${fields.reason ?? ""}`.trim());
+        recovery(kind as never, fields);
+      };
+      const log = instance.actors.log;
+      instance.actors.log = (id: string) => ({
+        ...log(id),
+        slackJournal: async () => ({ teamId: `T${org}`, channelId: "C1", threadTs: "1.2", epoch: 1, ack: 8, createdAt: id === holder ? 2 : id === "cs_4444444444444444" ? 3 : 1 }),
+      });
+    });
+    const journal = { sessionId: "cs_1111111111111111", epoch: 1, lastSeq: 8 };
+    // The row's own journal is never asked about: it has a row.
+    const h = await host(org, 9, { journals: [{ ...journal, sessionId: "cs_4444444444444444" }, { ...journal, sessionId: holder }, journal], features: ["journal-retired"] });
+    await h.heard("journal-retired");
+    expect(h.frames.filter((f) => f.t === "journal-retired")).toEqual([{ t: "journal-retired", ...journal, unstoredTail: 0 }]);
+    expect(said.sort()).toEqual(["cs_1111111111111111 journal_retired other", "cs_4444444444444444 journal_kept successor_differs"]);
+    h.socket.close();
+  });
+
   it("runs a Slack thread's turn by the session's id alone, and its reports are taken by it", async () => {
     const org = "nine-turn";
     const { stub, fakes, waiting, status } = await computer(org);

@@ -1245,14 +1245,19 @@ export class ComputerSessionsApi {
     // review r3 P1-1): answered as a stale batch is, rate-limited. At the log's epoch it is nothing.
     // The epoch is the SessionLog's (spec 40.10): read there, never kept here.
     let sent = received;
+    let sentAt = 0;
+    let sessionsOut = 0;
     const send = () => {
+      // The other sessions of this Computer with an append out now (telemetry: is the Computer what they share).
+      for (const [id, c] of this.chains) if (id !== sessionId && c.out > 0) sessionsOut++;
       chain.out++;
       sent = performance.now();
+      sentAt = Date.now();
       return new Promise<AppendResult | Awaited<ReturnType<SessionLogRpc["epochTail"]>>>((resolve) =>
         resolve(events.length ? log.append(this.identity(sessionId), epoch, events) : log.epochTail(this.identity(sessionId))),
       ).then(
-        (value) => ({ value, at: performance.now() }),
-        (error: unknown) => ({ error, at: performance.now() }),
+        (value) => ({ value, at: performance.now(), wall: Date.now() }),
+        (error: unknown) => ({ error, at: performance.now(), wall: Date.now() }),
       );
     };
     // At most `JOURNAL_OUT_MOST` out; one past that waits for its turn, and so does every one behind it, or it
@@ -1287,6 +1292,9 @@ export class ComputerSessionsApi {
         preMs: sent - received,
         postMs: acked - ran,
         ...(result.ok ? { ackMs: acked - received } : {}),
+        sentAt,
+        answeredAt: answer.wall,
+        sessionsOut,
         result,
       });
     };
@@ -1371,18 +1379,61 @@ export class ComputerSessionsApi {
    * After the welcome: the epoch of every journal the log is ahead of (before anything else for it),
    * the relay's access lists, and a look at writers lost while the host was away.
    */
-  onHello(journals: CalvinJournalReport[] = []): void {
+  onHello(journals: CalvinJournalReport[] = [], refuse?: (frame: Extract<CalvinGatewayToHost, { t: "journal-retired" }>) => boolean): void {
+    const missing = new Set<string>();
     this.deps.telemetry?.hostBack();
     if (!this.v4Host()) return;
     for (const j of Array.isArray(journals) ? journals : []) {
       if (!j || typeof j.sessionId !== "string" || !Number.isInteger(j.epoch)) continue;
       // A recovery in flight sends `epoch` itself once it commits (the host is connected by then).
       if (this.epochSends.has(j.sessionId)) continue;
-      if (!this.hasRow(j.sessionId)) continue;
+      if (!this.hasRow(j.sessionId)) {
+        // Only unknown journals pay for proof, off the welcome and dispatch paths.
+        if (refuse && missing.size < 32 && !missing.has(j.sessionId) && isSessionId(j.sessionId) && j.epoch > 0 && Number.isSafeInteger(j.lastSeq) && j.lastSeq > 0) {
+          missing.add(j.sessionId);
+          this.deps.waitUntil(this.checkRetirement(j, refuse));
+        }
+        continue;
+      }
       this.helloEpoch(j.sessionId, j.epoch, Number.isInteger(j.lastSeq) ? j.lastSeq : 0);
     }
     this.helloOwed();
     if (this.activeCount() > 0) this.deps.waitUntil(this.deps.scheduleRecover(this.now() + RECOVER_AFTER_MS));
+  }
+
+  /**
+   * Before tracks a Slack thread could have a different session id. The journal of such an id is retired when no row
+   * here can run it: none has the id, and the thread's row is another session's (`successor`: the id Slack gives the
+   * thread now; `other`: any other, created later for the same thread) or there is none (`no_row`). An id comes back
+   * only by `start`, which the Org owes once, when it makes the session, and it makes no id twice; were it to, the
+   * start's first frame opens the mirror on the host, which forgets the refusal. Stored state decides, read again after
+   * the last RPC. Anything short of that keeps the journal (the host retries as before) and says why.
+   */
+  private async checkRetirement({ sessionId, epoch, lastSeq }: CalvinJournalReport, refuse: (frame: Extract<CalvinGatewayToHost, { t: "journal-retired" }>) => boolean) {
+    const r = await this.retirementOf(sessionId, epoch, lastSeq).catch(() => "error" as const);
+    if (typeof r === "string") return this.deps.telemetry?.recovery("journal_kept", { sessionId, reason: r, data: { epoch } });
+    if (refuse({ t: "journal-retired", sessionId, epoch, lastSeq, unstoredTail: r.unstoredTail })) {
+      this.deps.telemetry?.recovery("journal_retired", { sessionId, reason: r.proof, data: { epoch, unstored_tail: r.unstoredTail } });
+    }
+  }
+
+  /** Why the journal is not proven retired, or the proof and how many of its events the log never stored. */
+  private async retirementOf(sessionId: string, epoch: number, lastSeq: number) {
+    const old = await this.log(sessionId).slackJournal(this.identity(sessionId));
+    if (!old) return "no_origin";
+    if (old.epoch !== epoch || old.ack > lastSeq) return "log_differs";
+    const key = sessionKey(old.teamId, old.channelId, old.threadTs);
+    const successor = slackSessionIdNow(key);
+    if (successor === sessionId) return "canonical";
+    const unstoredTail = lastSeq - old.ack;
+    const holder = this.rowByKey(key)?.sessionId;
+    // No await since the log's answer: the rows are as read.
+    if (holder === undefined) return this.hasRow(sessionId) ? "row_changed" : { proof: "no_row", unstoredTail };
+    const next = await this.log(holder).slackJournal(this.identity(holder));
+    if (!next || next.createdAt <= old.createdAt || sessionKey(next.teamId, next.channelId, next.threadTs) !== key) return "successor_differs";
+    const row = this.rowByKey(key);
+    if (!row || row.sessionId !== holder || row.bot || row.originType !== "slack" || this.hasRow(sessionId)) return "row_changed";
+    return { proof: holder === successor ? "successor" : "other", unstoredTail };
   }
 
   /**

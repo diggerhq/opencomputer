@@ -106,6 +106,8 @@ export interface SlackRpc extends ThreadWriterBinder {
   startBotApp(p: Principal, ask: { bot: string; name: string; configurationToken: string; retryKey?: string }): Promise<Reply<{ slack: BotSlack; made: boolean }>>;
   /** Out of Slack too. `slack_unavailable`: Slack may do it later, and it is still there. `left`: Slack will not, and it is forgotten here. */
   dropBotApp(p: Principal, bot: string): Promise<Reply<{ left?: LeftInSlack }>>;
+  /** Org only, owed: the bot asks its owner for something. Told once, in the bot's direct message with them; nothing where its app or the owner is not in Slack. */
+  askOwner(p: Principal, ask: { bot: string; owner: string; needId: string; what: string }): Promise<void>;
   /** Slack's Allow page came back to the bot's owner, by a link that had seen `returns` of them. */
   installBotApp(p: Principal, attempt: string, returns: number, back: InstallReturn): Promise<InstallOutcome>;
   /** What Slack sent to the attempt's address, not verified yet: the app's signing secret does not leave this object. Safe to repeat. */

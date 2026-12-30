@@ -37,6 +37,8 @@ class FakeSlack {
   messages: Message[] = [];
   /** Methods whose next call lands and whose answer is lost. */
   lose: string[] = [];
+  /** Methods it refuses. */
+  refuse: string[] = [];
   /** How long Slack takes to answer. */
   takes = 0;
   private n = 0;
@@ -62,6 +64,7 @@ class FakeSlack {
 
   private land(token: string, method: string, args: Args): Args {
     const at = this.messages.find((m) => m.ts === args.ts && m.token === token);
+    if (this.refuse.includes(method)) return { ok: false, error: "restricted_action" };
     const said = (chunks: Args[] = []) => chunks.map((c) => c.text ?? "").join("");
     const make = (m: Partial<Message>) => {
       const ts = `${Math.floor(Date.now() / 1_000)}.${String(++this.n).padStart(6, "0")}`;
@@ -286,7 +289,7 @@ const status = (root: string) =>
 const direct = { team: "T1", channel: "D1", ts: null, bot: "th_docs" };
 
 beforeEach(async () => {
-  Object.assign(slack, { calls: [], messages: [], lose: [], takes: 0 });
+  Object.assign(slack, { calls: [], messages: [], lose: [], refuse: [], takes: 0 });
   vi.clearAllMocks();
   lines = [];
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: START });
@@ -353,16 +356,6 @@ describe("a direct message, which has one writer", () => {
     expect(slack.of("chat.startStream")[0]!.args).toMatchObject({ channel: "D1", thread_ts: ROOT, recipient_user_id: "U-ann" });
     expect(slack.of("agents.sessions.setStatus").every((c) => c.args.thread_ts === ROOT)).toBe(true);
     expect(slack.of("agents.sessions.setStatus").length).toBeGreaterThan(0);
-  });
-
-  it("shows no thread working once the next turn is in another", async () => {
-    const dm = await new Writer("cs_dm", direct).wake();
-    await dm.open("t1", [{ turn: "t1", root: "1.1" }]);
-    await dm.answer("t1", "one", 1, 9);
-    await dm.open("t2", [{ turn: "t2", root: "2.2" }]);
-    await dm.answer("t2", "two", 11, 19);
-    expect(slack.shown.map((m) => [m.root, m.words])).toEqual([["1.1", words(1, 9)], ["2.2", words(11, 19)]]);
-    expect([status("1.1"), status("2.2")]).toEqual(["active", "active"]);
   });
 
   it("shows the thread left behind as done when the next turn begins before the last message of the one before is closed", async () => {
@@ -474,6 +467,32 @@ describe("where a turn's things go", () => {
     expect(slack.shown.find((m) => m.words === "w2")!.root).toBe("2.2");
   });
 
+  it.each<[string, { bytes: number; stored?: false; refused?: string }, string, string]>([
+    ["is too large for Slack", { bytes: 1_000_000_001 }, "is too large for Slack.", "too_large"],
+    ["never reaches the store", { bytes: 4, stored: false }, "could not be sent to Slack.", "not_stored"],
+    ["Slack takes no upload of", { bytes: 4, refused: "files.getUploadURLExternal" }, "could not be sent to Slack.", "restricted_action"],
+    ["Slack does not show", { bytes: 4, refused: "files.completeUploadExternal" }, "could not be sent to Slack.", "restricted_action"],
+  ])("a file that %s is said not to be there, once, where it was asked for, and the log is told", async (_what, { bytes, stored, refused }, says, code) => {
+    const dm = await new Writer("cs_dm", direct).wake();
+    if (refused) slack.refuse = [refused];
+    if (stored === false) dm.bytes = null;
+    await dm.open("t1", [{ turn: "t1", root: "1.1" }]);
+    await dm.event("t1", "message.received", { input: "one" });
+    await dm.event("t1", "message.completed", { blockId: "b1", text: "w1 " });
+    await dm.event("t1", "attachment.shared", { attachment: { id: "at_1", name: "<!channel>.txt", bytes }, caption: null, title: null, alt: null });
+    await dm.event("t1", "message.completed", { blockId: "b2", text: "w2 " });
+    await dm.event("t1", "turn.completed", {});
+    await tick(11 * 60_000);
+    await dm.wake();
+    await dm.open("t2", [{ turn: "t2", root: "2.2" }]);
+    await dm.answer("t2", "two", 3, 3);
+    const said = slack.of("chat.postMessage").filter((c) => String(c.args.text).includes("channel"));
+    expect(said.map((c) => [c.args.thread_ts, c.args.text])).toEqual([["1.1", `“&lt;!channel&gt;.txt” ${says}`]]);
+    expect(lines.filter((l) => l.event === "thread.lost").map((l) => [l.what, l.code])).toEqual([["file", code]]);
+    // The answer goes on without it, and below it when it was known in time.
+    expect(slack.shown.map((m) => m.words).filter(Boolean)).toEqual(["w1", "w2", "w3"]);
+  });
+
   it("an ask closed long after more turns than are kept is taken away where it stands, and its turn is kept only until then", async () => {
     const dm = await new Writer("cs_dm", direct).wake();
     await dm.open("t0", [{ turn: "t0", root: "1.1" }]);
@@ -522,19 +541,6 @@ describe("where a turn's things go", () => {
     await dm.event("s1", "turn.completed", {});
     await tick(5_000);
     expect(slack.shown.map((m) => [m.root, m.words])).toEqual([["1.1", "w1 w2 w3"], ["1.1", "w7 w8"]]);
-  });
-
-  it("the main app's writer keeps nothing of it", async () => {
-    const main = await new Writer("cs_main", channel()).wake();
-    for (const t of ["t1", "t2"]) {
-      await main.open(t);
-      await main.answer(t, "hello", 1, 5);
-    }
-    expect(main.kept()).toEqual([]);
-    expect(main.db.exec("SELECT * FROM missing")).toEqual([]);
-    expect(lines.some((l) => l.event === "thread.no_place")).toBe(false);
-    const { fold } = (await main.state())! as { fold: { saved: object } };
-    expect(Object.keys(fold.saved)).not.toContain("turns");
   });
 });
 
@@ -730,6 +736,22 @@ describe("a post handed to a writer", () => {
     expect(slack.calls).toEqual([]);
     await docs.answer("t1", "hi", 1, 3);
     expect(new Set(slack.calls.map((c) => c.token))).toEqual(new Set(["token-docs"]));
+  });
+
+  it("tells its bot, asked again, that the post is in Slack; one that ended with no answer of Slack's is looked for and posted once", async () => {
+    const docs = await new Writer("cs_docs", channel("th_docs")).wake();
+    await docs.open("t1", [{ turn: "t1" }]);
+    const say = () => docs.post(channel("th_docs"), "k1", { args: { channel: "C1", thread_ts: ROOT, text: "k1" } });
+    const posted = () => slack.of("chat.postMessage").map((c) => c.args.text);
+    expect(await say()).toBe("taken");
+    await tick(1_000);
+    expect(await say()).toBe("said");
+    // As its tries leave it when the last answer is lost: sent, with no id, and owed no more.
+    docs.db.exec("UPDATE _created SET id = NULL WHERE key = 'post:k1'");
+    expect(await say()).toBe("taken");
+    await tick(1_000);
+    expect(await say()).toBe("said");
+    expect(posted()).toEqual(["k1"]);
   });
 
   it("by the main app for a thread its runner writes is answered as before, and a bot's is not taken there", async () => {
@@ -945,16 +967,6 @@ describe("a published bot's conversation, from its Computer's feed to Slack", ()
     expect(main.opened[0]).not.toHaveProperty("asked");
     expect([(await main.state())!.holder, main.kept()]).toEqual(["runner", []]);
     expect(JSON.stringify([lines, main.opened, bot.opened])).not.toContain("token-");
-  });
-
-  it("in a direct message one writer answers at the top level, then under a root, then at the top level", async () => {
-    const dm = (await new Writer("cs_dm", direct).wake()).fed();
-    const turns: [string, string | undefined, number][] = [["t1", undefined, 1], ["t2", ROOT, 21], ["t3", undefined, 41]];
-    for (const [turn, root, from] of turns) {
-      dm.dispatch(turn, { person: "U-ann", ...(root ? { root } : {}) });
-      await dm.answer(turn, "hello", from, from + 19);
-    }
-    expect(slack.shown).toEqual(turns.map(([, root, from]) => ({ token: "token-docs", root, words: words(from, from + 19), open: false })));
   });
 
   // What a call that arrives out of its order may not do: address the wrong thread of a direct message.

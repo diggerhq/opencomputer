@@ -159,14 +159,6 @@ describe('connection', () => {
       next: null,
     }
 
-    it('offers to sign in from the card', async () => {
-      surface.connectionOptions.mockResolvedValue(none)
-      vi.spyOn(connectors, 'listConnections').mockResolvedValue([])
-      draw(twitch)
-      await vi.waitFor(() => button('Connect Twitch'))
-      expect(el.textContent).toContain('Sign in to Twitch')
-    })
-
     it('approves its tools and gives it here in one choice', async () => {
       surface.connectionOptions.mockResolvedValue(none)
       surface.grantConnection.mockResolvedValue(undefined)

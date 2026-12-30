@@ -395,6 +395,20 @@ export function listView(rows: Rows, me: string, more: { earlier: number; done: 
   return view
 }
 
+const teams = new WeakMap<Rows, { me: string; view: ThreadView[] }>()
+
+// Team (work 221): teammates' open top-level threads the person may open, newest activity first. Access, not
+// presence: they never reach Home, the needs or the badge, and only show in the list in Team mode.
+export function teamView(rows: Rows, me: string): ThreadView[] {
+  const hit = teams.get(rows)
+  if (hit && hit.me === me) return hit.view
+  const ix = ixOf(rows)
+  const theirs = ix.top.filter((t) => t.owner.id !== me && !t.bot && !derive.isDone(t) && !derive.isConversation(ix, t.id))
+  const view = views(rows, me, [...theirs].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt)).slice(0, 30))
+  teams.set(rows, { me, view })
+  return view
+}
+
 const unders = new WeakMap<Rows, Map<string, UnderView>>()
 
 // The threads directly under one, as its row in the list and its page's Threads section show them.

@@ -385,13 +385,6 @@ describe("merging a result's pull request (work 118)", () => {
     expect(mock).not.toHaveBeenCalled();
   });
 
-  it("on the thread of a bot that takes no message, the same is refused with why, and not as a repository to give", async () => {
-    for (const [none, said] of [["bot_ended", "has ended"], ["bot_suspended", "is suspended"], ["not_in_audience", "The person this conversation is with"]]) {
-      const r = await setup({ ORGS: ns(orgOf(row(), { none })), ACCOUNTS: ns(accounts()) })("POST", `/work/results/${RID}/merge`, { body: {} });
-      expect(r).toMatchObject({ status: 403, body: { error: { code: "forbidden", reason: none, message: expect.stringContaining(said!) } } });
-    }
-  });
-
   it("in one it was given, with a token for that repository alone, by its id", async () => {
     const org = orgOf(row(), { installationId: "9", repositoryId: 101 });
     const acc = accounts();

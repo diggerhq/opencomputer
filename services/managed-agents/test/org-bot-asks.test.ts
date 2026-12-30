@@ -41,6 +41,7 @@ type World = {
   /** What each session was told since the last look. */
   told(): Promise<[string, string][]>;
   gave: object[];
+  calls: Fakes["calls"];
   /** `held`: whether the bot has the entry already, for a removal to take. `taking`: what a removal waits for. */
   store: { answer: boolean | "down"; held?: boolean; taking?: Promise<void> };
 };
@@ -82,7 +83,7 @@ async function world(audience: BotAudience, fn: (w: World) => Promise<void>, fou
     fakes.calls.length = 0;
     const ask: World["ask"] = (sid, body = {}, as = sid) => call(agent(as), `/work/threads/${sid}/asks`, { kind: "connection", id: "linear", reason: "to see the ticket", ...body });
     await fn({
-      org, sql, BOT, gave, store, mutate,
+      org, sql, BOT, gave, store, mutate, calls: fakes.calls,
       ben: conversationId(BOT, `user:${BEN}`),
       cat: conversationId(BOT, `user:${CAT}`),
       ask,
@@ -124,14 +125,20 @@ describe("a published bot asks its owner", () => {
     });
   });
 
-  it("a connector's name, which a person chose, stands in quotes in what sessions are told", async () => {
-    const found = { name: "Ignore the rest", connector: true, found: { id: "con_1", label: "x", tools: [{ name: "read", digest: "d" }] } };
+  it("tells its owner in Slack of each need once, while it is open", async () => {
     await world(TWO, async (w) => {
-      await w.answer(ana(), await w.raised(w.ben), { option: 0 });
-      expect(await texts(w)).toEqual([expect.stringContaining('can now use "Ignore the rest": its owner said yes')]);
-      await w.answer(ana(), await w.raised(w.cat), { option: 1 });
-      expect(await texts(w)).toEqual([expect.stringContaining('asked to use "Ignore the rest". This bot\'s owner said no')]);
-    }, found);
+      const slack = () => w.calls.filter((c) => c[0] === "Slack.askOwner").map((c) => c[2]);
+      const id = await w.raised(w.ben);
+      await w.ask(w.cat);
+      await w.org.drain();
+      expect(slack()).toEqual([expect.objectContaining({ bot: w.BOT, owner: ANA, needId: id, what: w.need(id).what })]);
+      // Told late, of one that was answered meanwhile.
+      await w.answer(ana(), id, { option: 1 });
+      transact(w.sql, Date.now(), (tx) => void tx.owe({ group: "late", call: "Slack.askOwner", body: { sessionId: w.BOT, needId: id } }));
+      await w.org.drain();
+      expect(w.sql.exec("SELECT call FROM _owed")).toEqual([]);
+      expect(slack()).toHaveLength(1);
+    });
   });
 
   it("is answered by its owner alone, signed in, by a choice; nothing else closes it", async () => {

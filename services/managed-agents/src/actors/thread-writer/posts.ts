@@ -38,10 +38,17 @@ export function misplaced(state: ThreadState | null, { org, thread, args }: Thre
   return state.holder === "platform" ? undefined : "not_held";
 }
 
-/** Whether a post was taken before: still owed, or known to be sent. One with no key can be made twice, so it is not remembered. */
-export function took(sql: Sql, { key }: ThreadPost): boolean {
-  if (key === undefined) return false;
-  return owed.has(sql, `post:${key}`) || sql.exec("SELECT 1 FROM _created WHERE key = ?", `post:${key}`).length > 0;
+/**
+ * Whether a post was taken before: still owed, or sent. One with no key can be made twice, so it is not remembered.
+ * A bot's that is in Slack is `said`. One whose tries ended with no answer of Slack's is not taken: owed again under its
+ * key, it is looked for before it is posted. The main app's is taken either way, as it always was.
+ */
+export function took(sql: Sql, { key, thread }: ThreadPost): "taken" | "said" | undefined {
+  if (key === undefined) return undefined;
+  if (owed.has(sql, `post:${key}`)) return "taken";
+  const sent = sql.exec<{ id: string | null }>("SELECT id FROM _created WHERE key = ?", `post:${key}`)[0];
+  if (thread.bot === undefined) return sent && "taken";
+  return sent?.id ? "said" : undefined;
 }
 
 /** Send one; the code when Slack refuses it for good. */
