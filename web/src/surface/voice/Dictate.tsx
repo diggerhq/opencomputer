@@ -60,7 +60,7 @@ export function DictateButton({ draftKey }: { draftKey: string }) {
         <span className="inline-flex">
           <Tip label={on ? 'Stop dictating' : 'Dictate'}>
             <Button
-              variant={on ? 'default' : 'ghost'}
+              variant={on ? 'default' : 'secondary'}
               size="icon-sm"
               shape="pill"
               aria-label={on ? 'Stop dictating' : 'Dictate'}
@@ -78,7 +78,7 @@ export function DictateButton({ draftKey }: { draftKey: string }) {
           </Tip>
         </span>
       </PopoverAnchor>
-      <PopoverContent align="start" className="w-80 p-0">
+      <PopoverContent align="end" className="w-80 p-0">
         <KeyForm
           action="Dictate"
           onCancel={() => setAsking(false)}

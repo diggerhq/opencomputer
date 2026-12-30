@@ -175,7 +175,6 @@ export function Composer({
       <DraftChips draftKey={draftKey} ids={ids} />
       <div className="flex items-center gap-1">
         {canAttach && <AttachButton onFiles={attach} />}
-        {dictates && <DictateButton draftKey={draftKey} />}
         <div className="min-w-0 flex-1">{tools}</div>
         {onElsewhere && (
           <Tip label={ids.length ? 'Files cannot go elsewhere yet' : 'Not for this thread: a model picks one, or starts one'}>
@@ -189,6 +188,8 @@ export function Composer({
             </Button>
           </Tip>
         )}
+        {/* Dictation sits beside Send, as Call does in an empty box. */}
+        {dictates && <DictateButton draftKey={draftKey} />}
         {button}
       </div>
     </div>
