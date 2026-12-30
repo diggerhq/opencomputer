@@ -6,7 +6,7 @@ import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
 import { demoActor } from './demo-actor'
 import { demoBot, type DemoBot } from './demo-bot'
-import { demoPeople } from './demo-publish'
+import { demoMembers } from './demo-publish'
 import { demoSchedules, type DemoSchedules } from './demo-schedules'
 import { playTurn, type DemoTurn } from './demo-turn'
 import { rank, wordsOf } from './ui/find-text'
@@ -245,6 +245,7 @@ function sharedRead(path: string): Promise<Response> | null {
 
 function read(path: string, empty: boolean): Promise<Response> {
   const url = new URL(path, 'http://demo')
+  if (url.pathname.endsWith('/uses') && new URLSearchParams(location.search).get('uses') === 'slow') return new Promise(() => {})
   const log = long
   if (!log || url.pathname !== `/sessions/${log.sid}/events`)
     return Promise.resolve(reply(path, empty))
@@ -312,6 +313,7 @@ const actor = demoActor({ feed: replies['/feed'] as { to: string; rows: unknown[
 function write(path: string, init?: RequestInit): Promise<Response> {
   const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>
   const answered = bots?.api(init?.method ?? 'POST', new URL(path, 'http://demo'), body, actor.next)
+  if (answered?.silent) return answered.silent === 'never' ? new Promise(() => {}) : Promise.reject(new TypeError('Failed to fetch'))
   if (answered) {
     if (answered.rows || answered.gone) queueMicrotask(() => actor.push(answered.rows ?? [], answered.gone))
     return Promise.resolve(json(answered.status, answered.body))
@@ -407,7 +409,7 @@ export function demoHost(o: {
     principal: recording.principal,
     connections: '/managed-agents/connections',
     name: 'Igor',
-    people: () => Promise.resolve(demoPeople),
+    people: demoMembers,
     api: {
       fetch: (path, init) =>
         (init?.method ?? 'GET') === 'GET'

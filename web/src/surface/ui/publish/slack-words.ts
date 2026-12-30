@@ -11,9 +11,51 @@ import { sentence } from './publish-form'
 /** Where a person makes the token, and finds the apps they made. */
 export const SLACK_APPS = 'https://api.slack.com/apps'
 
-/** Said to the owner before the app is made and while it is there: what we cannot keep for them. */
+/** Said to the owner while the app is there: what we cannot keep for them. */
 export const YOURS_IN_SLACK =
   'In Slack the app is yours. You, and anyone you add to it at api.slack.com/apps, can read its signing secret and token there, and change what it may do.'
+
+const NOT_ACCESS = 'That isn’t an access token. Slack’s begins with xoxe.xoxp-.'
+
+/** What is wrong with the token as typed, by its shape; null while it may still become one. */
+export function wrongToken(typed: string): string | null {
+  const token = typed.trim()
+  if (token.startsWith('xoxe-'))
+    return 'That’s the refresh token. The access token begins with xoxe.xoxp-.'
+  const mayBe = ['xoxe.xoxp-', 'xoxe.xoxb-'].some(
+    (begins) => token.startsWith(begins) || begins.startsWith(token),
+  )
+  return mayBe && /^[\w.-]*$/.test(token) ? null : NOT_ACCESS
+}
+
+/** The one thing the dialog is at, by the state the platform gives. */
+export type Moment =
+  | 'paste'
+  | 'making'
+  | 'allow'
+  | 'approval'
+  | 'unknown'
+  | 'done'
+
+export function momentOf(slack: BotSlack | null): Moment {
+  switch (slack?.state) {
+    case 'creating':
+      return 'making'
+    case 'awaiting_consent':
+      return 'allow'
+    case 'awaiting_approval':
+      return 'approval'
+    case 'unknown':
+      return 'unknown'
+    case 'active':
+      return 'done'
+    case 'failed':
+      // Taken out in Slack, its app is still made: one click puts it back.
+      return slack.installUrl ? 'allow' : 'paste'
+    default:
+      return 'paste'
+  }
+}
 
 /** `onToken`: another token is what helps, so it is said on the field. */
 export interface NotMade {
@@ -48,8 +90,7 @@ export function whyNotMade(e: unknown): NotMade {
   if (field === 'configurationToken')
     return {
       onToken: true,
-      message:
-        'That isn’t the access token. It begins with xoxe.xoxp-; the refresh token beside it won’t do.',
+      message: NOT_ACCESS,
     }
   return {
     onToken: false,

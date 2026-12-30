@@ -119,6 +119,22 @@ const tick = async (text: string) => {
   act(() => box(text).click())
   await settle()
 }
+const letWrite = async (repository: string) => {
+  const at = () =>
+    document.querySelector<HTMLElement>(
+      `[aria-label="What it may do in ${repository}"]`,
+    )!
+  const key = (el: Element) =>
+    act(() => {
+      el.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      )
+    })
+  key(at())
+  await settle()
+  key(all('[role=option]').find((o) => o.textContent === 'Read and write')!)
+  await settle()
+}
 const said = () => document.body.textContent ?? ''
 const sent = () =>
   surface.publishBot.mock.lastCall as [string, Record<string, unknown>, string]
@@ -191,7 +207,7 @@ describe('Publish', () => {
     await open()
     await tick('acme/api')
     await tick('Linear as Dana')
-    await tick('Only people I name')
+    await tick('Choose people')
     expect(button('Publish').disabled).toBe(true)
     await tick('Tom')
     await press('Publish')
@@ -201,23 +217,36 @@ describe('Publish', () => {
     })
   })
 
-  it('lets it write only where that is ticked, and says what it gives', async () => {
+  it('lets it write only where that is chosen, and says what it gives', async () => {
     await open()
-    expect(said()).not.toContain('can ask it to write there')
-    await tick('Let it write there too')
-    expect(said()).toContain('can ask it to write there')
-    expect(said()).toContain('It can write to acme/api.')
+    expect(said()).not.toContain('Anyone who can talk to it can have it push')
+    await letWrite('acme/api')
+    expect(said()).toContain('Anyone who can talk to it can have it push')
     await press('Publish')
     expect(sent()[1].grants).toEqual([{ ...API, rights: 'write' }])
   })
 
   it('starts a repository ticked again as one to read', async () => {
     await open()
-    await tick('Let it write there too')
+    await letWrite('acme/api')
     await tick('acme/api')
     await tick('acme/api')
     await press('Publish')
     expect(sent()[1].grants).toEqual([API])
+  })
+
+  it('leaves out what was refused when told to', async () => {
+    surface.publishBot.mockRejectedValueOnce(
+      new Refused('not_found', 'not_found', {
+        grant: { kind: 'repository', id: '101' },
+      }),
+    )
+    await open()
+    await press('Publish')
+    expect(said()).toContain('can’t reach acme/api')
+    await press('Leave it out')
+    await press('Publish')
+    expect(sent()[1].grants).toEqual([])
   })
 
   it('is not changed by what the bot uses while it is open', async () => {
@@ -233,35 +262,54 @@ describe('Publish', () => {
     expect(sent()[1].grants).toEqual([API])
   })
 
-  it('holds the Doc that was read, and asks which one when it changes', async () => {
+  it('publishes the Doc as it is, until it is opened here', async () => {
     await open()
     act(() => put(doc('Written since', 5)))
-    expect(button('Publish').disabled).toBe(true)
-    await press('Keep this one')
     await press('Publish')
-    expect(sent()[1]).toMatchObject({ doc: 'As read', docRev: 5 })
+    expect(sent()[1]).toMatchObject({ doc: 'Written since', docRev: 5 })
   })
 
-  it('takes the new Doc when that is chosen', async () => {
+  it('holds the Doc that was read, and takes the new one when that is chosen', async () => {
     await open()
+    await press('Read the Doc')
+    await press('Done')
     act(() => put(doc('Written since', 5)))
+    expect(button('Publish').disabled).toBe(true)
     await press('Use the new one')
     await press('Publish')
     expect(sent()[1]).toMatchObject({ doc: 'Written since', docRev: 5 })
   })
 
-  it('asks the same when the platform knows of a change first', async () => {
+  it('keeps what was changed here over a newer Doc when that is chosen', async () => {
+    await open()
+    await press('Read the Doc')
+    await press('Edit')
+    const field = document.querySelector('textarea')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )!.set!.call(field, 'Mine')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await press('Done')
+    act(() => put(doc('Written since', 5)))
+    await press('Keep mine')
+    await press('Publish')
+    expect(sent()[1]).toMatchObject({ doc: 'Mine', docRev: 5 })
+  })
+
+  it('waits for the Doc the platform knows of first', async () => {
     surface.publishBot.mockRejectedValueOnce(
       new Refused('conflict', 'rev_moved', { rev: 6 }),
     )
     await open()
     await press('Publish')
     expect(button('Publish').disabled).toBe(true)
-    expect(button('Use the new one').disabled).toBe(true)
     const first = sent()[2]
-    await press('Keep this one')
+    act(() => put(doc('Newest', 6)))
     await press('Publish')
-    expect(sent()[1]).toMatchObject({ doc: 'As read', docRev: 6 })
+    expect(sent()[1]).toMatchObject({ doc: 'Newest', docRev: 6 })
     expect(sent()[2]).not.toBe(first)
   })
 })

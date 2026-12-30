@@ -53,10 +53,6 @@ export function InSlack({
     null,
   )
   const { place, spent, forget } = useSlackReturn(app.read)
-  // The dialog has done its part, or can do no more.
-  if (adding && (slack?.state === 'active' || slack?.state === 'unknown'))
-    setAdding(false)
-
   if (!app.read) return null
   // To one who can do nothing about it, only an app that is there.
   if (!owner && slack?.state !== 'active') return null

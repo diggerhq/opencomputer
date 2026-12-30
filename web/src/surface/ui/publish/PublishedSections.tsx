@@ -162,7 +162,6 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
           open && grants ? (
             <span className={AT_LABEL}>
               <AddAccount
-                small
                 bot={bot.id}
                 have={new Set(grants.map(keyOf))}
                 onAdd={(e) => void add(e).then(setNotice)}

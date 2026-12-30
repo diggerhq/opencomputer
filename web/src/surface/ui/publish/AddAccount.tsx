@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -11,17 +10,15 @@ import { I } from '../icons'
 import { keyOf, type Entry } from './publish-form'
 import { useAccounts } from './use-accounts'
 
-/** Gives a bot an account it has not used. `have`: the entries it has, by key. `small`: a plus on a section's label. */
+/** Gives a bot an account it has not used. `have`: the entries it has, by key. */
 export function AddAccount({
   bot,
   have,
   onAdd,
-  small = false,
 }: {
   bot: string
   have: ReadonlySet<string>
   onAdd: (entry: Entry) => void
-  small?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const accounts = useAccounts(bot, open)
@@ -29,25 +26,11 @@ export function AddAccount({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        {small ? (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            tone="faint"
-            aria-label="Add something it can use"
-          >
-            {I.plus}
-          </Button>
-        ) : (
-          <Button size="sm" variant="ghost">
-            <Plus /> Add something else
-          </Button>
-        )}
+        <Button size="xs" variant="ghost" phone="act" className="-mr-2">
+          {I.plus} Add
+        </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align={small ? 'end' : 'start'}
-        className="max-w-80 min-w-56"
-      >
+      <DropdownMenuContent align="end" className="max-w-80 min-w-56">
         {left.map((a) => (
           <DropdownMenuItem key={keyOf(a)} onSelect={() => onAdd(a)}>
             {I.connection}
@@ -62,7 +45,7 @@ export function AddAccount({
             {accounts.isError
               ? 'Your accounts could not be read. Close this and try again.'
               : accounts.data
-                ? 'No other account of yours to add. Connect one on Connections first.'
+                ? 'No other account to add. Connect one on Connections.'
                 : 'Reading your accounts…'}
           </p>
         )}

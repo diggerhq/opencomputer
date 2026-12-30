@@ -83,7 +83,7 @@ export function TaskBody({ className, ...props }: ComponentProps<'div'>) {
   )
 }
 
-/** One part of the body: what is chosen in it, how much of it, and a line on what it means. */
+/** One part of the body: what is chosen in it, how much of it or a small button (`aside`), and a line on what it means. */
 export function TaskPart({
   title,
   aside,
@@ -118,7 +118,7 @@ export function TaskPart({
   )
 }
 
-/** The foot. `note` says what pressing the button leads to; `error` takes its place. */
+/** The foot. `note` says what pressing the button leads to; `error` takes its place, on a line above the buttons. */
 export function TaskFoot({
   note,
   error,
@@ -133,7 +133,7 @@ export function TaskFoot({
       {error ? (
         <p
           role="alert"
-          className="text-destructive min-w-48 flex-1 text-xs text-pretty"
+          className="text-destructive basis-full text-xs text-pretty"
         >
           {error}
         </p>
