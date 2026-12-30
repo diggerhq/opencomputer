@@ -113,7 +113,7 @@ import { sessionKeyRefusal } from "./session_door";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
 import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
-import { startLogin, startedHere } from "./login_binding";
+import { END_LOGIN_COOKIE, startLogin, startedHere } from "./login_binding";
 import { FIRST_TOUCH_COOKIE, metaMatchFromRequest, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
 import {
   ensureSelfhostOrg,
@@ -967,6 +967,11 @@ async function authCallback(req: Request, env: Env, ctx?: ExecutionContext): Pro
   // and the login starts again from here, as whoever this browser is signed in as at WorkOS.
   if (!startedHere(req, state.login)) {
     if (!state.retried) return restartLogin(reqURL, state.returnTo);
+    // Another tab signed this browser in meanwhile, which ended the value both had.
+    const session = readCookie(req.headers.get("cookie"), SESSION_COOKIE);
+    if (session && (await verifySessionJWT(env.SESSION_JWT_SECRET, session))) {
+      return Response.redirect(`${reqURL.origin}${state.returnTo ?? "/dashboard"}`, 302);
+    }
     return signInFailedPage(400, "Your browser did not keep the cookie that signing in needs. Allow cookies for this site.");
   }
 
@@ -1095,13 +1100,10 @@ async function completeAuthCallback(
   // Land on the deferred deep link if `state` carried a valid one, else the
   // dashboard.
   const landingURL = `${reqURL.origin}${returnTo ?? "/dashboard"}`;
-  return new Response(null, {
-    status: 302,
-    headers: {
-      location: landingURL,
-      "set-cookie": `${SESSION_COOKIE}=${sessionJWT}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SEC}`,
-    },
-  });
+  const headers = new Headers({ location: landingURL });
+  headers.append("set-cookie", `${SESSION_COOKIE}=${sessionJWT}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SEC}`);
+  headers.append("set-cookie", END_LOGIN_COOKIE);
+  return new Response(null, { status: 302, headers });
 }
 
 const CLI_AUTH_MAX_BODY_BYTES = 4096;
