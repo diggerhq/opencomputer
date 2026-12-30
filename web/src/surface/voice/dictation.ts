@@ -1,7 +1,7 @@
 // Dictation (design 035): the microphone goes to Gemini Live for its transcription only, and the words go into
-// the box as they come. The model is never asked to answer: its own turn detection is off, so it hears one long
-// turn that ends only when the session closes, and nothing it might say is played. Spike: the same key in this
-// browser as a call's.
+// the box as they come. The session is set up as a call's is, so the words stream the same way (with its turn
+// detection off they came only at the end, if at all); the model is told not to answer, and nothing it says is
+// played. Spike: the same key in this browser as a call's.
 import { b64, IN_RATE, liveModel, URL_BASE } from './live'
 
 export interface DictationEvents {
@@ -17,8 +17,9 @@ export function heardPart(base: string, heard: string): string {
   return base && !/\s$/.test(base) ? ` ${heard}` : heard
 }
 
-// After Stop, how long the last words have to arrive.
-const TAIL_MS = 1200
+// After Stop, the last words still land: until none has come for QUIET_MS, and at most TAIL_MS.
+const QUIET_MS = 800
+const TAIL_MS = 4000
 
 const INSTRUCTIONS =
   'You are a dictation transcriber. Never reply, never speak, and never add anything. Only listen.'
@@ -38,6 +39,7 @@ export class Dictation {
   private closed = false
   private stopping = false
   private text = ''
+  private heardAt = 0
 
   constructor(
     private key: string,
@@ -63,7 +65,6 @@ export class Dictation {
           model: `models/${liveModel()}`,
           generationConfig: { responseModalities: ['AUDIO'] },
           systemInstruction: { parts: [{ text: INSTRUCTIONS }] },
-          realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
           inputAudioTranscription: {},
         },
       })
@@ -82,13 +83,13 @@ export class Dictation {
   private receive(msg: ServerMessage) {
     if (msg.setupComplete) {
       this.ready = true
-      this.send({ realtimeInput: { activityStart: {} } })
       this.startMic()
       this.ev.onState('live')
       return
     }
     const t = msg.serverContent?.inputTranscription?.text
     if (t) {
+      this.heardAt = Date.now()
       this.text += t
       this.ev.onText(this.text.replace(/\s+/g, ' ').trim())
     }
@@ -130,8 +131,21 @@ export class Dictation {
     this.stopping = true
     this.release()
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return this.finish()
-    this.send({ realtimeInput: { activityEnd: {} } })
-    setTimeout(() => this.finish(), TAIL_MS)
+    // The audio ends here: what Gemini still holds is transcribed now rather than at its next pause.
+    this.send({ realtimeInput: { audioStreamEnd: true } })
+    const until = Date.now() + TAIL_MS
+    this.heardAt = Date.now()
+    const wait = () => {
+      if (this.closed) return
+      if (Date.now() >= until || Date.now() - this.heardAt >= QUIET_MS) this.finish()
+      else setTimeout(wait, 100)
+    }
+    setTimeout(wait, 100)
+  }
+
+  /** Stopped, its last words still to land: a new press starts a new dictation rather than doing nothing. */
+  get finishing() {
+    return this.stopping && !this.closed
   }
 
   /** Stop without waiting: the words so far stay where they are. */

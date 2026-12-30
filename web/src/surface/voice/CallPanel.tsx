@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import { useConversation, useSurface, useThread } from '../hooks'
 import type { Item } from '../store/transcript'
 import type { ThreadView } from '../store/views'
-import { callStore, clockOf, statusOf, useCall, type Line } from './call-store'
+import { callStore, clockOf, statusOf, useCall, useNow, type Line } from './call-store'
 import { LiveCall, setVoiceKey, VOICE_KEY, voiceKey, type Tool } from './live'
 
 // A voice call with a thread (design 035): run by CallHost above the pages, shown in the thread's side column
@@ -259,16 +259,6 @@ function Running({ sid, keyed }: { sid: string; keyed: boolean }) {
   }, [working])
 
   return null
-}
-
-function useNow(on: boolean) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!on) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [on])
-  return now
 }
 
 /** The call, as the called thread's side column shows it. */
