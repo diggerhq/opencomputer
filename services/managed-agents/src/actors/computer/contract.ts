@@ -337,7 +337,7 @@ export interface AccountStub {
   ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
   revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
   moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
-  botConnections(bots: string[]): Promise<Record<string, BotConnection[]>>;
+  connectionsOfBots(bots: string[]): Promise<Record<string, BotConnection[]>>;
   connectorToAsk(q: { wanted: string; owners: string[]; bot: string }): Promise<ConnectorToAsk | null>;
   giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
   givableToBot(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): Promise<NotGivable | null>;

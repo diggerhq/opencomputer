@@ -17,7 +17,7 @@ interface Repository {
 
 export interface BotGrantDeps {
   account(): {
-    botConnections(bots: string[]): Promise<Record<string, BotConnection[]>>;
+    connectionsOfBots(bots: string[]): Promise<Record<string, BotConnection[]>>;
     giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
     givableToBot(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): Promise<NotGivable | null>;
     takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
@@ -51,7 +51,7 @@ export class BotGrants {
 
   /** The list of each of `bots`, by id: the Account is asked once for them all, and GitHub at most once. */
   async ofEach(bots: string[]): Promise<Record<string, BotGrant[]>> {
-    const connections = await this.deps.account().botConnections(bots);
+    const connections = await this.deps.account().connectionsOfBots(bots);
     const repositories = await this.repositories(bots);
     return Object.fromEntries(bots.map((bot) => [bot, this.list(bot, connections[bot] ?? [], repositories(bot))]));
   }

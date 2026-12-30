@@ -1474,7 +1474,7 @@ describe("what a published bot's session is handed", () => {
       const had = instance.actors.org();
       instance.actors.org = () => ({ ...had, recordUses: async () => undefined, subjectOf: async (id: string) => subjectOf(id) });
       instance.account = () => ({
-        botConnections: async () => ({}),
+        connectionsOfBots: async () => ({}),
         listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
         mintGitHubInstallationToken: async (input: unknown) => (mints.push(input), { outcome: "minted", token: "ghs_x", expiresAt: "2027-01-01T00:00:00Z" }),
       });

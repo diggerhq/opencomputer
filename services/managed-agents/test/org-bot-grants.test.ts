@@ -579,7 +579,7 @@ describe("a published bot writes to a repository", () => {
       state.storage.sql.exec("UPDATE settings SET value = ? WHERE key = 'repositories'", JSON.stringify([{ id: 77, fullName: "acme/billing", installationId: "gh" }]));
       Object.assign(instance, {
         installations: async () => [{ id: "gh", accountLogin: "acme" }],
-        account: () => ({ botConnections: (bots: string[]) => account.botConnections(bots), mintGitHubInstallationToken: async (q: any) => ({ outcome: "minted", token: `ghs_${q.permissionsUpTo.contents}`, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) }),
+        account: () => ({ connectionsOfBots: (bots: string[]) => account.connectionsOfBots(bots), mintGitHubInstallationToken: async (q: any) => ({ outcome: "minted", token: `ghs_${q.permissionsUpTo.contents}`, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) }),
       });
       instance.botTokens.deps.revoke = async (value: string) => revoked.push(value) > 0;
       return instance.mintBotToken(w.BOT, ["acme/billing"], ben).then((t: { token: string }) => t.token, () => null);
