@@ -13,7 +13,10 @@ import ProtectedRoute from './components/ProtectedRoute'
 import OldSessionRedirect from './components/old-session-redirect'
 import PaywallGuard from './components/paywall-guard'
 import { WorkSkeleton } from './components/work-skeleton'
+import { notifyError } from './lib/errors'
 import { metaPageView } from './lib/meta-pixel'
+import { appReturn, dropAppReturn } from './surface/ui/publish/app-return'
+import { whyBackHome } from './surface/ui/publish/github-words'
 
 // Route pages are code-split so the initial bundle stays small.
 const APIKeys = lazy(() => import('./pages/APIKeys'))
@@ -37,6 +40,13 @@ const ManagedAgentConnections = lazy(
 // and Max, no coding agent. It survives the login round-trip via returnTo.
 function HomeRoute() {
   const [searchParams] = useSearchParams()
+  // GitHub sent someone back who may not be told which bot it was for.
+  useEffect(() => {
+    const back = appReturn()
+    if (back?.from !== 'github' || !back.reason) return
+    dropAppReturn()
+    notifyError(whyBackHome(back.reason))
+  }, [])
   if (searchParams.get('ci') === '1') return <Navigate to="/ci" replace />
   return <Home />
 }

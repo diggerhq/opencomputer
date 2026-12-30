@@ -21,16 +21,17 @@ import { doneLabel, forLife, markDone } from '../thread-acts'
 import { SummaryLead } from '../Tray'
 import { useConfirm } from '../use-confirm'
 import { AddAccount } from './AddAccount'
+import type { AppReturn } from './app-return'
 import { AskRow } from './AskRow'
 import { AudienceDialog } from './AudienceDialog'
 import { BotPage, Said, Value } from './BotPage'
 import { audienceLine } from './bot-words'
+import { GitHubRow } from './GitHubRow'
 import { iconOf } from './grant-icon'
 import { usePeople } from './people'
 import { Publish } from './PublishButton'
 import { keyOf, rightsLine, sentence } from './publish-form'
 import { SlackRow } from './SlackRow'
-import type { SlackReturn } from './slack-words'
 import { useOpenAsks } from './use-ask'
 import { useGrants, type Told } from './use-grants'
 import { standingOf } from './who-sees'
@@ -40,13 +41,13 @@ const USED = 8
 // What the platform takes.
 const NAME_MAX = 200
 
-/** A bot's Settings, to its owner (design 033 4.2). `back`: how Slack's Allow page sent them here, if it did. */
+/** A bot's Settings, to its owner (design 033 4.2). `back`: how Slack or GitHub sent them here, if one did. */
 export function BotSettings({
   bot,
   back,
 }: {
   bot: ThreadView
-  back: SlackReturn | null
+  back: AppReturn | null
 }) {
   const surface = useSurface()
   const about = useS((s) => s.bots[bot.id])
@@ -78,7 +79,11 @@ export function BotSettings({
             open={open}
             back={back}
           />
-          {published ? <CanUse bot={bot} open={open} /> : <HasUsed bot={bot} />}
+          {published ? (
+            <CanUse bot={bot} open={open} back={back} />
+          ) : (
+            <HasUsed bot={bot} />
+          )}
           <End bot={bot} half={half} />
         </>
       ) : read.isFetching ? (
@@ -180,7 +185,7 @@ function Who({
   published: boolean
   half: boolean
   open: boolean
-  back: SlackReturn | null
+  back: AppReturn | null
 }) {
   return (
     <SettingsSection
@@ -298,7 +303,7 @@ function InSlack({
 }: {
   bot: ThreadView
   open: boolean
-  back: SlackReturn | null
+  back: AppReturn | null
 }) {
   const people = usePeople()
   return (
@@ -326,7 +331,15 @@ const LEFT: Record<BotGrant['kind'], string> = {
     'Whoever copied it still has it: to end that, replace it where it came from.',
 }
 
-function CanUse({ bot, open }: { bot: ThreadView; open: boolean }) {
+function CanUse({
+  bot,
+  open,
+  back,
+}: {
+  bot: ThreadView
+  open: boolean
+  back: AppReturn | null
+}) {
   const { grants, failed, again, add, setRights, remove } = useGrants(bot.id)
   const asks = useOpenAsks(bot.id)
   const [confirm, dialog] = useConfirm()
@@ -374,6 +387,7 @@ function CanUse({ bot, open }: { bot: ThreadView; open: boolean }) {
         ) : undefined
       }
     >
+      <GitHubRow bot={bot.id} name={bot.title} open={open} back={back} />
       {open
         ? asks.map((a) => <AskRow key={a.ask.id} open={a} name={bot.title} />)
         : null}

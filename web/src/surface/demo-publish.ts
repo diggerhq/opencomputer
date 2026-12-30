@@ -1,4 +1,4 @@
-import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, Conversation, PublishBotBody, Row, SessionRow } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Bot, BotAudience, BotCard, BotGitHub, BotGitHubLeft, BotGrant, BotSlack, BotUse, Conversation, PublishBotBody, Row, SessionRow } from '@opencomputer/sdk/computer'
 
 // What the demo host answers about publishing a bot (`?fake=bot`), and about one that is published
 // (`?fake=published`; design 031 7). In the address: `uses=many` for a bot that has used forty things,
@@ -8,10 +8,12 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, C
 // `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in;
 // `people=named|left|none` for a published bot three people can talk to, one of whom may have left, or nobody yet; `grants=none|many` for one that may use nothing,
 // or everything a row can say; `names=long` for names no row has room for; `closed=yes` for one that was closed;
-// `fails=` and `waits=`, any of `bot,grants,uses,slack` by commas: reads that are refused, or never answered;
+// `fails=` and `waits=`, any of `bot,grants,uses,slack,github` by commas: reads that are refused, or never answered;
 // `list=many` for a page of bots with more of them and long names (also `?fake=empty&list=many`: none of the reader's own),
 // `list=failed|loading` for their cards refused or not come yet;
-// `app=` and a state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to.
+// `app=` and a state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to;
+// `own=` and a state of a bot's own GitHub App, or why it failed (`own=active`, `own=removed_on_github`), `start=two|unconnected|reconnect` for two accounts
+// to choose from, or none that will do, and `left=pending|manual` for what GitHub says to its removal. `github=error&reason=` is the way back from there.
 
 const ME = 'usr_igor'
 const PRIVATE = 'cs_demo0releases00'
@@ -75,6 +77,32 @@ function slackOf(is: string): BotSlack {
   }
 }
 
+const ACCOUNT = { id: 583231, login: 'acme' }
+const OWN_APP = { id: 1187001, slug: 'acme-releases', name: 'acme-releases', url: 'https://github.com/organizations/acme/settings/apps/acme-releases' }
+const REFUSED_MEANWHILE = 'Until then the bot cannot use GitHub in acme.'
+const OWN_SAID: Record<NonNullable<BotGitHub['failure']>['code'], string> = {
+  expired: 'GitHub did not hand the app over within the hour. If it is among your GitHub Apps, delete it there, then start again.',
+  other_account: 'The app was created in another GitHub account than acme. Delete it on GitHub, then start again.',
+  no_webhook_secret: 'GitHub created the app without a webhook secret, so it could not tell us when the app is removed. Delete it on GitHub, then start again.',
+  removed_on_github: `The app was uninstalled on GitHub. Remove it here to go on as OpenComputer or to start again. ${REFUSED_MEANWHILE}`,
+  key_rejected: `GitHub does not accept the app's key any more. Remove it here to go on as OpenComputer or to start again. ${REFUSED_MEANWHILE}`,
+}
+/** A bot's own GitHub App by the name the address gives it: a state, or why it failed. */
+function gitHubOf(is: string, account = ACCOUNT): BotGitHub {
+  if (is === 'none') return { state: 'none' }
+  const code = is as keyof typeof OWN_SAID
+  const state = (OWN_SAID[code] ? 'failed' : is) as BotGitHub['state']
+  const bound = state === 'active' || state === 'suspended' || code === 'removed_on_github' || code === 'key_rejected'
+  return {
+    id: 'gha_demo', state, since: new Date(Date.now() - HOUR).toISOString(), account,
+    ...(state === 'awaiting_creation' || code === 'expired' ? {} : { app: OWN_APP }),
+    ...(bound ? { actor: 'acme-releases[bot]' } : {}),
+    ...(state === 'awaiting_creation' ? { createUrl: 'https://github.com/settings/apps/new' } : {}),
+    ...(state === 'awaiting_install' ? { installUrl: 'https://github.com/apps/acme-releases/installations/new' } : {}),
+    ...(OWN_SAID[code] ? { failure: { code, message: OWN_SAID[code] } } : {}),
+  }
+}
+
 /** The cards of teammates' bots the page of bots lists; Dana's alone unless the address asks for more. */
 export function demoTeamCards(list: string | null): BotCard[] {
   const at = (days: number) => new Date(Date.now() - days * DAY).toISOString()
@@ -133,6 +161,7 @@ export function demoPublish(o: {
   ])
   let grants: BotGrant[] = []
   let slack = slackOf(asked.get('app') ?? 'none')
+  let github = gitHubOf(asked.get('own') ?? 'none')
   let rev = 1
   const chats: Conversation[] = []
   const rows: Row[] = []
@@ -255,7 +284,7 @@ export function demoPublish(o: {
       const own = [...bots.values()].filter((b) => b.maker === ME && b.state === 'published').map(cardOf)
       return ok({ cards: [...own, ...demoTeamCards(asked.get('list'))], nextCursor: null })
     }
-    const what = /^\/bots(?:\/[^/]+(?:\/(grants|uses|slack))?)?$/.exec(path)
+    const what = /^\/bots(?:\/[^/]+(?:\/(grants|uses|slack|github))?)?$/.exec(path)
     if (what && method === 'GET') {
       const read = what[1] ?? 'bot'
       if (reads('waits').includes(read)) return { status: 0, body: null }
@@ -338,6 +367,28 @@ export function demoPublish(o: {
         return { status: 204, body: null }
       }
       return ok(slack)
+    }
+    if (part === 'github') {
+      if (method === 'GET') return ok(bot.maker === ME ? github : { state: 'none' })
+      if (method === 'DELETE') {
+        const how = (asked.get('left') ?? 'uninstalled') as BotGitHubLeft['github']
+        const here = 'It is removed here, and the bot no longer uses it.'
+        const message = {
+          uninstalled: `acme-releases is no longer installed. The app itself is yours, to keep or to delete: ${OWN_APP.url}`,
+          pending: `${here} GitHub did not answer when we uninstalled it, so we try again. You can also delete it yourself: ${OWN_APP.url}`,
+          manual: `${here} GitHub did not let us uninstall it. Delete it there: ${OWN_APP.url}`,
+        }[how]
+        const { app } = github
+        github = gitHubOf('none')
+        return ok((app ? { removed: true, github: how, app, message } : { removed: true, github: 'uninstalled', message: 'If you created the app on GitHub, it is yours to delete there, among your GitHub Apps.' }) satisfies BotGitHubLeft)
+      }
+      const accounts = [ACCOUNT, { id: 583232, login: 'acme-labs' }]
+      const starts = asked.get('start')
+      if (starts === 'unconnected') return refuse(409, 'refused', 'Connect GitHub to the organization first.', { reason: 'github_not_connected' })
+      if (starts === 'reconnect') return refuse(409, 'refused', "The organization's GitHub connection to acme is from before a bot could have its own app. Connect GitHub again, then start here.", { reason: 'github_reconnect' })
+      if (starts === 'two' && body.account === undefined) return refuse(409, 'refused', 'Say which GitHub account the app is for.', { reason: 'account_ambiguous', accounts })
+      github = gitHubOf('awaiting_creation', accounts.find((a) => a.id === body.account))
+      return { status: 201, body: github }
     }
     if (part === 'publish' && method === 'POST') {
       const to = body as unknown as PublishBotBody
