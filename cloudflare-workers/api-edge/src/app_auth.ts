@@ -173,10 +173,17 @@ async function authorize(req: Request, env: AppAuthEnv): Promise<Response> {
   if (q.get("code_challenge_method") !== "S256" || !CHALLENGE.test(challenge)) {
     return back({ error: "invalid_request", error_description: "PKCE with S256 is required." });
   }
-  const session = await authDashboard(req, env as DashboardEnv);
+  // prompt=login: a fresh sign-in, whatever session the browser still holds. The phone's in-app browser keeps
+  // its cookies past the app's sign-out, which would otherwise sign the same person straight back in. The
+  // login comes back here without it, to the session it just made.
+  const fresh = q.get("prompt") === "login";
+  const session = fresh ? null : await authDashboard(req, env as DashboardEnv);
   if (!session) {
     const login = new URL("/auth/login", url.origin);
-    login.searchParams.set("returnTo", `${url.pathname}${url.search}`);
+    const again = new URLSearchParams(q);
+    again.delete("prompt");
+    login.searchParams.set("returnTo", `${url.pathname}?${again}`);
+    if (fresh) login.searchParams.set("prompt", "login");
     return new Response(null, { status: 302, headers: { location: login.toString(), "cache-control": "no-store" } });
   }
   if ((await memberRole(env.OPENCOMPUTER_DB, session.orgID, session.userID)) === null) {

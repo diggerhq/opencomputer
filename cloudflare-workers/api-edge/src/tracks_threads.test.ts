@@ -369,6 +369,17 @@ describe("the Mac app's sign-in: PKCE, refresh, devices", () => {
     }
   });
 
+  it("with prompt=login, signs in again past the session the browser still holds, then comes back for the code", async () => {
+    const { env } = seeded();
+    const { challenge } = await pkce();
+    const res = await worker.fetch(new Request(`${authorizeURL(challenge)}&prompt=login`, { headers: { cookie: await sessionCookie() } }), env, ctx());
+    expect(res.status).toBe(302);
+    const login = new URL(res.headers.get("location")!);
+    expect(login.pathname).toBe("/auth/login");
+    expect(login.searchParams.get("prompt")).toBe("login");
+    expect(login.searchParams.get("returnTo")).toBe(authorizeURL(challenge).slice(ORIGIN.length));
+  });
+
   it("returns the phone app's code to its own scheme, and its token exchange checks that redirect", async () => {
     const { env } = seeded();
     const PHONE = "dev.opencomputer.app:/callback";

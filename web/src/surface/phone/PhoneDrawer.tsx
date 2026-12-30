@@ -5,6 +5,7 @@ import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
 import { atHome } from '../host'
 import { useS, useSurface } from '../hooks'
+import { AccountMenu } from '../ui/AccountMenu'
 import { I } from '../ui/icons'
 import { List } from '../ui/List'
 import { startThread } from '../ui/start-thread'
@@ -46,7 +47,9 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
       >
         <div className="text-muted-foreground text-meta flex h-12 flex-none items-center gap-1 pr-1 pl-3">
           {me ??
-            (name && (
+            (surface.host.account ? (
+              <AccountMenu name={name} side="bottom" />
+            ) : name && (
               <span className="flex min-w-0 items-center gap-2">
                 <span className="bg-pressed text-foreground flex size-6 flex-none items-center justify-center rounded-full text-xs font-medium">{name[0].toUpperCase()}</span>
                 <span className="truncate">{name}</span>
