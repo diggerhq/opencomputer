@@ -43,10 +43,11 @@ export function TaskDialog({
         onOpenAutoFocus={(event) => {
           // A field is for typing at once. A list of ticks, and what finds in it, is read first.
           const dialog = event.currentTarget as HTMLElement
-          if (dialog.querySelector('input:not([type=checkbox], [type=search])'))
-            return
+          const field = dialog.querySelector<HTMLElement>(
+            'input:not([type=checkbox], [type=radio], [type=search])',
+          )
           event.preventDefault()
-          dialog.focus()
+          ;(field ?? dialog).focus()
         }}
       >
         {children}
