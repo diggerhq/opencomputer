@@ -562,4 +562,52 @@ describe("message progress, told to the Slack actor", () => {
     await log.flush();
     expect(said(log)).toEqual([]);
   });
+
+  describe("a turn its provider refused for credits", () => {
+    const refusedEnd = { usage: null, refused: "credits" };
+    const inbox = (log: Awaited<ReturnType<typeof openLog>>) =>
+      log.inside((_instance, state) => state.storage.sql.exec<{ id: string; body: string; again_of: string | null }>("SELECT id, body, again_of FROM inbox ORDER BY n").toArray());
+    const onPlatform = { ok: true as const, result: {}, platform: true as const };
+
+    it("is told as refused in a person's own thread, and asked of nobody", async () => {
+      const log = await openLog({ ownersPlan: true });
+      await log.stub.accept(slack(), turn("tn_a"));
+      await log.stub.delivered("tn_a", { ok: true, result: {} });
+      await log.stub.append(log.identity, 1, [log.ev(1, "turn.started", "tn_a", {}), log.ev(2, "turn.completed", "tn_a", refusedEnd)]);
+      await log.flush();
+      expect(said(log).flat()).toContainEqual({ is: "ended", turnId: "tn_a", refused: "insufficient_credits" });
+      expect(log.fakes.refusals).toEqual([]);
+      expect(await inbox(log)).toHaveLength(1);
+    });
+
+    it("runs again for a published bot with every message it took in, once, and then ends refused", async () => {
+      const log = await openLog({ ownersPlan: true, access: accessOf({ published: true }) });
+      for (const id of ["tn_a", "tn_b", "tn_c"]) {
+        await log.stub.accept(slack(), turn(id, id));
+        await log.stub.delivered(id, onPlatform);
+      }
+      // `tn_b` is read by the first turn; `tn_c` is left unread, and starts the next, which has an id of its own.
+      await log.stub.append(log.identity, 1, [
+        log.ev(1, "turn.started", "tn_a", {}),
+        log.ev(2, "message.received", "tn_a", { text: "b", delivery: "steered", messageId: "tn_b" }),
+        log.ev(3, "turn.steered", "tn_a", { messageSeq: 2 }),
+        log.ev(4, "message.received", "tn_a", { text: "c", delivery: "steered", messageId: "tn_c" }),
+        log.ev(5, "turn.completed", "tn_a", refusedEnd),
+        log.ev(6, "turn.started", "tn_own", {}),
+        log.ev(7, "turn.completed", "tn_own", refusedEnd),
+      ]);
+      await log.flush();
+      const rows = await inbox(log);
+      expect(rows.slice(3).map((row) => [JSON.parse(row.body).input, row.again_of])).toEqual([["tn_a", "tn_a"], ["tn_b", "tn_a"], ["tn_c", "tn_own"]]);
+      expect(said(log).flat().filter((one) => one.is === "ended")).toEqual([]);
+
+      const again = rows[3]!.id;
+      await log.stub.delivered(again, onPlatform);
+      await log.stub.append(log.identity, 1, [log.ev(8, "turn.started", again, {}), log.ev(9, "turn.completed", again, refusedEnd)]);
+      await log.flush();
+      expect(log.fakes.refusals).toEqual([true, true, false]);
+      expect(await inbox(log)).toHaveLength(6);
+      expect(said(log).flat().filter((one) => one.is === "ended")).toEqual([{ is: "ended", turnId: again, refused: "insufficient_credits" }]);
+    });
+  });
 });

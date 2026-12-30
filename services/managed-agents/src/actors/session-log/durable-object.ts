@@ -34,7 +34,7 @@ import { cursor } from "../../durable/cursor.js";
 import { hashOf } from "../../encoding/canonical-json.js";
 import { withoutNames } from "../../slack-api/turn-input.js";
 import { migrate } from "../../durable/migrations.js";
-import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
+import { NotYet, owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, isMessage, putsToWork, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type MessageProgress, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
@@ -44,6 +44,7 @@ import { type SlackRpc } from "../slack/contract.js";
 import type { FoldSummary } from "./summary.js";
 import { decodeCursor, encodeCursor } from "../../api-objects/list-cursor.js";
 import { crockfordId } from "../../ids/crockford.js";
+import { mintId } from "../../ids/session-ids.js";
 import { isSurfaceId, principalSurface, type SurfaceSpec } from "../../ids/surface-ids.js";
 import type { ApiEvent, Ask, Subagent, SubagentProgress, Turn } from "../../api-objects/objects.js";
 import { initialFoldState, type AskRecord, type FoldState, type FoldStore, type OpenToolCall, type SubagentRecord, type TurnRecord } from "./fold-state.js";
@@ -90,7 +91,7 @@ export interface SessionLogEnv extends TelemetryEnv, ActorEnv {
 /** The actors a log calls (spec 36.2). A seam: tests put fakes here. */
 export interface SessionLogPeers {
   org(org: string): Pick<OrgRpc, "access" | "acceptSummary" | "addSurface">;
-  computer(machine: string): Pick<ComputerRpc, "drain">;
+  computer(machine: string): Pick<ComputerRpc, "drain" | "botTurnRefused">;
   live(org: string): Pick<LiveRpc, "publish">;
   slack(org: string): Pick<SlackRpc, "progress">;
 }
@@ -191,6 +192,10 @@ type InboxRow = {
   done_at: number | null;
   cause: string | null;
   surface_id: string | null;
+  platform: number | null;
+  message_seq: number | null;
+  turn_id: string | null;
+  again_of: string | null;
 };
 
 const entryOfRow = (row: InboxRow): InboxEntry => ({
@@ -516,11 +521,81 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (call === "live") return this.sendLive();
     if (call === "surface") return this.sendSurface((_body as { surface: SurfaceSpec }).surface);
     if (call === "progress") return this.sendProgress((_body as { said: MessageProgress[] }).said);
+    if (call === "refused") return this.sendRefused((_body as { turnId: string }).turnId);
   };
+
+  /**
+   * What appended events say of messages, in the append's transaction. A published bot's turn refused for credits is
+   * first looked at (`sendRefused`), in its place among what Slack is told.
+   */
+  private noteProgress(events: ApiEvent[]): void {
+    let said: MessageProgress[] = [];
+    for (const event of events) {
+      const one = progressOf(event);
+      if (!one) continue;
+      if (this.access?.published) {
+        this.noteTaken(one, event);
+        if (one.is === "ended" && one.refused) {
+          this.oweProgress(said);
+          said = [];
+          owed.add(this.db, { group: "progress", call: "refused", body: { turnId: one.turnId } });
+          continue;
+        }
+      }
+      said.push(one);
+    }
+    this.oweProgress(said);
+  }
+
+  /** Which turn took in which messages: its own, those it read while it ran, and those the turn before it left unread. */
+  private noteTaken(one: MessageProgress, event: ApiEvent): void {
+    if (one.is === "steered") this.sql.exec("UPDATE inbox SET message_seq = ? WHERE id = ?", one.messageSeq, one.id);
+    else if (one.is === "read") this.sql.exec("UPDATE inbox SET turn_id = ? WHERE message_seq = ?", event.turnId, one.messageSeq);
+    else if (one.is === "over") this.sql.exec("UPDATE inbox SET message_seq = NULL WHERE id = ?", one.id);
+    else if (one.is === "began") this.sql.exec("UPDATE inbox SET turn_id = ? WHERE id = ? OR (turn_id IS NULL AND message_seq < ?)", one.turnId, one.turnId, one.seq);
+  }
+
+  /**
+   * A published bot's turn that its model's provider refused for credits, before it said or did anything (design 031
+   * 3.2). Where the Computer finds that its owner's plan can serve, the turn's messages go in once more, as new entries,
+   * and nobody is told that it was refused. Else, and for one that was itself run again, Slack is told.
+   */
+  private async sendRefused(turnId: string): Promise<void> {
+    const sessionId = this.sessionId();
+    if (!this.access || !sessionId) throw new Error("refused: the log holds no access");
+    const ranAgain = () => this.sql.exec("SELECT 1 FROM inbox WHERE again_of = ? LIMIT 1", turnId).toArray().length > 0;
+    if (ranAgain()) return;
+    const took = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE kind = 'turn' AND turn_id = ? ORDER BY n", turnId).toArray();
+    // The host's answer, which says what it ran on, may come after the turn's end.
+    if (took.some((row) => row.state === "waiting")) throw new NotYet("refused: the message is still being delivered", 1_000);
+    const movable = took.some((row) => row.platform === 1) && took.every((row) => row.again_of === null);
+    const again = await this.peers.computer(this.access.machine).botTurnRefused(sessionId, movable);
+    if (!again) {
+      if (this.fromSlack()) await this.sendProgress([{ is: "ended", turnId, refused: "insufficient_credits" }]);
+      return;
+    }
+    const now = Date.now();
+    this.db.transaction(() => {
+      if (ranAgain()) return;
+      for (const row of took)
+        this.sql.exec(
+          `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, cause, surface_id, again_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)`,
+          mintId("tn"), row.kind, row.body, row.hash, row.by, row.actor, row.trace, now, row.cause, row.surface_id, turnId,
+        );
+      owed.add(this.db, { group: "drain", key: "drain", call: "drain" });
+      this.bump(this.meta, now);
+    });
+    this.kick();
+  }
+
+  /** Whether a message of the inbox came from Slack. */
+  private fromSlack(): boolean {
+    return this.sql.exec("SELECT 1 FROM inbox WHERE kind = 'turn' AND json_extract(actor, '$.via') = 'slack' LIMIT 1").toArray().length > 0;
+  }
 
   /** What became of messages, owed to the Slack actor in the caller's transaction; nothing when none of the inbox came from Slack. */
   private oweProgress(said: MessageProgress[]): void {
-    if (!said.length || !this.sql.exec("SELECT 1 FROM inbox WHERE kind = 'turn' AND json_extract(actor, '$.via') = 'slack' LIMIT 1").toArray().length) return;
+    if (!said.length || !this.fromSlack()) return;
     owed.add(this.db, { group: "progress", call: "progress", body: { said } });
   }
 
@@ -830,8 +905,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     this.db.transaction(() => {
       // Only a waiting entry: a repeated report changes nothing.
       const { ok, ...error } = outcome;
+      const again = this.sql.exec<{ again_of: string | null }>("SELECT again_of FROM inbox WHERE id = ?", id).toArray()[0]?.again_of;
       const changed = ok
-        ? this.sql.exec("UPDATE inbox SET state = 'delivered', result = ?, done_at = ? WHERE id = ? AND state = 'waiting' RETURNING n", JSON.stringify(outcome.result ?? null), now, id)
+        ? this.sql.exec("UPDATE inbox SET state = 'delivered', result = ?, platform = ?, done_at = ? WHERE id = ? AND state = 'waiting' RETURNING n", JSON.stringify(outcome.result ?? null), outcome.platform ? 1 : null, now, id)
         : this.sql.exec(
             "UPDATE inbox SET state = 'refused', error = ?, done_at = ? WHERE id = ? AND state = 'waiting' RETURNING n",
             JSON.stringify(error), // the host's code with its status and fields: a later `entry` answers as the drain did
@@ -850,8 +926,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           row.n,
           row.n,
         );
+      // A message run again, whose id Slack does not know: said of the turn it was in before.
+      if (!outcome.ok && again) this.oweProgress([{ is: "ended", turnId: again, refused: outcome.code }]);
       // A refusal, an answer to a prompt or a command starts no turn. Only this entry loses its reaction.
-      if (!ok || (outcome.result as { delivery?: unknown } | null | undefined)?.delivery === "none") this.oweProgress([{ is: "over", id, ...(outcome.ok ? {} : { refused: outcome.code }) }]);
+      else if (!ok || (outcome.result as { delivery?: unknown } | null | undefined)?.delivery === "none") this.oweProgress([{ is: "over", id, ...(outcome.ok ? {} : { refused: outcome.code }) }]);
       alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
       this.bump(this.meta, now);
     });
@@ -1212,7 +1290,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         owes = true;
       }
       if (subagentsTouched) this.pruneProgress();
-      this.oweProgress(rows.flatMap((r) => progressOf(r.event) ?? []));
+      this.noteProgress(rows.map((r) => r.event));
     });
     if (owes) {
       // A burst (appends sent before the first was answered) is stored faster than Live is told: what the call has

@@ -37,6 +37,7 @@ import type { Ask, LogSummary, SessionSurface } from "../../api-objects/objects.
 import { DEFAULT_MODE, MODELS, capabilities } from "../../api-objects/capabilities.js";
 import { attachmentsOf } from "../../attachments/store.js";
 import type { ComputerEdgeEnv } from "./config.js";
+import { logBotTurnRefused } from "./admission.js";
 import type { ComputerKeys } from "./held-for-org/keys/keys.js";
 import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/api-shapes.js";
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
@@ -866,6 +867,7 @@ export class ComputerSessionsApi {
     const admitted = refusal ? undefined : await this.deps.admitted(row);
     if (admitted === true) return inbox;
     const log = this.log(sessionId);
+    if (row.bot !== null) logBotTurnRefused(this.deps.organizationId(), "admission");
     const outcome = refusal
       ? { ok: false as const, code: "model_refused", message: refusal }
       : { ok: false as const, code: "insufficient_credits", message: admitted?.refused ?? "Your organization is out of credits." };
@@ -971,9 +973,11 @@ export class ComputerSessionsApi {
     // None for a published bot: a pass reads with the organization's Slack app.
     const passes = row.bot === null ? this.filePasses(row.sessionId, entry) : undefined;
     let model: RoutedApiSession["model"];
+    let platform: true | undefined;
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {
         const routed = await this.deps.routeSession(session, entry.actor.subject, slackPoster(entry));
+        if (routed.refused && row.bot !== null && routed.error?.code === "model_unavailable") logBotTurnRefused(this.deps.organizationId(), "route");
         if (routed.refused) return { ok: false, code: "model_refused", message: routed.error?.message ?? "The model is not available." };
         if (routed.error?.code === "computer_unavailable") return "lost";
         if (routed.error) {
@@ -982,6 +986,7 @@ export class ComputerSessionsApi {
         }
         session = routed.session;
         model = routed.model;
+        platform = routed.platform;
       }
     }
     // A turn's attachments (work 126) ride beside `params`, not in them: the runner reads the frame's own
@@ -1035,7 +1040,7 @@ export class ComputerSessionsApi {
       else if (outcome.error) this.emit("dispatch.replied", { ...dims, duration_ms, outcome: "failed", code: outcome.error.code });
       else this.emit("dispatch.replied", { ...dims, duration_ms, outcome: "completed" });
     }
-    if (!outcome.error) return { ok: true, result: outcome.result };
+    if (!outcome.error) return { ok: true, result: outcome.result, ...(platform ? { platform } : {}) };
     if (outcome.error.code === "computer_unavailable") return "lost";
     // The host's error whole: its status (409 `turn_not_cancellable`, …) and fields are the response's.
     const { retryable: _retryable, requestId: _requestId, ...error } = outcome.error;

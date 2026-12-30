@@ -228,7 +228,8 @@ export type AcceptResult =
   | { ok: false; code: "refused"; reason: Closed };
 /** A refused entry's error as the host (or the drain) gave it: its HTTP `status` when it has one, and its other fields (`turn`, `feature`, …). */
 export type EntryError = { code: string; message: string; status?: number; [field: string]: unknown };
-export type DeliveredOutcome = { ok: true; result?: unknown } | ({ ok: false } & EntryError);
+/** `platform`: a published bot's message went to the host on the platform's models. */
+export type DeliveredOutcome = { ok: true; result?: unknown; platform?: true } | ({ ok: false } & EntryError);
 /** One inbox entry's outcome, whichever drain delivered it (spec 40.2 steps 4 to 6). */
 /** `n`: a refused entry's admission, which no other has: the same id taken anew after a dismiss is refused under another. */
 export type EntryOutcome = { state: "waiting" } | { state: "delivered"; result: unknown } | { state: "refused"; error: EntryError; n?: number };
@@ -333,7 +334,7 @@ export type MessageProgress =
   | { is: "steered"; id: string; messageSeq: number; turnId: string }
   /** The running turn read the steer recorded at this sequence. */
   | { is: "read"; messageSeq: number }
-  /** A turn finished, or was cancelled before it began. Its steers no longer wait on it. `refused`: the model's provider refused it before it did anything. `cut`: it failed or was cancelled. */
-  | { is: "ended"; turnId: string; refused?: "insufficient_credits"; cut?: true }
+  /** A turn finished, or was cancelled before it began. Its steers no longer wait on it. `refused`: the model's provider refused it before it did anything, or it was to run again and was refused, with that code. `cut`: it failed or was cancelled. */
+  | { is: "ended"; turnId: string; refused?: string; cut?: true }
   /** Message `id` was taken back, its answer started no turn, or it was refused, with that code. */
   | { is: "over"; id: string; refused?: string };
