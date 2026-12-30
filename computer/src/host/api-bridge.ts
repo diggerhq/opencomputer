@@ -140,6 +140,11 @@ export function apiBridge(d: BridgeDeps) {
     if (follows.get(sessionId)?.sub) void follow(sessionId);
   }
 
+  // Boot journals can be weeks long. On reconnect and every retry, give attached writers
+  // a pass before disk backlog. If they fill the socket, let backlog start the next pass
+  // that can send. A single-session flush changes neither the order nor the preference.
+  let backlogFirst = false;
+
   /** Send what is unsent, of `only` or of every session; `force`: even over a full socket (a write's own events). */
   function flush(only?: string, force = false) {
     if (timer && !only) {
@@ -147,9 +152,16 @@ export function apiBridge(d: BridgeDeps) {
       timer = undefined;
     }
     let held = 0;
-    for (const sessionId of only ? [only] : spool.unsent())
+    const pending = only ? [only] : spool.unsent();
+    if (pending.length > 1) {
+      const rank = (id: string) => Number(!!follows.get(id)?.sub === backlogFirst);
+      pending.sort((a, b) => rank(a) - rank(b));
+    }
+    let sentLive: boolean | undefined;
+    for (const sessionId of pending)
       for (;;) {
         if (!force && (d.buffered?.() ?? 0) > holdBytes) {
+          if (sentLive !== undefined) backlogFirst = sentLive;
           heldSince ||= Date.now();
           return schedule();
         }
@@ -159,6 +171,7 @@ export function apiBridge(d: BridgeDeps) {
           spool.rewind(); // the link is down: what was taken goes again after the reconnect (relinked)
           return;
         }
+        if (!only) sentLive = !!follows.get(sessionId)?.sub;
         if (heldSince && !force) {
           held = Date.now() - heldSince;
           heldSince = 0;
@@ -166,6 +179,7 @@ export function apiBridge(d: BridgeDeps) {
         d.meter?.batch(sessionId, events, only !== undefined, held || undefined);
         held = 0;
       }
+    if (!only) backlogFirst = false;
   }
 
   function schedule() {
@@ -379,6 +393,7 @@ export function apiBridge(d: BridgeDeps) {
     relinked() {
       d.meter?.relinked();
       spool.rewind();
+      backlogFirst = false;
       flush();
     },
     /** The writer of the session is gone for good (no runner, no host writer): stop following it. */
