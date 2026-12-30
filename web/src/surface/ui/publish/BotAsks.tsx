@@ -1,120 +1,38 @@
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import { TriangleAlert } from 'lucide-react'
-import { Refused } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { useS, useSurface } from '../../hooks'
 import type { ThreadView } from '../../store/views'
 import { agoInWords } from '../bot-uses'
 import { NeedAsk } from '../NeedAsk'
 import { SecretField } from '../SecretForm'
-import { usePeople, type People } from './people'
-import { whyNotChanged } from './publish-form'
-import { useAsks, useGrants, type BotAsk, type Told } from './use-grants'
+import { useAsk, useOpenAsks, type OpenAsk } from './use-ask'
 
 /** What a published bot asks its owner to let it use, above their box (design 031 7). */
 export function BotAsks({ bot }: { bot: ThreadView }) {
-  const asks = useAsks(bot.id)
-  const people = usePeople()
-  const { until, give, grants } = useGrants(bot.id)
-  // Answered here, until the feed says so; and what a refused answer said, whose need may be gone.
-  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
-  const [refused, setRefused] = useState<{ ask: BotAsk; why: string } | null>(
-    null,
-  )
-  const open = asks.filter((a) => !answered.has(a.id))
-  const shown =
-    refused && !open.some((a) => a.id === refused.ask.id)
-      ? [refused.ask, ...open]
-      : open
-  return shown.map((ask) => (
-    <AskCard
-      key={ask.id}
-      ask={ask}
-      name={bot.title}
-      people={people}
-      why={refused?.ask.id === ask.id ? refused.why : null}
-      onAnswered={(yes) => {
-        setRefused(null)
-        setAnswered((was) => new Set(was).add(ask.id))
-        if (yes) void until(ask.proposal)
-      }}
-      onRefused={(why) => setRefused({ ask, why })}
-      onGive={
-        grants
-          ? (value) => give(ask.proposal.id, value, !!ask.proposal.file)
-          : null
-      }
-      onDismiss={() => {
-        setRefused(null)
-        setAnswered((was) => new Set(was).add(ask.id))
-      }}
-    />
+  return useOpenAsks(bot.id).map((open) => (
+    <AskCard key={open.ask.id} open={open} name={bot.title} />
   ))
 }
 
-function AskCard({
-  ask,
-  name,
-  people,
-  why,
-  onAnswered,
-  onRefused,
-  onGive,
-  onDismiss,
-}: {
-  ask: BotAsk
-  name: string
-  people: People | null
-  why: string | null
-  onAnswered: (yes: boolean) => void
-  onRefused: (why: string) => void
-  /** Gives the secret it asks for, or says why not; null until what it can use is read. */
-  onGive: ((value: string) => Promise<Told | null>) | null
-  onDismiss: () => void
-}) {
-  const surface = useSurface()
+function AskCard({ open, name }: { open: OpenAsk; name: string }) {
   const field = useId()
-  const [value, setValue] = useState('')
-  const [sending, setSending] = useState(false)
-  // Refused as it stood: no second press gives it.
-  const [over, setOver] = useState(false)
-  const { kind, label, rights, asked, audience, tools } = ask.proposal
-  const reads = kind === 'repository' && rights === 'read'
-  const from = useS((s) => s.rows.session.get(asked.sessionId)?.conversation)
-  const who = people?.members.find((m) => `user:${m.id}` === from)?.name
-  const answer = async (option: number) => {
-    setSending(true)
-    try {
-      await surface.bots.needs.answer(ask.sessionId, ask.id, { option })
-      onAnswered(option === 0)
-    } catch (e) {
-      setSending(false)
-      if (!(e instanceof Refused))
-        return onRefused(
-          'We couldn’t reach the service, so your answer may not have been taken. Press it again.',
-        )
-      setOver(e.reason === 'stale' || e.reason === 'not_open')
-      onRefused(
-        e.reason === 'stale'
-          ? `Not added. Who can talk to ${name} changed after it asked, so this no longer says what you’d be agreeing to. It will ask again if it still needs it.`
-          : `Not added. ${whyNotChanged(e)}`,
-      )
-    }
-  }
-  // The secret itself is the yes: put on the bot's list, it closes the question.
-  const secret = kind === 'secret'
-  const giveIt = async () => {
-    if (!onGive || !value) return
-    setSending(true)
-    const told = await onGive(value)
-    if (!told?.failed) {
-      setValue('')
-      return onAnswered(true)
-    }
-    setSending(false)
-    onRefused(told.text)
-  }
+  const { ask, why, over } = open
+  const { label, kind, asked, audience, tools } = ask.proposal
+  const {
+    who,
+    reads,
+    secret,
+    value,
+    setValue,
+    sending,
+    ready,
+    yesLabel,
+    noLabel,
+    yes,
+    no,
+    dismiss,
+  } = useAsk(open, name)
   return (
     <section
       aria-label={ask.what}
@@ -166,7 +84,7 @@ function AskCard({
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            void giveIt()
+            yes()
           }}
         >
           <label htmlFor={field} className="sr-only">
@@ -183,21 +101,28 @@ function AskCard({
       ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
         {over ? (
-          <Button size="choice" variant="outline" onClick={onDismiss}>
+          <Button size="choice" variant="outline" onClick={dismiss}>
             OK
           </Button>
         ) : (
-          (ask.options ?? []).map((o, i) => (
+          <>
             <Button
-              key={o.label}
               size="choice"
-              variant={i === 0 ? 'secondary' : 'outline'}
-              disabled={sending || (secret && i === 0 && (!value || !onGive))}
-              onClick={() => void (secret && i === 0 ? giveIt() : answer(i))}
+              variant="secondary"
+              disabled={!ready}
+              onClick={yes}
             >
-              {o.label}
+              {yesLabel}
             </Button>
-          ))
+            <Button
+              size="choice"
+              variant="outline"
+              disabled={sending}
+              onClick={no}
+            >
+              {noLabel}
+            </Button>
+          </>
         )}
       </div>
     </section>

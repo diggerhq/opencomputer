@@ -1,37 +1,34 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   Refused,
   type BotCard,
   type SessionRow,
 } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { listed } from '@/managed-agents/connectors/accounts'
 import { useRefused, useS, useSurface, useThread } from '../../hooks'
 import { useIsPhone } from '../../phone/context'
 import { Foot } from '../../phone/kit'
 import { goBack } from '../../phone/nav'
+import { PhoneFaceHead } from '../../phone/PhoneFaceHead'
 import { isNone, whyNot } from '../../store/bot-calls'
 import { nextStep } from '../../store/next-step'
 import { talkWithTheirs } from '../../store/views'
 import { Composer } from '../Composer'
 import { Conversation } from '../Conversation'
-import { I } from '../icons'
 import { LiveStatus } from '../LiveStatus'
 import { COMPOSER, HD, IN } from '../pane-classes'
 import { Receipts } from '../Receipts'
-import { Section } from '../SideSection'
-import { SidePane } from '../SidePane'
 import { replyTo } from '../thread-acts'
 import { Tray } from '../Tray'
+import { BotAbout } from './BotAbout'
+import { BotSwitch } from './BotSwitch'
 import { NoBox } from './NoBox'
-import { BotLine } from './BotLine'
-import { InSlack } from './InSlack'
-import { usePeople } from './people'
-import { iconOf } from './grant-icon'
-import { rightsLine, sentence } from './publish-form'
+import { sentence } from './publish-form'
 
 const firstOf = (name: string) => name.split(' ')[0]
 const nameOf = (card: BotCard) => card.name ?? 'This bot'
@@ -62,11 +59,12 @@ const cardFrom = (chat: SessionRow, bot: string): BotCard => ({
  */
 export function TheirBot({
   bot,
-  sheet,
+  about,
   otherwise,
 }: {
   bot: string
-  sheet: boolean
+  /** Its About, in place of the chat. */
+  about: boolean
   otherwise: ReactNode
 }) {
   const surface = useSurface()
@@ -108,24 +106,17 @@ export function TheirBot({
   if (!talk.data) return <div className={IN} data-pane="thread" />
   const known = card.data ?? (chat && cardFrom(chat, bot))
   if (!known) return otherwise
-  return (
-    <div className="flex h-full min-w-0" data-pane-row="thread">
-      <Page card={known} talk={talk.data} sheet={sheet} />
-      <SidePane view="sections" title="In this bot" sheet={sheet}>
-        <About card={known} />
-      </SidePane>
-    </div>
-  )
+  return <Page card={known} talk={talk.data} about={about} />
 }
 
 function Page({
   card,
   talk: { sid, closed },
-  sheet,
+  about,
 }: {
   card: BotCard
   talk: { sid: string | null; closed: string | null }
-  sheet: boolean
+  about: boolean
 }) {
   const surface = useSurface()
   const phone = useIsPhone()
@@ -134,15 +125,18 @@ function Page({
     : card.state === 'suspended'
       ? 'bot_suspended'
       : closed
+  const name = nameOf(card)
+  const maker = makerOf(card)
   return (
     <div
-      className={cn(IN, 'flex-1')}
+      className={IN}
       data-pane="thread"
-      data-highlight={sid ?? undefined}
-      inert={sheet}
+      data-highlight={about ? undefined : (sid ?? undefined)}
     >
-      <header className={phone ? 'flex h-12 flex-none items-center px-1' : HD}>
-        {phone ? (
+      {phone && about ? (
+        <PhoneFaceHead title="About" />
+      ) : phone ? (
+        <header className="flex h-12 flex-none items-center px-1 select-none">
           <Button
             variant="ghost"
             size="icon-touch"
@@ -151,24 +145,35 @@ function Page({
           >
             <ChevronLeft className="size-5" />
           </Button>
-        ) : null}
-        <h1 className="text-reading min-w-0 truncate font-semibold select-text">
-          {nameOf(card)}
-        </h1>
-        <span className="text-muted-foreground text-meta phone:ml-2 min-w-0 flex-1 truncate">
-          by {makerOf(card)}
-        </span>
-        <Button
-          variant="ghost"
-          size={phone ? 'icon-touch' : 'icon-sm'}
-          className="wide:hidden"
-          aria-label={`${nameOf(card)}: what is in it`}
-          onClick={() => surface.openPane('side')}
-        >
-          {I.pane}
-        </Button>
-      </header>
-      {sid ? (
+          <Pressable
+            type="button"
+            className="focus-visible:focus-ring flex h-11 min-w-0 items-center gap-1 rounded-md pr-2 text-left outline-none active:opacity-60"
+            aria-label={`About ${name}`}
+            onClick={() => surface.openSettings(card.id)}
+          >
+            <h1 className="text-strong text-reading truncate font-medium">
+              {name}
+            </h1>
+            <ChevronRight className="text-faint size-3.5 flex-none" />
+          </Pressable>
+        </header>
+      ) : (
+        <header className={HD}>
+          <h1 className="text-reading min-w-0 truncate font-semibold select-text">
+            {name}
+          </h1>
+          <BotSwitch bot={card.id} own={false} />
+          {/* The page beside says it itself. */}
+          {about ? null : (
+            <span className="text-muted-foreground text-meta min-w-0 truncate">
+              by {maker}
+            </span>
+          )}
+        </header>
+      )}
+      {about ? (
+        <BotAbout card={card} name={name} maker={maker} />
+      ) : sid ? (
         <Chat key={sid} card={card} sid={sid} why={why} />
       ) : (
         <First card={card} why={why} />
@@ -350,56 +355,5 @@ function Closed({ card, why }: { card: BotCard; why: string }) {
     <NoBox title={`${name} can’t be written to now.`}>
       {sentence(whyNot(new Refused('refused', why)))}
     </NoBox>
-  )
-}
-
-function About({ card }: { card: BotCard }) {
-  const me = useS((s) => s.me)
-  const maker = makerOf(card)
-  const people = usePeople()
-  return (
-    <div className="flex-1 overflow-y-auto pr-3 pb-4 pl-1.5">
-      {card.summary ? (
-        <p className="text-muted-foreground px-2.5 pt-1 pb-3 text-pretty">
-          {card.summary}
-        </p>
-      ) : null}
-      <Section title="Made by">
-        <BotLine
-          icon={
-            <span className="bg-muted text-3xs grid size-4 place-items-center rounded-full">
-              {maker.charAt(0).toUpperCase()}
-            </span>
-          }
-          title={maker}
-        >
-          {card.maker.id === me ? null : `${firstOf(maker)} can read this chat`}
-        </BotLine>
-      </Section>
-      {card.canUse.length ? (
-        <Section title="Can use">
-          {card.canUse.map((u, i) => (
-            <BotLine
-              key={`${u.kind}:${u.label}`}
-              icon={iconOf(u.kind)}
-              title={usesOf(card)[i]}
-            >
-              {u.available
-                ? u.kind === 'repository'
-                  ? rightsLine(u.rights)
-                  : null
-                : 'Out of its reach now'}
-            </BotLine>
-          ))}
-        </Section>
-      ) : null}
-      <InSlack
-        bot={card.id}
-        name={nameOf(card)}
-        org={people?.org}
-        open={!card.endedAt && card.state === 'published'}
-        admin={people?.admin}
-      />
-    </div>
   )
 }

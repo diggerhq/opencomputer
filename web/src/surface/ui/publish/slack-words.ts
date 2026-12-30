@@ -68,8 +68,10 @@ export function failedTitle(code: BotSlackFailure['code'] | undefined) {
   return 'Slack wouldn’t make the app'
 }
 
+export type SlackReturn = { reason: string | null }
+
 /** What Slack's Allow page came back with, in the address it came back to. */
-export function slackReturn(): { reason: string | null } | null {
+export function slackReturn(): SlackReturn | null {
   const q = new URLSearchParams(window.location.search)
   return q.has('slack') ? { reason: q.get('reason') } : null
 }

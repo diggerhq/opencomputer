@@ -54,7 +54,7 @@ function without<T>(r: Record<string, T>, key: string): Record<string, T> {
 }
 
 // A thread, or a place in it, as a link names it.
-type Place = Partial<Pick<Location, 'thread' | 'at' | 'call' | 'q'>>
+type Place = Partial<Pick<Location, 'thread' | 'at' | 'call' | 'q' | 'settings'>>
 const escaped = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
 export type Surface = ReturnType<typeof createSurface>
@@ -91,6 +91,7 @@ export function createSurface(o: SurfaceOptions) {
     canAttach: true,
     counts: NO_COUNTS,
     bots: {},
+    asks: {},
     convos: {},
     toasts: [],
     unmerged: {},
@@ -811,6 +812,14 @@ export function createSurface(o: SurfaceOptions) {
     openThread(sid: string, at?: { at: number | null; call: string | null; q?: string | null }, to?: Landing) {
       go({ ...NOWHERE, thread: sid, at: at?.at ?? null, call: at?.call ?? null, q: at?.q ?? null }, { to })
     },
+    // A bot's Settings, or its About.
+    openSettings(sid: string, opt?: { replace?: boolean }) {
+      go({ ...NOWHERE, thread: sid, settings: true }, opt)
+    },
+    // A thread that has no Settings, asked for by their address: the address becomes its own.
+    leaveSettings(sid: string) {
+      go({ ...NOWHERE, thread: sid }, { replace: true })
+    },
     // Home, its box focused when `start`.
     openHome(start = false) {
       go({ ...NOWHERE, start })
@@ -825,7 +834,7 @@ export function createSurface(o: SurfaceOptions) {
     closePane,
     // Back, as the browser's button and the phone's swipe go: the host's history when it has one.
     back() {
-      if (!host.location.back?.()) go({ ...NOWHERE, thread: get().loc.result ? get().loc.thread : null })
+      if (!host.location.back?.()) go({ ...NOWHERE, thread: get().loc.result || get().loc.settings ? get().loc.thread : null })
     },
     // A thread a link named that could not be read: read it again.
     retryThread(sid: string) {

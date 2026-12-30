@@ -5,6 +5,8 @@ import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { useChat, useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { useIsPhone } from '../phone/context'
+import { atOnce } from '../phone/nav'
+import { isUnfinished } from '../store/bot-calls'
 import { editsFor } from '../store/doc-change'
 import { askLine, failureLine, nameIn, pageOf, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
@@ -15,14 +17,14 @@ import { TitleMk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { SIDE_ROW } from './pane-classes'
 import { pullRef, resultDetail, resultTitle } from './result-text'
-import { usedLine, useBotUses } from './bot-uses'
 import { AddSchedule, CheckIn, NoSchedule, ScheduleLine, SchedulePanel } from './Schedules'
 import { ResultIcon } from './ResultIcon'
 import { Section } from './SideSection'
 import { SidePane } from './SidePane'
 import { Tip } from './Tip'
-import { PublishBox } from './publish/PublishBox'
-import { PublishedSections } from './publish/PublishedSections'
+import { BotWaits } from './publish/BotSwitch'
+import { Chats } from './publish/Chats'
+import { forLife } from './thread-acts'
 import { Summary } from './Tray'
 
 // A thread page's side column (design 026 4.3): what waits on the person here and under it, the
@@ -83,7 +85,10 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const under = useUnder(thread.id)
   const chat = useChat(thread.id)
   const me = useS((s) => s.me)
-  const published = thread.session.published === true && thread.session.owner.id === me
+  const mine = thread.session.owner.id === me
+  const published = forLife(thread) && mine
+  const isBot = thread.bot || published
+  const half = useS((s) => isUnfinished(s.bots[thread.id]))
   // The tray under the chat is the conversation's; what the bot says of itself stands here (design 028 8.3).
   const about = chat !== thread.id ? thread.session.page?.summary : null
   const [doneOpen, setDoneOpen] = useState(false)
@@ -108,9 +113,15 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
           <Summary text={about} />
         </div>
       )}
-      <PublishBox bot={thread} />
+      {/* A phone has no room for the switch at its head. */}
+      {phone && isBot && mine && (
+        <Pressable type="button" className={SIDE_ROW} onClick={() => atOnce(() => surface.openSettings(thread.id))}>
+          <span className="text-muted-foreground flex-none">{I.settings}</span>
+          <span className="min-w-0 flex-1 truncate">Settings</span>
+          <BotWaits bot={thread.id} />
+        </Pressable>
+      )}
       {thread.bot && doc}
-      {published && <PublishedSections bot={thread} />}
       {side.needs.length > 0 && (
         <Section title="Needs you" count={side.needs.length}>
           {side.needs.map((r) => (
@@ -118,6 +129,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
           ))}
         </Section>
       )}
+      {published && !half && <Chats bot={thread.id} />}
       {side.under && (
         <Section title="Threads">
           {under.open.map((t) => (
@@ -194,7 +206,6 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
           {allOpen && hidden.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
         </Section>
       )}
-      {thread.bot && !published && <Used bot={thread.id} />}
       <Highlights sid={chat ?? thread.id} />
       {/* What the bot did when no one was talking to it is not in the conversation: here, quietly (design 028 8.3). */}
       {chat !== null && chat !== thread.id && (
@@ -217,32 +228,6 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
         </Section>
       )}
     </div>
-  )
-}
-
-// The connections and repositories the bot was seen to use, for its owner (design 031 3.4).
-function Used({ bot }: { bot: string }) {
-  const own = useS((s) => s.rows.session.get(bot)?.owner.id === s.me)
-  const { used, more, loading, reading, failed, showMore } = useBotUses(bot, own)
-  if (!own || reading || (failed && !used.length)) return null
-  return (
-    <Section title="Has used">
-      {!used.length && <p className="text-muted-foreground px-2 py-1 text-xs text-pretty">Nothing yet. What it reads and the accounts it acts through show here.</p>}
-      {used.map((u) => (
-        <div key={`${u.kind}:${u.id}`} data-side-use className="flex min-h-8 min-w-0 items-center gap-2 px-2 py-1 text-sm phone:min-h-11">
-          <span className="text-muted-foreground flex-none">{u.kind === 'repository' ? I.repo : I.connection}</span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate" title={u.label}>{u.label}</span>
-            <span className="text-muted-foreground block truncate text-xs">{usedLine(u)}</span>
-          </span>
-        </div>
-      ))}
-      {more && (
-        <Pressable type="button" className={cn(SIDE_ROW, 'text-muted-foreground text-xs')} disabled={loading} onClick={showMore}>
-          Show more
-        </Pressable>
-      )}
-    </Section>
   )
 }
 

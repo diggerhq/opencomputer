@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
@@ -12,7 +13,7 @@ import { once } from '../ui/press'
 // in it, and what is done with the thread itself, which the wide layout has under the box. Stop is in
 // the box (Composer).
 
-export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone, fixed = false }: {
+export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone, before, fixed = false }: {
   thread: ThreadView
   working: boolean
   // Whether there is something in it to open.
@@ -20,6 +21,8 @@ export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone, f
   onSide: () => void
   menu: () => MenuItem[]
   onDone: () => void
+  // Left of Done: a private bot's Publish.
+  before?: ReactNode
   // Neither done nor brought back here: another person's chat, or a bot closed for good.
   fixed?: boolean
 }) {
@@ -41,6 +44,7 @@ export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone, f
         )}
       </div>
       <div role="group" aria-label="This thread" className="flex flex-none items-center" data-thread-line>
+        {before}
         {fixed ? null : thread.done ? (
           <Button variant="ghost" phone="act" onClick={() => once(() => surface.reopen(thread.id))}>
             {I.reopen}Bring back

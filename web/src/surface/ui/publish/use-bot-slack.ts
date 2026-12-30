@@ -2,26 +2,32 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Refused, type BotSlack } from '@opencomputer/sdk/computer'
 import { useSurface } from '../../hooks'
+import type { Surface } from '../../store/surface-store'
 import { refusedToken, whyNotMade, type NotMade } from './slack-words'
 
 const SOON = 3_000
 // A link to Slack's Allow page lasts an hour, and each read gives a new one.
 const LINK = 30 * 60_000
 
+export const botSlackQuery = ({ bots }: Surface, bot: string) => ({
+  queryKey: ['surface', 'bot-slack', bot],
+  queryFn: () => bots.slack.get(bot),
+  retry: false,
+})
+
 /** A published bot's own Slack app, as the platform says it, and what its owner does with it. */
 export function useBotSlack(bot: string) {
   const surface = useSurface()
   const { bots } = surface
   const client = useQueryClient()
-  const key = ['surface', 'bot-slack', bot]
+  const read = botSlackQuery(surface, bot)
+  const key = read.queryKey
   // Allow was pressed, so the answer may come while this page is in sight.
   const [allowing, setAllowing] = useState(false)
   const [making, setMaking] = useState(false)
   const [notMade, setNotMade] = useState<NotMade | null>(null)
   const q = useQuery({
-    queryKey: key,
-    queryFn: () => bots.slack.get(bot),
-    retry: false,
+    ...read,
     staleTime: 0,
     refetchOnWindowFocus: 'always',
     refetchInterval: ({ state: { data } }) =>

@@ -49,9 +49,9 @@ const listed = (titles: string[]) =>
 export const forLife = (t: ThreadView): boolean => t.session.published === true
 
 const closeAsk = (surface: Surface, t: ThreadView): Ask => ({
-  title: `Close ${t.title} for good?`,
+  title: `Mark ${t.title} done?`,
   description: 'Nobody can talk to it any more, and it can’t be opened again. Everyone keeps their chats to read.',
-  confirmLabel: 'Close it',
+  confirmLabel: 'Mark done',
   destructive: true,
   onConfirm: () => surface.done(t.id, { final: true }),
 })
@@ -60,7 +60,7 @@ const closeAsk = (surface: Surface, t: ThreadView): Ask => ({
 export const unfinished = (surface: Surface, t: ThreadView): boolean => isUnfinished(surface.get().bots[t.id])
 
 /** What Done is called on it. */
-export const doneLabel = (surface: Surface, t: ThreadView): string => (unfinished(surface, t) ? 'Remove' : forLife(t) ? 'Close for good' : 'Mark done')
+export const doneLabel = (surface: Surface, t: ThreadView): string => (unfinished(surface, t) ? 'Remove' : 'Mark done')
 
 const removeAsk = (surface: Surface, t: ThreadView): Ask => ({
   title: `Remove ${t.title}?`,

@@ -12,16 +12,6 @@ cd mobile && npm ci && npm run sync           # then open ios/ in Xcode or andro
 
 ## TestFlight
 
-`.github/workflows/mobile.yml` archives the iPhone app on every pull request that touches `mobile/`. On `main` (a push to `mobile/`, or a manual run to ship a change made only in `web/`) it also signs the archive and uploads it to TestFlight.
+`.github/workflows/mobile.yml` archives the iPhone app, unsigned, on every pull request that touches `mobile/` and on `main`. Signing and the upload to TestFlight run in the private deploy repository (`Deploy mobile`), which fetches the App Store Connect key from its secret store; this repository holds no Apple key.
 
 The test app is `dev.opencomputer.app.beta`, on the Apple account that signs the Mac app. `dev.opencomputer.app` stays free for the App Store; it is only the sign-in return scheme here.
-
-The upload needs, in the GitHub environment `mobile-release` (limited to `main`), an App Store Connect team key with the Admin role, which signing without a stored certificate requires:
-
-| Secret | |
-|---|---|
-| `ASC_API_KEY_P8` | the contents of the `.p8` file |
-| `ASC_API_KEY_ID` | the key's id |
-| `ASC_API_ISSUER_ID` | the issuer id, above the list of keys |
-
-`APPLE_TEAM_ID` is the repository secret the Mac app uses. Without the key the upload is skipped with a warning.
