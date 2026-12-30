@@ -1700,13 +1700,13 @@
           "execErrState": "Error",
           "for": "0s",
           "annotations": {
-            "summary": "An app or opc message waited over 20 s in the last 30 min before the runner took it, per organization. Slack is not covered: quiet here says nothing about Slack.",
+            "summary": "An app or opc message waited over 20 s in the last 30 min before the runner took it, per organization. This is about the wait only: `dispatch.replied` means the runner took the message, not that the person got an answer (a turn whose model requests all fail still replies). Slack is not covered: quiet here says nothing about Slack.",
             "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
             "__dashboardUid__": "calvin-speed"
           },
           "labels": {
             "team": "calvin",
-            "route": "shadow"
+            "route": "bot"
           }
         },
         {
