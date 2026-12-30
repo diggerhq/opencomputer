@@ -1383,7 +1383,7 @@ export class ComputerSessionsApi {
         // Only unknown journals pay for proof, off the welcome and dispatch paths.
         if (refuse && missing.size < 32 && !missing.has(j.sessionId) && isSessionId(j.sessionId) && j.epoch > 0 && Number.isSafeInteger(j.lastSeq) && j.lastSeq > 0) {
           missing.add(j.sessionId);
-          this.deps.waitUntil(this.checkRetirement(j, refuse).catch(() => {})); // inconclusive: retry normally
+          this.deps.waitUntil(this.checkRetirement(j, refuse));
         }
         continue;
       }
@@ -1394,21 +1394,30 @@ export class ComputerSessionsApi {
   }
 
   /** Before tracks a Slack thread could have a different session id. Its row now belongs to
-   * the canonical id. Require both stored origins, and recheck ownership after the last RPC. */
+   * the canonical id. Require both stored origins, and recheck ownership after the last RPC.
+   * Anything short of that proof keeps the journal (the host retries as before) and says why. */
   private async checkRetirement({ sessionId, epoch, lastSeq }: CalvinJournalReport, refuse: (frame: Extract<CalvinGatewayToHost, { t: "journal-retired" }>) => boolean) {
+    const kept = await this.retirementKept(sessionId, epoch, lastSeq).catch(() => "error" as const);
+    if (typeof kept === "string") return this.deps.telemetry?.recovery("journal_kept", { sessionId, reason: kept, data: { epoch } });
+    if (refuse({ t: "journal-retired", sessionId, epoch, lastSeq, unstoredTail: kept })) {
+      this.deps.telemetry?.recovery("journal_retired", { sessionId, data: { epoch, unstored_tail: kept } });
+    }
+  }
+
+  /** Why the journal is not proven retired, or (proven) how many of its events the log never stored. */
+  private async retirementKept(sessionId: string, epoch: number, lastSeq: number) {
     const old = await this.log(sessionId).slackJournal(this.identity(sessionId));
-    if (!old || old.epoch !== epoch || old.ack > lastSeq) return;
+    if (!old) return "no_origin";
+    if (old.epoch !== epoch || old.ack > lastSeq) return "log_differs";
     const key = sessionKey(old.teamId, old.channelId, old.threadTs);
     const successor = slackSessionIdNow(key);
-    if (successor === sessionId || this.rowByKey(key)?.sessionId !== successor) return;
+    if (successor === sessionId) return "canonical";
+    if (this.rowByKey(key)?.sessionId !== successor) return "no_successor";
     const next = await this.log(successor).slackJournal(this.identity(successor));
-    if (!next || next.createdAt <= old.createdAt || sessionKey(next.teamId, next.channelId, next.threadTs) !== key) return;
+    if (!next || next.createdAt <= old.createdAt || sessionKey(next.teamId, next.channelId, next.threadTs) !== key) return "successor_differs";
     const row = this.rowByKey(key);
-    if (!row || row.sessionId !== successor || row.bot || row.originType !== "slack" || this.hasRow(sessionId)) return;
-    const unstoredTail = lastSeq - old.ack;
-    if (refuse({ t: "journal-retired", sessionId, epoch, lastSeq, unstoredTail })) {
-      this.deps.telemetry?.recovery("journal_retired", { sessionId, data: { epoch, unstored_tail: unstoredTail } });
-    }
+    if (!row || row.sessionId !== successor || row.bot || row.originType !== "slack" || this.hasRow(sessionId)) return "row_changed";
+    return lastSeq - old.ack;
   }
 
   /**

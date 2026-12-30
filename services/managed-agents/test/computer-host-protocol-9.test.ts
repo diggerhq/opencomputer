@@ -97,7 +97,14 @@ describe("a host at protocol 9", () => {
     const old = "cs_1111111111111111";
     const { stub } = await computer(org, successor);
     const reads: string[] = [];
+    const said: string[] = [];
     await inside(stub, (instance) => {
+      const telemetry = (instance.api as unknown as { deps: { telemetry: { recovery(kind: string, fields: { sessionId?: string; reason?: string }): void } } }).deps.telemetry;
+      const recovery = telemetry.recovery.bind(telemetry);
+      telemetry.recovery = (kind, fields) => {
+        if (kind.startsWith("journal_")) said.push(`${fields.sessionId} ${kind} ${fields.reason ?? ""}`.trim());
+        recovery(kind as never, fields);
+      };
       const log = instance.actors.log;
       instance.actors.log = (id: string) => ({
         ...log(id),
@@ -127,6 +134,15 @@ describe("a host at protocol 9", () => {
     expect(after.frames.filter((f) => f.t === "journal-retired" || f.t === "journal-ack")).toEqual([
       { t: "journal-retired", ...journal, unstoredTail: 3 },
     ]);
+    // Every journal kept says why; only the proven one is refused (a host without support is not asked at all).
+    expect(said.sort()).toEqual([
+      `${old} journal_retired`,
+      "cs_2222222222222222 journal_kept no_origin",
+      "cs_3333333333333333 journal_kept no_successor",
+      "cs_4444444444444444 journal_kept successor_differs",
+      "cs_5555555555555555 journal_kept log_differs",
+      "cs_6666666666666666 journal_kept log_differs",
+    ].sort());
     after.socket.close();
   });
 
