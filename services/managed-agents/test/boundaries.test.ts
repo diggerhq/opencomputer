@@ -92,3 +92,31 @@ it("reads a session's key in one place, with the door right behind it", () => {
   // connector's page, to a caller who showed no key at all.
   expect(between.match(/url\.pathname/g)).toHaveLength(2);
 });
+
+// The Computer's one storage path (owned-storage.ts): the raw state is named once, in the constructor,
+// and only to hand it to the base class and to `owned`; no other file of the actor is given a state or a
+// storage. A second path would write past the owner generation.
+describe("the Computer's storage", () => {
+  const actor = path.join(SRC, "actors", "computer");
+  it("is reached only through owned()", () => {
+    const uses: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(file);
+        else if (entry.name.endsWith(".ts") && entry.name !== "owned-storage.ts") {
+          readFileSync(file, "utf8").split("\n").forEach((line, index) => {
+            if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+            if (/\bDurableObject(State|Storage)\b|\bunowned\b/.test(line)) uses.push(`${path.relative(actor, file)}:${index + 1}: ${line.trim()}`);
+          });
+        }
+      }
+    };
+    walk(actor);
+    expect(uses.map((use) => use.replace(/^durable-object\.ts:\d+: /, ""))).toEqual([
+      "constructor(unowned: DurableObjectState, env: ComputerEdgeEnv) {",
+      "super(unowned, env);",
+      "const ctx = owned(unowned, unadmitted);",
+    ]);
+  });
+});
