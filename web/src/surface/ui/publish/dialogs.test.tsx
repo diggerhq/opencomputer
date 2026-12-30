@@ -38,6 +38,11 @@ const USES = [
   used('repository', '102', 'acme/infra', 'mint'),
   used('connection', 'conn_1', 'Linear as Dana', 'call'),
 ]
+const BEFORE = new Refused('conflict', 'already_published', {
+  code: 'conflict',
+  reason: 'already_published',
+  bot: 'cs_before',
+})
 const API = { kind: 'repository', id: '101', rights: 'read' }
 
 let root: Root
@@ -49,6 +54,7 @@ const surface = {
   host: { platform: 'web', people: vi.fn() },
   botUses: vi.fn(),
   publishBot: vi.fn(),
+  readDoc: vi.fn(),
   setAudience: vi.fn(),
   connectionOptions: vi.fn(),
   openThread: vi.fn(),
@@ -299,18 +305,71 @@ describe('Publish', () => {
     expect(sent()[1]).toMatchObject({ doc: 'Mine', docRev: 5 })
   })
 
-  it('waits for the Doc the platform knows of first', async () => {
+  it('gets the Doc the platform knows of, and publishes that one', async () => {
     surface.publishBot.mockRejectedValueOnce(
       new Refused('conflict', 'rev_moved', { rev: 6 }),
     )
+    let come: (doc: object) => void = vi.fn()
+    surface.readDoc.mockReturnValueOnce(
+      new Promise<object>((done) => {
+        come = done
+      }),
+    )
     await open()
     await press('Publish')
+    expect(surface.readDoc).toHaveBeenCalledWith('cs_bot')
     expect(button('Publish').disabled).toBe(true)
+    expect(document.querySelector('[role=alert]')).toBeNull()
     const first = sent()[2]
-    act(() => put(doc('Newest', 6)))
+    come(doc('Newest', 6))
+    await settle()
     await press('Publish')
     expect(sent()[1]).toMatchObject({ doc: 'Newest', docRev: 6 })
     expect(sent()[2]).not.toBe(first)
+  })
+
+  it('offers to get the Doc again when it could not be read', async () => {
+    surface.publishBot.mockRejectedValueOnce(
+      new Refused('conflict', 'rev_moved', { rev: 6 }),
+    )
+    surface.readDoc.mockRejectedValueOnce(new Error('offline'))
+    surface.readDoc.mockResolvedValueOnce(doc('Newest', 6))
+    await open()
+    await press('Publish')
+    expect(button('Publish').disabled).toBe(true)
+    await press('Try again')
+    await press('Publish')
+    expect(sent()[1]).toMatchObject({ doc: 'Newest', docRev: 6 })
+  })
+
+  it('is sent once, however often it is pressed', async () => {
+    surface.publishBot.mockReturnValue(new Promise(() => {}))
+    await open()
+    await press('Publish')
+    expect(button('Publish').disabled).toBe(true)
+    act(() => {
+      button('Publish').dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          metaKey: true,
+          bubbles: true,
+        }),
+      )
+    })
+    await settle()
+    expect(surface.publishBot).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the one published before instead of publishing again', async () => {
+    surface.publishBot.mockRejectedValueOnce(BEFORE)
+    await open()
+    await press('Publish')
+    expect(all('button').some((b) => b.textContent === 'Publish')).toBe(false)
+    expect(document.activeElement).toBe(button('Open it'))
+    await press('Open it')
+    expect(surface.openThread).toHaveBeenCalledWith('cs_before')
+    expect(surface.publishBot).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -265,7 +265,7 @@ function words(code: FailureCode, name: string, workspace: string | undefined, m
     case "app_limit_reached":
       return `${team}'s Slack already has ten apps, the most a free Slack allows. Remove one there, or upgrade Slack.`;
     case "token_expired":
-      return "That token has expired. Slack's last twelve hours: make a new one there and paste it.";
+      return "That token has expired. Slack's tokens last twelve hours: make a new one and paste it.";
     case "token_not_accepted":
       return `Slack did not accept that token. Make a new one for ${team}'s Slack and paste it.`;
     case "rate_limited":
@@ -277,7 +277,7 @@ function words(code: FailureCode, name: string, workspace: string | undefined, m
     case "app_not_accepted":
       return "Slack did not accept the app as we described it. That is ours to fix: your token is fine, and so is the bot.";
     case "not_allowed":
-      return `Nobody clicked Allow for ${name}. Open Slack's page again. If it says an admin has to approve the app, ask one of ${team}'s Slack, then click Allow.`;
+      return `Nobody clicked Allow for ${name}. Open Slack's page again. If it says an admin has to approve the app, ask an admin of ${team}'s Slack, then click Allow.`;
     case "not_completed":
       return `Slack did not finish adding the app. Click Allow again. If Slack says it cannot be added to ${team}, its token was from another workspace: remove it here and start again with a token from ${team}'s Slack.`;
     case "permissions_missing":

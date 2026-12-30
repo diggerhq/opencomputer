@@ -1,5 +1,5 @@
 import type { StoreApi } from 'zustand/vanilla'
-import { Refused, type Bot, type BotAudience, type Client, type PublishBotBody, type Row } from '@opencomputer/sdk/computer'
+import { Refused, type Bot, type BotAudience, type Client, type DocRow, type PublishBotBody, type Row } from '@opencomputer/sdk/computer'
 import { sayFailure } from './failure-text'
 import type { State } from './surface-state'
 
@@ -94,6 +94,10 @@ export function botCalls({ client, store, addUnder }: { client: Client; store: S
       const { sessionId } = await client.bots.conversations.open(bot, 'me')
       addUnder((await client.read<{ rows: Row[] }>(`/work/threads/${encodeURIComponent(sessionId)}`)).rows)
       return sessionId
+    },
+    /** A bot's Doc as the platform has it now, for one who knows of a revision the feed has not brought yet. */
+    async readDoc(bot: string): Promise<DocRow> {
+      return (await client.read<{ doc: DocRow }>(`/work/threads/${encodeURIComponent(bot)}/doc`)).doc
     },
     async setAudience(id: string, audience: BotAudience) {
       const bot = await client.bots.update(id, { audience })

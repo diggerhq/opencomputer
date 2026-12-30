@@ -6,7 +6,7 @@ import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
 import { demoActor } from './demo-actor'
 import { demoBot, type DemoBot } from './demo-bot'
-import { demoMembers } from './demo-publish'
+import { demoMembers, demoPeople } from './demo-publish'
 import { demoSchedules, type DemoSchedules } from './demo-schedules'
 import { playTurn, type DemoTurn } from './demo-turn'
 import { rank, wordsOf } from './ui/find-text'
@@ -246,6 +246,7 @@ function sharedRead(path: string): Promise<Response> | null {
 function read(path: string, empty: boolean): Promise<Response> {
   const url = new URL(path, 'http://demo')
   if (url.pathname.endsWith('/uses') && new URLSearchParams(location.search).get('uses') === 'slow') return new Promise(() => {})
+  if (url.pathname.endsWith('/doc') && new URLSearchParams(location.search).get('doc') === 'slow') return new Promise(() => {})
   const log = long
   if (!log || url.pathname !== `/sessions/${log.sid}/events`)
     return Promise.resolve(reply(path, empty))
@@ -409,6 +410,7 @@ export function demoHost(o: {
     principal: recording.principal,
     connections: '/managed-agents/connections',
     name: 'Igor',
+    orgName: demoPeople.org,
     people: demoMembers,
     api: {
       fetch: (path, init) =>

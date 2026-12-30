@@ -75,6 +75,25 @@ export const refusedToken = ({ state, failure }: BotSlack): NotMade | null =>
     ? { onToken: OF_TOKEN.includes(failure.code), message: failure.message }
     : null
 
+/** Whether Continue does something: not with a token that is not one, nor again with the one Slack refused. */
+export const mayContinue = (o: {
+  token: string
+  making: boolean
+  notMade: NotMade | null
+}): boolean =>
+  !o.making && !!o.token.trim() && !wrongToken(o.token) && !o.notMade?.onToken
+
+/** What is wrong, said under the field. With nothing typed yet, that is why the last try made no app. */
+export const saidOfToken = (o: {
+  token: string
+  notMade: NotMade | null
+  slack: BotSlack | null
+}): NotMade | null => {
+  const message = wrongToken(o.token)
+  if (message) return { onToken: true, message }
+  return o.notMade ?? (o.slack && !o.token ? refusedToken(o.slack) : null)
+}
+
 /** Why the platform did not ask Slack at all. */
 export function whyNotMade(e: unknown): NotMade {
   if (!(e instanceof Refused))

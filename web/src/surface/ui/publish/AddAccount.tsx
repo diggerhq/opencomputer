@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ArrowUpRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -6,6 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useSurface } from '../../hooks'
 import { I } from '../icons'
 import { keyOf, type Entry } from './publish-form'
 import { useAccounts } from './use-accounts'
@@ -20,6 +22,8 @@ export function AddAccount({
   have: ReadonlySet<string>
   onAdd: (entry: Entry) => void
 }) {
+  const surface = useSurface()
+  const { connections } = surface.host
   const [open, setOpen] = useState(false)
   const accounts = useAccounts(bot, open)
   const left = accounts.data?.filter((a) => !have.has(keyOf(a))) ?? []
@@ -45,10 +49,15 @@ export function AddAccount({
             {accounts.isError
               ? 'Your accounts could not be read. Close this and try again.'
               : accounts.data
-                ? 'No other account to add. Connect one on Connections.'
+                ? 'No other account to add.'
                 : 'Reading your accounts…'}
           </p>
         )}
+        {accounts.data && !left.length && connections ? (
+          <DropdownMenuItem onSelect={() => surface.openExternal(connections)}>
+            Open Connections <ArrowUpRight />
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )

@@ -1,12 +1,13 @@
 import { useId, useState } from 'react'
 import { SearchField } from '@/components/search-field'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
-import { Button } from '@/components/ui/button'
 import { TickRow } from '@/components/tick-row'
 import { useSurface } from '../../hooks'
+import { audienceLine } from './bot-words'
 import { useMembers } from './people'
 import type { Who } from './publish-form'
 import { RowsLoading } from './RowsLoading'
+import { Step, Trouble } from './Trouble'
 
 const ROW =
   'phone:min-h-12 hover:bg-hover flex min-h-9 items-center gap-3 rounded-md px-2 py-1 text-sm'
@@ -22,7 +23,7 @@ export function AudienceChoice({
   onChange: (who: Who) => void
 }) {
   const id = useId()
-  const { me } = useSurface()
+  const { me, host } = useSurface()
   const { people, unread, again } = useMembers()
   const [find, setFind] = useState('')
   const others = people?.members.filter((m) => m.id !== me) ?? []
@@ -46,7 +47,7 @@ export function AudienceChoice({
         <label htmlFor={`${id}-everyone`} className={ROW}>
           <RadioGroupItem id={`${id}-everyone`} value="everyone" />
           <span className="min-w-0 truncate">
-            Everyone at {people?.org ?? 'your organization'}
+            {audienceLine('org', null, host.orgName)}
           </span>
         </label>
         {alone && who.everyone ? null : (
@@ -64,12 +65,11 @@ export function AudienceChoice({
       {who.everyone ? null : (
         <div className="pl-7">
           {unread ? (
-            <p role="alert" className="px-2 py-1.5 text-sm">
-              The members could not be read.{' '}
-              <Button variant="link" size="xs" onClick={again}>
-                Try again
-              </Button>
-            </p>
+            <div role="alert" className="px-2 py-1.5 text-sm">
+              <Trouble steps={<Step onClick={again}>Try again</Step>}>
+                The members could not be read.
+              </Trouble>
+            </div>
           ) : !people ? (
             <RowsLoading />
           ) : (

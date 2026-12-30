@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { makeId, Refused } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
@@ -29,9 +29,11 @@ import {
   type Entry,
   type Who,
 } from './publish-form'
+import { Step, Trouble } from './Trouble'
 import { UsesPart } from './UsesPart'
 
 const NO_DOC = { text: '', rev: 0 }
+const focus = (el: HTMLElement | null) => el?.focus()
 
 /** Makes a bot others can talk to from a private one (design 033 5): who, with what, knowing what. */
 export function PublishDialog({
@@ -43,7 +45,11 @@ export function PublishDialog({
 }) {
   const surface = useSurface()
   const schedules = useSchedules(bot.id)
-  const now = useS((s) => s.rows.doc.get(bot.id)) ?? NO_DOC
+  const fed = useS((s) => s.rows.doc.get(bot.id)) ?? NO_DOC
+  // Asked for when a refused publish knew of a newer one than the feed had brought.
+  const [fetched, setFetched] = useState(NO_DOC)
+  const [docUnread, setDocUnread] = useState(false)
+  const now = fetched.rev > fed.rev ? fetched : fed
   const uses = useBotUses(bot.id, true, true)
   const { used, more, loading, showMore, reading, failed: unread } = uses
   // All of it is weighed here, not its first page. A page that failed is asked for again by the person.
@@ -76,17 +82,24 @@ export function PublishDialog({
   const text = edit ?? read
   const latest = Math.max(now.rev, named)
   const docChanged = latest > rev
+  const before = failed && publishedBefore(failed.e)
   const nobody = !who.everyone && !who.named.size
   // What could not be read is not given either, and that is said: it stops nobody.
   const ready =
-    !sending && !nobody && !reading && !docChanged && (!more || unread)
+    !sending &&
+    !nobody &&
+    !reading &&
+    !docChanged &&
+    !before &&
+    (!more || unread)
 
   const letWrite = (e: Entry, on: boolean) => {
     const next = new Set(writes)
     if (on) next.add(keyOf(e))
     else next.delete(keyOf(e))
     setWrites(next)
-    setFailed(null)
+    // That it is published already is so whatever is ticked.
+    if (!before) setFailed(null)
   }
   const tick = (e: Entry, on: boolean) => {
     setMoved((m) => ({ ...m, [keyOf(e)]: on }))
@@ -100,6 +113,21 @@ export function PublishDialog({
   const closeDoc = () => {
     leftDoc.current = true
     setAtDoc(false)
+  }
+
+  const getDoc = async (to: number) => {
+    setDocUnread(false)
+    try {
+      const doc = await surface.readDoc(bot.id)
+      setFetched(doc)
+      setDocUnread(doc.rev < to)
+    } catch {
+      setDocUnread(true)
+    }
+  }
+  const openBefore = (id: string) => {
+    onClose()
+    surface.openThread(id)
   }
 
   const publish = async () => {
@@ -124,55 +152,81 @@ export function PublishDialog({
       if (e instanceof Refused && !passing(e)) attempt.current = null
       const to = docMoved(e)
       if (to === null) setFailed({ e })
-      else setNamed(to)
+      else {
+        setNamed(to)
+        if (to > now.rev) void getDoc(to)
+      }
       setSending(false)
     }
   }
 
+  const getting = latest > now.rev && !docUnread
+  const keepMine =
+    held && edit !== null ? (
+      <Step onClick={() => setHeld({ text: read, rev: latest })}>
+        Keep mine
+      </Step>
+    ) : null
   const refusal = () => {
-    if (docChanged)
-      return held ? (
-        <Refusal>
-          Its Doc changed while this was open.
-          <Step
-            disabled={now.rev < latest}
-            onClick={() => {
-              setHeld({ text: now.text, rev: now.rev })
-              setEdit(null)
-            }}
-          >
-            Use the new one
-          </Step>
-          {edit === null ? null : (
-            <Step onClick={() => setHeld({ text: read, rev: latest })}>
-              Keep mine
-            </Step>
-          )}
-        </Refusal>
-      ) : (
-        'Its Doc changed just now. Getting the new one…'
+    if (docChanged && docUnread && latest > now.rev)
+      return (
+        <Trouble
+          steps={
+            <>
+              <Step onClick={() => void getDoc(latest)}>Try again</Step>
+              {keepMine}
+            </>
+          }
+        >
+          Its Doc changed, and the new one could not be read.
+        </Trouble>
       )
-    if (!failed) return null
+    if (docChanged && !getting)
+      return (
+        <Trouble
+          steps={
+            <>
+              <Step
+                onClick={() => {
+                  setHeld({ text: now.text, rev: now.rev })
+                  setEdit(null)
+                }}
+              >
+                Use the new one
+              </Step>
+              {keepMine}
+            </>
+          }
+        >
+          Its Doc changed while this was open.
+        </Trouble>
+      )
+    if (docChanged || !failed) return null
     const key = refusedEntry(failed.e)
     const about = given.find((e) => keyOf(e) === key)
-    const before = publishedBefore(failed.e)
     return (
-      <Refusal>
+      <Trouble
+        steps={
+          about ? (
+            <Step onClick={() => tick(about, false)}>Leave it out</Step>
+          ) : null
+        }
+      >
         {whyNotPublished(failed.e, about)}
-        {about ? (
-          <Step onClick={() => tick(about, false)}>Leave it out</Step>
-        ) : before ? (
-          <Step
-            onClick={() => {
-              onClose()
-              surface.openThread(before)
-            }}
-          >
-            Open it
-          </Step>
-        ) : null}
-      </Refusal>
+      </Trouble>
     )
+  }
+  // Nothing went wrong and nothing is asked: the Doc moved on under the press.
+  const news = () => {
+    if (docChanged)
+      return (
+        <span role="status" className="flex items-center gap-2">
+          <Spinner size={14} /> Its Doc changed. Getting the new one…
+        </span>
+      )
+    return named && !held && !sending ? (
+      <span role="status">Its Doc changed. This is the new one.</span>
+    ) : null
   }
 
   return (
@@ -188,6 +242,7 @@ export function PublishDialog({
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
           e.preventDefault()
           if (atDoc) closeDoc()
+          else if (before) openBefore(before)
           else void publish()
         }
       }}
@@ -246,7 +301,7 @@ export function PublishDialog({
               </Button>
             </div>
           </TaskBody>
-          <TaskFoot error={refusal()}>
+          <TaskFoot error={refusal()} note={news()}>
             <Button
               size="choice"
               variant="ghost"
@@ -255,28 +310,27 @@ export function PublishDialog({
             >
               Cancel
             </Button>
-            <Button
-              size="choice"
-              disabled={!ready}
-              onClick={() => void publish()}
-            >
-              {sending ? <Spinner /> : null}
-              Publish <Kbd className="phone:hidden">⌘↵</Kbd>
-            </Button>
+            {before ? (
+              <Button
+                ref={focus}
+                size="choice"
+                onClick={() => openBefore(before)}
+              >
+                Open it
+              </Button>
+            ) : (
+              <Button
+                size="choice"
+                disabled={!ready}
+                onClick={() => void publish()}
+              >
+                {sending ? <Spinner /> : null}
+                Publish <Kbd className="phone:hidden">⌘↵</Kbd>
+              </Button>
+            )}
           </TaskFoot>
         </>
       )}
     </TaskDialog>
   )
 }
-
-/** Why it was not published, and the steps that change that: beside it, or under it where there is no room. */
-const Refusal = (props: { children: ReactNode }) => (
-  <span className="flex flex-wrap items-center gap-x-3 gap-y-1" {...props} />
-)
-
-const Step = (props: {
-  disabled?: boolean
-  onClick: () => void
-  children: string
-}) => <Button variant="link" size="xs" {...props} />

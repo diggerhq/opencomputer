@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,18 +13,21 @@ import {
 } from '@/components/task-dialog'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../../hooks'
-import { momentOf, SLACK_APPS, wrongToken } from './slack-words'
+import { mayContinue, momentOf, saidOfToken, SLACK_APPS } from './slack-words'
 import type { UseBotSlack } from './use-bot-slack'
 
-// One height for every moment, so the buttons stay where they are.
-const BODY = 'min-h-34 px-5 py-4 text-sm'
+// One height for every moment, with room for Slack's longest no, so the buttons stay where they are.
+const BODY = 'min-h-46 px-5 py-4 text-sm'
+
+/** Takes the element a moment is for, to be focused when the dialog comes to it. */
+type Hold = (el: HTMLElement | null) => void
 
 /** Gives a published bot its own Slack app (design 033 6.1): a paste, a click in Slack, done. It opens at the moment the app is at. */
 export function AddToSlack({
   name,
   org,
   app,
-  onClose,
+  onClose: closed,
 }: {
   name: string
   /** As the organization, and as whose Slack it is. */
@@ -34,37 +37,56 @@ export function AddToSlack({
 }) {
   const surface = useSurface()
   const { slack } = app
-  const [pressed, setPressed] = useState(false)
-  // Why what was made could not be forgotten.
+  // What was made is being forgotten, and why it could not be.
+  const [restarting, setRestarting] = useState(false)
   const [stuck, setStuck] = useState<string | null>(null)
+  const at = momentOf(slack)
+  const main = useRef<HTMLElement>(null)
+  const hold: Hold = (el) => {
+    main.current = el
+  }
+  // What was focused went with the last moment. The first one is focused by the dialog, as it opens.
+  const was = useRef(at)
+  useEffect(() => {
+    if (was.current === at) return
+    was.current = at
+    main.current?.focus()
+  }, [at])
+  const onClose = () => {
+    app.stopWaiting()
+    closed()
+  }
   const { installUrl: link, failure } = slack ?? {}
   const called = slack?.app?.name ?? name
-  const close = (label: string) => (
-    <Button type="button" size="choice" variant="ghost" onClick={onClose}>
+  const close = (label: string, only = false) => (
+    <Button
+      ref={only ? hold : undefined}
+      type="button"
+      size="choice"
+      variant="ghost"
+      onClick={onClose}
+    >
       {label}
     </Button>
   )
   const allow = link ? (
-    <Button
-      size="choice"
-      onClick={() => {
-        setPressed(true)
-        app.allow(link)
-      }}
-    >
+    <Button ref={hold} size="choice" onClick={() => app.allow(link)}>
       Allow in {org.name} <ArrowUpRight />
     </Button>
   ) : null
-  const waiting = pressed ? (
-    <span className="flex items-center gap-2">
-      <Spinner /> Waiting for Slack…
-    </span>
-  ) : null
+  const startAgain = async () => {
+    if (restarting) return
+    setRestarting(true)
+    setStuck(null)
+    const { gone, said } = await app.remove()
+    setStuck(gone ? null : said)
+    setRestarting(false)
+  }
 
   const moment = () => {
-    switch (momentOf(slack)) {
+    switch (at) {
       case 'paste':
-        return <Paste app={app} onCancel={close('Cancel')} />
+        return <Paste app={app} hold={hold} onCancel={close('Cancel')} />
       case 'making':
         return (
           <Say
@@ -73,7 +95,7 @@ export function AddToSlack({
                 <Spinner /> Making its app…
               </>
             }
-            foot={<TaskFoot>{close('Close')}</TaskFoot>}
+            foot={<TaskFoot>{close('Close', true)}</TaskFoot>}
           />
         )
       case 'allow':
@@ -81,13 +103,18 @@ export function AddToSlack({
           <Say
             title="One click left."
             foot={
-              <TaskFoot error={failure?.message}>
-                {close('Later')}
+              <TaskFoot>
+                {close('Later', !link)}
                 {allow}
               </TaskFoot>
             }
+            wrong={failure?.message}
           >
-            {failure ? null : waiting}
+            {app.waiting ? (
+              <span className="flex items-center gap-2">
+                <Spinner /> Waiting for Slack…
+              </span>
+            ) : null}
           </Say>
         )
       case 'approval':
@@ -96,7 +123,7 @@ export function AddToSlack({
             title="Waiting for your Slack admin."
             foot={
               <TaskFoot>
-                {close('Later')}
+                {close('Later', !link)}
                 {allow}
               </TaskFoot>
             }
@@ -109,26 +136,28 @@ export function AddToSlack({
           <Say
             title="We didn’t hear back from Slack."
             foot={
-              <TaskFoot error={stuck}>
+              <TaskFoot>
+                {close('Later')}
                 <Button
+                  ref={hold}
                   size="choice"
-                  variant="ghost"
-                  onClick={() => surface.openExternal(SLACK_APPS)}
+                  aria-disabled={restarting}
+                  onClick={() => void startAgain()}
                 >
-                  Your Slack apps <ArrowUpRight />
-                </Button>
-                <Button
-                  size="choice"
-                  onClick={() => {
-                    setStuck(null)
-                    void app
-                      .remove()
-                      .then(({ gone, said }) => setStuck(gone ? null : said))
-                  }}
-                >
-                  Start again
+                  {restarting ? <Spinner /> : null} Start again
                 </Button>
               </TaskFoot>
+            }
+            wrong={stuck}
+            then={
+              <Button
+                size="sm"
+                variant="outline"
+                phone="act"
+                onClick={() => surface.openExternal(SLACK_APPS)}
+              >
+                Your Slack apps <ArrowUpRight />
+              </Button>
             }
           >
             If {name} is among your Slack apps, delete it there. Then start
@@ -142,9 +171,10 @@ export function AddToSlack({
             title={`@${called} is in ${org.slack}.`}
             foot={
               <TaskFoot>
-                {close('Close')}
+                {close('Close', !url)}
                 {url ? (
                   <Button
+                    ref={hold}
                     size="choice"
                     onClick={() => surface.openExternal(url)}
                   >
@@ -176,14 +206,18 @@ export function AddToSlack({
   )
 }
 
-/** A moment that is told: what is so, and what comes of it. */
+/** A moment that is told: what is so, and what comes of it. `wrong` takes the place of that. `then`: something to do before the foot's. */
 function Say({
   title,
   foot,
+  wrong,
+  then,
   children,
 }: {
   title: ReactNode
   foot: ReactNode
+  wrong?: string | null
+  then?: ReactNode
   children?: ReactNode
 }) {
   return (
@@ -191,26 +225,45 @@ function Say({
       <TaskBody className={cn(BODY, 'wide:justify-center flex flex-col')}>
         <div role="status">
           <p className="flex items-center gap-2 font-medium">{title}</p>
-          {children ? (
-            <div className="text-muted-foreground mt-1 text-pretty">
-              {children}
+          {wrong || children ? (
+            <div
+              className={cn(
+                'mt-1 text-pretty',
+                wrong ? 'text-destructive' : 'text-muted-foreground',
+              )}
+            >
+              {wrong || children}
             </div>
           ) : null}
         </div>
+        {then ? <div className="mt-3">{then}</div> : null}
       </TaskBody>
       {foot}
     </>
   )
 }
 
-function Paste({ app, onCancel }: { app: UseBotSlack; onCancel: ReactNode }) {
+function Paste({
+  app,
+  hold,
+  onCancel,
+}: {
+  app: UseBotSlack
+  hold: Hold
+  onCancel: ReactNode
+}) {
   const surface = useSurface()
-  const { making, notMade } = app
+  const { making, notMade, slack } = app
   const id = useId()
+  const field = useRef<HTMLInputElement>(null)
   // Here until it is sent or the dialog closes, and nowhere else.
   const [token, setToken] = useState('')
-  const wrong = wrongToken(token) ?? (notMade?.onToken ? notMade.message : null)
-  const ready = !making && !!token.trim() && !wrongToken(token)
+  const wrong = making ? null : saidOfToken({ token, notMade, slack })
+  const ready = mayContinue({ token, making, notMade })
+  // The button that was pressed is off by now.
+  useEffect(() => {
+    if (notMade) field.current?.focus()
+  }, [notMade])
   return (
     <form
       className="contents"
@@ -224,18 +277,24 @@ function Paste({ app, onCancel }: { app: UseBotSlack; onCancel: ReactNode }) {
           <Label htmlFor={id}>App configuration token</Label>
           <Button
             type="button"
-            variant="link"
+            variant="ghost"
             size="xs"
+            phone="act"
+            className="-mr-2"
             onClick={() => surface.openExternal(SLACK_APPS)}
           >
             Get one from Slack <ArrowUpRight />
           </Button>
         </div>
         <Input
+          ref={(el) => {
+            field.current = el
+            hold(el)
+          }}
           id={id}
           type="password"
           aria-describedby={`${id}-how ${id}-said`}
-          aria-invalid={wrong ? true : undefined}
+          aria-invalid={wrong?.onToken ? true : undefined}
           placeholder="xoxe.xoxp-…"
           autoComplete="off"
           autoCapitalize="none"
@@ -244,7 +303,7 @@ function Paste({ app, onCancel }: { app: UseBotSlack; onCancel: ReactNode }) {
           data-lpignore="true"
           className="phone:h-11 font-mono"
           value={token}
-          disabled={making}
+          readOnly={making}
           onChange={(e) => {
             app.forget()
             setToken(e.target.value)
@@ -261,12 +320,10 @@ function Paste({ app, onCancel }: { app: UseBotSlack; onCancel: ReactNode }) {
             wrong ? 'text-destructive' : 'text-muted-foreground',
           )}
         >
-          {wrong ?? 'Used once to make its app, then thrown away.'}
+          {wrong?.message ?? 'Used once to make its app, then thrown away.'}
         </p>
       </TaskBody>
-      <TaskFoot
-        error={notMade && !notMade.onToken ? notMade.message : undefined}
-      >
+      <TaskFoot>
         {onCancel}
         <Button type="submit" size="choice" disabled={!ready}>
           {making ? <Spinner /> : null} Continue

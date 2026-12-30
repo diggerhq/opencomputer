@@ -4,12 +4,14 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, C
 // (`?fake=published`; design 031 7). In the address: `uses=many|long|none|unread|slow` for a bot that has used forty
 // things, things with long names or nothing, and for a list that is not read the first time, or never comes; `people=slow|unread` for the
 // members; `doc=empty` and `plans=1` for a bot that was told nothing, and one with a schedule;
+// `doc=slow|unread` for a newer Doc (`publish=moved`) that does not come, or could not be read the first time;
 // `publish=refused|admin|moved|already|half` for a Publish that is refused, as the publish route does; `half` leaves the bot unfinished;
 // `publish=slow|lost` for one that is not answered yet, or whose answer never came;
 // `ended=no` for a repository lowered or taken off whose token GitHub did not confirm ended;
 // `ask=stale|tools|schedule` for a yes that is refused, an ask for a connector, and a schedule of the bot's that was paused;
 // `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in;
-// `app=` and a state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to.
+// `app=` and a state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to (`made=slow`: nothing yet);
+// `gone=no` for an app that could not be forgotten.
 // An app that waits for Allow is allowed by the time it is asked about again.
 
 const ME = 'usr_igor'
@@ -64,8 +66,8 @@ Drafts the release notes each Thursday from what merged, and asks before it tags
 const TEAM = { id: 'T0ACME', name: 'Acme' }
 const SAID: Partial<Record<NonNullable<BotSlack['failure']>['code'], string>> = {
   app_limit_reached: "Acme's Slack already has ten apps, the most a free Slack allows. Remove one there, or upgrade Slack.",
-  token_expired: "That token has expired. Slack's last twelve hours: make a new one there and paste it.",
-  not_allowed: "Nobody clicked Allow for Releases. Open Slack's page again. If it says an admin has to approve the app, ask one of Acme's Slack, then click Allow.",
+  token_expired: "That token has expired. Slack's tokens last twelve hours: make a new one and paste it.",
+  not_allowed: "Nobody clicked Allow for Releases. Open Slack's page again. If it says an admin has to approve the app, ask an admin of Acme's Slack, then click Allow.",
   removed_from_slack: "Someone removed Releases from Acme's Slack. Its Slack chats stay readable here.",
 }
 /** A bot's Slack app by the name the address gives it: a state, or why it failed. */
@@ -132,6 +134,7 @@ export function demoPublish(o: {
   // How often an app that waits for Allow was asked about.
   let looked = 0
   let docRev = 4
+  let docAsked = 0
   const chats: Conversation[] = []
   const rows: Row[] = []
   const given = (g: Pick<BotGrant, 'kind' | 'id'> & { rights?: BotGrant['rights'] }): BotGrant => ({ kind: g.kind, id: g.id, rights: g.kind === 'repository' ? (g.rights ?? 'read') : 'use', label: labels.get(`${g.kind}:${g.id}`) ?? g.id, name: (labels.get(`${g.kind}:${g.id}`) ?? g.id).split(/ as | · /)[0], available: true, addedBy: ME, addedAt: iso(Date.now()) })
@@ -245,6 +248,10 @@ export function demoPublish(o: {
     const thread = /^\/work\/threads\/([^/]+)$/.exec(path)
     if (thread && thread[1] === DANAS) return refuse(404, 'session_not_found', 'There is no such session.')
     if (thread && thread[1] === DANAS_CHAT) return ok({ rows: [o.thread(DANAS_CHAT, 'Releases', o.logs[DANAS_CHAT] ?? [], { version: next(), parentSession: DANAS, conversation: `user:${ME}`, owner: { id: 'usr_dana', name: 'Dana Okafor' } as SessionRow['owner'] })] })
+    if (method === 'GET' && path === `/work/threads/${PRIVATE}/doc`) {
+      if (asked.get('doc') === 'unread' && !docAsked++) return refuse(503, 'unavailable', 'The Doc could not be read.')
+      return ok({ doc: { ...doc(PRIVATE, `${DOC}- 3.12 is planned for January.\n`, next()), rev: docRev } })
+    }
     const m = /^\/bots\/([^/]+)(?:\/([^/]+)(?:\/([^/]+)\/?(.*))?)?$/.exec(path)
     const bot = m && bots.get(m[1])
     if (!m || !bot) return undefined
@@ -293,11 +300,13 @@ export function demoPublish(o: {
     if (part === 'slack') {
       if (method === 'POST') {
         if (!/^xoxe\.xox[bp]-[\w-]+$/.test(String(body.configurationToken))) return refuse(400, 'invalid_request', 'configurationToken is not valid.', { field: 'configurationToken' })
+        if (asked.get('made') === 'slow') return { ...ok(null), silent: 'never' }
         slack = slackOf(asked.get('made') ?? 'awaiting_consent')
         looked = 1
         return { status: 201, body: slack }
       }
       if (method === 'DELETE') {
+        if (asked.get('gone') === 'no') return { ...ok(null), silent: 'lost' }
         slack = slackOf('none')
         return { status: 204, body: null }
       }
@@ -314,7 +323,8 @@ export function demoPublish(o: {
       if (asked.get('publish') === 'slow' || asked.get('publish') === 'lost') return { ...ok(null), silent: asked.get('publish') === 'slow' ? 'never' : 'lost' }
       if (asked.get('publish') === 'moved' && to.docRev === docRev && docRev === 4) {
         docRev = 5
-        return { ...refuse(409, 'conflict', "The bot's Doc has changed since docRev.", { reason: 'rev_moved', rev: docRev }), rows: [{ ...doc(PRIVATE, `${DOC}- 3.12 is planned for January.\n`, next()), rev: docRev } as Row] }
+        // The feed has not brought it yet: the dialog asks for it.
+        return refuse(409, 'conflict', "The bot's Doc has changed since docRev.", { reason: 'rev_moved', rev: docRev })
       }
       if (asked.get('publish') === 'already') return refuse(409, 'refused', 'This bot is published already. Change the published one, or send a name to publish a second.', { reason: 'already_published', bot: PUBLISHED })
       const version = next()

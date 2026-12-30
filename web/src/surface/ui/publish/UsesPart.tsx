@@ -7,6 +7,7 @@ import { iconOf } from './grant-icon'
 import { inOrder, keyOf, type Entry } from './publish-form'
 import { RightsChoice } from './RightsChoice'
 import { RowsLoading } from './RowsLoading'
+import { Step, Trouble } from './Trouble'
 import { WriteWarning } from './WriteWarning'
 
 // More than these are folded, with a field to find in them once they are not.
@@ -70,17 +71,21 @@ export function UsesPart({
             icon={iconOf(e.kind)}
             title={<span className="min-w-0 truncate">{e.label}</span>}
             end={
-              !on ? null : e.kind === 'repository' ? (
+              on && e.kind === 'repository' ? (
                 <RightsChoice
                   repository={e.label}
                   rights={writes.has(key) ? 'write' : 'read'}
                   onChange={(rights) => onWrite(e, rights === 'write')}
                 />
-              ) : (
-                'Acts as you'
-              )
+              ) : null
             }
-          />
+          >
+            {on && writes.has(key) ? (
+              <span role="status" className="text-status-pending">
+                <WriteWarning />
+              </span>
+            ) : null}
+          </TickRow>
         )
       })}
       {words && !shown.length ? (
@@ -99,21 +104,12 @@ export function UsesPart({
           Show {left} more
         </Button>
       ) : null}
-      {entries.some((e) => ticked(e) && writes.has(keyOf(e))) ? (
-        <p
-          role="status"
-          className="text-status-pending mt-1 px-2 text-xs text-pretty"
-        >
-          <WriteWarning />
-        </p>
-      ) : null}
       {unread ? (
-        <p role="alert" className="px-2 py-1.5 text-sm">
-          What it has used could not be read.{' '}
-          <Button variant="link" size="xs" onClick={unread}>
-            Try again
-          </Button>
-        </p>
+        <div role="alert" className="px-2 py-1.5 text-sm">
+          <Trouble steps={<Step onClick={unread}>Try again</Step>}>
+            What it has used could not be read.
+          </Trouble>
+        </div>
       ) : entries.length ? null : (
         <p className="text-muted-foreground px-2 py-1.5 text-sm">
           Nothing yet. It will ask you.
