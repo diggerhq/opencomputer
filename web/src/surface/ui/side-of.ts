@@ -57,3 +57,6 @@ export function foldMade(made: SideOf['made']): { kept: SideOf['made']; folded: 
   const rest = made.filter((m) => m.result.type !== 'file')
   return files.length > FILES_SHOWN ? { kept: rest, folded: files } : { kept: [...rest, ...files], folded: [] }
 }
+
+/** The side column's title over its sections. */
+export const sideTitle = (thread: ThreadView) => (thread.bot ? 'In this bot' : thread.thing ? 'In this thing' : 'In this thread')

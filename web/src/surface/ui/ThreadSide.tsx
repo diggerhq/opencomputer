@@ -9,7 +9,7 @@ import { atOnce } from '../phone/nav'
 import { isUnfinished } from '../store/bot-calls'
 import { editsFor } from '../store/doc-change'
 import { askLine, failureLine, nameIn, pageOf, type ThreadView } from '../store/views'
-import { foldMade, type SideOf } from './side-of'
+import { foldMade, sideTitle, type SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
 import { I } from './icons'
@@ -37,10 +37,13 @@ export function ThreadSide({
   thread,
   side,
   sheet,
+  tabs,
 }: {
   thread: ThreadView
   side: SideOf
   sheet: boolean
+  /** On a call, its tabs stand in for the sections' title. */
+  tabs?: ReactNode
 }) {
   const surface = useSurface()
   const shown = useS((s) => (s.device?.page === thread.id ? s.device.sid : null))
@@ -62,7 +65,7 @@ export function ThreadSide({
       view={view}
       sheet={sheet}
       onBack={back ? close : undefined}
-      title={view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : view === 'schedule' ? 'Schedule' : thread.bot ? 'In this bot' : thread.thing ? 'In this thing' : 'In this thread'}
+      title={view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : view === 'schedule' ? 'Schedule' : (tabs ?? sideTitle(thread))}
     >
       {view === 'device' && device ? (
         <DevicePanel device={device} results={deviceOf ?? thread.results} />

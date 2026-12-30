@@ -21,7 +21,7 @@ import { ResultIcon } from './ResultIcon'
 import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
-import { CallPill, CallView } from '../voice/CallPanel'
+import { CallPill, CallView, SideTabs } from '../voice/CallPanel'
 import { startCall, useCall } from '../voice/call-store'
 import { voiceEnabled } from '../voice/live'
 import { SubscriptionNotice } from './SubscriptionNotice'
@@ -58,7 +58,7 @@ import { InspectLink } from './InspectLink'
 import { SettingsPickers } from './SettingsPickers'
 import { agoInWords } from './bot-uses'
 import { deviceOf } from './device-meta'
-import { sideOf } from './side-of'
+import { sideOf, sideTitle } from './side-of'
 import { tellPlaceholder } from './start-thread'
 import { SidePane } from './SidePane'
 import { ThreadSide } from './ThreadSide'
@@ -269,6 +269,8 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
   const [renaming, setRenaming] = useState<string | null>(null)
   // The conversation on a voice call (design 035), and whether calls are on in this browser.
   const calling = useCall()?.sid ?? null
+  // On a call, which of its tabs the side column shows (design 035).
+  const [callTab, setCallTab] = useState<'call' | 'side'>('call')
   const [voice] = useState(voiceEnabled)
   const [confirm, dialog] = useConfirm()
   // The question turned to above the box, when several are open (an id, so another thread's never matches).
@@ -545,6 +547,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
               !phone && !lone && voice
                 ? () => {
                     startCall(cid)
+                    setCallTab('call')
                     // The call stands in the side column, so it opens.
                     if (sideHidden) surface.toggleSide()
                   }
@@ -730,16 +733,17 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
     </div>
   )
   if ((!side && !inCall) || face) return pane
+  const tabs = <SideTabs tab={callTab} other={sideTitle(thread)} onTab={setCallTab} />
   return (
     <div className="flex h-full min-w-0" data-pane-row="thread">
       {pane}
       {/* On a call, the call is the side column (design 035). */}
-      {inCall ? (
-        <SidePane view="call" title="Call" sheet={sheet}>
+      {inCall && (callTab === 'call' || !side) ? (
+        <SidePane view="call" title={side ? tabs : 'Call'} sheet={sheet}>
           <CallView />
         </SidePane>
       ) : (
-        side && <ThreadSide thread={thread} side={side} sheet={sheet} />
+        side && <ThreadSide thread={thread} side={side} sheet={sheet} tabs={inCall ? tabs : undefined} />
       )}
     </div>
   )

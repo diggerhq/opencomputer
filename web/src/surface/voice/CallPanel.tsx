@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AudioLines, Mic, MicOff, PhoneOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 import { useConversation, useSurface, useThread } from '../hooks'
 import type { Item } from '../store/transcript'
@@ -15,6 +16,9 @@ import { LiveCall, setVoiceKey, VOICE_KEY, voiceKey, type Tool } from './live'
 
 const textOf = (i: Item) =>
   i.kind === 'user' || i.kind === 'agent' ? i.text : null
+// How long what the thread says while it works waits before the call hears an account of it.
+const PROGRESS_MS = 60_000
+
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
 function briefing(thread: ThreadView, items: Item[]): string {
@@ -201,7 +205,22 @@ function Running({ sid, keyed }: { sid: string; keyed: boolean }) {
     }
   }, [sid, keyed, ready, surface])
 
-  // News from the thread while on the call: its finished messages, its questions, its turn ending.
+  // News from the thread while on the call. What it says while it works waits, and goes in as one when its
+  // turn ends, so the voice gives one short account instead of breaking in at every message; a long turn gets
+  // an account now and then. A question goes in at once.
+  const held = useRef<string[]>([])
+  const heldSince = useRef(0)
+  const tellHeld = (why: string) => {
+    const c = live.current
+    if (!c) return
+    const said = held.current.splice(0)
+    heldSince.current = 0
+    c.tell(
+      said.length
+        ? `[Thread] ${why}. What it said meanwhile, oldest first:\n${said.map((t) => `- ${t}`).join('\n')}\nGive the person one short spoken account of it, not each message.`
+        : `[Thread] ${why}.`,
+    )
+  }
   useEffect(() => {
     const c = live.current
     if (!c || !seen.current) return
@@ -209,11 +228,15 @@ function Running({ sid, keyed }: { sid: string; keyed: boolean }) {
       if (seen.current.has(i.key)) continue
       if (i.kind === 'agent' && i.streaming) continue
       seen.current.add(i.key)
-      if (i.kind === 'agent') c.tell(`[Thread] said: ${clip(i.text, 2000)}`)
+      if (i.kind === 'agent') {
+        held.current.push(clip(i.text, 1500))
+        heldSince.current ||= Date.now()
+      }
     }
     for (const n of thread?.needs ?? []) {
       if (seenNeeds.current.has(n.id)) continue
       seenNeeds.current.add(n.id)
+      if (held.current.length) tellHeld('is still working')
       c.tell(
         `[Thread] asks the person [${n.id}]: ${n.what}${n.options?.length ? ` Options: ${n.options.map((o) => o.label).join(' / ')}` : ''}`,
       )
@@ -222,9 +245,17 @@ function Running({ sid, keyed }: { sid: string; keyed: boolean }) {
 
   const wasWorking = useRef(working)
   useEffect(() => {
-    if (wasWorking.current && !working)
-      live.current?.tell('[Thread] finished its turn and is waiting.')
+    if (wasWorking.current && !working) tellHeld('finished its turn and is waiting')
     wasWorking.current = working
+  }, [working])
+
+  // A long turn: an account of what was said once a minute has passed since the first of it.
+  useEffect(() => {
+    if (!working) return
+    const t = setInterval(() => {
+      if (held.current.length && Date.now() - heldSince.current > PROGRESS_MS) tellHeld('is still working')
+    }, 5000)
+    return () => clearInterval(t)
   }, [working])
 
   return null
@@ -395,5 +426,24 @@ function KeyForm({
         </Button>
       </div>
     </form>
+  )
+}
+
+/** On a call, the side column's head: the call or what the column shows otherwise, either one while the call goes on. */
+export function SideTabs({ tab, other, onTab }: { tab: 'call' | 'side'; other: string; onTab: (t: 'call' | 'side') => void }) {
+  const c = useCall()
+  const live = c?.phase === 'live'
+  const now = useNow(live)
+  return (
+    <ToggleGroup type="single" size="sm" spacing={0.5} aria-label="Side column" value={tab} onValueChange={(v) => v && onTab(v as 'call' | 'side')}>
+      <ToggleGroupItem value="call" className="text-muted-foreground data-[state=on]:text-strong gap-1.5 px-2 font-normal data-[state=on]:font-medium">
+        <AudioLines className="size-3.5" />
+        Call
+        {live && c && <span className="text-muted-foreground tabular-nums">{clockOf(c.started, now)}</span>}
+      </ToggleGroupItem>
+      <ToggleGroupItem value="side" className="text-muted-foreground data-[state=on]:text-strong px-2 font-normal data-[state=on]:font-medium">
+        {other}
+      </ToggleGroupItem>
+    </ToggleGroup>
   )
 }
