@@ -3,9 +3,9 @@
 // thinking. Spike: the browser holds a Gemini key of the person's own (localStorage), and connects with it.
 // The shipped shape mints an ephemeral token on our side instead.
 
-const URL_BASE =
+export const URL_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
-const IN_RATE = 16000
+export const IN_RATE = 16000
 // How long the caller must have been quiet before news from the thread goes in.
 const QUIET_MS = 1500
 const OUT_RATE = 24000
@@ -14,8 +14,9 @@ export const VOICE_FLAG = 'oc.voice'
 export const VOICE_KEY = 'oc.voice.key'
 export const VOICE_MODEL = 'oc.voice.model'
 const DEFAULT_MODEL = 'gemini-4-live'
+export const liveModel = () => read(VOICE_MODEL) || DEFAULT_MODEL
 
-const read = (k: string): string | null => {
+export const read = (k: string): string | null => {
   try {
     return localStorage.getItem(k)
   } catch {
@@ -60,7 +61,7 @@ export interface LiveEvents {
   onTool: (name: string, args: Record<string, unknown>) => void
 }
 
-const b64 = (buf: ArrayBuffer) => {
+export const b64 = (buf: ArrayBuffer) => {
   const bytes = new Uint8Array(buf)
   let s = ''
   for (let i = 0; i < bytes.length; i += 0x8000)
@@ -131,7 +132,7 @@ export class LiveCall {
       return
     }
     this.outCtx = new AudioContext({ sampleRate: OUT_RATE })
-    const model = read(VOICE_MODEL) || DEFAULT_MODEL
+    const model = liveModel()
     const ws = new WebSocket(`${URL_BASE}?key=${encodeURIComponent(this.key)}`)
     this.ws = ws
     ws.onopen = () => {

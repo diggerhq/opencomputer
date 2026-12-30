@@ -4,6 +4,9 @@ import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { AudioLines } from 'lucide-react'
+import { useState } from 'react'
+import { DictateButton } from '../voice/Dictate'
+import { voiceEnabled } from '../voice/live'
 import { PhoneSend } from '../phone/PhoneSend'
 import { AttachButton, DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
@@ -69,6 +72,8 @@ export function Composer({
   const held = useS((s) => s.attachments.filter((a) => ids.includes(a.id)).length)
   const failed = useS((s) => s.attachments.some((a) => a.state === 'failed' && ids.includes(a.id)))
   const canAttach = useS((s) => s.canAttach !== false) && !noFiles
+  // Dictation (design 035), where calls are on in this browser.
+  const [dictates] = useState(voiceEnabled)
   const ready = (!!text.trim() || held > 0) && !failed
   const stops = !!onStop && !ready && !failed && !text.trim()
   // `meta`: sent with ⌘ held, which does not wait for the agent's next step (work 134).
@@ -183,6 +188,8 @@ export function Composer({
             </Button>
           </Tip>
         )}
+        {/* Dictation sits beside Send, as Call does in an empty box. */}
+        {dictates && <DictateButton draftKey={draftKey} />}
         {button}
       </div>
     </div>

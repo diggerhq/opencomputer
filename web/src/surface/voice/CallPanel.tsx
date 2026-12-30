@@ -391,12 +391,15 @@ export function CallPill({ here, className }: { here: string | null; className?:
   )
 }
 
-function KeyForm({
+/** The spike's Gemini key, asked for once: kept in this browser only. */
+export function KeyForm({
   onKey,
   onCancel,
+  action = 'Start call',
 }: {
   onKey: (k: string) => void
   onCancel: () => void
+  action?: string
 }) {
   const [v, setV] = useState('')
   return (
@@ -408,8 +411,8 @@ function KeyForm({
       }}
     >
       <p className="text-muted-foreground">
-        This test calls Gemini Live from this browser with a Gemini API key of
-        yours. It is kept in this browser only.
+        This test reaches Gemini Live from this browser with a Gemini API key
+        of yours. It is kept in this browser only.
       </p>
       <Input
         type="password"
@@ -423,7 +426,7 @@ function KeyForm({
         </Button>
         <Button type="submit" size="sm" disabled={!v.trim()}>
           <AudioLines />
-          Start call
+          {action}
         </Button>
       </div>
     </form>
