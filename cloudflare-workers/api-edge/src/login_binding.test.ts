@@ -28,10 +28,11 @@ const env = {
  */
 class Browser {
   readonly cookies = new Map<string, { value: string; strict: boolean }>();
+  constructor(private readonly separator = "; ") {}
   async open(url: string): Promise<{ status: number; to: URL | null; body: string }> {
     const target = new URL(url, ORIGIN);
     const fromElsewhere = target.pathname === "/auth/callback";
-    const cookie = [...this.cookies].filter(([, c]) => !(fromElsewhere && c.strict)).map(([name, c]) => `${name}=${c.value}`).join("; ");
+    const cookie = [...this.cookies].filter(([, c]) => !(fromElsewhere && c.strict)).map(([name, c]) => `${name}=${c.value}`).join(this.separator);
     const response = await worker.fetch(new Request(target, { headers: cookie ? { cookie } : {} }), env, ctx);
     for (const set of (response.headers as unknown as { getSetCookie(): string[] }).getSetCookie()) this.keep(set);
     const location = response.headers.get("location");
@@ -108,6 +109,13 @@ describe("a dashboard login belongs to the browser that started it", () => {
     expect((await browser.open(again[0]!)).to?.pathname).toBe("/a");
     expect((await browser.open(again[1]!)).to?.pathname).toBe("/c");
     expect(exchange).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the cookie from a client that puts no space between cookies", async () => {
+    const browser = new Browser(";");
+    browser.keep("other=1; Path=/");
+    await browser.open(await browser.login());
+    expect(browser.signedIn).toBe(true);
   });
 
   it("does not take a value a subdomain set under a name that only looks the same", async () => {

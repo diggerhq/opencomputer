@@ -22,7 +22,8 @@ export const END_LOGIN_COOKIE = `${COOKIE}=; ${ATTRIBUTES}; Max-Age=0`;
 function held(req: Request): string | null {
   // The name exactly, not trimmed: a subdomain can set a cookie whose name is this one after a space
   // that is not ASCII, which `trim` takes off and `__Host-` does not guard.
-  const pair = req.headers.get("cookie")?.split("; ").find((part) => part.startsWith(`${COOKIE}=`));
+  const pairs = req.headers.get("cookie")?.split(";").map((part) => part.replace(/^[ \t]+/, ""));
+  const pair = pairs?.find((part) => part.startsWith(`${COOKIE}=`));
   const value = pair?.slice(COOKIE.length + 1);
   return value && VALUE.test(value) ? value : null;
 }
