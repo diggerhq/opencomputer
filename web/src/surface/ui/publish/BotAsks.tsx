@@ -19,8 +19,18 @@ function AskCard({ open, name }: { open: OpenAsk; name: string }) {
   const field = useId()
   const { ask, why, onDismiss } = open
   const { label, kind, asked, audience, tools } = ask.proposal
-  const { who, reads, secret, value, setValue, sending, over, ready, yes, answer } =
-    useAsk(open, name)
+  const {
+    who,
+    reads,
+    secret,
+    value,
+    setValue,
+    sending,
+    over,
+    ready,
+    yes,
+    answer,
+  } = useAsk(open, name)
   return (
     <section
       aria-label={ask.what}

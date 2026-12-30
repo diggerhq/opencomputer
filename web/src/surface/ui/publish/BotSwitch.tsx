@@ -8,13 +8,22 @@ import { useAsks } from './use-grants'
 /** Something in a bot's Settings waits for its owner. */
 export const Waits = ({ className }: { className?: string }) => (
   <span className={cn('flex-none', className)}>
-    <span aria-hidden className="bg-status-pending block size-1.5 rounded-full" />
+    <span
+      aria-hidden
+      className="bg-status-pending block size-1.5 rounded-full"
+    />
     <span className="sr-only">Something waits for you</span>
   </span>
 )
 
 /** The dot of a bot's Settings: an ask, or its Slack app. */
-export function BotWaits({ bot, className }: { bot: string; className?: string }) {
+export function BotWaits({
+  bot,
+  className,
+}: {
+  bot: string
+  className?: string
+}) {
   const about = useS((s) => s.bots[bot])
   const asks = useAsks(bot)
   if (about?.endedAt) return null

@@ -44,25 +44,51 @@ describe('a bot’s Slack app', () => {
   })
 
   it('that was taken out goes back by its own link, and else starts again', () => {
-    expect(step({ state: 'failed', team, failure, installUrl: 'https://slack' })).toBe('readd')
+    expect(
+      step({ state: 'failed', team, failure, installUrl: 'https://slack' }),
+    ).toBe('readd')
     expect(step({ state: 'failed', team, failure })).toBe('again')
   })
 
   it('says why it failed, in the platform’s words', () => {
-    expect(slackLine({ state: 'failed', team, failure }, { org: 'Acme', open: true })).toMatchObject({
+    expect(
+      slackLine(
+        { state: 'failed', team, failure },
+        { org: 'Acme', open: true },
+      ),
+    ).toMatchObject({
       value: 'No longer in Slack',
       why: 'Why.',
     })
   })
 
   it('opens nothing once the bot is done', () => {
-    const slack: BotSlack = { state: 'active', team, app: { id: 'A1', name: 'Releases', url: 'https://slack' } }
+    const slack: BotSlack = {
+      state: 'active',
+      team,
+      app: { id: 'A1', name: 'Releases', url: 'https://slack' },
+    }
     expect(step(slack)).toBe('open')
     expect(step(slack, false)).toBeNull()
   })
 
   it('wants its owner only when it is a step from done, or failed', () => {
-    const waits = (['none', 'creating', 'awaiting_consent', 'awaiting_approval', 'unknown', 'active', 'failed'] as const).filter((state) => slackWaits({ state }))
-    expect(waits).toEqual(['awaiting_consent', 'awaiting_approval', 'unknown', 'failed'])
+    const waits = (
+      [
+        'none',
+        'creating',
+        'awaiting_consent',
+        'awaiting_approval',
+        'unknown',
+        'active',
+        'failed',
+      ] as const
+    ).filter((state) => slackWaits({ state }))
+    expect(waits).toEqual([
+      'awaiting_consent',
+      'awaiting_approval',
+      'unknown',
+      'failed',
+    ])
   })
 })

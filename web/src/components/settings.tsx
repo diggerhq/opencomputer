@@ -215,7 +215,12 @@ export function SettingsTextRow({
             >
               Cancel
             </SettingsAction>
-            <Button type="submit" form={`${id}-form`} size="sm" disabled={saving}>
+            <Button
+              type="submit"
+              form={`${id}-form`}
+              size="sm"
+              disabled={saving}
+            >
               {saving ? <Spinner /> : null}
               Save
             </Button>

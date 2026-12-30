@@ -105,9 +105,7 @@ export function TheirBot({
   if (!talk.data) return <div className={IN} data-pane="thread" />
   const known = card.data ?? (chat && cardFrom(chat, bot))
   if (!known) return otherwise
-  return (
-    <Page card={known} talk={talk.data} about={about} />
-  )
+  return <Page card={known} talk={talk.data} about={about} />
 }
 
 function Page({

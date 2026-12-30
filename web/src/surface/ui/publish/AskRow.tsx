@@ -11,19 +11,29 @@ export function AskRow({ open, name }: { open: OpenAsk; name: string }) {
   const field = useId()
   const { ask, why, onDismiss } = open
   const { label, asked } = ask.proposal
-  const { who, reads, secret, value, setValue, sending, over, ready, yes, answer } =
-    useAsk(open, name)
+  const {
+    who,
+    reads,
+    secret,
+    value,
+    setValue,
+    sending,
+    over,
+    ready,
+    yes,
+    answer,
+  } = useAsk(open, name)
   const no = (ask.options?.length ?? 0) - 1
   return (
     <div
       data-ask
       role="group"
       aria-label={ask.what}
-      className="bg-status-pending-bg dark:bg-status-pending/15 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 px-5 py-3 text-sm first:rounded-t-[calc(var(--radius-lg)-1px)] last:rounded-b-[calc(var(--radius-lg)-1px)] phone:grid-cols-1"
+      className="bg-status-pending-bg dark:bg-status-pending/15 phone:grid-cols-1 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 px-5 py-3 text-sm first:rounded-t-[calc(var(--radius-lg)-1px)] last:rounded-b-[calc(var(--radius-lg)-1px)]"
     >
       <div className="min-w-0">
         {/* More than a read: the platform's own words say all that a yes gives. */}
-        <div className="break-words text-pretty">
+        <div className="text-pretty break-words">
           {reads ? (
             <>
               Wants to read <span className="font-medium">{label}</span>
@@ -57,7 +67,10 @@ export function AskRow({ open, name }: { open: OpenAsk; name: string }) {
           </form>
         ) : null}
         {why ? (
-          <p role="alert" className="text-destructive text-meta mt-2 text-pretty">
+          <p
+            role="alert"
+            className="text-destructive text-meta mt-2 text-pretty"
+          >
             {why}
           </p>
         ) : null}

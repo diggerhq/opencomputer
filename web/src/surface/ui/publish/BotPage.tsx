@@ -18,7 +18,7 @@ export function BotPage({
 }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" data-bot-page>
-      <div className="mx-auto w-full max-w-[768px] px-6 pt-8 pb-16 phone:px-4 phone:pt-4 phone:pb-[max(4rem,env(safe-area-inset-bottom))]">
+      <div className="phone:px-4 phone:pt-4 phone:pb-[max(4rem,env(safe-area-inset-bottom))] mx-auto w-full max-w-[768px] px-6 pt-8 pb-16">
         <div className="mb-8 flex gap-3">
           <Monogram name={name} />
           <div className="flex min-w-0 flex-1 flex-col justify-center">
@@ -60,7 +60,7 @@ export function Value({
     <>
       <span className="flex min-w-0 items-center gap-2">
         {lead}
-        <span className="min-w-0 truncate phone:line-clamp-2 phone:whitespace-normal">
+        <span className="phone:line-clamp-2 phone:whitespace-normal min-w-0 truncate">
           {children}
         </span>
       </span>

@@ -22,12 +22,17 @@ export function audienceLine(
     return `Everyone at ${people?.org ?? 'your organization'}`
   const ids = audience.people
   if (!people) return `${ids.length} ${ids.length === 1 ? 'person' : 'people'}`
-  const here = ids.flatMap((id) => people.members.find((m) => m.id === id)?.name ?? [])
+  const here = ids.flatMap(
+    (id) => people.members.find((m) => m.id === id)?.name ?? [],
+  )
   const left = ids.length - here.length
-  if (!here.length) return left === 1 ? 'Someone who left' : `${left} people who left`
+  if (!here.length)
+    return left === 1 ? 'Someone who left' : `${left} people who left`
   if (ids.length === 1) return here[0]
   const first = here.map((name) => name.split(' ')[0])
-  const gone = left ? [left === 1 ? 'someone who left' : `${left} who left`] : []
+  const gone = left
+    ? [left === 1 ? 'someone who left' : `${left} who left`]
+    : []
   return ids.length <= NAMED
     ? listed([...first, ...gone])
     : `${first.slice(0, NAMED - 1).join(', ')} and ${ids.length - Math.min(first.length, NAMED - 1)} more`

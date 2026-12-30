@@ -97,7 +97,7 @@ function Itself({ bot, open }: { bot: ThreadView; open: boolean }) {
       {/* One from Slack keeps the settings Slack gave it. */}
       {open && !origin.slack ? (
         <SettingsRow label="Model">
-          <div className="-ml-[9px] phone:-ml-[calc(--spacing(2.5)+var(--button-pad)+1px)]">
+          <div className="phone:-ml-[calc(--spacing(2.5)+var(--button-pad)+1px)] -ml-[9px]">
             <SettingsPickers
               row
               value={{
@@ -163,7 +163,9 @@ function Private({ bot, open }: { bot: ThreadView; open: boolean }) {
         ) : null
       }
     >
-      <Value under={made ? `Published as ${made.name ?? bot.title}` : undefined}>
+      <Value
+        under={made ? `Published as ${made.name ?? bot.title}` : undefined}
+      >
         {open ? 'Only you' : 'Nobody any more'}
       </Value>
     </SettingsRow>
@@ -476,7 +478,10 @@ function End({ bot, half }: { bot: ThreadView; half: boolean }) {
                 Bring back
               </SettingsAction>
             ) : (
-              <SettingsAction data-done onClick={() => markDone(surface, bot, confirm)}>
+              <SettingsAction
+                data-done
+                onClick={() => markDone(surface, bot, confirm)}
+              >
                 {doneLabel(surface, bot)}
               </SettingsAction>
             )

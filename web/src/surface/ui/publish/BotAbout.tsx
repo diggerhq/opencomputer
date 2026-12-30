@@ -18,11 +18,7 @@ export function BotAbout({
   const people = usePeople()
   const open = !card.endedAt && card.state === 'published'
   return (
-    <BotPage
-      name={name}
-      summary={card.summary}
-      maker={maker}
-    >
+    <BotPage name={name} summary={card.summary} maker={maker}>
       <SettingsSection title="Where to talk to it" description={card.notice}>
         <InTheApp bot={card.id} />
         <SlackRow

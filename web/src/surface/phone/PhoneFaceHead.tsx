@@ -8,10 +8,17 @@ export function PhoneFaceHead({ title }: { title: string }) {
   const surface = useSurface()
   return (
     <header className="flex h-12 flex-none items-center px-1 select-none">
-      <Button variant="ghost" size="icon-touch" aria-label="Back" onClick={() => goBack(surface)}>
+      <Button
+        variant="ghost"
+        size="icon-touch"
+        aria-label="Back"
+        onClick={() => goBack(surface)}
+      >
         <ChevronLeft className="size-5" />
       </Button>
-      <h1 className="text-strong text-reading min-w-0 flex-1 truncate font-medium">{title}</h1>
+      <h1 className="text-strong text-reading min-w-0 flex-1 truncate font-medium">
+        {title}
+      </h1>
     </header>
   )
 }
