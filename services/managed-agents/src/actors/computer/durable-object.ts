@@ -74,6 +74,7 @@ import { type Access, type Principal, byOf } from "../../auth/principal.js";
 import type { Subject } from "../../auth/subject.js";
 import { type Dead, OWED_PURPOSE, owed } from "../../durable/outbox.js";
 import { alarms } from "../../durable/alarms.js";
+import { claimColumns, claimDue, done, failed, nextAlarm, setAlarmRow } from "./alarm-claims.js";
 import { migrate } from "../../durable/migrations.js";
 import { type Sql, sqlOf } from "../../durable/sql.js";
 import { turnIdFor } from "../../ids/slack-ids.js";
@@ -438,6 +439,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The size reconciliation and the billing tick in flight: run off the alarm's path, never twice at once. */
   private reconciling?: Promise<void>;
   private billingRun?: Promise<void>;
+  /** The alarm purposes whose handlers are running in this instance: a claim of one of these is never run again beside it. */
+  private readonly alarmRunning = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: ComputerEdgeEnv) {
     super(ctx, env);
@@ -503,6 +506,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       CREATE TABLE IF NOT EXISTS billing_warnings (recipient TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (recipient, kind));
       CREATE TABLE IF NOT EXISTS dashboard_members (member TEXT PRIMARY KEY, user_id TEXT NOT NULL);
     `);
+    claimColumns(sql);
     // Columns added after the table first shipped (lifecycle.ts's pattern). `thread_key`:
     // `<channel>:<thread ts>`, a row's chain (NULL on older rows: a chain of its own).
     // `started_at`: when it was claimed `running`, for the stranded-row recovery.
@@ -718,7 +722,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       ...sqlOf(ctx.storage),
       arm: (at) => {
         if (at === null) sql.exec("DELETE FROM alarms WHERE purpose = ?", OWED_PURPOSE);
-        else void this.schedule(OWED_PURPOSE, at);
+        // The row is stored in this step and is the truth; a refused platform alarm is said, not swallowed.
+        else void this.schedule(OWED_PURPOSE, at).catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.alarm_arm_failed", purpose: OWED_PURPOSE, message: errorText(error) })));
       },
     };
     migrate(this.store, []);
@@ -1233,19 +1238,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   private async schedule(purpose: AlarmPurpose, at: number): Promise<void> {
-    this.ctx.storage.sql.exec(
-      "INSERT INTO alarms (purpose, at) VALUES (?, ?) ON CONFLICT(purpose) DO UPDATE SET at = excluded.at",
-      purpose,
-      at,
-    );
+    setAlarmRow(this.ctx.storage.sql, purpose, at);
     await this.armAlarm();
   }
 
   private async armAlarm(): Promise<void> {
     // No read of the platform's alarm first: a wait between the row and `setAlarm` is a moment an
     // instance can be lost in with the row stored and nothing armed for it. The rows are the truth.
-    const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
-    if (next !== null && next !== undefined) await this.setAlarmAt(next);
+    const next = nextAlarm(this.ctx.storage.sql);
+    if (next !== null) await this.setAlarmAt(next);
   }
 
   /**
@@ -1258,47 +1259,63 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   override async alarm(): Promise<void> {
     const now = Date.now();
-    const due = [...this.ctx.storage.sql.exec<{ purpose: AlarmPurpose }>("SELECT purpose FROM alarms WHERE at <= ?", now)].map(
-      (row) => row.purpose,
-    );
-    // `owed` keeps its row: the shared module claims it below and re-arms it itself, for its recovery deadline first.
-    for (const purpose of due) if (purpose !== OWED_PURPOSE) this.ctx.storage.sql.exec("DELETE FROM alarms WHERE purpose = ?", purpose);
-    const failed = (purpose: AlarmPurpose) => (error: unknown) =>
-      console.error(JSON.stringify({ level: "error", event: "computer.alarm_failed", purpose, message: errorText(error) }));
+    const sql = this.ctx.storage.sql;
+    // A due purpose is claimed, not deleted (alarm-claims.ts): its row goes when its handler has returned, so an
+    // instance lost in a handler leaves the purpose owed. `owed` is claimed by the shared module below, in its own table.
+    const due = claimDue(sql, now, {
+      skip: (purpose) => purpose === OWED_PURPOSE,
+      unhandled: (purpose) => purpose === "machine" || purpose === "slack",
+      running: (purpose) => this.alarmRunning.has(purpose),
+    }) as AlarmPurpose[];
+    const owedDue = [...sql.exec("SELECT 1 FROM alarms WHERE purpose = ? AND at <= ?", OWED_PURPOSE, now)].length > 0;
+    const log = (purpose: AlarmPurpose, error: unknown, retry: { attempt: number; retryInMs: number } | null = null) =>
+      console.error(JSON.stringify({ level: "error", event: "computer.alarm_failed", purpose, message: errorText(error), ...(retry ? { attempt: retry.attempt, retry_in_ms: retry.retryInMs } : {}) }));
     // The owed drains and billing notices: one session's held delivery holds no other purpose. Claimed here, before
     // anything below is waited for, so an instance lost during another purpose leaves `owed` armed.
-    if (due.includes(OWED_PURPOSE)) this.ctx.waitUntil(alarms.run(this.store, now, { [OWED_PURPOSE]: () => this.api.runOwed() }, (_purpose, error) => failed(OWED_PURPOSE)(error)));
-    // The alarm that brought us here is spent. What is not due yet is armed now, in this step, not after the purposes
-    // below: an instance lost in one of them leaves an alarm set for the rest.
-    void this.armAlarm();
-    for (const purpose of due) {
+    if (owedDue) this.ctx.waitUntil(alarms.run(this.store, now, { [OWED_PURPOSE]: () => this.api.runOwed() }, (_purpose, error) => log(OWED_PURPOSE, error)));
+    // The alarm that brought us here is spent. The claims' recovery deadline and what is not due yet are armed now,
+    // in the step that claimed, not after the purposes below: an instance lost in one of them leaves an alarm set.
+    void this.armAlarm().catch((error) => console.error(JSON.stringify({ level: "error", event: "computer.alarm_arm_failed", message: errorText(error) })));
+    /** Runs one claimed purpose to its end: done, or due again later with the attempt logged. Never rejects. */
+    const run = async (purpose: AlarmPurpose, handler: () => unknown): Promise<void> => {
+      this.alarmRunning.add(purpose);
       try {
-        if (purpose === "lifecycle") {
+        await handler();
+        done(sql, purpose);
+      } catch (error) {
+        log(purpose, error, failed(sql, purpose, Date.now()));
+      } finally {
+        this.alarmRunning.delete(purpose);
+      }
+    };
+    for (const purpose of due) {
+      if (purpose === "lifecycle")
+        await run(purpose, async () => {
           const before = this.lifecycle.row()?.state;
           await this.lifecycle.tick();
           this.noteUnpaidPark(before);
           // A wake that failed for good (spec 36.3): the waiting entries are reported, not kept.
           if (this.lifecycle.row()?.state === "failed" && this.api.owes()) await this.api.wakeFailed();
           this.api.lostWithMachine();
-        }
-        else if (purpose === "idle") await this.idleCheck();
-        else if (purpose === "pool") {
+        });
+      else if (purpose === "idle") await run(purpose, () => this.idleCheck());
+      else if (purpose === "pool")
+        await run(purpose, async () => {
           const next = await this.poolTable().refill();
           if (next !== null) await this.schedule("pool", next);
-        } else if (purpose === "assign") this.assignCheck();
-        else if (purpose === "model") await this.access.models.expire();
-        else if (purpose === "agent") await this.access.agents.expire();
-        else if (purpose === "recover") await this.api.recoverTick();
-        else if (purpose === "dial") await this.dialCheck();
-        else if (purpose === "fallback") await this.fallbackRecovered();
-        else if (purpose === "org-codex") await this.access.orgCodex?.expire();
-      } catch (error) {
-        failed(purpose)(error);
-      }
+        });
+      else if (purpose === "assign") await run(purpose, () => this.assignCheck());
+      else if (purpose === "model") await run(purpose, () => this.access.models.expire());
+      else if (purpose === "agent") await run(purpose, () => this.access.agents.expire());
+      else if (purpose === "recover") await run(purpose, () => this.api.recoverTick());
+      else if (purpose === "dial") await run(purpose, () => this.dialCheck());
+      else if (purpose === "fallback") await run(purpose, () => this.fallbackRecovered());
+      else if (purpose === "org-codex") await run(purpose, () => this.access.orgCodex?.expire());
     }
-    // Periodic, idempotent and unordered against the queue: after it, off the alarm's path.
-    if (due.includes("billing")) this.ctx.waitUntil(this.billingTick().catch(failed("billing")));
-    if (due.includes("size")) this.ctx.waitUntil(this.reconcileSize().catch(failed("size")));
+    // Periodic, idempotent and unordered against the queue: after it, off the alarm's path. Their claims end when
+    // they do, and the alarm is armed again then for whatever that left.
+    if (due.includes("billing")) this.ctx.waitUntil(run("billing", () => this.billingTick()).then(() => this.armAlarm()));
+    if (due.includes("size")) this.ctx.waitUntil(run("size", () => this.reconcileSize()).then(() => this.armAlarm()));
     // Tracks and threads: Org hears a changed state or preview list.
     this.ctx.waitUntil(this.publishMachine());
     // A ready computer is always being watched for idleness (pool computers never park).
@@ -1313,8 +1330,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     } else if (this.setting("hostAwaitedAt")) {
       this.hostDialed();
     }
-    const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
-    if (next !== null && next !== undefined) await this.setAlarmAt(next);
+    const next = nextAlarm(sql);
+    if (next !== null) await this.setAlarmAt(next);
   }
 
   /**
@@ -2146,7 +2163,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** Makes sure the pool's alarm runs, without moving one already scheduled. */
   async poolKick(): Promise<void> {
     this.poolTable();
-    if (![...this.ctx.storage.sql.exec("SELECT 1 FROM alarms WHERE purpose = 'pool'")].length) await this.schedule("pool", Date.now());
+    // A row claimed by a refill now running does not count: that refill may find nothing more to do, and drop it.
+    if (![...this.ctx.storage.sql.exec("SELECT 1 FROM alarms WHERE purpose = 'pool' AND firing IS NULL")].length) await this.schedule("pool", Date.now());
   }
 
   /**
