@@ -2052,9 +2052,15 @@ describe("what a published bot's session is handed", () => {
 
     // What model access lists it moves by a person's rules, and names in its notices.
     await inside(stub, (instance, state) => {
-      state.storage.sql.exec("UPDATE sessions SET owner_user_id = ? WHERE runner_key = 'api:bot'", OWNER);
-      expect(instance.liveSessions().map((s: { key: string }) => s.key)).not.toContain("api:bot");
-      expect(instance.modelSession("api:bot")).toBeUndefined();
+      const [bot, own] = ["cs_00000000000000b0", "cs_00000000000000b1"];
+      for (const [key, of] of [[bot, "bot_a"], [own, null]]) {
+        state.storage.sql.exec(
+          "INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, status, created_at, updated_at, owner_user_id, bot, model_seat) VALUES (?, ?, '', '', '', '', 'idle', 1, 1, ?, ?, NULL)",
+          key, key, OWNER, of,
+        );
+      }
+      expect(instance.liveSessions().map((s: { key: string }) => s.key)).toEqual([own]);
+      expect(instance.modelSession(bot)).toBeUndefined();
     });
 
     // A renewed token reaches it; what a speaker's turn asked for does not cap its owner's plan.
