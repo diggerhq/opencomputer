@@ -6,6 +6,8 @@
 const URL_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 const IN_RATE = 16000
+// How long the caller must have been quiet before news from the thread goes in.
+const QUIET_MS = 1500
 const OUT_RATE = 24000
 
 export const VOICE_FLAG = 'oc.voice'
@@ -101,6 +103,11 @@ export class LiveCall {
   private closed = false
   private ready = false
   private queue: string[] = []
+  // Whether the voice is in the middle of its answer, and when the caller last spoke: news waits for a pause.
+  private answering = false
+  private answerAt = 0
+  private heardAt = 0
+  private drain: ReturnType<typeof setTimeout> | null = null
 
   constructor(
     private key: string,
@@ -206,19 +213,27 @@ export class LiveCall {
       this.ready = true
       this.ev.onState('live')
       this.startMic()
-      for (const q of this.queue.splice(0)) this.tell(q)
+      this.later()
       return
     }
     const sc = msg.serverContent
     if (sc) {
       if (sc.interrupted) this.flush()
+      if (sc.modelTurn?.parts?.length) {
+        this.answering = true
+        this.answerAt = Date.now()
+      }
       for (const p of sc.modelTurn?.parts ?? [])
         if (p.inlineData?.data) this.play(p.inlineData.data)
-      if (sc.inputTranscription?.text)
+      if (sc.inputTranscription?.text) {
+        this.heardAt = Date.now()
         this.ev.onCaption('you', sc.inputTranscription.text)
+      }
       if (sc.outputTranscription?.text)
         this.ev.onCaption('voice', sc.outputTranscription.text)
+      if (sc.turnComplete || sc.interrupted) this.answering = false
       if (sc.turnComplete) this.ev.onTurnEnd()
+      if (this.queue.length) this.later()
     }
     const calls = msg.toolCall?.functionCalls
     if (calls?.length) void this.runTools(calls)
@@ -261,7 +276,10 @@ export class LiveCall {
     this.ev.onSpeaking(true)
     src.onended = () => {
       this.playing.delete(src)
-      if (!this.playing.size) this.ev.onSpeaking(false)
+      if (!this.playing.size) {
+        this.ev.onSpeaking(false)
+        if (this.queue.length) this.later()
+      }
     }
   }
 
@@ -273,18 +291,38 @@ export class LiveCall {
     this.ev.onSpeaking(false)
   }
 
-  /** News from the thread, said into the call: the model decides whether and how to pass it on. */
+  /**
+   * News from the thread, said into the call: the model decides whether and how to pass it on. It never cuts in:
+   * it waits until the voice has finished speaking and the caller has been quiet a moment, and what waited goes
+   * in together.
+   */
   tell(text: string) {
-    if (!this.ready) {
-      this.queue.push(text)
-      return
-    }
-    this.send({
-      clientContent: {
-        turns: [{ role: 'user', parts: [{ text }] }],
-        turnComplete: true,
-      },
-    })
+    this.queue.push(text)
+    this.later()
+  }
+
+  private later() {
+    if (this.drain || this.closed) return
+    this.drain = setTimeout(() => {
+      this.drain = null
+      if (!this.queue.length || this.closed) return
+      const quiet = Date.now() - this.heardAt
+      // An answer that never came holds nothing up for long.
+      const answering = this.answering && Date.now() - this.answerAt < 20_000
+      if (!this.ready || answering || this.playing.size || quiet < QUIET_MS) {
+        this.later()
+        return
+      }
+      const text = this.queue.splice(0).join('\n\n')
+      this.answering = true
+      this.answerAt = Date.now()
+      this.send({
+        clientContent: {
+          turns: [{ role: 'user', parts: [{ text }] }],
+          turnComplete: true,
+        },
+      })
+    }, 300)
   }
 
   setMuted(m: boolean) {
@@ -293,6 +331,7 @@ export class LiveCall {
 
   private stop() {
     this.closed = true
+    if (this.drain) clearTimeout(this.drain)
     this.flush()
     this.proc?.disconnect()
     this.mic?.getTracks().forEach((t) => t.stop())
