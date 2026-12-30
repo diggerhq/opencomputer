@@ -15,11 +15,11 @@ describe("self-hosted gateway: GitHub on the dashboard", () => {
 
   it("holds no connection a published bot could be given, and says so rather than failing", async () => {
     const account = (env as unknown as { ACCOUNTS: DurableObjectNamespace }).ACCOUNTS.getByName("org_selfhost") as unknown as {
-      botConnections(bot: string): Promise<unknown>;
+      connectionsOfBots(bots: string[]): Promise<unknown>;
       giveConnectionToBot(give: unknown): Promise<unknown>;
       takeConnectionFromBot(bot: string, connectionId: string): Promise<unknown>;
     };
-    expect(await account.botConnections("cs_bot")).toEqual([]);
+    expect(await account.connectionsOfBots(["cs_bot"])).toEqual({});
     expect(await account.giveConnectionToBot({ connectionId: "conn_1", owners: ["user_1"], bot: "cs_bot", grantedBy: "m_1" })).toBe("not_found");
     expect(await account.takeConnectionFromBot("cs_bot", "conn_1")).toBeUndefined();
   });

@@ -386,11 +386,11 @@ describe("merging a result's pull request (work 118)", () => {
   });
 
   it("in one it was given, with a token for that repository alone, by its id", async () => {
-    const org = orgOf(row(), { installationId: "9", repositoryId: 101 });
+    const org = orgOf(row(), { bot: "cs_bot", installationId: "9", repositoryId: 101 });
     const acc = accounts();
     github({ "GET /pulls/7": () => Response.json({ ...open, merged: true }) });
     expect((await setup({ ORGS: ns(org), ACCOUNTS: ns(acc) })("POST", `/work/results/${RID}/merge`, { body: {} })).status).toBe(200);
-    expect(acc.mintGitHubInstallationToken.mock.calls).toEqual([[{ installationId: "9", repositoryIds: [101], permissions: { contents: "write", pull_requests: "write" } }]]);
+    expect(acc.mintGitHubInstallationToken.mock.calls).toEqual([[{ bot: "cs_bot", installationId: "9", repositoryIds: [101], permissions: { contents: "write", pull_requests: "write" } }]]);
   });
 
   it("an agent does not merge", async () => {

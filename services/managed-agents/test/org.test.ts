@@ -109,12 +109,12 @@ export type Fakes = {
   /** The attachments' store (work 126); absent: none is bound. */
   attachments?: Attachments;
   /** What published bots can use, as the Computer keeps it; absent: nothing. */
-  canUse?: Pick<ComputerRpc, "botGrants" | "repositoryForBot" | "givableToBot" | "putBotGrant" | "removeBotGrant" | "endBot">;
+  canUse?: Pick<ComputerRpc, "botGrants" | "grantsOfBots" | "repositoryForBot" | "givableToBot" | "putBotGrant" | "removeBotGrant" | "endBot">;
   /** A session's events; absent: it has no log. */
   events?: (sessionId: string, query: EventsQuery) => Promise<EventsPage>;
 };
 
-export const noGrants: NonNullable<Fakes["canUse"]> = { botGrants: async () => [], repositoryForBot: async () => null, givableToBot: async () => null, putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }), endBot: async () => undefined };
+export const noGrants: NonNullable<Fakes["canUse"]> = { botGrants: async () => [], grantsOfBots: async () => ({}), repositoryForBot: async () => null, givableToBot: async () => null, putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }), endBot: async () => undefined };
 
 /** Run `fn` on the Org named `name`, every call out replaced by a recorder. */
 export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fakes: Fakes, sql: Sql) => Promise<T>, fakes: Fakes = { calls: [] }): Promise<T> {

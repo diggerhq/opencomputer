@@ -15,6 +15,8 @@ import type {
   ModelRoute,
 } from "../src/protocol.js";
 import { channelPrincipalId } from "../src/channels/principal.js";
+import type { ActingInstallation } from "../src/actors/computer/contract.js";
+import { AccountDurableObject } from "../src/edge/account-do.js";
 import { SessionDurableObject } from "../src/edge/session-do.js";
 import { selectApplySession } from "../src/edge/index.js";
 import { OPENROUTER_MODEL_CATALOG_CACHE_KEY } from "../src/edge/model-catalog.js";
@@ -9096,6 +9098,14 @@ describe("GitHub repositories and the credential environment", () => {
          VALUES (?, 'development', 'ghi_attached', ?, ?)`,
         project.id, now, now,
       );
+      // A bot's in the same GitHub account is not merged into the organization's, though only its login is known.
+      state.storage.sql.exec(
+        `INSERT INTO github_installations
+           (id, github_installation_id, holder, account_login, account_type,
+            repository_selection, state, created_at, updated_at)
+         VALUES ('ghi_bot', 300, 'bot:cs_a', 'octo-org', 'Organization', 'selected', 'active', ?, ?)`,
+        now, now,
+      );
     });
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       const url = String(input instanceof Request ? input.url : input);
@@ -9129,10 +9139,105 @@ describe("GitHub repositories and the credential environment", () => {
     await expect(account.listGitHubInstallations()).resolves.toMatchObject([
       { id: "ghi_attached", githubInstallationId: 200 },
     ]);
+    expect((await account.listGitHubInstallations("cs_a"))[0]).toMatchObject({ id: "ghi_bot", githubInstallationId: 300, own: true });
     expect((await account.getGitHubStatus(project.id))[0]).toMatchObject({
       environment: "development",
       state: "active",
       installation: { id: "ghi_attached", githubInstallationId: 200 },
+    });
+  });
+
+  // Design 034 section 2: by GitHub's account id, by what is bound and not by what works, and for that bot alone.
+  it("acts for a bot through its own App where it has one, and through the organization's elsewhere", async () => {
+    const account = env.ACCOUNTS.getByName("local");
+    await account.createProject({ environmentMode: "legacy", id: "prj_holders", name: "Holders", slug: "holders" });
+    await runInDurableObject(account, (_instance, state) => {
+      const now = new Date().toISOString();
+      const rows: [string, number, string, number | null, string, string][] = [
+        ["ghi_org_acme", 1, "org", 10, "acme", "active"],
+        ["ghi_org_beta", 2, "org", 20, "beta", "active"],
+        ["ghi_org_old", 3, "org", null, "Gamma", "active"],
+        // The same GitHub account, renamed since the organization's was bound; suspended.
+        ["ghi_a_acme", 4, "bot:cs_a", 10, "acme-inc", "suspended"],
+        ["ghi_a_gamma", 5, "bot:cs_a", 30, "gamma", "active"],
+      ];
+      for (const [id, installation, holder, accountId, login, installed] of rows) {
+        state.storage.sql.exec(
+          `INSERT INTO github_installations
+             (id, github_installation_id, holder, github_account_id, account_login, account_type,
+              repository_selection, state, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'Organization', 'selected', ?, ?, ?)`,
+          id, installation, holder, accountId, login, installed, now, now,
+        );
+      }
+    });
+    const forBot = async (bot?: string) =>
+      (await account.listGitHubInstallations(bot))
+        .map(({ id, state, own }: ActingInstallation) => [id, state, own ?? false]);
+    const organizations = [["ghi_org_old", "active", false], ["ghi_org_acme", "active", false], ["ghi_org_beta", "active", false]];
+
+    expect(await forBot("cs_a")).toEqual([
+      ["ghi_a_acme", "suspended", true], ["ghi_a_gamma", "active", true], ["ghi_org_beta", "active", false],
+    ]);
+    expect(await forBot()).toEqual(organizations);
+    expect(await forBot("cs_b")).toEqual(organizations);
+
+    // A token for one is minted only for whom it acts for: an id may come from a request.
+    const github = fakeGitHub(new Map());
+    const mint = async (installationId: string, bot?: string) =>
+      (await account.mintGitHubInstallationToken({ ...(bot ? { bot } : {}), installationId, permissions: { metadata: "read" } })).outcome;
+    expect([await mint("ghi_a_gamma"), await mint("ghi_a_gamma", "cs_b"), await mint("ghi_a_acme", "cs_a"), await mint("ghi_org_acme", "cs_a")])
+      .toEqual(Array(4).fill("not_connected"));
+    expect(await account.gitHubInstallationPermissions("ghi_a_gamma")).toBeNull();
+    const branches = await SELF.fetch(
+      "https://managedagents.test/v1/projects/prj_holders/deployment-source/branches?connectionId=ghi_a_gamma&repository=gamma/web",
+    );
+    expect([branches.status, await branches.json()]).toMatchObject([404, { error: { code: "github_connection_not_found" } }]);
+    expect(github.fetchMock).not.toHaveBeenCalled();
+    expect([await mint("ghi_a_gamma", "cs_a"), await mint("ghi_org_beta", "cs_a"), await mint("ghi_org_acme", "cs_b"), await mint("ghi_org_acme")])
+      .toEqual(Array(4).fill("minted"));
+    expect(github.mints.map((minted) => minted.installationId)).toEqual([5, 2, 1, 1]);
+
+    // The organization's own paths leave a bot's out: read, attached to a project, found by a webhook.
+    expect(await account.getGitHubInstallation("ghi_a_gamma")).toBeNull();
+    expect(await account.getGitHubInstallation("ghi_org_acme")).toMatchObject({ id: "ghi_org_acme" });
+    const attach = (installationId: string) => account.attachGitHub({ projectId: "prj_holders", environment: "development", installationId });
+    expect([await attach("ghi_a_gamma"), await attach("ghi_org_beta")]).toEqual([false, true]);
+    await env.SERVERLESS_AGENTS_DB.prepare(
+      `CREATE TABLE IF NOT EXISTS github_installation_orgs (
+         github_installation_id INTEGER NOT NULL, account_id TEXT NOT NULL, installation_id TEXT NOT NULL,
+         PRIMARY KEY (github_installation_id, account_id))`,
+    ).run();
+    await account.indexGitHubInstallations("local");
+    const { results } = await env.SERVERLESS_AGENTS_DB.prepare(
+      "SELECT installation_id FROM github_installation_orgs WHERE account_id = 'local' ORDER BY github_installation_id",
+    ).all<{ installation_id: string }>();
+    expect(results.map((row) => row.installation_id)).toEqual(["ghi_org_acme", "ghi_org_beta", "ghi_org_old"]);
+  });
+
+  it("gives installations from before they had a holder to the organization, once", async () => {
+    const account = env.ACCOUNTS.getByName("holder-column");
+    await account.listGitHubInstallations();
+    await runInDurableObject(account, async (_instance, state) => {
+      const now = new Date().toISOString();
+      state.storage.sql.exec("ALTER TABLE github_installations DROP COLUMN holder");
+      state.storage.sql.exec(
+        `INSERT INTO github_installations
+           (id, github_installation_id, account_login, account_type, repository_selection, state, created_at, updated_at)
+         VALUES ('ghi_before', 1, 'acme', 'Organization', 'all', 'active', ?, ?)`,
+        now, now,
+      );
+      // Constructed again, as an object is after a deploy.
+      const again = () => {
+        new AccountDurableObject(state, env as never);
+        return state.blockConcurrencyWhile(async () => undefined);
+      };
+      await again();
+      const holders = () => state.storage.sql.exec("SELECT id, holder FROM github_installations ORDER BY id").toArray();
+      expect(holders()).toEqual([{ id: "ghi_before", holder: "org" }]);
+      state.storage.sql.exec("UPDATE github_installations SET holder = 'bot:cs_a'");
+      await again();
+      expect(holders()).toEqual([{ id: "ghi_before", holder: "bot:cs_a" }]);
     });
   });
 
