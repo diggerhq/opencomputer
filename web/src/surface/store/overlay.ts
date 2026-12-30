@@ -219,6 +219,7 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
   // The actor's, never the person's.
   'route.answer': nothing,
   'work.edit': nothing,
+  'work.done': nothing,
   'grant.ask': nothing,
 }
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: `work.done` (`{ items: [{ sid, outcome }] }`):
+  an agent marks up to 50 threads under its own Done as one change with one
+  Undo, and each is answered on its own. `thread.reopen` is also an agent's,
+  for a thread it marked Done itself.
 - `@opencomputer/sdk/computer`: a published bot's own Slack app.
   `client.bots.slack` reads, adds and removes it (`BotSlack`,
   `BotSlackFailure`, `BotSlackLeft`).

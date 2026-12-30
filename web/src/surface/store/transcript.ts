@@ -672,6 +672,28 @@ export function opLines(
         })
       continue
     }
+    // An agent marked threads under its own done, several at once: said where it did, and in each, and undone together.
+    if (op.name === 'work.done') {
+      const { threads } = op.args as { threads: string[] }
+      const others = threads.length - 1
+      const text =
+        op.by === `agent:${where.sessionId}`
+          ? `Marked ${others ? `${threads.length} threads` : `**${names.thread(threads[0])}**`} done`
+          : threads.includes(where.sessionId)
+            ? `Marked done${others ? ` · with ${others} other thread${others === 1 ? '' : 's'}` : ''}`
+            : null
+      if (text)
+        out.push({
+          kind: 'line',
+          key: op.id,
+          text,
+          tone: 'muted',
+          at: new Date(op.at).toISOString(),
+          undo: op.undoneBy ? undefined : op.id,
+          undone: !!op.undoneBy,
+        })
+      continue
+    }
     if (op.sessionId !== where.sessionId) continue
     // A person's merge of a pull request, and its revert (work 118): GitHub's, so said whoever did it.
     if (op.name === 'result.merge' || op.name === 'result.revert') {
@@ -699,6 +721,8 @@ export function opLines(
     if (op.name === 'thread.place' && 'parent' in a) text = a.parent ? `Moved under **${names.thread(a.parent)}**` : 'Moved out to the top'
     else if (op.name === 'thread.rename' && before?.title) text = `Renamed from **${before.title}**`
     else if (op.name === 'thread.bot') text = (op.args as MutationArgs['thread.bot']).bot ? 'Made a bot' : 'Made an ordinary thread again'
+    else if (op.name === 'thread.done') text = 'Marked done'
+    else if (op.name === 'thread.reopen') text = 'Opened again'
     else if (op.name === 'page.set') text = pageLine(op.args)
     if (!text) continue
     out.push({

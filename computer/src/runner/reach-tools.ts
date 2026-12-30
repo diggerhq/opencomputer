@@ -1,7 +1,8 @@
 // The tools a thread has on the threads around it (design 026 5.5, 5.6, 8.1):
 // see the work (list_work), move or rename itself or a thread under it
 // (place_thread, rename), steer or stop a thread under it and tell its parent
-// (tell_thread, stop_thread), and end those under it (mark_done); make a
+// (tell_thread, stop_thread), end those under it and take that back
+// (mark_done, reopen_thread); make a
 // top-level thread a bot (set_bot; design 028 5.5, 9.1). Each is one call to the public API (work.ts,
 // cloud.ts); Org's one reach check decides what a call may touch, and a
 // refusal comes back as the tool's failed result.
@@ -14,7 +15,7 @@
 import { z } from 'zod';
 import { mintId } from '../session-ids.js';
 import { CloudError } from './cloud.js';
-import type { WhenInput } from './mutation-table.js';
+import type { MutationValues, WhenInput } from './mutation-table.js';
 import type { StartBlock } from './start-block.js';
 import { sessionOf, underOf } from './threads.js';
 import { tool, type CalvinTool } from './tool.js';
@@ -51,6 +52,25 @@ const NOT_ENDED: Record<string, string> = {
   is_conversation: 'it is a conversation of a bot, which ends with its bot',
 };
 
+/** Why a thread stays Done, by Org's reason. */
+const NOT_REOPENED: Record<string, string> = {
+  not_found: "no thread under you has that id (list_work shows those that are); or this is a conversation of a bot, and only the bot's own thread reopens",
+  user_set: 'you did not end it, or a Done thread above it that would open too, so it is for the person to reopen; ask them',
+  is_conversation: 'it is a conversation of a bot, which is open while its bot is',
+  bot_ended: 'the bot it belongs to was ended for good',
+};
+
+/** What a thread made, as the overview says it: `ref` is a pull request's or preview's URL, a file's path. */
+export interface ListedResult {
+  type?: string;
+  ref?: string;
+  title?: string | null;
+  state?: string | null;
+}
+
+/** Results of a thread that list_work names, the latest; the rest it counts. */
+const RESULTS_SHOWN = 5;
+
 /** A thread as `GET /work/overview` lists it: today's fields, and those 026 7.3 adds (`parent`, `state`, `needs`). */
 export interface Listed {
   id: string;
@@ -62,7 +82,7 @@ export interface Listed {
   needs?: Array<{ id?: string; what?: string }>;
   attention?: string | null;
   /** Them, or how many (start-block.ts). */
-  results?: unknown[] | number;
+  results?: ListedResult[] | number;
   schedules?: ListedSchedule[];
   /** A conversation of the bot that reads the list: whose, when it last spoke, and that it wrote to the bot and was not written to since. */
   conversation?: { key: string; spokeAt?: string | null; waits?: boolean | null } | null;
@@ -76,6 +96,13 @@ function scheduleWords(s: ListedSchedule): string {
   return `${s.id} ${when} ${s.status}${s.nextAt ? `, next ${s.nextAt}` : ''}${s.lastRun ? `, last run ${s.lastRun}` : ''}: ${JSON.stringify(s.input)}`;
 }
 
+/** `pr https://github.com/… "Fix the login" (merged); file notes.md "Notes"` */
+function resultWords(results: ListedResult[]): string {
+  const shown = results.slice(-RESULTS_SHOWN).map((r) => [r.type, r.ref, r.title && JSON.stringify(r.title), r.state && `(${r.state})`].filter(Boolean).join(' '));
+  const more = results.length - shown.length;
+  return `${shown.join('; ')}${more ? `; and ${more} earlier` : ''}`;
+}
+
 /** One compact line of list_work: id, state, title, parent, open needs, results, schedules. */
 export function listRow(t: Listed, me: string): string {
   const parts = [t.id, `[${t.state ?? t.mark ?? 'idle'}]`, JSON.stringify(t.title ?? 'Untitled')];
@@ -84,8 +111,9 @@ export function listRow(t: Listed, me: string): string {
   if (parent) parts.push(`under ${parent}${parent === me ? ' (you)' : ''}`);
   const needs = Array.isArray(t.needs) ? t.needs.map((n) => `${n.id ?? ''} ${JSON.stringify(n.what ?? '')}`.trim()) : t.attention ? [JSON.stringify(t.attention)] : [];
   if (needs.length) parts.push(`needs: ${needs.join('; ')}`);
-  const made = Array.isArray(t.results) ? t.results.length : (t.results ?? 0);
-  if (made) parts.push(`${made} result${made === 1 ? '' : 's'}`);
+  if (Array.isArray(t.results)) {
+    if (t.results.length) parts.push(`results: ${resultWords(t.results)}`);
+  } else if (t.results) parts.push(`${t.results} result${t.results === 1 ? '' : 's'}`);
   const talk = t.conversation;
   if (talk) parts.push(`your conversation ${JSON.stringify(talk.key)}${talk.spokeAt ? `, last spoke ${talk.spokeAt.slice(0, 16).replace('T', ' ')} UTC` : ''}${talk.waits ? ', wrote to you and was not written to since' : ''}`);
   if (t.schedules?.length) parts.push(`schedules: ${t.schedules.map(scheduleWords).join('; ')}`);
@@ -108,19 +136,43 @@ export async function parentOf(w: Work): Promise<string | null> {
 const proposable = (e: unknown, other: boolean) =>
   e instanceof CloudError && (e.code === 'refused' ? e.reason === 'user_set' || e.reason === 'marked' : other && ['not_found', 'forbidden'].includes(e.code));
 
-/** Marks one thread under the caller Done, or offers it to the person where it is theirs to end; what happened, in a line. */
-async function endOne(w: Work, thread: string, outcome: string, key: (part: string) => string): Promise<string> {
-  const sid = await sessionOf(w, thread);
-  if (sid === w.session().id) throw new Error('this is your own thread; say it is finished with propose_done');
-  try {
-    await mutate(w, 'thread.done', { sid, outcome }, { key: key('') });
-    return `${sid}: Done.`;
-  } catch (e) {
-    const theirs = e instanceof CloudError && e.code === 'refused' ? THEIRS_TO_END[e.reason ?? ''] : undefined;
-    if (!theirs) return explain(NOT_ENDED)(e);
-    await mutate(w, 'proposal.create', { proposalId: mintId('prp'), kind: 'done', target: sid, what: outcome, args: { outcome } }, { key: key('propose') });
-    return `${sid}: not Done yet, offered to the person: ${theirs}. It is Done when they accept.`;
+type ToEnd = { thread: string; outcome: string };
+
+/** Marks threads under the caller Done in one write, so one Undo, and offers the person those that are theirs to end; what happened to each, in a line. */
+async function endAll(w: Work, threads: ToEnd[], key: (part?: string) => string): Promise<{ line: string; failed: boolean }[]> {
+  const out: { line: string; failed: boolean }[] = [];
+  const failed = (n: number, why: unknown) => {
+    out[n] = { line: `${threads[n]!.thread}: not marked Done: ${refusal(why)}`, failed: true };
+  };
+  const asked: { n: number; sid: string; outcome: string }[] = [];
+  for (const [n, { thread, outcome }] of threads.entries()) {
+    try {
+      const sid = await sessionOf(w, thread);
+      if (sid === w.session().id) throw new Error('this is your own thread; say it is finished with propose_done');
+      asked.push({ n, sid, outcome });
+    } catch (e) {
+      failed(n, e);
+    }
   }
+  if (!asked.length) return out;
+  const reply = await mutate(w, 'work.done', { items: asked.map(({ sid, outcome }) => ({ sid, outcome })) }, { key: key() });
+  const items = (reply?.value as MutationValues['work.done'] | undefined)?.items ?? [];
+  for (const [i, { n, sid, outcome }] of asked.entries()) {
+    const { result, reason = '' } = items[i] ?? {};
+    const theirs = THEIRS_TO_END[reason];
+    if (result === 'done') out[n] = { line: `${sid}: Done.`, failed: false };
+    else if (result === 'already') out[n] = { line: `${sid}: was Done already.`, failed: false };
+    else if (!theirs) failed(n, new Error(NOT_ENDED[reason] ?? (reason || 'the server did not say what came of it; list_work shows its state')));
+    else {
+      try {
+        await mutate(w, 'proposal.create', { proposalId: mintId('prp'), kind: 'done', target: sid, what: outcome, args: { outcome } }, { key: key(`${n}propose`) });
+        out[n] = { line: `${sid}: not Done yet, offered to the person: ${theirs}. It is Done when they accept.`, failed: false };
+      } catch (e) {
+        failed(n, e);
+      }
+    }
+  }
+  return out;
 }
 
 export function reachTools(w: Work, start?: Pick<StartBlock, 'is'>): CalvinTool[] {
@@ -129,7 +181,7 @@ export function reachTools(w: Work, start?: Pick<StartBlock, 'is'>): CalvinTool[
   const tools = [
     tool(
       'list_work',
-      `The threads you can see, one line each: id, state, title, the thread it is under, open needs (nd_… and what), results and schedules (sch_…). ${LIST_PAGE} a page. Read it before placing, telling or starting something.`,
+      `The threads you can see, one line each: id, state, title, the thread it is under, open needs (nd_… and what), results (what each is, its link or path, and its state, such as whether a pull request is merged) and schedules (sch_…). ${LIST_PAGE} a page. Read it before placing, telling or starting something.`,
       { page: z.number().int().min(1).optional().describe('The page, from 1') },
       ({ page = 1 }) =>
         answer('could not list the work', async () => {
@@ -223,7 +275,7 @@ export function reachTools(w: Work, start?: Pick<StartBlock, 'is'>): CalvinTool[
     tool(
       'mark_done',
       'Mark threads under you Done, as many as you name in one call: when the person asks you to clean them up, or when one you started is finished with and you have what matters from it. ' +
-        'Each closes the threads under it too, and the person can undo it. One that a person started, placed or reopened, or that waits on them, is offered to them instead, to mark Done themselves. ' +
+        'Each closes the threads under it too. The person undoes a whole call at once, so name together what belongs together; reopen_thread takes back one. One that a person started, placed or reopened, or that waits on them, is offered to them instead, to mark Done themselves. ' +
         'Never this thread: that is propose_done.',
       {
         threads: z
@@ -232,18 +284,25 @@ export function reachTools(w: Work, start?: Pick<StartBlock, 'is'>): CalvinTool[
           .max(DONE_MAX),
       },
       async ({ threads }, call) => {
-        const lines: string[] = [];
-        let failed = 0;
-        for (const [i, { thread, outcome }] of threads.entries()) {
-          try {
-            lines.push(await endOne(w, thread, outcome, (part) => keyOf(call, `${i}${part}`)));
-          } catch (e) {
-            failed++;
-            lines.push(`${thread}: not marked Done: ${refusal(e)}`);
-          }
+        try {
+          const ended = await endAll(w, threads, (part) => keyOf(call, part));
+          return said(ended.map((e) => e.line).join('\n'), ended.every((e) => e.failed));
+        } catch (e) {
+          return said(`not marked Done: ${refusal(e)}`, true);
         }
-        return said(lines.join('\n'), failed === threads.length);
       },
+    ),
+    tool(
+      'reopen_thread',
+      'Open again a thread under you that you marked Done, when that was wrong or there is more for it to do. The Done threads above it open too; those under it stay Done, so reopen each you need. ' +
+        'Only what you ended yourself: one the person ended is theirs to reopen. It does nothing until you tell_thread it what to do.',
+      { thread: z.string().describe('The thread: a session id (cs_…) or its link') },
+      ({ thread }, call) =>
+        answer('not reopened', async () => {
+          const sid = await sessionOf(w, thread);
+          await mutate(w, 'thread.reopen', { sid }, { key: keyOf(call) }).catch(explain(NOT_REOPENED));
+          return `${sid} is open.`;
+        }),
     ),
   ];
   return tools as CalvinTool[];

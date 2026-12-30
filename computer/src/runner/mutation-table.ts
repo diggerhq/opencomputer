@@ -57,13 +57,19 @@ export interface MutationArgs {
    */
   "thread.place": { sid: string; parent?: string | null; trackId?: string | null };
   /**
-   * Also marks Done every open thread under it and voids what they had open (026 5.4). A bot's agent may end a thread
-   * directly under it that it or its schedule started, with an `outcome` (028 7). `refused` to it, for the thread or any open
+   * Also marks Done every open thread under it and voids what they had open (026 5.4). An agent may end a thread under its
+   * own, at any depth, with an `outcome`; a bot's conversation may not. `refused` to it, for the thread or any open
    * one under it: `user_set` when a person started, placed or reopened it, `scheduled` when it has a schedule that is
    * not ended, `waits_on_them` and `working`.
    */
   "thread.done": { sid: string; outcome?: string };
+  /** Opens the Done threads above it too. To an agent `refused` `user_set`, unless it ended each of them itself. */
   "thread.reopen": { sid: string };
+  /**
+   * An agent marks several threads under its own Done, as one op with one Undo: each as `thread.done` would, and answered on its
+   * own (`WorkDoneResult`), so one refused does not hold up the others. 1 to `WORK_DONE_MAX`.
+   */
+  "work.done": { items: { sid: string; outcome: string }[] };
   "thread.keep": { sid: string; keep: boolean };
   /** Makes a top-level thread a bot, or an ordinary thread again (028 7). `refused`: `not_top`, and to an agent `user_set`, where a person last set it. */
   "thread.bot": { sid: string; bot: boolean };
@@ -188,6 +194,15 @@ export interface WorkEditResult {
   reason?: string;
 }
 
+export const WORK_DONE_MAX = 50;
+
+/** What came of one thread of a `work.done`, in the order asked: `already` was Done before; `refused` says why in `reason`, as `thread.done` does, or `not_found`. */
+export interface WorkDoneResult {
+  sid: string;
+  result: "done" | "already" | "refused";
+  reason?: string;
+}
+
 /** The `value` of an applied mutation's reply, for those that answer with one a caller reads. */
 export interface MutationValues {
   "thread.attention": { needId: string };
@@ -196,6 +211,7 @@ export interface MutationValues {
   "grant.ask": { label: string; owner: string | null };
   /** The `route` op, whose `args` say where it went and why, once that is known. */
   say: { opId: string };
+  "work.done": { op: string | null; items: WorkDoneResult[] };
   "work.edit": { op: string | null; /** Whether the message it was for is answered by it. */ answered: boolean; items: WorkEditResult[] };
   /** The schedule (the feed's `schedule` row says the rest). */
   "schedule.set": ScheduleValue;
@@ -222,6 +238,7 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "thread.place": ["PUT", "/work/threads/{sid}/track"],
   "thread.done": ["PUT", "/work/threads/{sid}/done"],
   "thread.reopen": ["DELETE", "/work/threads/{sid}/done"],
+  "work.done": ["POST", "/work/done"],
   "thread.keep": ["PUT", "/work/threads/{sid}/keep"],
   "thread.bot": ["PUT", "/work/threads/{sid}/bot"],
   "thread.ready": ["PUT", "/work/threads/{sid}/ready"],

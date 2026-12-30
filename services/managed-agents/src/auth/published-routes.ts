@@ -56,6 +56,8 @@ const RUNNER: readonly Route[] = [
   ["PUT", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/title$/],
   ["PUT", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/track$/],
   ["PUT", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/done$/],
+  ["DELETE", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/done$/],
+  ["POST", /^\/v1\/computer\/work\/done$/],
   ["POST", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/schedules$/],
   ["POST", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/schedules\/[a-z0-9_]+$/],
   ["POST", /^\/v1\/computer\/work\/threads\/[a-z0-9_]+\/schedules\/[a-z0-9_]+\/end$/],

@@ -777,6 +777,12 @@
       "scope": "work:write"
     },
     {
+      "name": "work.done",
+      "method": "POST",
+      "path": "/work/done",
+      "scope": "work:write"
+    },
+    {
       "name": "thread.keep",
       "method": "PUT",
       "path": "/work/threads/{sid}/keep",
@@ -1095,6 +1101,7 @@
     "thread.place": "PUT /work/threads/{sid}/track",
     "thread.done": "PUT /work/threads/{sid}/done",
     "thread.reopen": "DELETE /work/threads/{sid}/done",
+    "work.done": "POST /work/done",
     "thread.keep": "PUT /work/threads/{sid}/keep",
     "thread.bot": "PUT /work/threads/{sid}/bot",
     "thread.ready": "PUT /work/threads/{sid}/ready",
@@ -4558,7 +4565,7 @@
               "required": [
                 "sid"
               ],
-              "description": "Also marks Done every open thread under it and voids what they had open (026 5.4). A bot's agent may end a thread directly under it that it or its schedule started, with an `outcome` (028 7). `refused` to it, for the thread or any open one under it: `user_set` when a person started, placed or reopened it, `scheduled` when it has a schedule that is not ended, `waits_on_them` and `working`."
+              "description": "Also marks Done every open thread under it and voids what they had open (026 5.4). An agent may end a thread under its own, at any depth, with an `outcome`; a bot's conversation may not. `refused` to it, for the thread or any open one under it: `user_set` when a person started, placed or reopened it, `scheduled` when it has a schedule that is not ended, `waits_on_them` and `working`."
             },
             "result": {
               "type": "object",
@@ -4603,12 +4610,94 @@
               },
               "required": [
                 "sid"
-              ]
+              ],
+              "description": "Opens the Done threads above it too. To an agent `refused` `user_set`, unless it ended each of them itself."
             },
             "result": {
               "type": "object",
               "properties": {
                 "value": {},
+                "protocol": {
+                  "type": "number",
+                  "const": 1
+                },
+                "version": {
+                  "type": "number"
+                },
+                "opId": {
+                  "type": "string"
+                },
+                "replayed": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "protocol",
+                "version"
+              ],
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ]
+        },
+        "work.done": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "sid": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "sid",
+                      "outcome"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "items"
+              ],
+              "description": "An agent marks several threads under its own Done, as one op with one Undo: each as `thread.done` would, and answered on its own (`WorkDoneResult`), so one refused does not hold up the others. 1 to `WORK_DONE_MAX`."
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/Work.WorkDoneResult"
+                      }
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "items"
+                  ]
+                },
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -7060,6 +7149,7 @@
         "thread.place",
         "thread.done",
         "thread.reopen",
+        "work.done",
         "thread.keep",
         "thread.bot",
         "thread.ready",
@@ -15911,6 +16001,30 @@
         "pushedAt"
       ],
       "description": "A repository an installation grants, as the picker lists it."
+    },
+    "Work.WorkDoneResult": {
+      "type": "object",
+      "properties": {
+        "sid": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "done",
+            "already",
+            "refused"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sid",
+        "result"
+      ],
+      "description": "What came of one thread of a `work.done`, in the order asked: `already` was Done before; `refused` says why in `reason`, as `thread.done` does, or `not_found`."
     },
     "Work.NeedOption": {
       "type": "object",

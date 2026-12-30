@@ -156,7 +156,7 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   for (const [rk, values] of inverse) {
     const [table, key] = split(rk);
     const back = { ...values };
-    // A thread a person opens again by Undo, whoever ended it, is as if by Reopen: no agent or rule ends it again (thread.ts `notForBot`, schedule-result.ts).
+    // A thread a person opens again by Undo, whoever ended it, is as if by Reopen: no agent or rule ends it again (thread.ts `notForAgent`, schedule-result.ts).
     if (table === "session" && back.done_at === null && isPerson(by) && (readSession(tx.sql, key)?.done_at ?? null) !== null) back.brought_back_at = tx.now;
     // Nor does an agent set again whether a thread is a bot where a person took that back.
     if (table === "session" && back.bot !== undefined && isPerson(by)) back.bot_by = by;
