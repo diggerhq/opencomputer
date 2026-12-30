@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { voiceKey } from './live'
 
 // The one voice call of this window (design 035). It outlives the page it was started from: CallHost runs
@@ -101,3 +101,14 @@ export const statusOf = (c: Call) =>
 /** Starts a call with a thread; one with another thread ends. */
 export const startCall = (sid: string) =>
   callStore.start(sid, voiceKey() ? 'connecting' : 'key')
+
+/** The time, each second while `on`: for a clock. */
+export function useNow(on: boolean) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!on) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [on])
+  return now
+}
