@@ -178,3 +178,19 @@ describe('refused messages still to act on', () => {
     expect(refusedNow([], [sending], [refused('a', 20)], 'cs_1', 'usr_1')).toEqual([])
   })
 })
+
+// A message from the app carries only its author's id; the rows name them (work 221).
+describe('who wrote a message', () => {
+  const said = (actor: ApiEvent['actor']) => ({ ...ev('message.received', 't9', { input: 'Hi' }), actor })
+  const authors = (items: Item[]) => items.flatMap((i) => (i.kind === 'user' ? [i.author] : []))
+  const names = new Map([['usr_sam', 'Sam']])
+
+  it('names a teammate the rows know, not the reader', () => {
+    const app = (id: string) => said({ id, name: null, via: 'api', client: null })
+    expect(authors(buildTranscript([app('usr_sam'), app('usr_me'), app('usr_who')], 'usr_me', null, undefined, names))).toEqual(['Sam', null, null])
+  })
+
+  it('keeps the name the event carries', () => {
+    expect(authors(buildTranscript([said({ id: 'usr_sam', name: 'Sam S', via: 'slack', client: null })], 'usr_me', null, undefined, names))).toEqual(['Sam S'])
+  })
+})

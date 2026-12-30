@@ -502,3 +502,15 @@ export function homeView(rows: Rows, me: string): derive.HomeView {
   homes.set(rows, { me, view })
   return view
 }
+
+const names = new WeakMap<Rows, Map<string, string>>()
+
+// The members the rows name, by id: each thread's owner. Messages from the app carry only their author's id.
+export function namesOf(rows: Rows): Map<string, string> {
+  const hit = names.get(rows)
+  if (hit) return hit
+  const m = new Map<string, string>()
+  for (const s of rows.session.values()) if (s.owner.name) m.set(s.owner.id, s.owner.name)
+  names.set(rows, m)
+  return m
+}

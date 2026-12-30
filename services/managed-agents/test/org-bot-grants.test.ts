@@ -140,7 +140,7 @@ describe("who can talk to it", () => {
   });
 
   it("the list of cards is of the published bots a person may talk to now, each card as it is read alone", async () => {
-    const { BOT, PRIVATE, at, call, connection, store, stub, person, agent } = await world();
+    const { BOT, PRIVATE, at, call, connection, store, admins, stub, person, agent } = await world();
     await call(ANA, "PUT", `${at}/connection/${await connection(ANA, "Linear")}`, { rev: 0 });
     const listed = async (who: Parameters<typeof call>[0]) => (await call(who, "GET", "/bots/cards")).body.cards.map((c: any) => c.id);
     // Its owner and whom it is for; a private bot is in nobody's, nor one that is not open yet.
@@ -157,7 +157,10 @@ describe("who can talk to it", () => {
     const second = (await call(CAT, "GET", `/bots/cards?limit=1&cursor=${encodeURIComponent(first.nextCursor)}`)).body;
     expect([...first.cards, ...second.cards].map((c: any) => c.id)).toEqual([closed, BOT]);
     // Read together, each has what it was given and not what the other was.
-    expect((await call(CAT, "GET", "/bots/cards")).body.cards.map((c: any) => c.canUse.length)).toEqual([0, 1]);
+    await admins([ANA]);
+    await call(ANA, "PUT", `/bots/${closed}/grants/connection/${await connection(ANA, "Sentry")}`, { rev: 0 });
+    await call(ANA, "PUT", `/bots/${closed}/grants/repository/77`, { rev: 1 });
+    expect((await call(CAT, "GET", "/bots/cards")).body.cards.map((c: any) => c.canUse.map((u: any) => u.label))).toEqual([["Sentry", "acme/billing"], ["Linear"]]);
     expect(second.nextCursor).toBeNull();
     expect(error(await call(CAT, "GET", "/bots?cursor=" + encodeURIComponent(first.nextCursor)))).toEqual([400, "invalid_cursor", undefined]);
     expect((await (await world()).call(CAT, "GET", "/bots/cards")).body).toEqual({ cards: [], nextCursor: null });
