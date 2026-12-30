@@ -10,6 +10,7 @@ The Slack side is in [Approvals, questions and plans](/slack/approvals-questions
 | `approval` | `approval` | `{"decision": "allow" \| "deny" \| "always", "message"?, "mode"?}` |
 | `question` | `question.questions` | `{"answers": [{"questionId", "choices", "text"}]}` |
 | `secret` | `secret` | None: `asks.answer` returns `400 answer_with_secret` |
+| `connection` | `connection` (`service`, `reason`) | None: `asks.answer` returns `400 answer_with_connection`. The person grants a connection from the app's card; see [Connections](/slack/connections#grant-a-connection-in-the-app) |
 
 The runner opens `approval` and `question` asks only. Body fields: [API schema](/reference/api-schema#objects).
 
@@ -70,6 +71,7 @@ The result is the closed ask and the `seq` of its `ask.closed` event. The prompt
 | --- | --- |
 | `400 invalid_answer` | A rule above is broken. `field` names the field at fault |
 | `400 answer_with_secret` | The ask's `kind` is `secret` |
+| `400 answer_with_connection` | The ask's `kind` is `connection` |
 | `409 ask_closed` | The ask is closed. The error carries the ask. The same answer from the same person returns the ask instead |
 
 ## Dismiss

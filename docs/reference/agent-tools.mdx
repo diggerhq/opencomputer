@@ -18,6 +18,7 @@ Under Claude Code these tools are one MCP server named `calvin`; approval prompt
 | `post_thread` | no | yes; only a session started in Slack posts |
 | [Work tools](#work-tools) | no | yes |
 | `request_secret` | no | yes |
+| `request_connection` | no | yes |
 | `preview`, `unpreview` | no | yes |
 
 "Per runner" counts reset when the session's runner restarts.
@@ -187,6 +188,28 @@ Posts a button; the person types the secret into a private Slack form. The agent
 
 Limit: 10 per runner. Fails when a secret of that name is already set.
 
+## request_connection
+
+In Slack, posts a **Grant** button in the session's thread; someone who can drive the session grants one of their own connections in a private Slack form, for this thread or all their threads. In a thread started in the app, opens an ask of kind `connection` that the app shows as a Connect card. The agent ends its turn and is told when the connection is granted. See [Connections](/slack/connections).
+
+The same tool asks for a [connector](/api/connectors) the organization added; only the thread's owner can grant one. In a [published bot](/api/bots#publish), it asks the bot's owner instead.
+
+| Parameter | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `service` | string, 1 to 200 characters | yes | A built-in service (`linear`, `gmail`, `calendar`, `drive` or `sheets`), or a connector's name or id (`cn_...`) from `GET /v1/connectors`. `github` only in a published bot, with `repository`. |
+| `repository` | string, `owner/name` | no | With `github` in a published bot: the repository to read. |
+| `write` | boolean | no | With `repository`: also push to it, and open and merge pull requests there. |
+| `reason` | string, 3 to 200 characters | yes | One line shown to the person. |
+
+| Case | Result |
+| --- | --- |
+| A built-in service's name | Asks for the built-in service, even when a connector has the same name. Pass the connector's id to ask for it |
+| Several connectors with that name | Refused; the error lists their ids |
+| No service or connector matches | Refused; the error lists the services and the organization's connectors |
+| `github` outside a published bot | Refused: `this session needs no grant for GitHub: it reaches the repositories the organization's GitHub App does` |
+
+Limit: one request per service or connector per runner.
+
 ## preview
 
 Gives an HTTP server listening on a port of the computer a public URL. Anyone with the URL can open it. Plain HTTP on that port only; the URL works while the server runs. See [Preview URLs](/slack/preview-urls).
@@ -206,4 +229,4 @@ Takes down a preview URL.
 | --- | --- | --- | --- |
 | `name` | string | yes | The preview's name, the label at the start of its URL. |
 
-{/* Sources: computer/src/runner/tools.ts; computer/src/runner/send-file.ts; computer/src/runner/post-card.ts; computer/src/runner/harness/claude/process.ts (mcpServers, allowedTools); computer/src/host/main.ts (checkout); computer/src/workspaces/index.ts (checkoutRepos); computer/src/links.ts; computer/src/runner/checkout.ts; computer/src/runner/spawn.ts (MAX_STARTS); computer/src/runner/threads.ts; computer/src/runner/work.ts; computer/src/runner/work-tools.ts; computer/src/runner/reach-tools.ts; computer/src/runner/page-tools.ts; computer/src/runner/schedule-tools.ts; computer/src/runner/doc-tools.ts; services/managed-agents/src/actors/org/sessions.ts (parent's owner and access, Slack.announce); services/managed-agents/src/actors/org/limits.ts (AGENT_THREADS_MAX); services/managed-agents/src/actors/org/who-may.ts (seesSession); services/managed-agents/src/actors/org/mutations/track.ts (track.create); services/managed-agents/src/http/api/agent-posts.ts; services/managed-agents/src/actors/slack/durable-object.ts (post, wakeThread); services/managed-agents/src/slack-api/threads.ts; computer/src/runner/preview.ts; computer/src/runner/session-secrets.ts; computer/src/runner/prompts.ts; computer/src/main.ts (no hooks in one-machine mode) */}
+{/* Sources: computer/src/runner/tools.ts; computer/src/runner/send-file.ts; computer/src/runner/post-card.ts; computer/src/runner/harness/claude/process.ts (mcpServers, allowedTools); computer/src/host/main.ts (checkout); computer/src/workspaces/index.ts (checkoutRepos); computer/src/links.ts; computer/src/runner/checkout.ts; computer/src/runner/spawn.ts (MAX_STARTS); computer/src/runner/threads.ts; computer/src/runner/work.ts; computer/src/runner/work-tools.ts; computer/src/runner/reach-tools.ts; computer/src/runner/page-tools.ts; computer/src/runner/schedule-tools.ts; computer/src/runner/doc-tools.ts; services/managed-agents/src/actors/org/sessions.ts (parent's owner and access, Slack.announce); services/managed-agents/src/actors/org/limits.ts (AGENT_THREADS_MAX); services/managed-agents/src/actors/org/who-may.ts (seesSession); services/managed-agents/src/actors/org/mutations/track.ts (track.create); services/managed-agents/src/http/api/agent-posts.ts; services/managed-agents/src/actors/slack/durable-object.ts (post, wakeThread); services/managed-agents/src/slack-api/threads.ts; computer/src/runner/preview.ts; computer/src/runner/session-secrets.ts; computer/src/runner/request-connection.ts (resolve, NO_GRANT); computer/definitions/computer/AGENTS.md (Connections); computer/src/runner/prompts.ts; computer/src/main.ts (no hooks in one-machine mode) */}
