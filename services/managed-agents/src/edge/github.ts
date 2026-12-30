@@ -280,6 +280,9 @@ export async function exchangeGitHubUserCode(input: {
       retryable: true,
     });
   }
+  if (notNow(response)) {
+    throw new GitHubMintError("github_unavailable", `GitHub's sign-in failed with ${response.status}`, { retryable: true });
+  }
   const body = (await response.json().catch(() => null)) as {
     access_token?: unknown;
   } | null;
@@ -347,9 +350,9 @@ export async function getGitHubInstallation(
   }
   if (!response.ok) {
     throw new GitHubMintError(
-      response.status >= 500 ? "github_unavailable" : "mint_failed",
+      notNow(response) ? "github_unavailable" : "mint_failed",
       `GitHub installation lookup failed with ${response.status}`,
-      { retryable: response.status >= 500 },
+      { retryable: notNow(response) },
     );
   }
   const body = (await response.json()) as {
@@ -396,7 +399,7 @@ export interface ConvertedGitHubApp {
   webhookSecret: string | null;
   owner: { id: number; login: string; type: string };
   permissions: Record<string, string>;
-  /** Whether others can install it, where GitHub says: its documentation does not name this field. */
+  /** Whether others can install it. Null where GitHub does not say: its documentation does not name this field. */
   public: boolean | null;
 }
 
@@ -439,8 +442,8 @@ export async function convertGitHubManifest(code: string): Promise<ConvertedGitH
   };
 }
 
-/** GitHub fails, or asks to be asked later: the same may work at another time. */
-const notNow = (response: Response) => response.status >= 500 || response.status === 429 || retryAfterSeconds(response) !== undefined;
+/** GitHub fails, or asks to be asked later: the same may work at another time. An answer that used up the limit is one. */
+const notNow = (response: Response) => !response.ok && (response.status >= 500 || response.status === 429 || retryAfterSeconds(response) !== undefined);
 
 /** Where GitHub sends an App's webhooks. Null when it has no address. */
 export async function getGitHubAppHook(appJwt: string): Promise<string | null> {
@@ -560,9 +563,9 @@ export async function listGitHubUserInstallations(
   }
   if (!response.ok) {
     throw new GitHubMintError(
-      response.status >= 500 ? "github_unavailable" : "app_auth_failed",
+      notNow(response) ? "github_unavailable" : "app_auth_failed",
       `GitHub user installation listing failed with ${response.status}`,
-      { retryable: response.status >= 500 },
+      { retryable: notNow(response) },
     );
   }
   const body = (await response.json()) as {

@@ -27,7 +27,7 @@ Then the bot's owner, signed in to OpenComputer in their browser:
 
 They come back to the bot's page, and the `state` is `active`. The app asks to write `contents` and `pull_requests`, and to read `metadata`. It never asks for workflows or Actions.
 
-When GitHub does not answer, the page says so, and **Try again** goes on from there.
+When GitHub does not answer, the page says so, and **Try again** goes on from there. After the install it may have you sign in to GitHub once more.
 
 An app that is created has to reach OpenComputer within the hour. Installing it can wait: read the app again for a new `installUrl`.
 
@@ -82,6 +82,8 @@ After the first four, `POST` starts again. After the last two, `DELETE` it first
 | `other_under_way` | An app for another account is under way. Remove it first |
 | `exists` | The bot has an app, whatever its state. Remove it first |
 | `self_hosted` | A bot cannot have its own app on a self-hosted instance |
+
+`POST` can also be `503 unavailable` with `retryAfterMs`, when GitHub did not answer. Wait that long and send it again.
 
 ## Take it away
 

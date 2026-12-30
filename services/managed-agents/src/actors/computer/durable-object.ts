@@ -4150,7 +4150,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   async gitHubIdentityChanged(bot: string, { revoke }: { revoke: boolean }): Promise<TokenOut> {
-    const ended = revoke ? this.botTokens.takeBack(bot, undefined) : true;
+    // Which act for it now is not known when the Account object does not answer: then all are taken back.
+    const ended = revoke ? this.reach.installations(bot).then((now) => this.botTokens.takeBackOthers(bot, now.map(({ id }) => id)), () => this.botTokens.takeBack(bot, undefined)) : true;
     this.reach.forget(bot);
     // The list is read again at the bot's next token too, so GitHub not answering now holds up nothing.
     await this.reach.refresh(bot).catch((error) => console.warn(JSON.stringify({ level: "warn", event: "bot_github.relist_failed", bot, name: error instanceof Error ? error.name : typeof error })));

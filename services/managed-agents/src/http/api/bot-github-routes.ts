@@ -44,7 +44,7 @@ export async function botGitHubRoute(request: Request, env: GitHubAppsEnv, p: Pr
     return out.send(r.made ? 201 : 200, r.github);
   }
   const left: BotGitHubLeft = await apps.remove(bot);
-  // Also where there was none: the last try may have stopped between the two.
+  // For the answer. Were we stopped before it, the Account object has it told all the same.
   const { tokenOut } = await computerOf(env, may.machine).gitHubIdentityChanged(bot, { revoke: true });
   const message = [left.message, ...(tokenOut ? [TOKEN_OUT] : [])].filter(Boolean).join(" ");
   return out.send(200, { ...left, ...(message ? { message } : {}) });

@@ -7,7 +7,7 @@ import { sqlOf, type Sql } from "../src/durable/sql.js";
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { gitHubAppName } from "../src/edge/github-apps.js";
-import { type InstallLink, openInstallLink, sealInstallLink } from "../src/slack-api/bot-address.js";
+import { type InstallLink, openAddress, openInstallLink, sealAddress, sealInstallLink } from "../src/slack-api/bot-address.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
 import { routeBotGitHubPublic } from "../src/http/github/bot-apps.js";
 import { memberId } from "../src/ids/session-ids.js";
@@ -47,6 +47,8 @@ let asked: { what: string; by: string }[];
 /** Answers this instead, or waits first. */
 let instead: (what: string) => Response | undefined | Promise<Response | undefined>;
 let userSees: number[];
+/** The codes of GitHub's sign-in that were exchanged: each is good once. */
+let spent: Set<string>;
 let revoked: string[];
 let serial = 0;
 const logged: string[] = [];
@@ -78,7 +80,10 @@ async function gitHub(request: Request): Promise<Response> {
   }
   if (url.pathname === "/login/oauth/access_token") {
     const text = new TextDecoder().decode(await request.arrayBuffer());
-    return Response.json(text.includes(CLIENT_SECRET) && text.includes("good") ? { access_token: "ghu_the-persons-token" } : { error: "bad_verification_code" });
+    const code = new URLSearchParams(text).get("code")!;
+    const fresh = !spent.has(code);
+    if (code !== "good") spent.add(code);
+    return Response.json(text.includes(CLIENT_SECRET) && code.startsWith("good") && fresh ? { access_token: "ghu_the-persons-token" } : { error: "bad_verification_code" });
   }
   if (url.pathname === "/user/installations") {
     const all = [...apps.values()].flatMap((a) => [...a.installations].map(([id, it]) => summary(a, id, it)));
@@ -122,6 +127,7 @@ const orgApp = (values: Record<string, string> | null) =>
 beforeEach(async () => {
   apps = new Map([[ORG_APP, { id: ORG_APP, ...keys[0]!, installations: new Map() }]]);
   conversion = { owner: ACME, webhook_secret: WEBHOOK_SECRET, status: 201, permissions: AS_ASKED };
+  spent = new Set();
   [asked, userSees, revoked, logged.length] = [[], [], [], 0];
   instead = () => undefined;
   const real = globalThis.fetch;
@@ -369,10 +375,10 @@ describe("a published bot's own GitHub App", () => {
     expect((await w.get()).body).toMatchObject({ state: "failed", failure: { code: "expired" } });
   });
 
-  it("keeps the link good while GitHub does not answer, and goes on from the same address", async () => {
+  it("keeps the link good while GitHub does not answer, and Try again goes on from there", async () => {
     const w = await world();
     const { action } = await w.form((await w.add()).body.createUrl);
-    const down = async (address: string, answer: () => Response) => {
+    const down = async (address: string, answer: typeof instead) => {
       instead = answer;
       const res = await w.visit(address);
       instead = () => undefined;
@@ -385,9 +391,70 @@ describe("a published bot's own GitHub App", () => {
     expect((await w.get()).body.state).toBe("awaiting_creation");
     const next = await w.landed(back);
     w.install([...apps.values()].at(-1)!, 9301);
-    back = w.returned("installed", w.stateIn(next), { code: "good", installation_id: "9301" });
-    expect(await down(back, () => new Response(null, { status: 502 }))).toBe(back);
-    expect(await w.landed(back)).toBe(`${w.page}?github=connected`);
+    // The code of a sign-in is good once, and may be spent: the person signs in again, and comes back with another.
+    let state = w.stateIn(next);
+    let code = 0;
+    const answers = [() => new Response(null, { status: 502 }), () => new Response(null, { status: 429 }), () => new Response(null, { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "9999999999" } })];
+    for (const path of ["GET /app/hook/config", "POST /login/oauth/access_token", "GET /user/installations"]) {
+      for (const answer of answers) {
+        const to = await down(w.returned("installed", state, { code: `good-${++code}`, installation_id: "9301" }), (what) => (what === path ? answer() : undefined));
+        expect(to).toMatch(/^https:\/\/github\.com\/login\/oauth\/authorize\?/);
+        state = w.stateIn(to);
+      }
+    }
+    expect((await w.get()).body.state).toBe("awaiting_install");
+    // GitHub's sign-in names no installation.
+    expect(await w.landed(w.returned("installed", state, { code: "good-last" }))).toBe(`${w.page}?github=connected`);
+  });
+
+  it("takes an answer that used up GitHub's limit for the answer it is", async () => {
+    const w = await world();
+    const { action } = await w.form((await w.add()).body.createUrl);
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await real(input, init);
+      return new URL(input instanceof Request ? input.url : input).hostname === "api.github.com" ? new Response(res.body, { status: res.status, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "9999999999" } }) : res;
+    });
+    expect(await w.landed(w.returned("created", action.searchParams.get("state")!, { code: "good" }))).toContain("https://github.com/apps/");
+    expect(asked.filter((a) => a.what.includes("conversions"))).toHaveLength(1);
+  });
+
+  it("fails, and is not left waiting, where what GitHub handed over cannot be taken", async () => {
+    const w = await world();
+    instead = (what) => (what.includes("/conversions") ? new Response("{", { status: 201 }) : undefined);
+    const { next } = await w.create();
+    expect(next).toBe(`${w.page}?github=error&reason=not_created`);
+    expect((await w.get()).body).toMatchObject({ state: "failed", failure: { code: "expired" } });
+    instead = () => undefined;
+    expect((await w.add()).body.state).toBe("awaiting_creation");
+  });
+
+  it("serves the form for no link that was taken", async () => {
+    const w = await world();
+    const { createUrl } = (await w.add()).body;
+    await w.inAccount((sql) => void sql.exec("UPDATE github_apps SET returns = returns + 1"));
+    expect(await w.landed(createUrl)).toBe(`${w.page}?github=error&reason=invalid_state`);
+  });
+
+  it("binds no App that reports to the address of another attempt, or of another organization", async () => {
+    const w = await world();
+    const { app, next, manifest } = await w.create();
+    const key = (env as unknown as { BLUE_CHANNEL_ENCRYPTION_KEY: string }).BLUE_CHANNEL_ENCRYPTION_KEY;
+    const ours = manifest.hook_attributes.url as string;
+    const [before, address] = [ours.slice(0, ours.lastIndexOf("/") + 1), ours.slice(ours.lastIndexOf("/") + 1)];
+    const mine = (await openAddress("github", address, key))!;
+    expect(mine).toEqual({ org: w.org, attempt: (await w.row())!.id });
+    w.install(app, 9501);
+    let state = w.stateIn(next);
+    for (const other of [{ ...mine, attempt: "gha_another" }, { ...mine, org: "org_another" }]) {
+      reportsTo = before + (await sealAddress("github", other, key));
+      expect(await w.landed(w.returned("installed", state, { code: "good", installation_id: "9501" }))).toBe(`${w.page}?github=error&reason=not_installed`);
+      expect((await w.get()).body.failure.code).toBe("not_as_asked");
+      await w.inAccount((sql) => void sql.exec("UPDATE github_apps SET failure = NULL"));
+      state = w.stateIn((await w.get()).body.installUrl);
+    }
+    reportsTo = ours;
+    expect(await w.landed(w.returned("installed", state, { code: "good", installation_id: "9501" }))).toBe(`${w.page}?github=connected`);
   });
 
   it("binds no App that reports to another address than ours, and uninstalls it", async () => {
@@ -509,6 +576,12 @@ describe("what acts for a bot with its own GitHub App", () => {
     apps.get(ORG_APP)!.installations.delete(7001);
     expect(error(await w.add({ account: 20 }))).toEqual([409, "refused", "github_reconnect"]);
     expect(await w.row()).toBeUndefined();
+    // Not answered is not that: connecting again would not help, and trying again may.
+    for (const status of [502, 429]) {
+      instead = (what) => (what === "GET /app/installations/7001" ? new Response(null, { status }) : undefined);
+      expect(error(await w.add({ account: 20 }))).toEqual([503, "unavailable", undefined]);
+    }
+    instead = () => undefined;
     // Told, the id is filled in, and no one has to connect again.
     apps.get(ORG_APP)!.installations.set(7001, { account: ACME, suspended: false, repos: [WEB] });
     await w.inAccount((sql) => void sql.exec("UPDATE github_installations SET github_app_id = NULL, account_login = 'acme-before' WHERE id = 'ghi_org_acme'"));
@@ -616,6 +689,36 @@ describe("what acts for a bot with its own GitHub App", () => {
     await w.inOrg((sql) => sql.exec("UPDATE _owed SET at = 0 WHERE key = ?", `bot-acts:${w.bot}`));
     await w.drained();
     expect(revoked).toContain(before);
+  });
+
+  it("has the bot's Computer told of a switch, also when what made it was stopped right after", async () => {
+    const w = await world({ accounts: [ACME, BETA] });
+    await w.mayUse(WEB.id);
+    await w.mayUse(DOCS.id);
+    const [before, elsewhere] = [(await w.token()).given, (await w.token("beta/docs")).given];
+    const untold = () => w.inAccount((sql) => sql.exec("SELECT bot FROM github_identity_untold").toArray().map((r) => r.bot));
+    const alarm = async () => {
+      await w.inAccount((sql) => void sql.exec("UPDATE github_identity_untold SET due_at = '2026-01-01'"));
+      await runDurableObjectAlarm(w.accountObject);
+      await w.drained();
+    };
+    // Org is out of reach as it is bound.
+    await runInDurableObject(bindings.ORGS.getByName(w.org), (o) => void vi.spyOn(Object.getPrototypeOf(o), "botActsAsAnother").mockRejectedValueOnce(new Error("Network connection lost.")));
+    await w.bound([WEB], { account: 10 });
+    expect([await untold(), revoked]).toEqual([[w.bot], []]);
+    await alarm();
+    // Only what it was handed as whom it was: the organization's still acts for it in the other account.
+    expect([await untold(), revoked]).toEqual([[], [before]]);
+    expect((await w.token("beta/docs")).given).toBe(elsewhere);
+
+    // Taken away, and the Computer is not told by whoever asked.
+    const own = (await w.token()).given;
+    await runInDurableObject(w.accountObject, (o) => o.gitHubApps().remove(w.bot));
+    expect(await untold()).toEqual([w.bot]);
+    const after = (await w.token()).given;
+    await alarm();
+    expect([await untold(), revoked]).toEqual([[], [before, own]]);
+    expect((await w.token()).given).toBe(after);
   });
 
   it("forgets on bind and unbind which repositories the bot reached, and when they were listed", async () => {
