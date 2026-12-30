@@ -2051,7 +2051,8 @@ describe("what a published bot's session is handed", () => {
     expect(await seat()).toBe(OWNER);
 
     // What model access lists it moves by a person's rules, and names in its notices.
-    await inside(stub, (instance) => {
+    await inside(stub, (instance, state) => {
+      state.storage.sql.exec("UPDATE sessions SET owner_user_id = ? WHERE runner_key = 'api:bot'", OWNER);
       expect(instance.liveSessions().map((s: { key: string }) => s.key)).not.toContain("api:bot");
       expect(instance.modelSession("api:bot")).toBeUndefined();
     });
@@ -2080,5 +2081,18 @@ describe("what a published bot's session is handed", () => {
     plans[OWNER] = { claude: "ok" };
     await turn();
     expect(bots().at(-1)).toMatchObject({ vars: { token: "renewed" } });
+
+    // It changed hands while it runs: off the old owner's plan, and onto the new one's only by a turn.
+    const NEXT = "usr_01next";
+    plans[NEXT] = { claude: "ok" };
+    const before = bots().length;
+    await inside(stub, (instance) => {
+      const org = instance.actors.org();
+      instance.actors.org = () => ({ ...org, ownerOfBot: async () => NEXT });
+      return instance.keepBotSeats();
+    });
+    await until(bots, (all) => all.length > before, "the refusal to the old owner's");
+    expect(bots().at(-1)).toMatchObject({ mode: "refuse" });
+    expect(await seat()).toBeNull();
   });
 });
