@@ -38,6 +38,8 @@ export interface TokenMinter {
   mintGitHubInstallationToken(input: { installationId: string; permissions?: Record<string, "read" | "write">; repositories?: string[] }): Promise<GitHubTokenMint>;
   getGitHubInstallation(installationId: string): Promise<GitHubInstallation | null> | GitHubInstallation | null;
   listGitHubInstallations(): Promise<AccountInstallation[]> | AccountInstallation[];
+  /** The published bots' own GitHub Apps. */
+  gitHubApps(): { remove(bot: string): Promise<unknown> };
 }
 
 /** What the Account says of one installation: its GitHub account, and GitHub's id for it (`github_installation_orgs`). */

@@ -63,7 +63,7 @@
 
 import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
-import type { AccessCarry, AccountStub, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, PutBotGrant, RepositoryRights, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import type { AccessCarry, AccountStub, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, PutBotGrant, RepositoryRights, SlackCarry, SlackModalReply, StartSpec, TokenOut } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
 import { SlackToken } from "./slack-token.js";
 import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode, subjectBlocked } from "./host-bridge.js";
@@ -4022,8 +4022,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       });
       if (minted.outcome === "minted") {
         if (await this.botTokens.keep(wanted, minted)) {
-          // Kept first, then asked: a bot that ended meanwhile either finds this one to take back, or is seen here.
-          if ((await this.actors.org().subjectOf(bot)).kind === "bot") return BotTokens.forHost(this.minted(minted, sessionId).token);
+          // Kept first, then asked: a bot that ended meanwhile, or acts through another installation, either finds this
+          // one to take back, or is seen here.
+          const [subject, now] = await Promise.all([this.actors.org().subjectOf(bot), this.reach.installations(bot)]);
+          if (subject.kind === "bot" && now.some(({ id }) => id === target.installationId)) return BotTokens.forHost(this.minted(minted, sessionId).token);
           await this.botTokens.takeBack(bot, undefined);
         }
         throw new Error("What this bot can use has just changed. Try again.");
@@ -4077,6 +4079,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const ended = this.botTokens.takeBack(bot, undefined);
     if (this.secrets.removeAllOfBot(bot)) await this.pushBotSecrets(bot);
     await ended;
+  }
+
+  async gitHubIdentityChanged(bot: string, { revoke }: { revoke: boolean }): Promise<TokenOut> {
+    const ended = revoke ? this.botTokens.takeBack(bot, undefined) : true;
+    this.reach.forget(bot);
+    // The list is read again at the bot's next token too, so GitHub not answering now holds up nothing.
+    await this.reach.refresh(bot).catch((error) => console.warn(JSON.stringify({ level: "warn", event: "bot_github.relist_failed", bot, message: errorText(error) })));
+    return (await ended) ? {} : { tokenOut: true };
   }
 
   /**

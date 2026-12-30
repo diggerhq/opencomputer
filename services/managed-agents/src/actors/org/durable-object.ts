@@ -211,6 +211,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (!gone.ok) throw new Error(gone.code);
         return;
       }
+      case "Account.dropBotGitHub":
+        return void (await this.out.account()?.gitHubApps().remove(sessionId));
       case "Slack.askOwner": {
         const need = readNeed(sql, body.needId as string);
         const bot = readSession(sql, sessionId);
@@ -753,9 +755,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return bots.listUses(this.sql, p, bot, q);
   }
 
-  async botForSlack(p: Principal, bot: string, act: Parameters<OrgRpc["botForSlack"]>[2]): ReturnType<OrgRpc["botForSlack"]> {
+  async botForOwnApp(p: Principal, bot: string, at: Parameters<OrgRpc["botForOwnApp"]>[2], act: Parameters<OrgRpc["botForOwnApp"]>[3]): ReturnType<OrgRpc["botForOwnApp"]> {
     this.seen(p);
-    return bots.forSlack(this.sql, p, bot, act);
+    return bots.forOwnApp(this.sql, p, bot, at, act);
   }
 
   async takeFromSlack(p: Principal, m: Parameters<OrgRpc["takeFromSlack"]>[1]): ReturnType<OrgRpc["takeFromSlack"]> {

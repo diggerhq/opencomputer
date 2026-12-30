@@ -9,6 +9,7 @@
 // `status`; only `resolveManagedModelCredential` and `slackApp` unseal, for the actor and for the
 // entry's Slack routes.
 
+import type { GitHubApps } from "../edge/github-apps.js";
 import { DurableObject, RpcTarget } from "cloudflare:workers";
 import type { AccountStub } from "../actors/computer/contract.js";
 import { seal, unseal } from "../crypto/seal.js";
@@ -45,6 +46,25 @@ class NoConnectors extends RpcTarget implements Pick<ConnectorStore, "connector"
   }
 }
 
+/** A bot's own GitHub App is hosted: GitHub has to reach us, and here a person sets the one App up by hand. */
+class NoGitHubApps extends RpcTarget implements Pick<GitHubApps, "get" | "start" | "form" | "remove" | "heard"> {
+  async get() {
+    return { state: "none" as const };
+  }
+  async start() {
+    return { ok: false as const, code: "refused", status: 409, reason: "github_not_connected", message: "A bot cannot have its own GitHub App on a self-hosted computer." };
+  }
+  async form() {
+    return null;
+  }
+  async remove() {
+    return { removed: true as const, github: "uninstalled" as const };
+  }
+  async heard() {
+    return { result: "ignored" as const };
+  }
+}
+
 export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> implements AccountStub {
   /**
    * No GitHub App to install: /setup keeps an app's ID, slug and key, but no OAuth client and no
@@ -60,6 +80,9 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> impl
   }
   connectors(): NoConnectors {
     return new NoConnectors();
+  }
+  gitHubApps(): NoGitHubApps {
+    return new NoGitHubApps();
   }
   /** The Connections page's agents (GET /v1/agents): agents are a hosted product. */
   async listAgents(): Promise<[]> {

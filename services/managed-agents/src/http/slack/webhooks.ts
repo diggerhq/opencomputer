@@ -257,7 +257,7 @@ function redirect(env: SlackRouteEnv, outcome: { ok: true } | { ok: false; reaso
  */
 async function botAppDelivery(request: Request, env: SlackRouteEnv, context: ExecutionContext, token: string, route: "events" | "interactions"): Promise<Response> {
   const delivery = slackDelivery(env, request, route, context);
-  const address = await openAddress(token, env.BLUE_CHANNEL_ENCRYPTION_KEY);
+  const address = await openAddress("slack", token, env.BLUE_CHANNEL_ENCRYPTION_KEY);
   if (!address) {
     delivery.end("rejected", { reason: UNKNOWN_ADDRESS });
     return problem(404, "not_found", "No Slack app has this address");
@@ -296,7 +296,7 @@ async function botAppDelivery(request: Request, env: SlackRouteEnv, context: Exe
 
 /** A published bot's own app comes back from Slack's Allow page (design 031, 6.1): to that bot's page, which says how it went. */
 async function botAppCallback(request: Request, env: SlackRouteEnv & ManagedAgentAuthEnv, url: URL): Promise<Response> {
-  const link = await openInstallLink(url.searchParams.get("state") ?? "", env.BLUE_CHANNEL_ENCRYPTION_KEY);
+  const link = await openInstallLink("slack", url.searchParams.get("state") ?? "", env.BLUE_CHANNEL_ENCRYPTION_KEY);
   const code = url.searchParams.get("code");
   const error = url.searchParams.get("error");
   if (!link || (!code && !error)) return redirect(env, { ok: false, reason: "invalid_state" });
@@ -312,7 +312,7 @@ async function botAppCallback(request: Request, env: SlackRouteEnv & ManagedAgen
   };
   // `via: "slack"`: this session does not say whether they are an admin, and Org takes no other's word for it.
   const owner: Principal = { ...installer(link.org, link.by), via: "slack" };
-  if (!(await orgOf(env, link.org).botForSlack(owner, link.bot, "add")).ok) return page({ ok: false });
+  if (!(await orgOf(env, link.org).botForOwnApp(owner, link.bot, "slack", "add")).ok) return page({ ok: false });
   const outcome = await slackOf(env, link.org).installBotApp(owner, link.attempt, link.returns, error ? { error } : { code: code! });
   return page(outcome.ok ? { ok: true } : { ok: false, ...(outcome.spent ? { reason: "invalid_state" } : {}) });
 }

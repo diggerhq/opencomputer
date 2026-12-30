@@ -27,7 +27,7 @@ import { cardOf, changeAudience, listed } from "./bot-grants.js";
 import { admitted, audienceOfBot, closedOf, isPublished, mayTalk, mayTalkSql, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage, type Sees } from "./bot-feed.js";
 import { observedSince, usesOf } from "./bot-uses.js";
-import type { BotEventsQuery, BotSlackAct, BotWrite, BotWritten, CreateSession, SlackMessage, TakenFromSlack } from "./contract.js";
+import type { BotEventsQuery, BotAppAct, BotAppAt, BotWrite, BotWritten, CreateSession, SlackMessage, TakenFromSlack } from "./contract.js";
 import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf, keyFor, personOf, slackConversation, slackKey, storedKey, writersOf } from "./conversations.js";
 import { idemKey } from "./feed.js";
 import { iso, isoOrNull } from "./iso.js";
@@ -355,20 +355,25 @@ export function listUses(sql: Sql, p: Principal, id: string, q: PageQuery): Repl
   return page ? { ok: true, ...page, observedSince: observedSince(sql, bot) } : INVALID_CURSOR;
 }
 
-/** The bot of this id, for one who asks about its own Slack app, or changes it. */
-export function forSlack(sql: Sql, p: Principal, id: string, act: BotSlackAct): Reply<{ name: string; adds: boolean }> {
-  // Someone has to be able to take an app out of Slack when the bot's owner is gone: an admin, of any published bot, also one they may not talk to. Until it is open nobody but its owner knows of it.
+const OWN_APP: Record<BotAppAt, { add: string; remove: string; none: string }> = {
+  slack: { add: "Only the bot's owner puts it in Slack.", remove: "Only the bot's owner or an organization admin takes it out of Slack.", none: "Only a published bot has a Slack app of its own." },
+  github: { add: "Only the bot's owner gives it a GitHub App.", remove: "Only the bot's owner or an organization admin removes its GitHub App.", none: "Only a published bot has a GitHub App of its own." },
+};
+
+/** The bot of this id, for one who asks about its own app in Slack or on GitHub, or changes it. */
+export function forOwnApp(sql: Sql, p: Principal, id: string, at: BotAppAt, act: BotAppAct): Reply<{ name: string; adds: boolean; machine: string }> {
+  // Someone has to be able to take an app away when the bot's owner is gone: an admin, of any published bot, also one they may not talk to. Until it is open nobody but its owner knows of it.
   const admin = isMember(p) && p.admin && act !== "add";
   const found = readSession(sql, id);
   const bot = admin && found && isSelf(found) && isPublished(found) && found.opened_at !== null ? found : botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
   const owner = ownsSession(p, bot);
-  if (act !== "read" && !owner && !admin) return ownerOnly(act === "add" ? "Only the bot's owner puts it in Slack." : "Only the bot's owner or an organization admin takes it out of Slack.");
-  if (!isPublished(bot)) return refusal("refused", 409, "Only a published bot has a Slack app of its own.", { reason: "not_published" });
+  if (act !== "read" && !owner && !admin) return ownerOnly(OWN_APP[at][act]);
+  if (!isPublished(bot)) return refusal("refused", 409, OWN_APP[at].none, { reason: "not_published" });
   // Taking the app away is asked of one that ended or is suspended too.
   const open = admits(sql, bot);
   if (act === "add" && isRefusal(open)) return open;
-  return { ok: true, name: botView(sql, p, bot).name ?? "Bot", adds: owner && !isRefusal(open) };
+  return { ok: true, name: botView(sql, p, bot).name ?? "Bot", adds: owner && !isRefusal(open), machine: bot.machine! };
 }
 
 /**

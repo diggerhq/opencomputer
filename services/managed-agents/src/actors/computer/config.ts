@@ -4,11 +4,14 @@
 // the host token key, where hosts dial, and the organization Slack app.
 
 import type { ManagedAgentBillingService } from "../../edge/billing-admission.js";
+import { publicOrigin } from "../../edge/public-origin.js";
 import { ZONES, standsIn, validSize, validZone } from "./machine/placement.js";
 import type { ActorEnv } from "../addresses.js";
 import type { AttachmentsEnv } from "../../attachments/store.js";
 import type { PreviewsEnv } from "./previews.js";
 import type { PublicComputerState } from "./contract.js";
+
+export { publicOrigin };
 
 /** Preview URLs (work 074, previews.ts): off unless all of PreviewsEnv is set. */
 export interface ComputerEdgeEnv extends PreviewsEnv, ActorEnv, AttachmentsEnv {
@@ -192,10 +195,6 @@ export function gatewayUrl(base: string, organizationId: string): string {
   const origin = new URL(base);
   const scheme = origin.protocol === "http:" || origin.protocol === "ws:" ? "ws" : "wss";
   return `${scheme}://${origin.host}/v1/computer/host?organizationId=${encodeURIComponent(organizationId)}`;
-}
-
-export function publicOrigin(env: ComputerEdgeEnv): string {
-  return (env.COMPUTER_PUBLIC_ORIGIN || env.OPENCOMPUTER_APP_URL || "https://app.opencomputer.dev").replace(/\/+$/, "");
 }
 
 export function slackRedirectUri(env: ComputerEdgeEnv): string {

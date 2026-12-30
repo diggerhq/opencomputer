@@ -108,7 +108,7 @@ export async function botApp(at: BotAppsAt, bot: string, linkFor: string | null)
           installUrl: slackAuthorizationUrl({
             clientId: row.client_id!,
             scopes: BOT_SCOPES,
-            state: await sealInstallLink({ org: at.org, bot, attempt: row.attempt, by: linkFor, returns: row.returns }, at.sealKey),
+            state: await sealInstallLink("slack", { org: at.org, bot, attempt: row.attempt, by: linkFor, returns: row.returns }, at.sealKey),
             redirectUri: redirectOf(at),
             ...(team ? { teamId: team.id } : {}),
           }),
@@ -128,7 +128,7 @@ export async function startBotApp(at: BotAppsAt, ask: StartBotApp): Promise<Repl
   if (!teamId) return refused("slack_not_connected", "Connect your organization's Slack first. A bot is added to the same workspace.");
   const attempt = mintId("bsa");
   const name = slackAppName(ask.name);
-  const address = `${at.origin}/api/managed-agents/computer/slack/apps/${await sealAddress({ org: at.org, attempt }, at.sealKey)}`;
+  const address = `${at.origin}/api/managed-agents/computer/slack/apps/${await sealAddress("slack", { org: at.org, attempt }, at.sealKey)}`;
   // Sealing let other calls in, and one of them may have started an attempt.
   const now = rowOf(at.sql, ask.bot);
   if (now?.attempt !== there?.attempt) return { ok: true, slack: await botApp(at, ask.bot, ask.by), made: false };

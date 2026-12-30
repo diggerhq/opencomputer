@@ -9156,7 +9156,7 @@ describe("GitHub repositories and the credential environment", () => {
       const rows: [string, number, string, number | null, string, string][] = [
         ["ghi_org_acme", 1, "org", 10, "acme", "active"],
         ["ghi_org_beta", 2, "org", 20, "beta", "active"],
-        ["ghi_org_old", 3, "org", null, "Gamma", "active"],
+        ["ghi_org_old", 3, "org", 30, "Gamma", "active"],
         // The same GitHub account, renamed since the organization's was bound; suspended.
         ["ghi_a_acme", 4, "bot:cs_a", 10, "acme-inc", "suspended"],
         ["ghi_a_gamma", 5, "bot:cs_a", 30, "gamma", "active"],
@@ -9194,9 +9194,11 @@ describe("GitHub repositories and the credential environment", () => {
     );
     expect([branches.status, await branches.json()]).toMatchObject([404, { error: { code: "github_connection_not_found" } }]);
     expect(github.fetchMock).not.toHaveBeenCalled();
-    expect([await mint("ghi_a_gamma", "cs_a"), await mint("ghi_org_beta", "cs_a"), await mint("ghi_org_acme", "cs_b"), await mint("ghi_org_acme")])
-      .toEqual(Array(4).fill("minted"));
-    expect(github.mints.map((minted) => minted.installationId)).toEqual([5, 2, 1, 1]);
+    // What its own App signs is in org-bot-github.test.ts; without that App's key nothing else signs for it.
+    expect(await mint("ghi_a_gamma", "cs_a")).toBe("app_not_configured");
+    expect([await mint("ghi_org_beta", "cs_a"), await mint("ghi_org_acme", "cs_b"), await mint("ghi_org_acme")])
+      .toEqual(Array(3).fill("minted"));
+    expect(github.mints.map((minted) => minted.installationId)).toEqual([2, 1, 1]);
 
     // The organization's own paths leave a bot's out: read, attached to a project, found by a webhook.
     expect(await account.getGitHubInstallation("ghi_a_gamma")).toBeNull();

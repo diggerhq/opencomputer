@@ -633,6 +633,7 @@ describe("Org's knowledge repository", () => {
     mintGitHubInstallationToken: async () => ({ outcome: "minted", token: "ghs_test", expiresAt: "2099-01-01T00:00:00Z" }),
     getGitHubInstallation: () => ({ accountLogin: "acme" }),
     listGitHubInstallations: () => [],
+    gitHubApps: () => ({ remove: async () => undefined }),
   };
   const github = async (url: string) => {
     const path = new URL(url).pathname;

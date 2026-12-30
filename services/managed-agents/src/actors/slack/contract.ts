@@ -101,7 +101,7 @@ export interface SlackRpc extends ThreadWriterBinder {
   unlinkRevoked(teamId: string): Promise<{ unlinked: boolean }>;
   /** Someone in this workspace tried to link it to another organization: they and the installer are told. */
   joinRequest(teamId: string, requesterUserId: string): Promise<{ installerNotified: boolean }>;
-  // A published bot's own Slack app (bot-apps.ts). Who may ask is Org's to say (`botForSlack`), before these.
+  // A published bot's own Slack app (bot-apps.ts). Who may ask is Org's to say (`botForOwnApp`), before these.
   botApp(p: Principal, bot: string, link: boolean): Promise<BotSlack>;
   /** Of these bots those that are in Slack, by id, as their cards say it. */
   botsInSlack(p: Principal, bots: string[]): Promise<Record<string, NonNullable<BotCard["slack"]>>>;

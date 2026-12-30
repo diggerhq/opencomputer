@@ -459,6 +459,24 @@
       "scope": "sessions:write"
     },
     {
+      "name": "bots.github.get",
+      "method": "GET",
+      "path": "/bots/{bot}/github",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.github.add",
+      "method": "POST",
+      "path": "/bots/{bot}/github",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.github.remove",
+      "method": "DELETE",
+      "path": "/bots/{bot}/github",
+      "scope": "sessions:write"
+    },
+    {
       "name": "schedules.listAll",
       "method": "GET",
       "path": "/schedules",

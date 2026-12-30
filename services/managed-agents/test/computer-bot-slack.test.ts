@@ -241,7 +241,7 @@ async function world() {
       const mac = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, new TextEncoder().encode(`v0:${now}:${raw}`)));
       const signature = `v0=${[...mac].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
       const context = createExecutionContext();
-      const url = `https://blue.test/v1/webhooks/computer/slack/apps/${await sealAddress({ org: ORG, attempt: b.attempt }, key)}/events`;
+      const url = `https://blue.test/v1/webhooks/computer/slack/apps/${await sealAddress("slack", { org: ORG, attempt: b.attempt }, key)}/events`;
       const res = await routeSlackPublic(new Request(url, { method: "POST", body: raw, headers: { "x-slack-request-timestamp": String(now), "x-slack-signature": signature } }), env as never, context);
       expect(res!.status).toBe(200);
       await waitOnExecutionContext(context);

@@ -1,0 +1,101 @@
+---
+title: "A bot's own GitHub App"
+description: "Give a published bot a name of its own on GitHub: create the app, install it, and take it away"
+---
+
+A published bot acts on GitHub as OpenComputer. Give it a GitHub App of its own, and in one GitHub account it acts under its own name, such as `acme-releases[bot]`: its pull requests, reviews and comments carry that name.
+
+The app is private and belongs to you. OpenComputer keeps its key, and no answer holds it. In every other GitHub account the bot goes on as OpenComputer.
+
+What the bot may reach does not grow. It is still what you gave it in [its grants](/api/bots#publish), and only where the app is installed.
+
+## Give it one
+
+The organization must have [connected GitHub](/slack/branches-and-pull-requests), and the bot must be [published](/api/bots#publish).
+
+```bash
+API=https://app.opencomputer.dev/api/managed-agents/computer
+
+curl -X POST $API/bots/cs_0123456789abcdef/github -H "x-api-key: $KEY"
+# 201 {"id": "gha_...", "state": "awaiting_creation", "account": {"id": 583231, "login": "acme"}, "createUrl": "https://...", ...}
+```
+
+Then the bot's owner, signed in to OpenComputer in their browser:
+
+1. Opens `createUrl`, which goes on to GitHub, and clicks **Create GitHub App**. The name can be changed there. This takes an owner of the GitHub organization, or someone who may create apps in it.
+2. Clicks **Install**, for all repositories or for those the bot works in.
+
+They come back to the bot's page, and the `state` is `active`. The app asks to write `contents` and `pull_requests`, and to read `metadata`. It never asks for workflows or Actions.
+
+An app that is created has to reach OpenComputer within the hour. Installing it can wait: read the app again for a new `installUrl`.
+
+In TypeScript the same calls are `client.bots.github` of `@opencomputer/sdk/computer`.
+
+## Routes
+
+| Route | What it does |
+| --- | --- |
+| `GET /bots/{bot}/github` | How it stands. Whoever can see the bot can read it. `{"state": "none"}` when it has none |
+| `POST /bots/{bot}/github` | Starts one: `201`. While one is under way, `200` with that one. `account` is GitHub's id of the account it is for, needed when the organization has connected several. The bot's owner only |
+| `DELETE /bots/{bot}/github` | Takes it away, and the bot acts as OpenComputer again. The bot's owner or an organization admin. Safe to repeat |
+
+Reads take the scope `sessions:read`, writes `sessions:write`. No agent can write here.
+
+| Field | What it is |
+| --- | --- |
+| `state` | See below. `since` is when it came to it |
+| `account` | The GitHub account it is for, by `id` and `login` |
+| `app` | Once created: its `id`, `slug`, `name`, and in `url` its settings on GitHub |
+| `actor` | Once installed: who GitHub says did it |
+| `createUrl`, `installUrl` | The next step, to the owner alone. Each read gives a new link, which works for an hour, for that person |
+| `failure` | A `code`, and a `message` for a person |
+
+| `state` | Meaning |
+| --- | --- |
+| `none` | It acts as OpenComputer |
+| `awaiting_creation` | To be created, at `createUrl`. It acts as OpenComputer until it is installed |
+| `awaiting_install` | Created, and to be installed, at `installUrl` |
+| `active` | It acts under its own name |
+| `suspended` | Someone suspended the app on GitHub |
+| `failed` | `failure.code` says why |
+
+| `failure.code` | Cause |
+| --- | --- |
+| `expired` | GitHub did not hand the app over within the hour |
+| `other_account` | The app was created in another GitHub account |
+| `no_webhook_secret` | The app came without a webhook secret |
+| `removed_on_github` | It was uninstalled on GitHub |
+| `key_rejected` | GitHub does not accept its key any more |
+
+After the first three, `POST` starts again. After the last two, `DELETE` it first.
+
+**A bot whose app is suspended or lost cannot use GitHub in that account.** It does not go back to acting as OpenComputer by itself, since then its work would change names without anyone having said so. Have the app put right on GitHub, or remove it here.
+
+| `reason` of a `409 refused` | Cause |
+| --- | --- |
+| `not_published` | The bot is private. It acts as your own sessions do |
+| `github_not_connected` | The organization has not connected GitHub |
+| `github_reconnect` | The connection is from before bots could have apps. Connect GitHub again |
+| `account_ambiguous` | Several accounts are connected. The error lists them in `accounts`: send the `id` of one as `account` |
+| `other_account` | An app for another account is under way |
+| `exists` | The bot has an app, whatever its state. Remove it first |
+
+## Take it away
+
+`DELETE` stops the app here at once, and asks GitHub to uninstall it. The answer's `github` says how that went:
+
+| `github` | Meaning |
+| --- | --- |
+| `uninstalled` | It is installed nowhere |
+| `pending` | GitHub did not answer. It is asked again |
+| `manual` | GitHub did not let us. Uninstall or delete it there |
+
+The app itself is yours, and stays on GitHub until you delete it, at `app.url`.
+
+When the bot's app is added or removed, the GitHub tokens it had as whom it was before are revoked. One that GitHub does not confirm as ended may work until it expires, within an hour. When a bot is [ended](/api/bots#end-a-published-bot), its app is removed too.
+
+## Two bots can approve each other
+
+GitHub does not let an app approve its own pull request. Bots with apps of their own are different reviewers to GitHub, so one can approve what another opened. Where a merge must have a person's approval, ask for one from a code owner on that branch.
+
+{/* Sources: services/managed-agents/src/http/api/bot-github-routes.ts; services/managed-agents/src/api-objects/bot-github.ts; services/managed-agents/src/edge/github-apps.ts; services/managed-agents/src/http/github/bot-apps.ts; sdks/typescript/src/computer/bot-objects.ts */}

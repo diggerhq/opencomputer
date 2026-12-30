@@ -110,6 +110,12 @@ export class GitHubReach {
     return this.refresh(bot);
   }
 
+  /** The bot acts through another App now, or what its App reaches is another: nothing read before counts, nor when. */
+  forget(bot: string): void {
+    this.deps.drop(ownList(bot));
+    for (const { stamp } of Object.values(RELIST)) this.deps.drop(`${stamp}:${bot}`);
+  }
+
   /** Those with these names, with GitHub's ids: as last listed, else listed now. A name not found is left out. */
   async named(names: string[], bot?: string): Promise<BotRepository[]> {
     const wanted = new Set(names.map((name) => name.toLowerCase()));

@@ -65,6 +65,7 @@ import {
   handleManagedGitHubWebhook,
   handleManagedSlackCallback,
   handleManagedLinearCallback,
+  handleBotGitHubApp,
   handleBotSlackCallback,
   handleComputerSlackCallback,
   handleComputerSlackConnect,
@@ -2572,6 +2573,15 @@ const edge = {
       req.method === "POST"
     ) {
       return handleManagedGitHubWebhook(req, env);
+    }
+    // A published bot's own GitHub App (design 034). GitHub is given these exact URLs when the app is made.
+    const botGitHubPage = /^\/api\/managed-agents\/github\/apps\/(create|created|installed)$/.exec(path);
+    if (botGitHubPage && req.method === "GET") {
+      return handleBotGitHubApp(req, env, botGitHubPage[1] as "create" | "created" | "installed", await authDashboard(req, env));
+    }
+    const botGitHubWebhook = /^\/api\/managed-agents\/github\/webhooks(\/[\w.-]+)$/.exec(path);
+    if (botGitHubWebhook && req.method === "POST") {
+      return handleManagedGitHubWebhook(req, env, botGitHubWebhook[1]);
     }
     // Slack's OAuth redirect for apps created by the automated setup. This
     // exact URL is registered on every generated app; the backend answers

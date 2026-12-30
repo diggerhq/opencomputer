@@ -172,6 +172,17 @@ import {
   mintGitHubInstallationToken,
   permissionsWithin,
 } from "./github.js";
+import {
+  GITHUB_APPS_SCHEMA,
+  GitHubApps,
+  type GitHubAppsDeps,
+  nextUninstall,
+  ownAppJwt,
+  ownKeyTaken,
+  recheckOwn,
+  uninstallDue,
+} from "./github-apps.js";
+import { publicOrigin, type PublicOriginEnv } from "./public-origin.js";
 import type { ActingInstallation } from "../actors/computer/contract.js";
 import { labelsMatch, readLabels } from "./session-labels.js";
 import { startSandboxSessionRuntime } from "./sandbox-runtime-start.js";
@@ -1335,6 +1346,21 @@ export class AccountDurableObject extends DurableObject<Env> {
     return this.connectorStore;
   }
 
+  /** Published bots' own GitHub Apps (design 034). */
+  private readonly gitHubAppsDeps: GitHubAppsDeps = {
+    storage: () => this.ctx.storage,
+    org: () => this.ctx.id.name ?? "",
+    sealKey: () => this.env.BLUE_CHANNEL_ENCRYPTION_KEY,
+    origin: () => publicOrigin(this.env as Env & PublicOriginEnv),
+    grantChanged: (installation) => void this.grantedPermissions.delete(installation),
+    dueChanged: () => this.resetAlarm(),
+  };
+
+  /** The same over RPC, as `connectors()`. It answers no secret. */
+  gitHubApps(): GitHubApps {
+    return new GitHubApps(this.gitHubAppsDeps);
+  }
+
   /**
    * What each installation grants the App, by GitHub installation id, for
    * `permissionsUpTo` mints. Memory only: it changes when an admin approves
@@ -1973,6 +1999,7 @@ export class AccountDurableObject extends DurableObject<Env> {
            ON github_installations(github_app_id, github_account_id)
            WHERE github_app_id IS NOT NULL AND github_account_id IS NOT NULL`,
       );
+      this.ctx.storage.sql.exec(GITHUB_APPS_SCHEMA);
       const projectColumns = this.ctx.storage.sql
         .exec<{ name: string }>("PRAGMA table_info(projects)")
         .toArray();
@@ -3387,13 +3414,8 @@ export class AccountDurableObject extends DurableObject<Env> {
         )
         .toArray();
     const own = bot === undefined ? [] : heldBy(`bot:${bot}`);
-    // An organization's row from before account ids were kept has only the login to go by.
-    const taken = (row: GitHubInstallationRow) =>
-      own.some((o) =>
-        row.github_account_id === null
-          ? row.account_login.toLowerCase() === o.account_login.toLowerCase()
-          : row.github_account_id === o.github_account_id,
-      );
+    // By GitHub's id alone: a bot is given no App while a row of the organization's has none (`GitHubApps.start`).
+    const taken = (row: GitHubInstallationRow) => own.some((o) => row.github_account_id === o.github_account_id);
     return [...own, ...heldBy("org").filter((row) => !taken(row))];
   }
 
@@ -3556,6 +3578,13 @@ export class AccountDurableObject extends DurableObject<Env> {
     return granted.outcome === "granted" ? granted.permissions : null;
   }
 
+  /** Signs as the App an installation is of: the environment's for the organization's, the bot's own for a bot's. Null when there is none. */
+  private async appJwtFor(installation: GitHubInstallationRow): Promise<string | null> {
+    if (installation.holder !== "org") return ownAppJwt(this.gitHubAppsDeps, installation.id);
+    const config = this.gitHubAppConfig();
+    return config && gitHubAppJwt(config.appId, await importGitHubAppKey(config.privateKey));
+  }
+
   /** What the installation grants the App: remembered, or read from GitHub when `fresh` or stale. */
   private async installationGrant(
     installation: GitHubInstallationRow,
@@ -3566,13 +3595,10 @@ export class AccountDurableObject extends DurableObject<Env> {
     if (!fresh && remembered && Date.now() - remembered.readAt < GRANTED_PERMISSIONS_TTL_MS) {
       return { outcome: "granted", permissions: remembered.permissions, cached: true };
     }
-    const config = this.gitHubAppConfig();
-    if (!config) return { outcome: "app_not_configured" };
     try {
-      const summary = await getGitHubInstallation(
-        await gitHubAppJwt(config.appId, await importGitHubAppKey(config.privateKey)),
-        id,
-      );
+      const appJwt = await this.appJwtFor(installation);
+      if (appJwt === null) return { outcome: "app_not_configured" };
+      const summary = await getGitHubInstallation(appJwt, id);
       const permissions = summary.permissions ?? {};
       this.grantedPermissions.set(id, { permissions, readAt: Date.now() });
       return { outcome: "granted", permissions, cached: false };
@@ -3598,17 +3624,17 @@ export class AccountDurableObject extends DurableObject<Env> {
     permissions: Record<string, GitHubAppPermission> | undefined,
     only: OnlyRepositories = {},
   ): Promise<GitHubTokenMint> {
-    const config = this.gitHubAppConfig();
-    if (!config) return { outcome: "app_not_configured" };
     try {
-      const key = await importGitHubAppKey(config.privateKey);
+      const appJwt = await this.appJwtFor(installation);
+      if (appJwt === null) return { outcome: "app_not_configured" };
       const minted = await mintGitHubInstallationToken({
-        appJwt: await gitHubAppJwt(config.appId, key),
+        appJwt,
         installationId: installation.github_installation_id,
         ...(permissions ? { permissions } : {}),
         ...(only.repositories?.length ? { repositories: only.repositories } : {}),
         ...(only.repositoryIds ? { repositoryIds: only.repositoryIds } : {}),
       });
+      if (installation.holder !== "org") ownKeyTaken(this.gitHubAppsDeps, installation.id, true);
       return { outcome: "minted", ...minted };
     } catch (error) {
       if (error instanceof GitHubMintError) return this.mintFailure(installation, error);
@@ -3616,11 +3642,15 @@ export class AccountDurableObject extends DurableObject<Env> {
     }
   }
 
-  /** A mint's failure as a value; an installation GitHub no longer knows is marked deleted. */
-  private mintFailure(
+  /** A mint's failure as a value. An installation GitHub no longer knows is marked deleted; the App asked is the one it is of (`appJwtFor`). */
+  private async mintFailure(
     installation: GitHubInstallationRow,
     error: GitHubMintError,
-  ): Extract<GitHubTokenMint, { outcome: "failed" }> {
+  ): Promise<Extract<GitHubTokenMint, { outcome: "failed" }>> {
+    if (installation.holder !== "org") {
+      if (error.code === "app_auth_failed") ownKeyTaken(this.gitHubAppsDeps, installation.id, false);
+      if (error.code === "installation_suspended") await recheckOwn(this.gitHubAppsDeps, installation.id);
+    }
     if (error.code === "installation_not_found") {
       this.ctx.storage.sql.exec(
         `UPDATE github_installations
@@ -3629,7 +3659,7 @@ export class AccountDurableObject extends DurableObject<Env> {
         new Date().toISOString(),
         installation.id,
       );
-      this.ctx.waitUntil(this.reindexGitHubInstallations("installation_not_found"));
+      if (installation.holder === "org") this.ctx.waitUntil(this.reindexGitHubInstallations("installation_not_found"));
     }
     return {
       outcome: "failed",
@@ -3973,6 +4003,7 @@ export class AccountDurableObject extends DurableObject<Env> {
       nextApproval,
       nextActivation,
       nextLinearDeliveryAttempt(this.ctx.storage.sql),
+      nextUninstall(this.ctx.storage.sql),
     ]
       .filter((value): value is string => typeof value === "string")
       .map((value) => new Date(value).getTime());
@@ -4798,6 +4829,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     }
     await this.linearIngress().enactDue(now.toISOString());
     await this.expireApprovals(now.toISOString());
+    await uninstallDue(this.gitHubAppsDeps, now.toISOString());
     const reconcileAt = await this.ctx.storage.get<number>(SESSION_RECONCILE_ALARM_KEY);
     if (typeof reconcileAt === "number" && reconcileAt <= now.getTime()) {
       await this.reconcileSessionPublications({});
