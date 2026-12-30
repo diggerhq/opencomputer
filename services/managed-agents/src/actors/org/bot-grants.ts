@@ -143,7 +143,7 @@ function namesOf(grants: BotGrant[]): BotCard["canUse"] {
 }
 
 /** What anyone a published bot talks to may know of it: who made it, what it can use by name, and who reads what they say. */
-export function cardOf(sql: Sql, bot: SessionRec, name: string | null, summary: string | null, grants: BotGrant[]): BotCard {
+export function cardOf(sql: Sql, bot: SessionRec, name: string | null, summary: string | null, grants: BotGrant[], slack: BotCard["slack"]): BotCard {
   const maker = bot.owner_name ?? nameOfMember(sql, bot.owner);
   return {
     id: bot.id,
@@ -153,6 +153,7 @@ export function cardOf(sql: Sql, bot: SessionRec, name: string | null, summary: 
     maker: { id: bot.owner, name: maker },
     canUse: namesOf(grants),
     notice: `${maker ?? "Its maker"} can read this chat. ${name ?? "The bot"} may use what you say with anyone it talks to.`,
+    slack,
     createdAt: iso(bot.created_at),
     endedAt: bot.done_at === null ? null : iso(bot.done_at),
   };

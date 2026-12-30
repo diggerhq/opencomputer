@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+import { PageTitle } from '@/components/page-title'
 import { ApiHint, type ApiRef } from '@/components/api-hint'
 
 export function PageHeader({
@@ -23,9 +24,7 @@ export function PageHeader({
       )}
     >
       <div className="space-y-1">
-        <h1 className="text-foreground text-xl font-semibold tracking-tight">
-          {title}
-        </h1>
+        <PageTitle>{title}</PageTitle>
         {description ? (
           <p className="text-muted-foreground text-sm">{description}</p>
         ) : null}

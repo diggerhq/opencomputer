@@ -103,6 +103,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
 
   { method: "POST", path: "/bots", op: "bots.create", scope: W, actors: true },
   { method: "GET", path: "/bots", op: "bots.list", scope: R, actors: true },
+  // Before `/bots/{bot}`: the first route that fits is taken.
+  { method: "GET", path: "/bots/cards", op: "bots.cards.list", scope: R, actors: true },
   { method: "GET", path: "/bots/{bot}", op: "bots.get", scope: R, actors: true },
   { method: "PATCH", path: "/bots/{bot}", op: "bots.update", scope: W, actors: true },
   { method: "DELETE", path: "/bots/{bot}", op: "bots.delete", scope: W, actors: true },

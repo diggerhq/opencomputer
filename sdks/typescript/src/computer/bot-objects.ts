@@ -120,6 +120,8 @@ export interface BotCard {
   canUse: Pick<BotGrant, "kind" | "label" | "rights" | "available">[];
   /** Who reads what they say, and where it may be used: shown where they write. */
   notice: string;
+  /** The workspace it is in with a Slack app of its own, and the app's address there; null while it is in none. */
+  slack: { team: { id: string; name: string }; url: string } | null;
   createdAt: string;
   endedAt: string | null;
 }
@@ -360,6 +362,8 @@ export interface BotsClient {
   };
   /** A published bot, for whoever it talks to: who made it, and what it can use by name. */
   card(bot: string): Promise<BotCard>;
+  /** The cards of the published bots the caller may talk to, their own among them, the newest first. */
+  cards(q?: PageQuery): Promise<{ cards: BotCard[]; nextCursor: string | null }>;
   /** What it and everything beneath it was seen to use since `observedSince`, the latest first. For its owner. */
   uses(bot: string, q?: PageQuery): Promise<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }>;
   doc: {

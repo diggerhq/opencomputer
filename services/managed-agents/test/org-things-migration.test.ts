@@ -31,7 +31,7 @@ async function withActor<T>(name: string, fn: (org: OrgDurableObject, sql: Sql, 
     org.out = {
       computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }), botGrants: async () => [], repositoryForBot: async () => null, givableToBot: async () => null, putBotGrant: async () => ({ grants: [], changes: [] }), removeBotGrant: async () => ({ grants: [], changes: [] }), endBot: rec("Computer.endBot") }),
       log: () => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async () => ({ ok: false, code: "not_found" }) as never, accept: async (_p, entry) => ({ ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
-      slack: () => ({ announce: async () => ({ threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify"), sessionGone: rec("Slack.sessionGone"), dropBotApp: async () => ({ ok: true }), askOwner: rec("Slack.askOwner") }),
+      slack: () => ({ announce: async () => ({ threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify"), sessionGone: rec("Slack.sessionGone"), dropBotApp: async () => ({ ok: true }), botsInSlack: async () => ({}), askOwner: rec("Slack.askOwner") }),
       live: () => ({ publish: async () => ({ head: "" }) }),
       created: rec("usage.created"),
       installationIndexed: rec("installation.indexed"),

@@ -24,7 +24,7 @@ import { isId, isMemberId } from "../../ids/session-ids.js";
 import { INBOX_MAX_WAITING } from "../session-log/contract.js";
 import type { BotGrant } from "../computer/contract.js";
 import { cardOf, changeAudience, listed } from "./bot-grants.js";
-import { admitted, audienceOfBot, closedOf, isPublished, mayTalk, publishedAs, stateOf } from "./bot-state.js";
+import { admitted, audienceOfBot, closedOf, isPublished, mayTalk, mayTalkSql, publishedAs, stateOf } from "./bot-state.js";
 import { feedEnd, feedOf, needOf, type FeedPage, type Sees } from "./bot-feed.js";
 import { observedSince, usesOf } from "./bot-uses.js";
 import type { BotEventsQuery, BotSlackAct, BotWrite, BotWritten, CreateSession, SlackMessage, TakenFromSlack } from "./contract.js";
@@ -150,8 +150,8 @@ function feedSees(sql: Sql, p: Principal, bot: SessionRec): Sees {
 }
 const endFor = (sql: Sql, p: Principal, bot: SessionRec): string => feedEnd(sql, bot.id, readsPart(p, bot) ? feedSees(sql, p, bot) : undefined);
 
-export function cardView(sql: Sql, bot: SessionRec, grants: BotGrant[]): BotCard {
-  return cardOf(sql, bot, nameOf(bot), firstWords(bot), grants);
+export function cardView(sql: Sql, bot: SessionRec, grants: BotGrant[], slack: BotCard["slack"]): BotCard {
+  return cardOf(sql, bot, nameOf(bot), firstWords(bot), grants, slack);
 }
 
 /** The conversation of `bot` with this key, if there is one. An ended bot's ended with it. */
@@ -272,14 +272,27 @@ function pageOf(sql: Sql, list: string, where: string, args: unknown[], at: stri
   return { rows: page, nextCursor: rows.length > limit && last ? cursor.encode("p", [list, last.at, last.id]) : null };
 }
 
+/** `isSelf` as SQL. */
+const IS_SELF = ["bot = 1", "parent_session IS NULL", "slack_thread_key IS NULL", "role IS NULL"];
+
 export function listBots(sql: Sql, p: Principal, q: BotsQuery): Reply<{ bots: Bot[]; nextCursor: string | null }> {
   const archived = q.archived ?? false;
-  // `isSelf` as SQL.
-  const where = ["bot = 1", "parent_session IS NULL", "slack_thread_key IS NULL", "role IS NULL"];
+  const where = [...IS_SELF];
   if (archived !== "all") where.push(`done_at IS ${archived ? "NOT NULL" : "NULL"}`);
   const sees = seesSql(sql, p, () => sql.exec<SessionRec>(`SELECT * FROM session WHERE ${where.join(" AND ")}`));
   const page = pageOf(sql, `bots:${archived}`, [...where, sees.sql].join(" AND "), sees.args, "COALESCE(last_active_at, created_at)", q);
   return isRefusal(page) ? page : { ok: true, bots: page.rows.map((s) => botView(sql, p, s)), nextCursor: page.nextCursor };
+}
+
+/**
+ * One page of the published bots that take messages now, the caller's among those they are from, for their cards: to a
+ * member those they may talk to, to an agent those it sees. By when each was made, which a card says: when a bot was
+ * last at work it does not, and the order and the cursor would.
+ */
+export function listCarded(sql: Sql, p: Principal, q: PageQuery): { rows: SessionRec[]; nextCursor: string | null } | Refusal {
+  const where = [...IS_SELF, "bot_audience IS NOT NULL", "opened_at IS NOT NULL", "done_at IS NULL", "owner NOT IN (SELECT member FROM departed)"];
+  const theirs = isMember(p) ? mayTalkSql(p.subject) : seesSql(sql, p, () => sql.exec<SessionRec>(`SELECT * FROM session WHERE ${where.join(" AND ")}`));
+  return pageOf(sql, "cards", [...where, theirs.sql].join(" AND "), theirs.args, "created_at", q);
 }
 
 export function getBot(sql: Sql, p: Principal, id: string): Reply<{ bot: Bot }> {

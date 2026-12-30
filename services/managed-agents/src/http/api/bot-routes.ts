@@ -311,6 +311,10 @@ async function read(p: Principal, op: string, bot: string, args: Record<string, 
   }
   const cursor = query.get("cursor");
   const page = { ...size, ...(cursor !== null ? { cursor } : {}) };
+  if (op === "bots.cards.list") {
+    const r = await org().listBotCards(p, page);
+    return r.ok ? out.send(200, { cards: r.cards, nextCursor: r.nextCursor }) : refusalOf(out, r);
+  }
   if (op === "bots.conversations.list") {
     const r = await org().listConversations(p, bot, page);
     return r.ok ? out.send(200, { conversations: r.conversations, nextCursor: r.nextCursor }) : refusalOf(out, r);

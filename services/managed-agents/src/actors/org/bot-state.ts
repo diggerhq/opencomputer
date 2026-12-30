@@ -41,6 +41,15 @@ export function mayTalk(bot: SessionRec, member: string): boolean {
   return bot.owner === member || (bot.opened_at !== null && (audience === "org" || audience?.people.includes(member) === true));
 }
 
+/** `mayTalk` for a read that pages, as SQL over `session`. */
+export const mayTalkSql = (member: string): { sql: string; args: unknown[] } =>
+  member === NOBODY
+    ? { sql: "0", args: [] }
+    : {
+        sql: `(session.owner = ? OR (session.opened_at IS NOT NULL AND (session.bot_audience = '"org"' OR EXISTS (SELECT 1 FROM json_each(session.bot_audience, '$.people') WHERE value = ?))))`,
+        args: [member, member],
+      };
+
 export const stateOf = (sql: Sql, s: SessionRec): BotState => (!isPublished(s) ? "private" : ownerLeft(sql, s.id) ? "suspended" : s.opened_at === null ? "publishing" : "published");
 
 /** What a grant to everyone needs an admin for, a bot everyone talks to does too (design 031 3.1): one of whose owner is none. */

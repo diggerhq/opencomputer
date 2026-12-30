@@ -34,7 +34,7 @@ describe("calls a moved log owed", () => {
       instance.out = {
         computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }) }),
         log: () => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async () => ({ ok: false, code: "not_found" }), accept: async (_p: unknown, entry: { id: string }) => ({ ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
-        slack: () => ({ announce: async () => ({ threadKey: KEY }), notify: rec("Slack.notify"), sessionGone: rec("Slack.sessionGone"), dropBotApp: async () => ({ ok: true }), askOwner: rec("Slack.askOwner") }),
+        slack: () => ({ announce: async () => ({ threadKey: KEY }), notify: rec("Slack.notify"), sessionGone: rec("Slack.sessionGone"), dropBotApp: async () => ({ ok: true }), botsInSlack: async () => ({}), askOwner: rec("Slack.askOwner") }),
         live: () => ({ publish: async (stream: string, frame: unknown) => (told.push(["Live.publish", stream, frame]), { head: "" }) }),
         created: rec("usage.created"),
         installationIndexed: rec("installation.indexed"),

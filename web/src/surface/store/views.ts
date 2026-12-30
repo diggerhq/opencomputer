@@ -2,6 +2,7 @@ import { plain } from '../ui/find-text'
 import {
   derive,
   type Ask,
+  type Bot,
   type NeedRow,
   type NoteRow,
   type ProposalRow,
@@ -130,7 +131,7 @@ export const askLine = (ask: Ask): string => {
 export const nameOf = (s: SessionRow | undefined): string => s?.title || (s?.bot ? 'New bot' : 'New thread')
 
 // What a bot looks after: the first paragraph of the summary it keeps.
-function looksAfter(s: SessionRow): string | null {
+export function looksAfter(s: SessionRow): string | null {
   const first = parseSummary(s.page?.summary ?? '').find((b) => b.kind === 'text')
   return first ? summaryText(first.text) : null
 }
@@ -394,6 +395,19 @@ export function listView(rows: Rows, me: string, more: { earlier: number; done: 
   lists.set(rows, { me, more, view })
   return view
 }
+
+/** A person's bots, newest activity first (theirs or a thread's under them), each published one next to the one it was published from. */
+export function botsByActivity(rows: Rows, bots: readonly ThreadView[], about: Record<string, Bot>): ThreadView[] {
+  const ix = ixOf(rows)
+  const at = new Map(bots.map((t) => [t.id, [t.session, ...derive.descendantsOf(ix, t.id)].reduce((m, s) => (s.lastActiveAt > m ? s.lastActiveAt : m), '')]))
+  const root = (t: ThreadView) => about[t.id]?.publishedFrom ?? t.id
+  const newest = [...bots].sort((a, b) => at.get(b.id)!.localeCompare(at.get(a.id)!))
+  return [...new Set(newest.map(root))].flatMap((id) => newest.filter((t) => root(t) === id))
+}
+
+/** How many questions a bot, or a thread under it, waits on the person for. */
+export const asksOf = (needs: readonly derive.NeedsYouRow[], bot: string): number =>
+  needs.filter((n) => n.topId === bot && (n.kind === 'need' || n.kind === 'ask')).length
 
 const teams = new WeakMap<Rows, { me: string; view: ThreadView[] }>()
 

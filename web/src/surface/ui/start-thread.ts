@@ -45,6 +45,9 @@ function put(surface: Surface, key: string, text: string, ours: readonly string[
   surface.setDraft(key, gives(was, ours) ? text : `${was.trimEnd()}\n\n${text}`)
 }
 
+/** What a bot is, wherever there is none yet: by the word Bots in the list, and on their page. */
+export const A_BOT = 'A bot looks after something for you.'
+
 /** What a new schedule starts from, in the box: it is said in words, never in a form. */
 export const NEW_SCHEDULE = 'Set a schedule: '
 

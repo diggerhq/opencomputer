@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: `client.bots.cards` lists the published bots
+  you can talk to, a teammate's too, each as its `BotCard`. `BotCard.slack`
+  is the Slack workspace the bot is in and the address of its app there.
 - `@opencomputer/sdk/computer`: a published bot's own Slack app.
   `client.bots.slack` reads, adds and removes it (`BotSlack`,
   `BotSlackFailure`, `BotSlackLeft`).
