@@ -712,9 +712,10 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
             )}
           </Publish>
         )}
+        {/* With the list hidden, the call shows here instead of at its top. */}
+        {listHidden && !phone && voice && <CallPill here={cid} className="max-w-56" />}
         {listHidden && !phone && <NewThread className="phone:h-9" />}
         {/* A phone has it in the menu, and New thread on its home. */}
-        {!phone && voice && <CallPill here={cid} />}
         {!phone && <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />}
       </div>
       )}

@@ -357,8 +357,8 @@ export function CallView() {
   )
 }
 
-/** On any other page, the call as a pill: back to its thread. */
-export function CallPill({ here }: { here: string | null }) {
+/** At the top of the list, on every page but the call's own: back to its thread. */
+export function CallPill({ here, className }: { here: string | null; className?: string }) {
   const surface = useSurface()
   const c = useCall()
   const thread = useThread(c?.sid ?? null)
@@ -369,6 +369,7 @@ export function CallPill({ here }: { here: string | null }) {
       variant="outline"
       size="sm"
       shape="pill"
+      className={cn('min-w-0', className)}
       data-call-pill
       title={`Back to the call with ${thread?.title ?? 'a thread'}`}
       onClick={() => surface.openThread(c.sid)}
@@ -382,7 +383,7 @@ export function CallPill({ here }: { here: string | null }) {
           transform: `scale(${1 + (c.speaking ? 0.25 : Math.min(c.level * 3, 0.4))})`,
         }}
       />
-      <span className="max-w-40 truncate">{thread?.title ?? 'Call'}</span>
+      <span className="min-w-0 flex-1 truncate text-left">{thread?.title ?? 'Call'}</span>
       <span className="text-muted-foreground tabular-nums">
         {c.phase === 'live' ? clockOf(c.started, now) : '…'}
       </span>
