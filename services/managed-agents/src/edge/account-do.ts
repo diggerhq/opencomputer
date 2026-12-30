@@ -170,6 +170,7 @@ import {
   gitHubAppJwt,
   importGitHubAppKey,
   mintGitHubInstallationToken,
+  type GitHubInstallationSummary,
   permissionsWithin,
 } from "./github.js";
 import {
@@ -1352,6 +1353,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     org: () => this.ctx.id.name ?? "",
     sealKey: () => this.env.BLUE_CHANNEL_ENCRYPTION_KEY,
     origin: () => publicOrigin(this.env as Env & PublicOriginEnv),
+    orgInstallation: (installation) => this.orgInstallation(installation),
     grantChanged: (installation) => void this.grantedPermissions.delete(installation),
     dueChanged: () => this.resetAlarm(),
   };
@@ -3576,6 +3578,18 @@ export class AccountDurableObject extends DurableObject<Env> {
     if (!installation) return null;
     const granted = await this.installationGrant(installation, false);
     return granted.outcome === "granted" ? granted.permissions : null;
+  }
+
+  /** An installation as GitHub tells the environment's App of it; null when it is not told. */
+  private async orgInstallation(githubInstallationId: number): Promise<GitHubInstallationSummary | null> {
+    const config = this.gitHubAppConfig();
+    if (!config) return null;
+    try {
+      return await getGitHubInstallation(await gitHubAppJwt(config.appId, await importGitHubAppKey(config.privateKey)), githubInstallationId);
+    } catch (error) {
+      if (error instanceof GitHubMintError) return null;
+      throw error;
+    }
   }
 
   /** Signs as the App an installation is of: the environment's for the organization's, the bot's own for a bot's. Null when there is none. */

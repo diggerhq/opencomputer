@@ -176,6 +176,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         // After a write that was let in just before the end: what it gives is taken back too.
         return bot?.machine ? this.inTurn(bot.id, () => this.out.computer(bot.machine).endBot(bot.id)) : undefined;
       }
+      case "Computer.gitHubIdentityChanged": {
+        const bot = readSession(sql, sessionId);
+        return bot?.machine ? void (await this.out.computer(bot.machine).gitHubIdentityChanged(bot.id, { revoke: true })) : undefined;
+      }
       case "Computer.stop":
         if (body.machine === "") return;
         return this.out.computer((body.machine as string | undefined) ?? this.org).stop(sessionId);
@@ -758,6 +762,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async botForOwnApp(p: Principal, bot: string, at: Parameters<OrgRpc["botForOwnApp"]>[2], act: Parameters<OrgRpc["botForOwnApp"]>[3]): ReturnType<OrgRpc["botForOwnApp"]> {
     this.seen(p);
     return bots.forOwnApp(this.sql, p, bot, at, act);
+  }
+
+  async botActsAsAnother(bot: string): Promise<void> {
+    this.settle((tx) => tx.owe({ group: `bot-acts:${bot}`, key: `bot-acts:${bot}`, call: "Computer.gitHubIdentityChanged", body: { sessionId: bot } }));
   }
 
   async takeFromSlack(p: Principal, m: Parameters<OrgRpc["takeFromSlack"]>[1]): ReturnType<OrgRpc["takeFromSlack"]> {

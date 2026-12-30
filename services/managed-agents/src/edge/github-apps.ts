@@ -10,11 +10,12 @@ import type { BotGitHub, BotGitHubApp, BotGitHubFailure, BotGitHubLeft, BotGitHu
 import { seal, unseal } from "../crypto/seal.js";
 import type { Refusal, Reply } from "../durable/rpc-reply.js";
 import { mintId } from "../ids/session-ids.js";
-import { type InstallLink, sealAddress, sealInstallLink } from "../slack-api/bot-address.js";
+import { type InstallLink, openAddress, sealAddress, sealInstallLink } from "../slack-api/bot-address.js";
 import {
   type ConvertedGitHubApp,
   convertGitHubManifest,
   exchangeGitHubUserCode,
+  getGitHubAppHook,
   getGitHubInstallation,
   gitHubAppJwt,
   type GitHubInstallationSummary,
@@ -114,6 +115,8 @@ export interface GitHubAppsDeps {
   sealKey(): string | undefined;
   /** Where people and GitHub reach us. */
   origin(): string;
+  /** An installation of the organization's, as GitHub tells OpenComputer's App of it. Null when it does not. */
+  orgInstallation(githubInstallationId: number): Promise<GitHubInstallationSummary | null>;
   /** What this installation grants may have changed. */
   grantChanged(githubInstallationId: number): void;
   /** An uninstall is due at another time. */
@@ -121,7 +124,16 @@ export interface GitHubAppsDeps {
 }
 
 /** Why a click on GitHub did not do it, for the address the person comes back to. */
-export type ReturnReason = "invalid_state" | "not_created" | "not_installed" | "other_account";
+export type ReturnReason = "invalid_state" | "not_created" | "not_installed" | "other_account" | "unavailable";
+
+type FailureCode = BotGitHubFailure["code"];
+/** How an App is not the one our manifest asks for. A row's `failure` is a code, or `not_as_asked:` and one of these. */
+const NOT_AS_ASKED = {
+  public: "anyone could install it",
+  permissions: "it may do more than we asked for",
+  webhook: "it reports to another address than ours",
+};
+const notAsAsked = (how: keyof typeof NOT_AS_ASKED) => `not_as_asked:${how}`;
 
 const holderOf = (bot: string) => `bot:${bot}`;
 const botOf = (holder: string) => holder.slice("bot:".length);
@@ -134,8 +146,8 @@ const boundOf = (deps: GitHubAppsDeps, row: AppRow): Bound | undefined =>
 
 // ------------------------------------------------------------------ what it is now
 
-function stateOf(row: AppRow, bound: Bound | undefined): { state: Exclude<BotGitHubState, "none">; since: string; failure?: BotGitHubFailure["code"] } {
-  if (row.failure) return { state: "failed", since: row.since, failure: row.failure as BotGitHubFailure["code"] };
+function stateOf(row: AppRow, bound: Bound | undefined): { state: Exclude<BotGitHubState, "none">; since: string; failure?: string } {
+  if (row.failure) return { state: "failed", since: row.since, failure: row.failure };
   if (bound) {
     const since = bound.updated_at;
     return bound.state === "active" || bound.state === "suspended" ? { state: bound.state, since } : { state: "failed", since, failure: "removed_on_github" };
@@ -147,10 +159,12 @@ function stateOf(row: AppRow, bound: Bound | undefined): { state: Exclude<BotGit
 
 const refusedMeanwhile = (row: AppRow) => `Until then the bot cannot use GitHub in ${row.account_login}.`;
 
-function failureOf(row: AppRow, code: BotGitHubFailure["code"]): BotGitHubFailure {
+function failureOf(row: AppRow, failure: string): BotGitHubFailure {
+  const [code, how] = failure.split(":") as [FailureCode, keyof typeof NOT_AS_ASKED];
   const message = {
     expired: "GitHub did not hand the app over within the hour. If it is among your GitHub Apps, delete it there, then start again.",
     other_account: `The app was created in another GitHub account than ${row.account_login}. Delete it on GitHub, then start again.`,
+    not_as_asked: `The app is not as we asked GitHub to make it: ${NOT_AS_ASKED[how]}. Delete it on GitHub, then start again.`,
     no_webhook_secret: "GitHub created the app without a webhook secret, so it could not tell us when the app is removed. Delete it on GitHub, then start again.",
     removed_on_github: `The app was uninstalled on GitHub. Remove it here to go on as OpenComputer or to start again. ${refusedMeanwhile(row)}`,
     key_rejected: `GitHub does not accept the app's key any more. Remove it here to go on as OpenComputer or to start again. ${refusedMeanwhile(row)}`,
@@ -158,11 +172,20 @@ function failureOf(row: AppRow, code: BotGitHubFailure["code"]): BotGitHubFailur
   return { code, message };
 }
 
-const appOf = (row: AppRow): BotGitHubApp | undefined => (row.app_id === null ? undefined : { id: row.app_id, slug: row.slug!, name: row.name, url: row.app_url! });
+const appOf = (row: AppRow): BotGitHubApp | undefined => (row.app_id === null ? undefined : { id: row.app_id, slug: row.slug!, name: row.name, settingsUrl: row.app_url! });
 
 /** Where whoever owns the registration changes or deletes it. */
 const settingsUrl = (owner: ConvertedGitHubApp["owner"], slug: string) =>
   `https://github.com/${owner.type === "Organization" ? `organizations/${encodeURIComponent(owner.login)}/` : ""}settings/apps/${encodeURIComponent(slug)}`;
+
+/** How the App is not what the manifest asks for, as far as its conversion tells. Its webhook address is asked for before it is bound. */
+function wrongWith(app: ConvertedGitHubApp, account: number): string | null {
+  if (app.owner.id !== account) return "other_account";
+  if (app.public) return notAsAsked("public");
+  const asked: Record<string, string> = PERMISSIONS;
+  if (Object.entries(app.permissions).some(([name, level]) => !Object.hasOwn(asked, name) || (level !== "read" && level !== asked[name]))) return notAsAsked("permissions");
+  return app.webhookSecret === null ? "no_webhook_secret" : null;
+}
 
 /** `acme-releases`: the account, then the bot, in what GitHub allows. The person may change it there. */
 export function gitHubAppName(account: string, bot: string): string {
@@ -227,8 +250,8 @@ export async function recheckOwn(deps: GitHubAppsDeps, installation: string): Pr
 
 /** One try to uninstall a removed App. What is done, or cannot be, is forgotten with its key. */
 async function uninstall(deps: GitHubAppsDeps, row: AppRow): Promise<BotGitHubLeft["github"]> {
-  // Never handed over, or in the wrong account: we hold no key to it, and never sent anyone to install it.
-  let outcome: Awaited<ReturnType<typeof uninstallGitHubApp>> = "uninstalled";
+  // GitHub never handed it over, or it was not what we asked for: we hold no key, so GitHub cannot be asked where it is.
+  let outcome: Awaited<ReturnType<typeof uninstallGitHubApp>> | "none" = "none";
   if (row.private_key) {
     try {
       outcome = await uninstallGitHubApp(await jwtOf(deps, row));
@@ -244,7 +267,7 @@ async function uninstall(deps: GitHubAppsDeps, row: AppRow): Promise<BotGitHubLe
   }
   sql.exec("DELETE FROM github_apps WHERE id = ?", row.id);
   console.log(JSON.stringify({ level: "info", event: "bot_github.uninstalled", org: deps.org(), attempt: row.id, outcome }));
-  return outcome === "uninstalled" ? "uninstalled" : "manual";
+  return outcome === "uninstalled" || outcome === "none" ? outcome : "manual";
 }
 
 /** When the next uninstall is due, for the object's one alarm. */
@@ -285,17 +308,18 @@ export class GitHubApps extends RpcTarget {
   /** Starts one, or takes up the one that is under way. Who may ask was asked before. */
   async start(input: { bot: string; name: string; by: string; account?: number }): Promise<Reply<{ made: boolean; github: BotGitHub }>> {
     const holder = holderOf(input.bot);
+    await this.#nameOrgAccounts();
     const row = liveOf(this.#deps, holder);
     const now = row && stateOf(row, boundOf(this.#deps, row));
     if (row?.installation_id) return refused("exists", "The bot has a GitHub App. Remove it first.");
     if (row && now!.state !== "failed") {
-      if (input.account !== undefined && input.account !== row.account_id) return refused("other_account", `An app for ${row.account_login} is under way. Remove it first.`);
+      if (input.account !== undefined && input.account !== row.account_id) return refused("other_under_way", `An app for ${row.account_login} is under way. Remove it first.`);
       return { ok: true, made: false, github: await this.#view(row, input.by) };
     }
     const { sql } = this.#deps.storage();
-    // Which installation acts for the bot is told by GitHub's account id. Beside one of the organization's that has none
-    // yet, the bot could go on through that one where its own App is suspended. Connecting GitHub again brings the ids.
-    const nameless = sql.exec<{ login: string }>("SELECT account_login AS login FROM github_installations WHERE holder = 'org' AND state != 'deleted' AND github_account_id IS NULL ORDER BY account_login LIMIT 1").toArray()[0];
+    // Which installation acts for the bot is told by GitHub's account id. Beside one of the organization's that has none,
+    // the bot could go on through that one where its own App is suspended. GitHub did not tell it: connecting again does.
+    const nameless = this.#nameless()[0];
     if (nameless) return refused("github_reconnect", `The organization's GitHub connection to ${nameless.login} is from before a bot could have its own app. Connect GitHub again, then start here.`);
     const accounts = sql
       .exec<{ id: number; login: string; type: string }>(
@@ -307,14 +331,17 @@ export class GitHubApps extends RpcTarget {
     const account = input.account === undefined ? accounts[0]! : accounts.find((a) => a.id === input.account);
     if (!account) return { ok: false, code: "invalid_request", status: 400, message: "account is the id of a GitHub account the organization has connected.", field: "account" };
     const id = mintId("gha");
+    const at = new Date().toISOString();
     this.#deps.storage().transactionSync(() => {
-      // One that failed before it was installed.
-      if (row) sql.exec("DELETE FROM github_apps WHERE id = ?", row.id);
+      // One that failed before it was bound. With a key of it we may still have to uninstall it.
+      if (row?.private_key) sql.exec("UPDATE github_apps SET removed_at = ?, retry_at = ? WHERE id = ?", at, at, row.id);
+      else if (row) sql.exec("DELETE FROM github_apps WHERE id = ?", row.id);
       sql.exec(
         "INSERT INTO github_apps (id, holder, account_id, account_login, account_type, name, created_by, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        id, holder, account.id, account.login, account.type, gitHubAppName(account.login, input.name), input.by, new Date().toISOString(),
+        id, holder, account.id, account.login, account.type, gitHubAppName(account.login, input.name), input.by, at,
       );
     });
+    if (row?.private_key) await this.#deps.dueChanged();
     return { ok: true, made: true, github: await this.#view(liveOf(this.#deps, holder)!, input.by) };
   }
 
@@ -351,8 +378,9 @@ export class GitHubApps extends RpcTarget {
       app = await convertGitHubManifest(code);
     } catch (error) {
       if (!(error instanceof GitHubMintError)) throw error;
+      if (error.retryable) return this.#later("created", row);
     }
-    const failure = app === null ? "expired" : app.owner.id !== row.account_id ? "other_account" : app.webhookSecret === null ? "no_webhook_secret" : null;
+    const failure = app === null ? "expired" : wrongWith(app, row.account_id);
     const sealed = async (value: string) => seal(value, this.#deps.sealKey(), "bot-github-app", contextOf(this.#deps, row));
     // The secrets of an App we will not use are not kept.
     const secrets = app && !failure ? await Promise.all([app.privateKey, app.clientSecret, app.webhookSecret!].map(sealed)) : [null, null, null];
@@ -379,10 +407,16 @@ export class GitHubApps extends RpcTarget {
     if (id === null) return { ok: false, reason: "not_installed" };
     let seen: GitHubInstallationSummary;
     try {
+      if (!(await this.#reportsToUs(row))) {
+        this.#deps.storage().sql.exec("UPDATE github_apps SET failure = ?, since = ? WHERE id = ? AND removed_at IS NULL AND installation_id IS NULL", notAsAsked("webhook"), new Date().toISOString(), row.id);
+        this.#log("install_refused", row, { outcome: notAsAsked("webhook") });
+        return { ok: false, reason: "not_installed" };
+      }
       const userToken = await exchangeGitHubUserCode({ clientId: row.client_id!, clientSecret: await secretOf(this.#deps, row, row.client_secret!), code });
       seen = await waitForGitHubUserInstallation(userToken, id);
     } catch (error) {
       if (!(error instanceof GitHubMintError)) throw error;
+      if (error.retryable) return this.#later("install_refused", row);
       this.#log("install_refused", row, { outcome: error.code });
       return { ok: false, reason: "not_installed" };
     }
@@ -418,11 +452,11 @@ export class GitHubApps extends RpcTarget {
     }
     // The alarm first: were we stopped at GitHub's answer, it is asked again.
     await this.#deps.dueChanged();
-    let left: BotGitHubLeft = { removed: true, github: "uninstalled" };
+    let left: BotGitHubLeft = { removed: true, github: "none" };
     for (const gone of rowsOf(this.#deps, "holder = ? AND removed_at IS NOT NULL ORDER BY removed_at", holder)) {
       const github = await uninstall(this.#deps, gone);
       // Of several, the latest that a person may still have to do something about.
-      if (github === "uninstalled" && left.github !== "uninstalled") continue;
+      if ((github === "uninstalled" || github === "none") && (left.github === "pending" || left.github === "manual")) continue;
       const app = appOf(gone);
       left = { removed: true, github, ...(app ? { app } : {}), message: leftMessage(gone, github) };
     }
@@ -470,17 +504,39 @@ export class GitHubApps extends RpcTarget {
   async #view(row: AppRow, linksFor: string | null): Promise<BotGitHub> {
     const { state, since, failure } = stateOf(row, boundOf(this.#deps, row));
     const app = appOf(row);
-    return {
-      id: row.id,
-      state,
-      since,
-      account: { id: row.account_id, login: row.account_login },
-      ...(app ? { app } : {}),
-      ...(row.installation_id ? { actor: `${row.slug}[bot]` } : {}),
-      ...(linksFor !== null && state === "awaiting_creation" ? { createUrl: `${this.#deps.origin()}/api/managed-agents/github/apps/create?state=${encodeURIComponent(await this.#link(row, linksFor))}` } : {}),
-      ...(linksFor !== null && state === "awaiting_install" ? { installUrl: await this.#installUrl(row, linksFor) } : {}),
-      ...(failure ? { failure: failureOf(row, failure) } : {}),
-    };
+    const attempt = { id: row.id, since, account: { id: row.account_id, login: row.account_login } };
+    switch (state) {
+      case "awaiting_creation":
+        return { ...attempt, state, ...(linksFor === null ? {} : { createUrl: `${this.#deps.origin()}/api/managed-agents/github/apps/create?state=${encodeURIComponent(await this.#link(row, linksFor))}` }) };
+      case "awaiting_install":
+        return { ...attempt, state, app: app!, ...(linksFor === null ? {} : { installUrl: await this.#installUrl(row, linksFor) }) };
+      case "failed":
+        return { ...attempt, state, failure: failureOf(row, failure!), ...(app ? { app } : {}) };
+      default:
+        return { ...attempt, state, app: app! };
+    }
+  }
+
+  /** The organization's connections from before GitHub's account ids were kept. */
+  #nameless() {
+    return this.#deps.storage().sql.exec<{ id: string; github_installation_id: number; login: string }>("SELECT id, github_installation_id, account_login AS login FROM github_installations WHERE holder = 'org' AND state != 'deleted' AND github_account_id IS NULL ORDER BY account_login").toArray();
+  }
+
+  /** Gives each the id GitHub tells, as connecting it again would. One it does not tell stays as it is. */
+  async #nameOrgAccounts(): Promise<void> {
+    await Promise.all(this.#nameless().map(async ({ id, github_installation_id }) => {
+      const is = await this.#deps.orgInstallation(github_installation_id);
+      // Not where the account has another row already: which of the two stays is for connecting again to say.
+      if (is) this.#deps.storage().sql.exec("UPDATE OR IGNORE github_installations SET github_app_id = ?, github_account_id = ? WHERE id = ? AND github_account_id IS NULL", is.appId, is.accountId, id);
+    }));
+  }
+
+  /** Whether GitHub sends this App's webhooks to the address its manifest named. */
+  async #reportsToUs(row: AppRow): Promise<boolean> {
+    const hook = await getGitHubAppHook(await jwtOf(this.#deps, row));
+    const ours = `${this.#deps.origin()}/api/managed-agents/github/webhooks/`;
+    const address = hook?.startsWith(ours) ? await openAddress("github", hook.slice(ours.length), this.#deps.sealKey()) : null;
+    return address?.org === this.#deps.org() && address.attempt === row.id;
   }
 
   #link(row: AppRow, by: string): Promise<string> {
@@ -506,6 +562,13 @@ export class GitHubApps extends RpcTarget {
     return this.#deps.storage().sql.exec<AppRow>(`UPDATE github_apps SET returns = returns + 1 WHERE id = ? AND returns = ? AND ${when} RETURNING *`, link.attempt, link.returns).toArray()[0];
   }
 
+  /** GitHub did not answer: the return is not counted, so the same link brings the person back to where they were. */
+  #later(what: string, row: AppRow): { ok: false; reason: ReturnReason } {
+    this.#deps.storage().sql.exec("UPDATE github_apps SET returns = returns - 1 WHERE id = ? AND returns = ?", row.id, row.returns);
+    this.#log(what, row, { outcome: "github_unavailable" });
+    return { ok: false, reason: "unavailable" };
+  }
+
   #log(what: string, row: AppRow, extra: Record<string, unknown>): void {
     console.log(JSON.stringify({ level: "info", event: `bot_github.${what}`, org: this.#deps.org(), bot: botOf(row.holder), attempt: row.id, ...extra }));
   }
@@ -513,6 +576,7 @@ export class GitHubApps extends RpcTarget {
 
 function leftMessage(row: AppRow, github: BotGitHubLeft["github"]): string {
   if (row.app_url === null) return "If you created the app on GitHub, it is yours to delete there, among your GitHub Apps.";
+  if (github === "none") return `We hold no key to ${row.name}, so we did not uninstall it, and never asked anyone to install it. It is yours to delete: ${row.app_url}`;
   if (github === "uninstalled") return `${row.name} is no longer installed. The app itself is yours, to keep or to delete: ${row.app_url}`;
   const here = "It is removed here, and the bot no longer uses it.";
   return github === "pending" ? `${here} GitHub did not answer when we uninstalled it, so we try again. You can also delete it yourself: ${row.app_url}` : `${here} GitHub did not let us uninstall it. Delete it there: ${row.app_url}`;

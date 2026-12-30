@@ -27,6 +27,8 @@ Then the bot's owner, signed in to OpenComputer in their browser:
 
 They come back to the bot's page, and the `state` is `active`. The app asks to write `contents` and `pull_requests`, and to read `metadata`. It never asks for workflows or Actions.
 
+When GitHub does not answer, the page says so, and **Try again** goes on from there.
+
 An app that is created has to reach OpenComputer within the hour. Installing it can wait: read the app again for a new `installUrl`.
 
 In TypeScript the same calls are `client.bots.github` of `@opencomputer/sdk/computer`.
@@ -45,8 +47,7 @@ Reads take the scope `sessions:read`, writes `sessions:write`. No agent can writ
 | --- | --- |
 | `state` | See below. `since` is when it came to it |
 | `account` | The GitHub account it is for, by `id` and `login` |
-| `app` | Once created: its `id`, `slug`, `name`, and in `url` its settings on GitHub |
-| `actor` | Once installed: who GitHub says did it |
+| `app` | Once created: its `id`, `slug`, `name`, and in `settingsUrl` its page on GitHub, to change or delete it |
 | `createUrl`, `installUrl` | The next step, to the owner alone. Each read gives a new link, which works for an hour, for that person |
 | `failure` | A `code`, and a `message` for a person |
 
@@ -63,11 +64,12 @@ Reads take the scope `sessions:read`, writes `sessions:write`. No agent can writ
 | --- | --- |
 | `expired` | GitHub did not hand the app over within the hour |
 | `other_account` | The app was created in another GitHub account |
+| `not_as_asked` | The app is not as it was asked for: anyone can install it, it has more permissions, or it reports elsewhere. The `message` says which |
 | `no_webhook_secret` | The app came without a webhook secret |
 | `removed_on_github` | It was uninstalled on GitHub |
 | `key_rejected` | GitHub does not accept its key any more |
 
-After the first three, `POST` starts again. After the last two, `DELETE` it first.
+After the first four, `POST` starts again. After the last two, `DELETE` it first.
 
 **A bot whose app is suspended or lost cannot use GitHub in that account.** It does not go back to acting as OpenComputer by itself, since then its work would change names without anyone having said so. Have the app put right on GitHub, or remove it here.
 
@@ -75,10 +77,11 @@ After the first three, `POST` starts again. After the last two, `DELETE` it firs
 | --- | --- |
 | `not_published` | The bot is private. It acts as your own sessions do |
 | `github_not_connected` | The organization has not connected GitHub |
-| `github_reconnect` | The connection is from before bots could have apps. Connect GitHub again |
+| `github_reconnect` | A connection is from before bots could have apps, and GitHub does not say whose it is. Connect GitHub again |
 | `account_ambiguous` | Several accounts are connected. The error lists them in `accounts`: send the `id` of one as `account` |
-| `other_account` | An app for another account is under way |
+| `other_under_way` | An app for another account is under way. Remove it first |
 | `exists` | The bot has an app, whatever its state. Remove it first |
+| `self_hosted` | A bot cannot have its own app on a self-hosted instance |
 
 ## Take it away
 
@@ -89,8 +92,9 @@ After the first three, `POST` starts again. After the last two, `DELETE` it firs
 | `uninstalled` | It is installed nowhere |
 | `pending` | GitHub did not answer. It is asked again |
 | `manual` | GitHub did not let us. Uninstall or delete it there |
+| `none` | There was no app here to uninstall. Where one may be left on GitHub, `message` says so |
 
-The app itself is yours, and stays on GitHub until you delete it, at `app.url`.
+The app itself is yours, and stays on GitHub until you delete it, at `app.settingsUrl`.
 
 When the bot's app is added or removed, the GitHub tokens it had as whom it was before are revoked. One that GitHub does not confirm as ended may work until it expires, within an hour. When a bot is [ended](/api/bots#end-a-published-bot), its app is removed too.
 

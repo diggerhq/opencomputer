@@ -4153,7 +4153,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const ended = revoke ? this.botTokens.takeBack(bot, undefined) : true;
     this.reach.forget(bot);
     // The list is read again at the bot's next token too, so GitHub not answering now holds up nothing.
-    await this.reach.refresh(bot).catch((error) => console.warn(JSON.stringify({ level: "warn", event: "bot_github.relist_failed", bot, message: errorText(error) })));
+    await this.reach.refresh(bot).catch((error) => console.warn(JSON.stringify({ level: "warn", event: "bot_github.relist_failed", bot, name: error instanceof Error ? error.name : typeof error })));
     return (await ended) ? {} : { tokenOut: true };
   }
 
