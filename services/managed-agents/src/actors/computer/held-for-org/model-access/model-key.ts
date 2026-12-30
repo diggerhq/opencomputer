@@ -90,8 +90,8 @@ export function freePlanRefusal(origin: string): string {
   return `This organization has no Claude or ChatGPT plan connected, and OpenComputer's models need a paid plan. Connect your Claude or ChatGPT plan, or pick a plan at ${origin}/billing.`;
 }
 
-/** The same for a published bot, whose people cannot connect a plan to it: no person's plan counts for it. */
-export const BOT_FREE_PLAN_REFUSAL = "This bot has no model to run on: its organization has no model API key connected and no credits for OpenComputer's models. An admin of the organization can add either.";
+/** The same for a published bot, whose people cannot connect a plan of their own to it: only what the organization connected counts. */
+export const BOT_FREE_PLAN_REFUSAL = "This bot has no model to run on: its organization has connected no plan or API key that can serve it now, and has no credits for OpenComputer's models. An admin of the organization can add either.";
 
 /**
  * A credential's `key` when its author has no better name (design C2): the

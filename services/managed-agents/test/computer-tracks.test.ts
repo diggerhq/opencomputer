@@ -1626,45 +1626,47 @@ describe("what a published bot's session is handed", () => {
       instance.send = (frame: unknown) => (sent.push(frame), true);
       instance.access.models.forDelivery = async () => { throw new Error("the owner's seat was asked"); };
       const kinds: Record<string, string> = {};
-      instance.fallbacks.serving = async (provider: string, kind?: string) => (kinds[provider] && (!kind || kinds[provider] === kind) ? { id: "f", value: `${provider}-value`, kind: kinds[provider], position: 0 } : undefined);
+      instance.fallbacks.serving = async (provider: string) => (kinds[provider] ? { id: "f", value: `${provider}-value`, kind: kinds[provider], position: 0 } : undefined);
+      instance.fallbacks.servingCodex = async () => (kinds.openai === "subscription" ? { id: "f", token: "openai-value", accountId: "acct" } : kinds.openai && "openai-value");
+      instance.setting("accountId") ?? instance.set("accountId", "org_bot_model");
       instance.knownPlan = async () => ({ plan: "pro", known: true });
       const asked: unknown[] = [];
       instance.managedModel = async (_key: unknown, orgKey: unknown) => (asked.push(orgKey), { credentials: {}, fallback: false, route: { mode: "profile", profile: orgKey ? "anthropic-key" : "openrouter", vars: { token: "x" }, key: "k" } });
 
-      // Nothing connected: the platform's models. A subscription the organization holds is not used, and says nothing.
+      // Nothing connected: the platform's models. Then what the organization connected, a subscription like a key.
       // By the way every turn takes, which is where a bot's leaves a person's.
       expect(await instance.wiredRoute(session)).toMatchObject({ model: { profile: "openrouter" } });
       kinds.anthropic = "subscription";
-      expect(await instance.routeBot(session)).toMatchObject({ model: { profile: "openrouter" } });
+      expect(await instance.routeBot(session)).not.toHaveProperty("refused");
       kinds.anthropic = "api_key";
-      expect(await instance.routeBot(session)).toMatchObject({ model: { profile: "anthropic-key" } });
-      expect(asked).toEqual([null, null, "anthropic-value"]);
+      expect(await instance.routeBot(session)).not.toHaveProperty("refused");
+      expect(asked).toEqual([null, "anthropic-value", "anthropic-value"]);
       expect(sent.map((f) => [f.t, f.sessionKey])).toEqual(Array(3).fill(["model", "api:bot"]));
 
-      // On a host that runs an OpenAI key, so the subscription is what is refused.
+      // On a host that runs either, so that nothing is connected is what is refused.
       const host = instance.liveHost();
-      instance.liveHost = () => ({ ...host, profiles: [...(host?.profiles ?? []), { name: "openai-key", harness: "codex" }] });
+      instance.liveHost = () => ({ ...host, profiles: [...(host?.profiles ?? []), { name: "openai-key", harness: "codex" }, { name: "chatgpt", harness: "codex" }] });
       const gpt = { ...session, model: "gpt-6.3-astra" };
       const { harness } = instance.access.models;
       instance.access.models.harness = () => "codex";
+      expect(await instance.routeBot(gpt)).toMatchObject({ refused: true, error: { status: 403, message: expect.stringMatching(/ChatGPT plan or an OpenAI API key/) } });
       kinds.openai = "subscription";
-      expect(await instance.routeBot(gpt)).toMatchObject({ refused: true, error: { status: 403, message: expect.stringMatching(/OpenAI API key/) } });
+      expect(await instance.routeBot(gpt)).toMatchObject({ model: { profile: "chatgpt", vars: { accountId: "acct" } } });
       kinds.openai = "api_key";
-      expect(await instance.routeBot(gpt)).not.toHaveProperty("refused");
-      expect(sent.splice(3)).toHaveLength(1);
+      expect(await instance.routeBot(gpt)).toMatchObject({ model: { profile: "openai-key" } });
+      expect(sent.splice(3)).toHaveLength(2);
       instance.access.models.harness = harness;
 
-      // Nor does one let a bot run where billing refuses the organization, as it does a person's thread.
-      instance.setting("accountId") ?? instance.set("accountId", "org_bot_model");
+      // Where billing refuses the organization, either lets a bot run, as it does a person's thread.
       instance.admission = async () => ({ deliver: false });
       const admitted = (bot: string | null) => instance.admitSpend({ sessionId: "cs_bot", originType: "api", bot });
       kinds.openai = kinds.anthropic = "subscription";
-      expect([await admitted("cs_b"), await admitted(null)]).toEqual([{ refused: expect.any(String) }, true]);
-      kinds.openai = "api_key";
-      expect(await admitted("cs_b")).toBe(true);
-
-      // The organization keeps off the platform's models, and has no key of its own: no start.
+      expect([await admitted("cs_b"), await admitted(null)]).toEqual([true, true]);
+      delete kinds.openai;
       delete kinds.anthropic;
+      expect(await admitted("cs_b")).toEqual({ refused: expect.any(String) });
+
+      // The organization keeps off the platform's models, and connected nothing of its own: no start.
       state.storage.sql.exec("CREATE TABLE IF NOT EXISTS model_policy (id INTEGER PRIMARY KEY, fallback TEXT)");
       state.storage.sql.exec("INSERT OR REPLACE INTO model_policy (id, fallback) VALUES (1, 'none')");
       expect(await instance.routeBot(session)).toMatchObject({ refused: true, error: { code: "model_unavailable" } });

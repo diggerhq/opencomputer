@@ -10,9 +10,9 @@ import { placeOf, tell } from "./bot-heard.js";
 import { answered } from "./bot-readers.js";
 import { marks } from "./marks.js";
 
-const why = (code: string, billing: string): string =>
+const why = (code: string, origin: string): string =>
   code === "insufficient_credits"
-    ? `This did not run: my organization has no OpenComputer credits left, or no active plan. An admin can see to it here: ${billing}`
+    ? `This did not run: my organization has no OpenComputer credits left (or no active plan), and no Claude plan, ChatGPT plan or API key of its own that I can run on. An admin can connect one here: ${origin}/managed-agents/connections, or see to billing here: ${origin}/billing`
     : code === "model_refused"
       ? "This did not run: I have no model to run on. My owner can see why in OpenComputer."
       : code === "computer_unavailable"
@@ -29,14 +29,14 @@ const WAITS: Partial<Record<MachineState, string>> = {
 const noCredits = (session: string): string => `credits:${session}:`;
 
 /** What became of a bot's messages, in the caller's transaction. `ids`: its waiting messages by turn id. Told twice, it owes nothing more. */
-export function became(tx: Sql, session: string, ids: ReadonlyMap<string, string>, said: MessageProgress[], billing: string): void {
+export function became(tx: Sql, session: string, ids: ReadonlyMap<string, string>, said: MessageProgress[], origin: string): void {
   const place = placeOf(tx, session);
   if (!place) return;
   for (const one of said) {
     // A thread hears once that there are no credits, until a turn of that conversation runs. A message at the top level of a direct one has no thread that says it.
     const once = (code: string, id: string, under: string | null) => (code === "insufficient_credits" && under ? `${noCredits(session)}${under}` : `refused:${id}`);
     const say = (id: string, code: string, under: string | null) =>
-      tell(tx, { ...place, place: once(code, id, under), ...(under ? { thread: under } : {}), text: why(code, billing) }, { group: session });
+      tell(tx, { ...place, place: once(code, id, under), ...(under ? { thread: under } : {}), text: why(code, origin) }, { group: session });
     if (one.is === "began") {
       const own = marks.under(tx, session, ids.get(one.turnId));
       // A turn that no message began, as one an answer in the app goes on with, is answered where the last was.
