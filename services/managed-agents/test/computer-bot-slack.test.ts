@@ -1,5 +1,5 @@
 import { createExecutionContext, env, runInDurableObject, SELF, waitOnExecutionContext } from "cloudflare:test";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { secretContext } from "../src/actors/slack/bot-apps.js";
@@ -40,6 +40,8 @@ let posted = 0;
 /** The bytes put at Slack to be shared. */
 let uploaded: string[] = [];
 const CHART = "at_00000000000chart";
+/** The token of the plan the bots' owner connected. */
+const OWNERS_PLAN = "sk-ant-oat01-the-owners-third-plan-0123456789";
 const logged: string[] = [];
 
 // biome-ignore lint/suspicious/noExplicitAny: Slack's arguments, as they come
@@ -161,6 +163,8 @@ async function host(org: string): Promise<{ frames: string[]; inputs: string[]; 
       running.delete(sessionId);
       // What the runner says of a turn the managed model's provider refused for credits.
       if (line.includes("no credits")) return void say("turn.completed", { refused: "credits" });
+      // The same of the platform's models alone: a member's own plan runs it.
+      if (line.includes("spent key") && !JSON.stringify(frame.model).includes(OWNERS_PLAN)) return void say("turn.completed", { refused: "credits" });
       if (line.includes("the chart")) say("attachment.shared", { attachment: { id: CHART, name: "chart.png", mimetype: "image/png", bytes: 5, external: null }, caption: "This week", title: null, alt: null, callId: null });
       const [blockId, text] = [`b_${turnId}`, `Re: ${lines.join(" + ")}`];
       const delta = (part: string, offset: number) => send({ t: "delta", sessionId, epoch, deltas: [{ type: "message.delta", turnId, data: { blockId, text: part }, offset, afterSeq: seqs.get(sessionId) }] });
@@ -418,6 +422,97 @@ it.each([
   await w.shown(refused, { by: ONE, channel: "C1", under: 2, text: "Re: and now?" });
   expect(w.frames.map((f) => JSON.parse(f)).filter((f) => f.t === "model").at(-1)).toMatchObject({ model: { mode: "profile", ...route } });
 }, 40_000);
+
+describe("a bot whose organization cannot pay, and whose owner has a plan", () => {
+  /** The real admission and route, of an organization that connected nothing. The owner, in Slack too, has three plans in order, of which `serves` says whether the third can. */
+  const owned = async (o: { billing: boolean; serves?: boolean }) => {
+    const w = await world();
+    const plan = { serves: o.serves !== false };
+    // biome-ignore lint/suspicious/noExplicitAny: as above
+    const inComputer = (fn: (computer: any, sql: SqlStorage) => unknown) => runInDurableObject(bindings.COMPUTERS.getByName(w.org), ((computer: any, state: DurableObjectState) => fn(computer, state.storage.sql)) as never);
+    await inComputer((computer) => {
+      const model = "claude-opus-5-5";
+      computer.api.deps.routeSession = (session: object, ...rest: unknown[]) => computer.wiredRoute({ ...session, model }, ...rest);
+      computer.api.deps.admitted = (row: object) => computer.admitSpend({ ...row, model });
+      computer.knownPlan = async () => ({ plan: "pro", known: true, trialEndsAt: null, haltedAt: null });
+      computer.admission = async () => (o.billing ? { deliver: true } : { deliver: false, reason: "no_credits" });
+      computer.managedModel = async () => ({ route: { mode: "profile", profile: "openrouter", vars: { token: "the-platforms-key" }, key: "k" } });
+      computer.userOf = (member: string) => member.replace("usr_", "user_");
+      const { agents, models } = computer.access;
+      agents.view = (user: string) => ({
+        linkedSlackUser: { id: user === "user_a" ? ANA : BEN, name: "x", teamName: "Acme" },
+        subscriptions: { codex: null, claude: user !== "user_a" ? null : { health: "limited", plans: [{ active: false }, { active: false }, { active: plan.serves }] } },
+      });
+      models.setHarness = () => undefined;
+      models.harness = () => "claude";
+      models.forDelivery = async ({ ownerId }: { ownerId: string }) => {
+        expect(ownerId, "whose seat").toBe(ANA);
+        return { reason: "subscription", route: { mode: "profile", profile: "claude-oauth", vars: { token: OWNERS_PLAN }, key: "s", owner: ANA } };
+      };
+    });
+    /** The token each turn went to the host on. */
+    const ranOn = () => w.frames.map((f) => JSON.parse(f)).filter((f) => f.t === "api").map((f) => f.model?.vars?.token);
+    const legs = () => logged.filter((line) => line.includes("computer.bot_turn_refused")).map((line) => JSON.parse(line));
+    return { ...w, inComputer, plan, ranOn, legs };
+  };
+
+  it("runs on it where billing refuses the organization", async () => {
+    const w = await owned({ billing: false });
+    await w.say(1, `<@${ONE.user}> spent key`);
+    await w.shown({ by: ONE, channel: "C1", under: 1, text: "Re: spent key" });
+    expect(w.ranOn()).toEqual([OWNERS_PLAN]);
+  }, 40_000);
+
+  it("runs a turn on it that the platform's provider refused for credits", async () => {
+    const w = await owned({ billing: true });
+    await w.say(1, `<@${ONE.user}> spent key`);
+    await w.shown({ by: ONE, channel: "C1", under: 1, text: "Re: spent key" });
+    expect(w.ranOn()).toEqual(["the-platforms-key", OWNERS_PLAN]);
+    // The next goes there at once.
+    await w.say(2, `<@${ONE.user}> and now`);
+    await w.shown({ by: ONE, channel: "C1", under: 1, text: "Re: spent key" }, { by: ONE, channel: "C1", under: 2, text: "Re: and now" });
+    expect(w.ranOn()).toEqual(["the-platforms-key", OWNERS_PLAN, OWNERS_PLAN]);
+    expect(w.legs()).toEqual([]);
+  }, 40_000);
+
+  const refused = { by: ONE, channel: "C1", under: 1, text: "This did not run: my organization has no OpenComputer credits left" };
+  const leg = (org: string, name: string) => ({ level: "info", event: "computer.bot_turn_refused", accountId: org, leg: name });
+
+  it("ends a turn refused there too, and tries it no more", async () => {
+    const w = await owned({ billing: true });
+    await w.say(1, `<@${ONE.user}> no credits`);
+    await w.shown(refused);
+    await vi.waitFor(async () => expect(await w.inSlack((sql) => sql.exec("SELECT call FROM _owed"))).toEqual([]), { timeout: 5_000 });
+    expect(w.ranOn()).toEqual(["the-platforms-key", OWNERS_PLAN]);
+    expect(w.legs()).toEqual([leg(w.org, "provider")]);
+  }, 40_000);
+
+  it("leaves one on its organization's own key there", async () => {
+    const w = await owned({ billing: true });
+    await w.inComputer((computer) => {
+      computer.orgRoute = async () => ({ mode: "profile", profile: "anthropic", vars: { token: "the-organizations-key" }, key: "o" });
+    });
+    await w.say(1, `<@${ONE.user}> spent key`);
+    await w.shown(refused);
+    expect(w.ranOn()).toEqual(["the-organizations-key"]);
+    expect(w.legs()).toEqual([leg(w.org, "provider")]);
+  }, 40_000);
+
+  it.each([
+    { name: "admission", billing: false, route: true, ranOn: [], text: refused.text },
+    { name: "route", billing: true, route: false, ranOn: [], text: "This did not run: I have no model to run on" },
+    { name: "provider", billing: true, route: true, ranOn: ["the-platforms-key"], text: refused.text },
+  ])("where that plan cannot serve, logs that $name had nothing for the turn", async ({ name, billing, route, ranOn, text }) => {
+    const w = await owned({ billing, serves: false });
+    if (!route) await w.inComputer((computer) => {
+      computer.managedModel = async () => ({ route: { mode: "refuse", reason: "No model." } });
+    });
+    await w.say(1, `<@${ONE.user}> spent key`);
+    await w.shown({ ...refused, text });
+    expect(w.ranOn()).toEqual(ranOn);
+    expect(w.legs()).toEqual([leg(w.org, name)]);
+  }, 40_000);
+});
 
 it.each(["refused", "gone", "deleted"] as const)("ends a bot notice when its writer is %s", async (outcome) => {
   const w = await world();

@@ -14,8 +14,9 @@ import { workOsUserOf } from "../../../../ids/session-ids.js";
 /**
  * `model`: the route an `api` or `start` frame carries (protocol 6). `refused`: the route itself was `refuse`.
  * `reason`: why model access chose the route (`subscription` when the owner's seat serves it), when it was asked.
+ * `platform`: a published bot's, on the platform's models.
  */
-export type RoutedApiSession = { session: CalvinSessionSpec; error?: CalvinApiError; model?: ModelRoute; refused?: true; reason?: RouteReason };
+export type RoutedApiSession = { session: CalvinSessionSpec; error?: CalvinApiError; model?: ModelRoute; refused?: true; reason?: RouteReason; platform?: true };
 
 /** The route could not be sent: the host left. */
 const DISCONNECTED: CalvinApiError = { code: "computer_unavailable", status: 503, message: "The computer disconnected. Retry the request.", retryable: true };
@@ -83,7 +84,8 @@ export async function botOwnersRoute(
 /**
  * A published bot's session (design 031 3.2, "Models"): what its organization has, which is what it connected and then
  * the platform's models on its credits; then its owner's own plan. Whoever posted is never asked: no plan but the
- * owner's is looked at. `seated`: told whether the owner's plan serves it, before the host is told the route.
+ * owner's is looked at. `platformSpent`: the platform's provider refused a turn for credits a moment ago, so the owner's
+ * plan goes before it; where that cannot serve, the platform is still asked. `seated`: told whether the owner's plan serves it, before the host is told the route.
  */
 export async function routeBotSession(
   deps: {
@@ -92,6 +94,7 @@ export async function routeBotSession(
     userOf?: DashboardUserOf;
     organization: (harness: CalvinHarness) => Promise<ModelRoute | undefined>;
     platform: (harness: CalvinHarness) => Promise<ModelRoute>;
+    platformSpent: () => boolean;
     seated: (own: boolean) => void;
     send: (frame: CalvinGatewayToHost) => boolean;
   },
@@ -100,14 +103,18 @@ export async function routeBotSession(
   const { access } = deps;
   const harness = harnessOf(access, session);
   // One its host cannot run is no route.
-  const connected = await deps.organization(harness);
-  const organization = connected && connected.mode !== "refuse" ? connected : await deps.platform(harness);
-  const own = organization.mode === "refuse" ? await botOwnersRoute(access, session.key, deps.owner, harness, deps.userOf) : undefined;
+  const found = await deps.organization(harness);
+  const connected = found && found.mode !== "refuse" ? found : undefined;
+  const owners = () => botOwnersRoute(access, session.key, deps.owner, harness, deps.userOf);
+  const spent = !connected && deps.platformSpent();
+  let own = spent ? await owners() : undefined;
+  const platform = connected || own ? undefined : await deps.platform(harness);
+  if (platform?.mode === "refuse" && !spent) own = await owners();
   deps.seated(own !== undefined);
-  const route = own ?? organization;
+  const route = (own ?? connected ?? platform)!;
   if (route.mode === "refuse") return { session, refused: true, error: { code: "model_unavailable", status: 403, message: route.reason } };
   if (!deps.send({ t: "model", sessionKey: session.key, model: route })) return { session, error: DISCONNECTED };
-  return { session: { ...session, harness }, model: route, ...(own ? { reason: "subscription" as const } : {}) };
+  return { session: { ...session, harness }, model: route, ...(own ? { reason: "subscription" as const } : platform ? { platform: true as const } : {}) };
 }
 
 /**

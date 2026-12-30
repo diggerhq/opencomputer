@@ -133,4 +133,13 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
   (sql) => addColumn(sql, "access", "closed", "TEXT"),
   // Design 031 2: whether it acts as a published bot, which says who may read and stop it. Null in a row from before there were any.
   (sql) => addColumn(sql, "access", "published", "INTEGER"),
+  // Design 031 3.2, of a published bot's messages: whether its route was the platform's models (`platform`), the event of
+  // one steered into a running turn (`message_seq`), the turn that took it in (`turn_id`), and, of one run again after
+  // that provider refused its turn for credits, the turn refused (`again_of`).
+  (sql) => {
+    addColumn(sql, "inbox", "platform", "INTEGER");
+    addColumn(sql, "inbox", "message_seq", "INTEGER");
+    addColumn(sql, "inbox", "turn_id", "TEXT");
+    addColumn(sql, "inbox", "again_of", "TEXT");
+  },
 ];

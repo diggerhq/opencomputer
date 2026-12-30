@@ -165,6 +165,11 @@ export interface ComputerRpc {
   // ---------------------------------------------------------------- SessionLog
   /** Its owed `drain` only: the session's drain is owed here; resolves once delivered, or waiting for the host. */
   drain(sessionId: string): Promise<void>;
+  /**
+   * A published bot's turn was refused for credits by its model's provider. `movable`: it ran on the platform's models
+   * and was not run again already. True: its owner's plan can serve it, and its messages sent again run there.
+   */
+  botTurnRefused(sessionId: string, movable: boolean): Promise<boolean>;
 
   // ---------------------------------------------------------------- the API's `/work/results/{id}/file`
   /** One file of the session's workspace read as `member` (workspace-file.ts); 503 while the computer is not reachable. */
