@@ -11,6 +11,7 @@ export function TickRow({
   title,
   mono = false,
   error,
+  end,
   children,
 }: {
   checked: boolean
@@ -22,6 +23,8 @@ export function TickRow({
   mono?: boolean
   /** Why it cannot be had, and what to do about it. */
   error?: ReactNode
+  /** At the row's right edge: a fact, or a control pressed on its own. */
+  end?: ReactNode
   children?: ReactNode
 }) {
   const about = useId()
@@ -80,6 +83,12 @@ export function TickRow({
           </p>
         ) : null}
       </div>
+      {/* As tall as the title's line, so a control in it does not make the row taller. */}
+      {end ? (
+        <div className="text-muted-foreground relative z-1 flex h-5 flex-none items-center text-xs">
+          {end}
+        </div>
+      ) : null}
     </div>
   )
 }

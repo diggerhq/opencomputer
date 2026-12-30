@@ -34,6 +34,9 @@ export function AudienceDialog({
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState<string>()
   const nobody = !who.everyone && !who.named.size
+  const had = bot.audience === 'org' ? null : bot.audience?.people
+  const fewer =
+    !who.everyone && (had ? had.some((id) => !who.named.has(id)) : true)
   const save = async () => {
     setSaving(true)
     setFailed(undefined)
@@ -41,7 +44,7 @@ export function AudienceDialog({
       await surface.setAudience(bot.id, audienceOf(who))
       onClose(true)
     } catch (e) {
-      setFailed(`Not changed. ${whyNotChanged(e)}`)
+      setFailed(whyNotChanged(e))
       setSaving(false)
     }
   }
@@ -51,18 +54,14 @@ export function AudienceDialog({
       open
       onOpenChange={(open) => !open && !saving && onClose(false)}
     >
-      <TaskHead title={`Who can talk to ${name}`}>
-        Someone you take out keeps their chat to read, and can’t write in it.
-      </TaskHead>
-      <TaskBody>
+      <TaskHead title={`Who can talk to ${name}`} />
+      <TaskBody className="px-3 py-2">
         <AudienceChoice who={who} onChange={setWho} />
       </TaskBody>
       <TaskFoot
         error={failed}
         note={
-          nobody
-            ? 'Name at least one person who can talk to it.'
-            : 'You can read every chat.'
+          fewer ? 'Anyone you take out can still read their chat.' : undefined
         }
       >
         <Button

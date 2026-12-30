@@ -9,7 +9,7 @@ import { AddToSlack } from './AddToSlack'
 import { Said, Value, ValueSkeleton } from './BotPage'
 import { Waits } from './BotSwitch'
 import { slackLine, slackWaits, type SlackStep } from './bot-words'
-import { SLACK_APPS, type SlackReturn } from './slack-words'
+import { askTakeOut, SLACK_APPS, type SlackReturn } from './slack-words'
 import { useBotSlack } from './use-bot-slack'
 
 /** A published bot's own Slack app, to its owner: where it stands, and the one next step. */
@@ -36,9 +36,6 @@ export function SlackRow({
   const [adding, setAdding] = useState(false)
   const [told, setTold] = useState<{ gone: boolean; said: string } | null>(null)
   const [allowed, setAllowed] = useState(false)
-  // The dialog has done its part, or can do no more.
-  if (adding && (slack?.state === 'active' || slack?.state === 'unknown'))
-    setAdding(false)
 
   // Nothing was ever added, and nothing can be.
   if (!open && slack?.state === 'none') return null
@@ -86,10 +83,7 @@ export function SlackRow({
 
   const takeOut = () =>
     confirm({
-      title: `Remove ${name} from Slack?`,
-      description: `It stops answering in ${where} at once. Its Slack chats stay readable here.`,
-      confirmLabel: 'Remove',
-      destructive: true,
+      ...askTakeOut(name, where),
       onConfirm: () => void remove(),
     })
   // The app that was made stays in its owner's list at Slack, and counts there.
@@ -203,7 +197,10 @@ export function SlackRow({
           />
         ) : null}
       </SettingsRow>
-      {told ? <Said failed={!told.gone}>{told.said}</Said> : null}
+      {/* Read again without it, there is no doubt left to tell. */}
+      {told && (told.gone || slack.state !== 'none') ? (
+        <Said failed={!told.gone}>{told.said}</Said>
+      ) : null}
     </>
   )
 }

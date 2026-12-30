@@ -1,6 +1,5 @@
 import { Refused } from '@opencomputer/sdk/computer'
 import type { BotAudience, BotGrant } from '@opencomputer/sdk/computer'
-import { listed, plural } from '@/managed-agents/connectors/accounts'
 import { whyNot } from '../../store/bot-calls'
 import { sayFailure } from '../../store/failure-text'
 import type { Used } from '../bot-uses'
@@ -30,12 +29,11 @@ export const stillHere = (
       }
     : who
 
-/** What it has used, in the groups the dialog shows; `tokenOnly` was never seen to be read. */
-export const groupsOf = (used: readonly Used[]) => ({
-  checkedOut: used.filter((u) => u.kind === 'repository' && u.checkedOut),
-  accounts: used.filter((u) => u.kind === 'connection'),
-  tokenOnly: used.filter((u) => u.kind === 'repository' && !u.checkedOut),
-})
+/** What it was seen to read first, then the accounts it acted through, then what it was only given a token for. */
+export const inOrder = (used: readonly Used[]) => {
+  const rank = (u: Used) => (u.kind === 'connection' ? 1 : u.checkedOut ? 0 : 2)
+  return [...used].sort((a, b) => rank(a) - rank(b))
+}
 
 /** Ticked from the start: only what it was seen to read. An account acts as a person, so it is theirs to tick. */
 export const suggested = (e: Pick<Used, 'kind' | 'checkedOut'>) =>
@@ -57,32 +55,6 @@ const rightsOf = (e: Entry, writes: ReadonlySet<string>): BotGrant['rights'] =>
 /** What a repository it was given is for. */
 export const rightsLine = (rights: BotGrant['rights']) =>
   rights === 'write' ? 'Can read, push and merge' : 'Read only'
-
-const NAMED = 2
-
-/** "It can write to acme/api and act through Linear as Dana." Many are counted. */
-export function canUseLine(
-  entries: readonly Entry[],
-  writes: ReadonlySet<string>,
-): string {
-  const names = (rights: BotGrant['rights'], one: string, many: string) => {
-    const of = entries
-      .filter((e) => rightsOf(e, writes) === rights)
-      .map((e) => e.label)
-    return of.length > NAMED ? plural(of.length, one, many) : listed(of)
-  }
-  const written = names('write', 'repository', 'repositories')
-  const read = names('read', 'repository', 'repositories')
-  const accounts = names('use', 'account', 'accounts')
-  const parts = [
-    written && `write to ${written}`,
-    read && `read ${read}`,
-    accounts && `act through ${accounts}`,
-  ].filter(Boolean)
-  return parts.length
-    ? `It can ${listed(parts)}.`
-    : 'It starts with nothing to use.'
-}
 
 /** The entry a refused publish was about, where the platform names it. */
 export function refusedEntry(e: unknown): string | null {
@@ -112,19 +84,19 @@ export const passing = (e: unknown): boolean =>
 export const whyNotChanged = (e: unknown): string =>
   `${sentence(whyNot(e))}${passing(e) ? ' Try again in a moment.' : ''}`
 
-/** Said on the entry that was refused. */
-export const whyNotGiven = (entry: Entry, e: unknown): string =>
-  e instanceof Refused && e.code === 'not_found' && entry.kind === 'repository'
-    ? `OpenComputer can’t reach ${entry.label} on GitHub any more. Untick it, or ask an admin to add it again.`
-    : `${e instanceof Refused ? sentence(sayFailure(e)) : ''} Untick it to publish without it.`.trim()
+/** The published bot, where a publish was refused because there is one. */
+export function publishedBefore(e: unknown): string | null {
+  if (!(e instanceof Refused) || e.reason !== 'already_published') return null
+  const { bot } = (e.detail ?? {}) as { bot?: unknown }
+  return typeof bot === 'string' ? bot : null
+}
 
-/** Said beside the button. */
-export function whyNotPublished(e: unknown, onEntry: boolean): string {
+/** The one line over the buttons. `about`: the entry it was refused for. */
+export function whyNotPublished(e: unknown, about?: Entry): string {
   if (!(e instanceof Refused))
-    return 'We couldn’t reach the service, so we don’t know whether it was published. Press Publish again: it won’t make a second bot.'
-  if (docMoved(e) !== null)
-    return 'Not published yet: its Doc changed meanwhile. Choose above which one the new bot starts with.'
-  if (e.reason === 'already_published')
-    return 'It’s published already. Close this to find the published one, and change that.'
-  return `Not published yet. ${onEntry ? 'One thing above needs you.' : whyNotChanged(e)}`
+    return 'We couldn’t reach the service, so it may be published. Press Publish again: it won’t make a second bot.'
+  if (e.reason === 'already_published') return 'It’s published already.'
+  if (about?.kind === 'repository' && e.code === 'not_found')
+    return `OpenComputer can’t reach ${about.label} on GitHub.`
+  return about ? sentence(sayFailure(e)) : whyNotChanged(e)
 }

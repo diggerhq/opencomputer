@@ -1,13 +1,20 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Refused, type BotSlack } from '@opencomputer/sdk/computer'
+import type { BotSlack } from '@opencomputer/sdk/computer'
 import { useSurface } from '../../hooks'
 import type { Surface } from '../../store/surface-store'
-import { refusedToken, whyNotMade, type NotMade } from './slack-words'
+import {
+  notTakenOut,
+  refusedToken,
+  whyNotMade,
+  type NotMade,
+} from './slack-words'
 
 const SOON = 3_000
 // A link to Slack's Allow page lasts an hour, and each read gives a new one.
 const LINK = 30 * 60_000
+// Someone who has not allowed it by then is doing something else: the page asks again when they are back on it.
+const WAIT = 5 * 60_000
 
 export const botSlackQuery = ({ bots }: Surface, bot: string) => ({
   queryKey: ['surface', 'bot-slack', bot],
@@ -22,8 +29,14 @@ export function useBotSlack(bot: string) {
   const client = useQueryClient()
   const read = botSlackQuery(surface, bot)
   const key = read.queryKey
-  // Allow was pressed, so the answer may come while this page is in sight.
-  const [allowing, setAllowing] = useState(false)
+  // When Allow was pressed: the answer may come while this page is in sight.
+  const [allowed, setAllowed] = useState<number | null>(null)
+  const stopWaiting = () => setAllowed(null)
+  useEffect(() => {
+    if (allowed === null) return
+    const t = setTimeout(() => setAllowed(null), WAIT)
+    return () => clearTimeout(t)
+  }, [allowed])
   const [making, setMaking] = useState(false)
   const [notMade, setNotMade] = useState<NotMade | null>(null)
   const q = useQuery({
@@ -31,7 +44,7 @@ export function useBotSlack(bot: string) {
     staleTime: 0,
     refetchOnWindowFocus: 'always',
     refetchInterval: ({ state: { data } }) =>
-      data?.state === 'creating' || (allowing && data?.installUrl)
+      data?.state === 'creating' || (allowed !== null && data?.installUrl)
         ? SOON
         : data?.installUrl
           ? LINK
@@ -52,11 +65,14 @@ export function useBotSlack(bot: string) {
     /** Why the last token made no app. */
     notMade,
     forget: () => setNotMade(null),
+    /** Allow was pressed and Slack has not answered. */
+    waiting: allowed !== null && !!q.data?.installUrl,
+    stopWaiting,
     /** The token goes into this one call, and is kept nowhere. */
     async make(configurationToken: string) {
       setMaking(true)
       setNotMade(null)
-      setAllowing(false)
+      stopWaiting()
       try {
         const slack = await bots.slack.add(bot, { configurationToken })
         await now(slack)
@@ -69,12 +85,12 @@ export function useBotSlack(bot: string) {
       }
     },
     allow(url: string) {
-      setAllowing(true)
+      setAllowed(Date.now())
       surface.openExternal(url)
     },
     /** Resolves to whether it is gone, and what there is to say about it. */
     async remove(): Promise<{ gone: boolean; said: string | null }> {
-      setAllowing(false)
+      stopWaiting()
       try {
         const left = await bots.slack.remove(bot)
         await now({ state: 'none', team: q.data?.team })
@@ -83,13 +99,7 @@ export function useBotSlack(bot: string) {
         return { gone: true, said: left?.message ?? null }
       } catch (e) {
         void again()
-        return {
-          gone: false,
-          said:
-            e instanceof Refused
-              ? whyNotMade(e).message
-              : 'We couldn’t reach the service, so we don’t know whether it was removed.',
-        }
+        return { gone: false, said: notTakenOut(e) }
       }
     },
   }

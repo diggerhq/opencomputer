@@ -6,7 +6,7 @@ import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
 import { demoActor } from './demo-actor'
 import { demoBot, type DemoBot } from './demo-bot'
-import { demoPeople, demoTeamCards } from './demo-publish'
+import { demoMembers, demoPeople, demoTeamCards } from './demo-publish'
 import { demoSchedules, type DemoSchedules } from './demo-schedules'
 import { playTurn, type DemoTurn } from './demo-turn'
 import { rank, wordsOf } from './ui/find-text'
@@ -39,7 +39,8 @@ import { inspectReply, withToolIO } from './demo-inspect'
 
 const replies = recording.replies as Record<string, unknown>
 const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
+  // A 204 may carry no body, not even null.
+  new Response(status === 204 ? null : JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json' },
   })
@@ -204,7 +205,7 @@ function reply(path: string, empty: boolean): Response | Promise<Response> {
     if (!bots) return json(200, { cards: list ? demoTeamCards(list) : [], nextCursor: null })
   }
   const known = bots?.api('GET', url, {}, actor.next)
-  if (known) return known.status ? json(known.status, known.body) : new Promise(() => {})
+  if (known) return known.silent ? new Promise(() => {}) : json(known.status, known.body)
   const added = (after === null ? schedules?.read(url.pathname) : undefined) ?? bots?.read(url)
   if (added) return json(200, added)
   // Inspect's reads (demo-inspect.ts).
@@ -250,6 +251,8 @@ function sharedRead(path: string): Promise<Response> | null {
 
 function read(path: string, empty: boolean): Promise<Response> {
   const url = new URL(path, 'http://demo')
+  if (url.pathname.endsWith('/uses') && new URLSearchParams(location.search).get('uses') === 'slow') return new Promise(() => {})
+  if (url.pathname.endsWith('/doc') && new URLSearchParams(location.search).get('doc') === 'slow') return new Promise(() => {})
   // Never answered: the page of bots as it is until its cards come.
   if (url.pathname === '/bots/cards' && new URLSearchParams(location.search).get('list') === 'loading') return new Promise(() => {})
   const log = long
@@ -319,6 +322,7 @@ const actor = demoActor({ feed: replies['/feed'] as { to: string; rows: unknown[
 function write(path: string, init?: RequestInit): Promise<Response> {
   const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>
   const answered = bots?.api(init?.method ?? 'POST', new URL(path, 'http://demo'), body, actor.next)
+  if (answered?.silent) return answered.silent === 'never' ? new Promise(() => {}) : Promise.reject(new TypeError('Failed to fetch'))
   if (answered) {
     if (answered.rows || answered.gone) queueMicrotask(() => actor.push(answered.rows ?? [], answered.gone))
     return Promise.resolve(json(answered.status, answered.body))
@@ -415,7 +419,7 @@ export function demoHost(o: {
     connections: '/managed-agents/connections',
     name: 'Igor',
     orgName: demoPeople.org,
-    people: () => Promise.resolve(demoPeople),
+    people: demoMembers,
     api: {
       fetch: (path, init) =>
         (init?.method ?? 'GET') === 'GET'

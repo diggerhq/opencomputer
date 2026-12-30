@@ -366,7 +366,7 @@ function CanUse({ bot, open }: { bot: ThreadView; open: boolean }) {
       action={
         open && grants ? (
           <AddAccount
-            small
+            outlined
             bot={bot.id}
             have={new Set(grants.map(keyOf))}
             onAdd={(e) => void add(e).then(setTold)}
