@@ -1480,7 +1480,7 @@ describe("what a published bot's session is handed", () => {
       });
       instance.botTokens.deps.revoke = async (value: string) => revoked.push(value) > 0;
       for (const method of ["repositoryPushCredential", "threadMirrorPushCredential", "threadHistoryCredential"]) instance[method] = async () => ({ token: method, expiresAt: "2027-01-01T00:00:00Z" });
-      instance.refreshRepositories = async () => {
+      instance.reach.refresh = async () => {
         instance.put("repositories", JSON.stringify(listed));
         return listed;
       };
@@ -1518,12 +1518,38 @@ describe("what a published bot's session is handed", () => {
     const { stub } = await joined("org_bot_reach");
     await stub.putBotRepository("bot_a", 101);
     await stub.putBotRepository("bot_b", 102, "write");
-    const at = (repositoryId: number) => ({ installationId: 1, repositoryId });
-    expect([await stub.repositoryForBot("bot_a", "Acme/API", "read"), await stub.repositoryForBot("bot_a", "acme/api", "write")]).toEqual([at(101), null]);
+    const at = (repositoryId: number, bot = "bot_b") => ({ bot, installationId: 1, repositoryId });
+    expect([await stub.repositoryForBot("bot_a", "Acme/API", "read"), await stub.repositoryForBot("bot_a", "acme/api", "write")]).toEqual([at(101, "bot_a"), null]);
     expect([await stub.repositoryForBot("bot_a", "acme/web", "read"), await stub.repositoryForBot("bot_a", "acme/none", "read")]).toEqual([null, null]);
     expect([await stub.repositoryForBot("bot_b", "acme/web", "write"), await stub.repositoryForBot("bot_b", "acme/web", "read")]).toEqual([at(102), at(102)]);
     await stub.removeBotRepository("bot_b", 102);
     expect(await stub.repositoryForBot("bot_b", "acme/web", "read")).toBeNull();
+  });
+
+  /** Design 034 section 2: `bot_a` has an App of its own in the GitHub account, which reaches less than the organization's. */
+  it("is of the bot's own App once it has one, never of the organization's, and changes nothing for another bot", async () => {
+    const { stub, mints, token } = await joined("org_bot_own_app");
+    for (const bot of ["bot_a", "bot_b"]) for (const id of [101, 102]) await stub.putBotRepository(bot, id);
+    expect(await token(BOTS, { repos: ["acme/api"] })).toBe("ghs_x");
+    let state = "active";
+    await inside(stub, (instance) => {
+      const account = instance.account();
+      const of = (id: number, own?: true) => ({ id, accountLogin: "acme", state: own ? state : "active", ...(own ? { own } : {}) });
+      instance.account = () => ({ ...account, listGitHubInstallations: async (bot?: string) => [bot === "bot_a" ? of(2, true) : of(1)] });
+      instance.put("repositories:bot_a", JSON.stringify([{ id: 101, fullName: "acme/api", installationId: 2 }]));
+      instance.put("bot_relisted_at:bot_a", String(Date.now()));
+    });
+
+    // The token kept from before is another App's.
+    expect(await token(BOTS, { repos: ["acme/api"] })).toBe("ghs_x");
+    expect(mints.map((mint) => [mint.bot, mint.installationId])).toEqual([["bot_a", 1], ["bot_a", 2]]);
+    expect(await token(BOTS, { repos: ["acme/web"] })).toBe("This bot was not given acme/web.");
+    expect([await stub.repositoryForBot("bot_a", "acme/api", "read"), await stub.repositoryForBot("bot_a", "acme/web", "read")]).toEqual([{ bot: "bot_a", installationId: 2, repositoryId: 101 }, null]);
+    expect(await stub.repositoryForBot("bot_b", "acme/web", "read")).toEqual({ bot: "bot_b", installationId: 1, repositoryId: 102 });
+
+    state = "suspended";
+    expect(await token(BOTS, { repos: ["acme/api"] })).toBe("This bot was not given acme/api.");
+    expect(mints).toHaveLength(2);
   });
 
   it("is a read token on the bot's own repositories, and nothing for one it was not given", async () => {
@@ -1535,7 +1561,7 @@ describe("what a published bot's session is handed", () => {
     expect(await token(BOTS, { repos: ["acme/web"] })).toMatch(/not given acme\/web/);
     expect(mints).toEqual([]);
     for (const repos of [undefined, ["acme/api"], ["acme/api", "acme/web"]]) expect(await token(BOTS, { repos })).toBe("ghs_x");
-    expect(mints).toEqual([{ installationId: 1, permissionsUpTo: { contents: "read", metadata: "read" }, repositoryIds: [101] }]);
+    expect(mints).toEqual([{ bot: "bot_a", installationId: 1, permissionsUpTo: { contents: "read", metadata: "read" }, repositoryIds: [101] }]);
     await stub.removeBotRepository("bot_a", 101);
     expect(await token(BOTS, { repos: ["acme/api"] })).toMatch(/not given/);
     // A person's thread, on the same computer: as before.
@@ -1586,10 +1612,10 @@ describe("what a published bot's session is handed", () => {
     await stub.putBotRepository("bot_a", 101, "write");
     await token(BOTS);
     const reach = await inside(stub, (instance) => {
-      const refresh = instance.refreshRepositories;
-      instance.refreshRepositories = async () => { throw new Error("GitHub is away"); };
+      const refresh = instance.reach.refresh;
+      instance.reach.refresh = async () => { throw new Error("GitHub is away"); };
       instance.botTokens.deps.revoke = async (value: string) => (revoked.push(value), false);
-      return () => (instance.refreshRepositories = refresh);
+      return () => (instance.reach.refresh = refresh);
     });
     expect(await stub.putBotRepository("bot_a", 101, "read")).toEqual({ id: 101, fullName: "acme/api", tokenOut: true });
     expect(revoked).toEqual(["ghs_x"]);
@@ -1676,7 +1702,7 @@ describe("what a published bot's session is handed", () => {
     await stub.putBotRepository("bot_a", 101);
     expect(await token(undefined, { bot: "bot_a", repos: ["acme/api"] })).toBe("ghs_x");
     expect(await token(BOTS, { bot: "bot_a", repos: ["acme/api"] })).toBe("ghs_x");
-    expect(mints).toEqual(Array(2).fill({ installationId: 1, permissionsUpTo: { contents: "read", metadata: "read" }, repositoryIds: [101] }));
+    expect(mints).toEqual(Array(2).fill({ bot: "bot_a", installationId: 1, permissionsUpTo: { contents: "read", metadata: "read" }, repositoryIds: [101] }));
     expect(await token(undefined, { bot: "bot_a", repos: ["acme/web"] })).toMatch(/not given acme\/web/);
     expect(await token(undefined, { bot: "bot_b", repos: ["acme/api"] })).toMatch(/not given acme\/api/);
     // No such bot, a session that is no bot, another bot's session, a person's.
@@ -1707,7 +1733,7 @@ describe("what a published bot's session is handed", () => {
     let listings = 0;
     const renamed = () => inside(stub, (instance) => {
       instance.put("repositories", JSON.stringify([{ id: 102, fullName: "acme/web", installationId: 1 }]));
-      instance.refreshRepositories = async () => (listings++, [{ id: 101, fullName: "acme/api-two", installationId: 1 }]);
+      instance.reach.refresh = async () => (listings++, [{ id: 101, fullName: "acme/api-two", installationId: 1 }]);
     });
     await renamed();
     await inside(stub, (instance) => instance.put("named_relisted_at", String(Date.now())));

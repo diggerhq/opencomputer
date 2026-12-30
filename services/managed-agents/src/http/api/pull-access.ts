@@ -34,7 +34,7 @@ export async function pullAccess(env: PullEnv, p: Principal, row: ResultRow | nu
   const [, owner, repo, number] = pull as unknown as [string, string, string, string];
   const account = env.ACCOUNTS.getByName(p.org) as unknown as {
     listGitHubInstallations(): Promise<{ id: string | number; accountLogin: string; state: string }[]>;
-    mintGitHubInstallationToken(input: { installationId: string; repositories?: string[]; repositoryIds?: number[]; permissions?: Record<string, "read" | "write"> }): Promise<GitHubTokenMint>;
+    mintGitHubInstallationToken(input: { bot?: string; installationId: string; repositories?: string[]; repositoryIds?: number[]; permissions?: Record<string, "read" | "write"> }): Promise<GitHubTokenMint>;
   };
   const unavailable = () => out.error(503, "unavailable", "GitHub did not answer. Try again shortly.", { retryAfterMs: 5_000 });
   const rights = Object.values(permissions).includes("write") ? "write" : "read";
@@ -44,15 +44,15 @@ export async function pullAccess(env: PullEnv, p: Principal, row: ResultRow | nu
     const why = reach.none === "not_given" ? `This bot was not given ${owner}/${repo} to ${rights}.` : reach.none === "not_in_audience" ? "The person this conversation is with can no longer write to the bot." : CLOSED_WORDS[reach.none];
     return out.error(403, "forbidden", why, { reason: reach.none });
   }
-  const as = async (installationId: string, only: { repositories: string[] } | { repositoryIds: number[] }) => {
-    const minted = await account.mintGitHubInstallationToken({ installationId, ...only, permissions });
+  const as = async (from: { bot?: string; installationId: string }, only: { repositories: string[] } | { repositoryIds: number[] }) => {
+    const minted = await account.mintGitHubInstallationToken({ ...from, ...only, permissions });
     return minted.outcome === "minted" ? { owner, repo, number, github: repoCall(minted.token, owner, repo), unavailable } : unavailable();
   };
-  if (reach !== "org") return as(reach.installationId, { repositoryIds: [reach.repositoryId] });
+  if (reach !== "org") return as({ bot: reach.bot, installationId: reach.installationId }, { repositoryIds: [reach.repositoryId] });
   const installations: ComputerInstallation[] = (await account.listGitHubInstallations())
     .filter((i) => i.state === "active")
     .map((i) => ({ id: String(i.id), accountLogin: i.accountLogin }));
   const target = selectTokenTarget([`${owner}/${repo}`], installations, []);
   if (!target.ok) return out.error(409, "github_not_connected", target.error);
-  return as(target.installationId, { repositories: [repo] });
+  return as({ installationId: target.installationId }, { repositories: [repo] });
 }

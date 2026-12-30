@@ -173,6 +173,40 @@ describe("who can talk to it", () => {
     await stub.memberLeft(ANA);
     expect(await listed(CAT)).toEqual([]);
   });
+
+  it("a page of cards says of each bot what GitHub lets that one reach, and asks GitHub only for a list that lacks one", async () => {
+    const { BOT, person, store } = await world();
+    const org = person(ANA).org;
+    const [SHARES, OWN] = [BOT.replace("0f01", "0f04"), BOT.replace("0f01", "0f05")];
+    await store((sql) => [SHARES, OWN].forEach((bot) => publish(sql, bot, org, null, "org")));
+    await (runInDurableObject as any)(bindings.COMPUTERS.getByName(org), async (instance: any, state: DurableObjectState) => {
+      const reach = instance.reach;
+      const lists: Record<string, { id: number; fullName: string }[]> = { org: [{ id: 77, fullName: "acme/billing" }], [OWN]: [{ id: 77, fullName: "acme/billing" }, { id: 78, fullName: "acme/web" }] };
+      const keep = (of: string) => state.storage.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", of === "org" ? "repositories" : `repositories:${of}`, JSON.stringify(lists[of]));
+      Object.keys(lists).forEach(keep);
+      for (const bot of [BOT, SHARES, OWN]) state.storage.sql.exec("INSERT INTO bot_repositories (bot, repo_id, full_name, rights, at) VALUES (?, 77, 'acme/billing', 'read', 1)", bot);
+      state.storage.sql.exec("INSERT INTO bot_repositories (bot, repo_id, full_name, rights, at) VALUES (?, 78, 'acme/web', 'read', 2)", OWN);
+      const asked: string[] = [];
+      // As it is outside this test world: what GitHub answers is kept, for the subject it was asked for.
+      delete reach.relist;
+      reach.refresh = async (bot: string) => (asked.push(bot === OWN ? OWN : "org"), keep(bot === OWN ? OWN : "org"), []);
+      const cards = async () => Object.fromEntries(Object.entries((await instance.grantsOfBots([BOT, SHARES, OWN])) as Record<string, any[]>).map(([bot, list]) => [bot, list.map((g) => [g.id, g.available])]));
+      expect(await cards()).toEqual({ [BOT]: [["77", true]], [SHARES]: [["77", true]], [OWN]: [["77", true], ["78", true]] });
+      expect(asked).toEqual([]);
+      // Gone from the organization's list, and in the bot's own yet: two bots share one listing, and the third needs none.
+      state.storage.sql.exec("UPDATE settings SET value = '[]' WHERE key = 'repositories'");
+      expect((await cards())[SHARES]).toEqual([["77", true]]);
+      expect(asked).toEqual(["org"]);
+      // Its own list lacks one the organization's has: it is not the bot's to use.
+      lists[OWN] = [{ id: 78, fullName: "acme/web" }];
+      keep(OWN);
+      expect(await cards()).toEqual({ [BOT]: [["77", true]], [SHARES]: [["77", true]], [OWN]: [["77", false], ["78", true]] });
+      expect(asked).toEqual(["org", OWN]);
+      // Still missing, a moment later: GitHub was asked just now.
+      await cards();
+      expect(asked).toEqual(["org", OWN]);
+    });
+  });
 });
 
 /**
@@ -577,8 +611,8 @@ describe("a published bot writes to a repository", () => {
     const token = (): Promise<string | null> => (runInDurableObject as any)(bindings.COMPUTERS.getByName(w.person(ANA).org), async (instance: any, state: DurableObjectState) => {
       const account = instance.account();
       state.storage.sql.exec("UPDATE settings SET value = ? WHERE key = 'repositories'", JSON.stringify([{ id: 77, fullName: "acme/billing", installationId: "gh" }]));
+      Object.assign(instance.reach, { installations: async () => [{ id: "gh", accountLogin: "acme" }] });
       Object.assign(instance, {
-        installations: async () => [{ id: "gh", accountLogin: "acme" }],
         account: () => ({ connectionsOfBots: (bots: string[]) => account.connectionsOfBots(bots), mintGitHubInstallationToken: async (q: any) => ({ outcome: "minted", token: `ghs_${q.permissionsUpTo.contents}`, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) }),
       });
       instance.botTokens.deps.revoke = async (value: string) => revoked.push(value) > 0;
@@ -644,7 +678,7 @@ describe("a published bot writes to a repository", () => {
     expect(await w.token()).toBe("ghs_write");
     await (runInDurableObject as any)(bindings.COMPUTERS.getByName(w.person(ANA).org), (instance: any, state: DurableObjectState) => {
       state.storage.sql.exec("UPDATE settings SET value = '[]' WHERE key = 'repositories'");
-      Object.assign(instance, { refreshRepositories: async () => [], relist: async () => [] });
+      Object.assign(instance.reach, { refresh: async () => [], relist: async () => [] });
       instance.botTokens.deps.revoke = async () => false;
     });
     expect((await w.call(ANA, "GET", w.at)).body.grants).toMatchObject([{ rights: "write", available: false }]);
