@@ -7,8 +7,7 @@
 // without an App of its own shares, and one for each bot that has one.
 
 import { listGitHubInstallationRepositories } from "../../../edge/github.js";
-import type { GitHubInstallation } from "../../../protocol.js";
-import type { AccountStub, BotRepository } from "../contract.js";
+import type { AccountStub, ActingInstallation, BotRepository } from "../contract.js";
 import type { ComputerInstallation, ComputerRepository } from "./github.js";
 
 const REPOSITORY_PAGES = 10;
@@ -24,7 +23,7 @@ const RELIST = {
 /** Where a definition refresh spent its time (`definition.refreshed`). */
 export type DefinitionTiming = { accountMs: number; githubMs: number };
 
-export interface RepositoriesDeps {
+export interface GitHubReachDeps {
   account(): Pick<AccountStub, "listGitHubInstallations" | "mintGitHubInstallationToken">;
   setting(key: string): string | undefined;
   put(key: string, value: string): void;
@@ -32,12 +31,12 @@ export interface RepositoriesDeps {
 }
 
 const ownList = (bot: string) => `repositories:${bot}`;
-const active = (installations: GitHubInstallation[]): ComputerInstallation[] =>
+const active = (installations: ActingInstallation[]): ComputerInstallation[] =>
   installations.filter(({ state }) => state === "active").map(({ id, accountLogin }) => ({ id, accountLogin }));
 
 /** `bot`, throughout: the published bot it is for; the organization when there is none. */
-export class Repositories {
-  constructor(private readonly deps: RepositoriesDeps) {}
+export class GitHubReach {
+  constructor(private readonly deps: GitHubReachDeps) {}
 
   /** The installations that act for the subject and work now. */
   async installations(bot?: string): Promise<ComputerInstallation[]> {
@@ -65,6 +64,7 @@ export class Repositories {
     const unanswered = new Set<string>();
     for (const installation of active(installations)) {
       const minted = await timed(timing, "accountMs", this.deps.account().mintGitHubInstallationToken({
+        ...(bot === undefined ? {} : { bot }),
         installationId: installation.id,
         permissions: { metadata: "read" },
       }));

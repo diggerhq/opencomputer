@@ -1,7 +1,7 @@
-// GitHub for the computer (work 052, decision 9): tokens are minted from the
-// organization's managed GitHub App installations (work 028), and the
-// computer's repositories are the ones those installations grant. Pure: the
-// Durable Object fetches installations and repositories and mints through
+// GitHub for the computer (work 052, decision 9): which installation a token
+// for some repositories comes from, among those that act for its subject
+// (github-reach.ts), and which repositories they grant. Pure: the Durable
+// Object fetches installations and repositories and mints through
 // AccountDurableObject.
 
 import type { BotRepository, RepositoryRights } from "../contract.js";

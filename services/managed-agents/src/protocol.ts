@@ -1067,8 +1067,6 @@ export interface GitHubInstallation {
   accountLogin: string;
   accountType: string;
   repositorySelection: "all" | "selected";
-  /** It is of a published bot's own GitHub App, and acts for that bot alone. */
-  own?: true;
   state: GitHubInstallationState;
   createdAt: string;
   updatedAt: string;

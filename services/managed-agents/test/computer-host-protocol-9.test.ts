@@ -461,7 +461,7 @@ describe("a host at protocol 9", () => {
     await inside(stub, (instance) => {
       const listed = [[1, "acme/web"], [2, "acme/api"]].map(([id, fullName]) => ({ installationId: "gh", id, fullName }));
       instance.put("repositories", JSON.stringify(listed));
-      instance.repositories.refresh = async () => listed;
+      instance.reach.refresh = async () => listed;
     });
     const { heard } = await host(org, 9, { features: ["published-bots"] });
     await heard("welcome");
@@ -594,7 +594,7 @@ describe("a host at protocol 9", () => {
           mintGitHubInstallationToken: async () => outcome,
         });
         // Only what GitHub answered: a repository is given to a bot by this.
-        const answered = await instance.repositories.refresh();
+        const answered = await instance.reach.refresh();
         all.push([answered.length, JSON.parse(instance.setting("repositories")).map((repository: { id: number }) => repository.id)]);
       }
       return all;
@@ -613,11 +613,11 @@ describe("a host at protocol 9", () => {
         listGitHubInstallations: async (bot?: string) => [own && bot === "cs_a" ? { id: "gh_2", accountLogin: "acme", state: "suspended", own } : { id: "gh_1", accountLogin: "acme", state: "active" }],
         mintGitHubInstallationToken: async () => ({ outcome: "app_not_configured" }),
       });
-      const listed = () => ["cs_a", "cs_b", undefined].map((bot) => instance.repositories.listed(bot).length);
+      const listed = () => ["cs_a", "cs_b", undefined].map((bot) => instance.reach.listed(bot).length);
       const seen = [listed()];
       for (const [bot, has] of [["cs_a", true], ["cs_b", true], ["cs_a", false]] as const) {
         own = has;
-        await instance.repositories.refresh(bot);
+        await instance.reach.refresh(bot);
         seen.push(listed());
       }
       return seen;

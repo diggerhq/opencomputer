@@ -172,6 +172,7 @@ import {
   mintGitHubInstallationToken,
   permissionsWithin,
 } from "./github.js";
+import type { ActingInstallation } from "../actors/computer/contract.js";
 import { labelsMatch, readLabels } from "./session-labels.js";
 import { startSandboxSessionRuntime } from "./sandbox-runtime-start.js";
 import type { SessionDurableObject } from "./session-do.js";
@@ -1280,7 +1281,6 @@ function gitHubInstallationFromRow(
     accountType: row.account_type,
     repositorySelection:
       row.repository_selection === "selected" ? "selected" : "all",
-    ...(row.holder === "org" ? {} : { own: true as const }),
     state: row.state as GitHubInstallation["state"],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -3371,7 +3371,14 @@ export class AccountDurableObject extends DurableObject<Env> {
    * account where the bot has an App of its own, that one alone, whatever its state, and elsewhere the organization's.
    * So a bot whose App stopped working is refused there, and never acts as another App unasked.
    */
-  listGitHubInstallations(bot?: string): GitHubInstallation[] {
+  listGitHubInstallations(bot?: string): ActingInstallation[] {
+    return this.actingInstallations(bot).map((row) => ({
+      ...gitHubInstallationFromRow(row),
+      ...(row.holder === "org" ? {} : { own: true as const }),
+    }));
+  }
+
+  private actingInstallations(bot: string | undefined): GitHubInstallationRow[] {
     const heldBy = (holder: string) =>
       this.ctx.storage.sql
         .exec<GitHubInstallationRow>(
@@ -3387,7 +3394,7 @@ export class AccountDurableObject extends DurableObject<Env> {
           ? row.account_login.toLowerCase() === o.account_login.toLowerCase()
           : row.github_account_id === o.github_account_id,
       );
-    return [...own, ...heldBy("org").filter((row) => !taken(row))].map(gitHubInstallationFromRow);
+    return [...own, ...heldBy("org").filter((row) => !taken(row))];
   }
 
   attachGitHub(input: {
@@ -3470,8 +3477,13 @@ export class AccountDurableObject extends DurableObject<Env> {
     return this.mintForInstallation(installation, input.permissions);
   }
 
-  /** Mints a token for one of the account's installations, addressed by its connection id rather than a project attachment. */
+  /**
+   * Mints a token from one of the installations that act for the organization, or for the published `bot`, addressed by
+   * its connection id rather than a project attachment. Any other is `not_connected`, though the account has it: an id
+   * may come from a request.
+   */
   async mintGitHubInstallationToken(input: {
+    bot?: string;
     installationId: string;
     /** Exactly these; GitHub refuses the mint when the installation lacks one. */
     permissions?: Record<string, GitHubAppPermission>;
@@ -3486,12 +3498,9 @@ export class AccountDurableObject extends DurableObject<Env> {
     /** The same by GitHub's ids; an empty list is refused, not read as all. */
     repositoryIds?: number[];
   }): Promise<GitHubTokenMint> {
-    const installation = this.ctx.storage.sql
-      .exec<GitHubInstallationRow>(
-        "SELECT * FROM github_installations WHERE id = ? AND state = 'active'",
-        input.installationId,
-      )
-      .toArray()[0];
+    const installation = this.actingInstallations(input.bot).find(
+      (row) => row.id === input.installationId && row.state === "active",
+    );
     if (!installation) return { outcome: "not_connected" };
     if (input.permissionsUpTo && !input.permissions) {
       return this.mintWithinGrant(installation, input.permissionsUpTo, input);
@@ -3535,12 +3544,12 @@ export class AccountDurableObject extends DurableObject<Env> {
   }
 
   /**
-   * What an active installation grants the App (remembered for `GRANTED_PERMISSIONS_TTL_MS`), or
+   * What an active installation of the organization's grants the App (remembered for `GRANTED_PERMISSIONS_TTL_MS`), or
    * null when it is not connected or GitHub did not say: the CI page's runner-permission state.
    */
   async gitHubInstallationPermissions(installationId: string): Promise<Record<string, string> | null> {
     const installation = this.ctx.storage.sql
-      .exec<GitHubInstallationRow>("SELECT * FROM github_installations WHERE id = ? AND state = 'active'", installationId)
+      .exec<GitHubInstallationRow>("SELECT * FROM github_installations WHERE id = ? AND holder = 'org' AND state = 'active'", installationId)
       .toArray()[0];
     if (!installation) return null;
     const granted = await this.installationGrant(installation, false);
