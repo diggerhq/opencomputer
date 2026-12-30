@@ -1,8 +1,8 @@
 // Dictation (design 035): the microphone goes to Gemini Live for its transcription only, and the words go into
 // the box as they come. The session is set up as a call's is, so the words stream the same way (with its turn
 // detection off they came only at the end, if at all); the model is told not to answer, and nothing it says is
-// played. Spike: the same key in this browser as a call's.
-import { b64, IN_RATE, liveModel, URL_BASE } from './live'
+// played. It connects as a call does (live.ts liveUrl).
+import { b64, IN_RATE, liveModel, liveUrl, NEEDS_KEY } from './live'
 
 export interface DictationEvents {
   onState: (s: 'connecting' | 'live' | 'ended' | 'failed', why?: string) => void
@@ -42,7 +42,6 @@ export class Dictation {
   private heardAt = 0
 
   constructor(
-    private key: string,
     private ev: DictationEvents,
   ) {}
 
@@ -57,7 +56,10 @@ export class Dictation {
       return
     }
     if (this.closed) return this.release()
-    const ws = new WebSocket(`${URL_BASE}?key=${encodeURIComponent(this.key)}`)
+    const url = await liveUrl('dictation')
+    if (this.closed) return this.release()
+    if (!url) return this.fail(NEEDS_KEY)
+    const ws = new WebSocket(url)
     this.ws = ws
     ws.onopen = () =>
       this.send({

@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { voiceKey } from './live'
+import { asksForKey } from './live'
 
 // The one voice call of this window (design 035). It outlives the page it was started from: CallHost runs
 // it, the thread's side column shows it (CallView), and elsewhere a bar in the list does (CallBar).
@@ -100,7 +100,7 @@ export const statusOf = (c: Call) =>
 
 /** Starts a call with a thread; one with another thread ends. */
 export const startCall = (sid: string) =>
-  callStore.start(sid, voiceKey() ? 'connecting' : 'key')
+  callStore.start(sid, asksForKey() ? 'key' : 'connecting')
 
 /** The time, each second while `on`: for a clock. */
 export function useNow(on: boolean) {

@@ -249,6 +249,12 @@
       "scope": "work:write"
     },
     {
+      "name": "work.voice.token",
+      "method": "POST",
+      "path": "/work/voice/token",
+      "scope": "work:write"
+    },
+    {
       "name": "work.tell",
       "method": "POST",
       "path": "/work/tell-track",
@@ -975,6 +981,12 @@
       "scope": "work:write"
     },
     {
+      "name": "call.save",
+      "method": "PUT",
+      "path": "/work/threads/{sid}/calls/{resultId}",
+      "scope": "work:write"
+    },
+    {
       "name": "page.set",
       "method": "PUT",
       "path": "/work/threads/{sid}/page",
@@ -1063,6 +1075,7 @@
     "work.device.start": "POST /work/devices",
     "work.device.stop": "DELETE /work/devices/{deviceId}",
     "work.device.stop_all": "DELETE /work/devices",
+    "work.voice.token": "POST /work/voice/token",
     "work.tell": "POST /work/tell-track",
     "work.diff": "GET /work/results/{resultId}/diff",
     "work.review": "GET /work/results/{resultId}/review",
@@ -1148,6 +1161,7 @@
     "need.withdraw": "POST /work/needs/{needId}/withdraw",
     "grant.ask": "POST /work/threads/{sid}/asks",
     "highlight.set": "PUT /work/highlights/{highlightId}",
+    "call.save": "PUT /work/threads/{sid}/calls/{resultId}",
     "page.set": "PUT /work/threads/{sid}/page",
     "page.dismiss": "POST /work/threads/{sid}/page/dismiss",
     "say": "POST /work/say",
@@ -4327,6 +4341,42 @@
             "result"
           ]
         },
+        "work.voice.token": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "use": {
+                  "type": "string",
+                  "enum": [
+                    "call",
+                    "dictation"
+                  ]
+                }
+              }
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "token": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "token",
+                "expiresAt"
+              ]
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ]
+        },
         "work.tell": {
           "type": "object",
           "properties": {
@@ -6130,6 +6180,71 @@
             "result"
           ]
         },
+        "call.save": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "resultId": {
+                  "type": "string"
+                },
+                "sid": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "number"
+                },
+                "endedAt": {
+                  "type": "number"
+                },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Work.CallLine"
+                  }
+                }
+              },
+              "required": [
+                "resultId",
+                "sid",
+                "startedAt",
+                "endedAt",
+                "lines"
+              ],
+              "description": "A voice call with the thread, kept when it ends (design 035): a `call` result on the thread, its transcript in its meta. By anyone who may write to the thread; the same `resultId` again replaces what was kept."
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "value": {},
+                "protocol": {
+                  "type": "number",
+                  "const": 1
+                },
+                "version": {
+                  "type": "number"
+                },
+                "opId": {
+                  "type": "string"
+                },
+                "replayed": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "protocol",
+                "version"
+              ],
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ]
+        },
         "page.set": {
           "type": "object",
           "properties": {
@@ -7076,6 +7191,7 @@
         "work.device.stop",
         "work.device.stop_all",
         "work.device.halt",
+        "work.voice.token",
         "work.tell",
         "work.repository.get",
         "work.repository.put",
@@ -7111,6 +7227,7 @@
         "undo",
         "need.answer",
         "highlight.set",
+        "call.save",
         "page.set",
         "page.dismiss",
         "need.withdraw",
@@ -15950,6 +16067,27 @@
         "label"
       ],
       "description": "A choice on a need (026 5.2): its label, and optionally what choosing it leads to."
+    },
+    "Work.CallLine": {
+      "type": "object",
+      "properties": {
+        "who": {
+          "type": "string",
+          "enum": [
+            "you",
+            "voice",
+            "tool"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "who",
+        "text"
+      ],
+      "description": "A line of a voice call's transcript: who said it, the caller, the voice, or what the voice did (`tool`)."
     },
     "Work.PageItem": {
       "type": "object",

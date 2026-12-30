@@ -55,6 +55,7 @@ export interface WorkOperations {
   "work.device.stop": { params: { deviceId: string; platform?: "ios" | "android" | "macos" }; result: StoppedDevice };
   "work.device.stop_all": { params: {}; result: { stopped: string[] } };
   "work.device.halt": { params: { resultId: string }; result: StoppedDevice };
+  "work.voice.token": { params: { use?: "call" | "dictation" }; result: { token: string; expiresAt: number } };
   /** A `turns.send` result, or with status 202 the turn's id while the session's computer wakes. */
   "work.tell": { params: { message: string }; result: { accepted: true; id: string } | Record<string, unknown> };
   "work.repository.get": { params: {}; result: { repository: Repository | null } };

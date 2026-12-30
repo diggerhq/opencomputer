@@ -1,7 +1,7 @@
 // A voice call's audio and its realtime model (design 035): the microphone goes to Gemini Live, its speech
 // comes back and plays, and its tool calls are run by the caller. The model only relays: the thread does the
-// thinking. Spike: the browser holds a Gemini key of the person's own (localStorage), and connects with it.
-// The shipped shape mints an ephemeral token on our side instead.
+// thinking. The browser connects with a one-session token our server mints (`POST /work/voice/token`), so the
+// Gemini key stays on the server; where the server has none, with a key of the person's own (localStorage).
 
 export const URL_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
@@ -39,6 +39,38 @@ export function voiceEnabled(): boolean {
 export const voiceKey = () => read(VOICE_KEY)
 export const setVoiceKey = (k: string) =>
   localStorage.setItem(VOICE_KEY, k.trim())
+
+/** Why a call or dictation could not start: no server token and no key here, so the person is asked for one. */
+export const NEEDS_KEY = 'needs-key'
+
+// False once the server said it has no voice key: the rest of this page load asks for the person's own.
+let serverVoice: boolean | null = null
+/** Whether to ask for a key before trying: the server has none, and neither has this browser. */
+export const asksForKey = () => serverVoice === false && !voiceKey()
+/** The calls here run on the person's own key, so another may be tried. */
+export const ownKey = () => serverVoice === false && !!voiceKey()
+
+/** The Gemini Live URL to connect to: with a server token, else the browser's key; null when there is neither. */
+export async function liveUrl(use: 'call' | 'dictation'): Promise<string | null> {
+  if (serverVoice !== false) {
+    const r = await fetch('/work/voice/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ use }),
+    }).catch(() => null)
+    if (r?.ok) {
+      const t = (await r.json().catch(() => null)) as { token?: unknown } | null
+      if (typeof t?.token === 'string') {
+        serverVoice = true
+        return `${URL_BASE}?access_token=${encodeURIComponent(t.token)}`
+      }
+    }
+    // 409: no key on the server; 404: a server from before tokens. Anything else may pass, so it is tried again.
+    if (r && (r.status === 409 || r.status === 404)) serverVoice = false
+  }
+  const key = voiceKey()
+  return key ? `${URL_BASE}?key=${encodeURIComponent(key)}` : null
+}
 
 export interface Tool {
   name: string
@@ -111,7 +143,6 @@ export class LiveCall {
   private drain: ReturnType<typeof setTimeout> | null = null
 
   constructor(
-    private key: string,
     private instructions: string,
     private tools: Tool[],
     private ev: LiveEvents,
@@ -131,9 +162,16 @@ export class LiveCall {
       this.ev.onState('failed', 'The microphone was not allowed.')
       return
     }
+    const url = this.closed ? null : await liveUrl('call')
+    if (this.closed) return this.stop()
+    if (!url) {
+      this.stop()
+      this.ev.onState('failed', NEEDS_KEY)
+      return
+    }
     this.outCtx = new AudioContext({ sampleRate: OUT_RATE })
     const model = liveModel()
-    const ws = new WebSocket(`${URL_BASE}?key=${encodeURIComponent(this.key)}`)
+    const ws = new WebSocket(url)
     this.ws = ws
     ws.onopen = () => {
       ws.send(
