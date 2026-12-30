@@ -124,7 +124,10 @@ function InSlack({ card, name }: { card: BotCard; name: string }) {
         </SettingsRow>
       ) : null}
       {dialog}
-      {told ? <Said failed={!told.gone}>{told.said}</Said> : null}
+      {/* Read again without it, there is no doubt left to tell. */}
+      {told && (told.gone || slack) ? (
+        <Said failed={!told.gone}>{told.said}</Said>
+      ) : null}
     </>
   )
 }

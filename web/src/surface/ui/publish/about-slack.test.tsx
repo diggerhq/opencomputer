@@ -29,6 +29,7 @@ const CARD: BotCard = {
 }
 const people = vi.fn()
 const remove = vi.fn()
+const readCard = vi.fn<() => Promise<BotCard>>()
 const surface = {
   host: { platform: 'web', people },
   linkOf: () => null,
@@ -41,7 +42,7 @@ let root: Root
 const Page = () => {
   const { data } = useQuery({
     queryKey: ['surface', 'bot-card', CARD.id],
-    queryFn: () => CARD,
+    queryFn: readCard,
     initialData: CARD,
     staleTime: Infinity,
   })
@@ -94,6 +95,7 @@ const said = () => document.body.textContent ?? ''
 
 beforeEach(() => {
   vi.resetAllMocks()
+  readCard.mockResolvedValue(CARD)
   document.body.append(document.createElement('div'))
   root = createRoot(document.body.firstElementChild!)
 })
@@ -132,4 +134,13 @@ it('keeps the row when nobody knows whether it went', async () => {
   await takeOut()
   expect(said()).toContain('In Acme’s Slack')
   expect(said()).toContain('we don’t know whether it was removed')
+})
+
+it('drops the doubt once the card is read without it', async () => {
+  await open(true)
+  remove.mockRejectedValue(new Error('network'))
+  readCard.mockResolvedValue({ ...CARD, slack: null })
+  await takeOut()
+  expect(said()).not.toContain('In Acme’s Slack')
+  expect(said()).not.toContain('we don’t know')
 })

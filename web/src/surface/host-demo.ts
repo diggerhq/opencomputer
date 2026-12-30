@@ -39,7 +39,8 @@ import { inspectReply, withToolIO } from './demo-inspect'
 
 const replies = recording.replies as Record<string, unknown>
 const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
+  // A 204 may carry no body, not even null.
+  new Response(status === 204 ? null : JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json' },
   })

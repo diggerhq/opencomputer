@@ -197,7 +197,10 @@ export function SlackRow({
           />
         ) : null}
       </SettingsRow>
-      {told ? <Said failed={!told.gone}>{told.said}</Said> : null}
+      {/* Read again without it, there is no doubt left to tell. */}
+      {told && (told.gone || slack.state !== 'none') ? (
+        <Said failed={!told.gone}>{told.said}</Said>
+      ) : null}
     </>
   )
 }
