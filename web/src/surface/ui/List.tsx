@@ -682,10 +682,13 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     rows.push({ kind: 'top', key: `t:${t.id}`, t, open, kids, apart: levels(rows[rows.length - 1]) > 0, dim })
     if (open) under(t.id, 1)
   }
-  // Team shows only teammates' threads, right under the flip; one's own stay in Mine.
+  // Team keeps one's pinned threads on top, then only teammates' threads under the flip.
   if (s.team) {
+    if (list.pinned.length) rows.push({ kind: 'pinned', key: 'sec:pinned' })
+    for (const t of list.pinned) top(t, !t.thing)
     rows.push({ kind: 'threads', key: 'sec:threads', flip: true })
-    const mates = teamView(s.rows, s.me)
+    const pinned = new Set(list.pinned.map((t) => t.id))
+    const mates = teamView(s.rows, s.me).filter((t) => !pinned.has(t.id))
     if (!mates.length) rows.push({ kind: 'team', key: 'sec:team', none: true })
     for (const t of mates) rows.push({ kind: 'mate', key: `m:${t.id}`, t })
     return rows
