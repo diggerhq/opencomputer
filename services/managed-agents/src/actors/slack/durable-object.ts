@@ -909,10 +909,13 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     }
     if (call === "botNotice")
       return tellNotice(this.botApps(), body as Notice, async ({ bot, team, channel, thread }, post) => {
-        const writer = writers.idOf(this.sql, conversationId(bot, slackKey({ team, channel, thread })));
-        if (writer === undefined) return false;
-        const answer = await threadWriterOf(this.env, writer).post({ org: this.org(), thread: { team, channel, ts: thread, bot }, ...post });
-        return (answer === "taken" || answer === "said") && answer;
+        const session = conversationId(bot, slackKey({ team, channel, thread }));
+        const writer = writers.forNotice(this.sql, session);
+        if (writer === undefined) return "no_writer";
+        const answer = writer === null ? "gone" : await threadWriterOf(this.env, writer).post({ org: this.org(), thread: { team, channel, ts: thread, bot }, ...post });
+        if (answer === "taken" || answer === "said") return answer;
+        this.emit("slack.bot_notice_refused", { session_key: session, method: post.method, code: answer }, "warn");
+        return "refused";
       });
     if (call === "botAppGone") return checkBotApp(this.botApps(), (body as { attempt: string }).attempt);
     console.warn(JSON.stringify({ level: "warn", event: "slack.owed_unknown", call }));

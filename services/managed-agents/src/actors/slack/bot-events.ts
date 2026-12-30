@@ -267,9 +267,9 @@ const drawn = ({ text, small, open }: Notice): { blocks?: object[] } => {
 
 /**
  * Owed: the bot's app says a line, as to one person why it does not answer them (6.3). `byWriter`: has the writer of that place
- * post it, in its order (6.4), and says whether it took it, or that it is in Slack; false where there is none.
+ * post it, in its order (6.4), and says whether it took it, or that it is in Slack; only a place without a writer may post directly.
  */
-export async function tellNotice(at: BotAppsAt, notice: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key?: string }) => Promise<"taken" | "said" | false>): Promise<void> {
+export async function tellNotice(at: BotAppsAt, notice: Notice, byWriter: (at: { bot: string; team: string; channel: string; thread: string | null }, post: { method: string; args: Record<string, unknown>; key?: string }) => Promise<"taken" | "said" | "no_writer" | "refused">): Promise<void> {
   const { attempt, place, channel, thread, to, text: open, until } = notice;
   /** Not said, so the place is not one that was told. */
   const unsaid = () => at.sql.exec("DELETE FROM bot_notices WHERE attempt = ? AND place = ?", attempt, place);
@@ -289,9 +289,9 @@ export async function tellNotice(at: BotAppsAt, notice: Notice, byWriter: (at: {
   const args = { channel, ...(thread ? { thread_ts: thread } : {}), ...(alone ? { user: to.user } : {}), text, ...drawn(notice), unfurl_links: false };
   // With a key the writer looks for what it posted, and posts it again when it is not there. What one person alone sees never is.
   const key = alone ? {} : { key: notice.readers ? `notice:${place}` : `notice:${place}:${until}` }; // that line is one message, however often it is owed
-  const writer = (thread || direct) && (await byWriter({ bot: app.bot, team: app.team, channel, thread: direct ? null : thread! }, { method, args, ...key }));
+  const writer = thread || direct ? await byWriter({ bot: app.bot, team: app.team, channel, thread: direct ? null : thread! }, { method, args, ...key }) : "no_writer";
   if (writer === "said") said();
-  if (writer) return;
+  if (writer !== "no_writer") return;
   const answer = await slackApi(app.token, method, args);
   // A line that is to be read is better said twice than not at all.
   const again = notice.small || notice.open ? slackUnanswered(answer) : slackRateLimited(answer);
