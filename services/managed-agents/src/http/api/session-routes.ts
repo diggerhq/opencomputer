@@ -10,6 +10,7 @@ import { cursor } from "../../durable/cursor.js";
 import { firstTurnId, isId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackChannelPost, slackPost, tellTrack } from "./agent-posts.js";
 import { ciStatus } from "./ci-status.js";
+import { voiceToken, type VoiceEnv } from "./voice.js";
 import { endSessionDevices, startDevice, stopDevice, stopDeviceResult, stopSessionDevices, type DevicesEnv } from "./devices.js";
 import { resultMerge, resultRevert, seedPull } from "./result-merge.js";
 import { liveUpgrade } from "./live-upgrade.js";
@@ -59,7 +60,7 @@ function withSummary(session: SessionRow, summary: LogSummary | null): SessionRo
 }
 
 /** A route of spec 37 served by the actors, as the principal; `routeApi` checked its scope and Idempotency-Key. */
-export async function actorRoute(request: Request, env: ResultDiffEnv & AttachmentsEnv & DevicesEnv, p: Principal, person: CreateSession["person"], route: Route, idem: string | undefined, out: Reply, waitUntil?: (promise: Promise<unknown>) => void, analyticsUserId?: string): Promise<Response> {
+export async function actorRoute(request: Request, env: ResultDiffEnv & AttachmentsEnv & DevicesEnv & VoiceEnv, p: Principal, person: CreateSession["person"], route: Route, idem: string | undefined, out: Reply, waitUntil?: (promise: Promise<unknown>) => void, analyticsUserId?: string): Promise<Response> {
   const rawTrace = request.headers.get("x-oc-trace");
   const trace = rawTrace && TRACE.test(rawTrace) ? rawTrace : undefined;
   const query = new URL(request.url).searchParams;
@@ -129,6 +130,8 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       return liveUpgrade(request, env, p, out);
     case "work.tell":
       return tellTrack(request, env, p, idem, trace, org, out);
+    case "work.voice.token":
+      return voiceToken(request, env, p, out, waitUntil);
     case "work.device.start":
       return startDevice(request, env, p, out, waitUntil);
     case "work.device.stop":

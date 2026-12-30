@@ -8,7 +8,7 @@ import { useConversation, useSurface, useThread } from '../hooks'
 import type { Item } from '../store/transcript'
 import type { ThreadView } from '../store/views'
 import { callStore, clockOf, statusOf, useCall, useNow, type Line } from './call-store'
-import { LiveCall, setVoiceKey, VOICE_KEY, voiceKey, type Tool } from './live'
+import { LiveCall, NEEDS_KEY, ownKey, setVoiceKey, VOICE_KEY, type Tool } from './live'
 
 // A voice call with a thread (design 035): run by CallHost above the pages, shown in the thread's side column
 // and as a pill on every other page. The voice model relays: what
@@ -88,8 +88,7 @@ function Running({ sid, keyed }: { sid: string; keyed: boolean }) {
   }, [sid, working])
 
   useEffect(() => {
-    const key = voiceKey()
-    if (!keyed || !key || !ready) return
+    if (!keyed || !ready) return
     const patch = (p: Parameters<typeof callStore.patch>[1]) =>
       callStore.patch(sid, p)
     const caption = (who: Line['who'], text: string) =>
@@ -170,14 +169,18 @@ function Running({ sid, keyed }: { sid: string; keyed: boolean }) {
     seen.current = new Set(its.map((i) => i.key))
     seenNeeds.current = new Set(t.needs.map((n) => n.id))
     patch({ phase: 'connecting', why: null })
-    const c = new LiveCall(key, briefing(t, its), tools, {
+    const c = new LiveCall(briefing(t, its), tools, {
       onState: (s, w) =>
         live.current === c &&
-        patch({
-          phase: s,
-          why: w ?? null,
-          ...(s === 'live' ? { started: Date.now() } : {}),
-        }),
+        patch(
+          w === NEEDS_KEY
+            ? { phase: 'key', why: null }
+            : {
+                phase: s,
+                why: w ?? null,
+                ...(s === 'live' ? { started: Date.now() } : {}),
+              },
+        ),
       onCaption: caption,
       onTurnEnd: () =>
         patch(({ lines }) => ({
@@ -294,7 +297,7 @@ export function CallView() {
           {c.phase === 'live' ? ` · ${clockOf(c.started, now)}` : ''}
           {c.phase === 'live' && c.working ? ' · thread is working' : ''}
         </div>
-        {c.phase === 'failed' && (
+        {c.phase === 'failed' && ownKey() && (
           <Button
             variant="outline"
             size="sm"

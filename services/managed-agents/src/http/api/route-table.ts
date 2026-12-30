@@ -89,6 +89,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "POST", path: "/work/devices", op: "work.device.start", scope: WW, actors: true },
   { method: "DELETE", path: "/work/devices/{deviceId}", op: "work.device.stop", scope: WW, actors: true },
   { method: "DELETE", path: "/work/devices", op: "work.device.stop_all", scope: WW, actors: true },
+  // A person's call or dictation (voice.ts): one Gemini Live session's token.
+  { method: "POST", path: "/work/voice/token", op: "work.voice.token", scope: WW, actors: true },
   { method: "POST", path: "/work/tell-track", op: "work.tell", scope: WW, actors: true },
   { method: "GET", path: "/work/results/{resultId}/diff", op: "work.diff", scope: WR, actors: true },
   { method: "GET", path: "/work/results/{resultId}/review", op: "work.review", scope: WR, actors: true },

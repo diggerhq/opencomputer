@@ -10,7 +10,7 @@ import { Tip } from '../ui/Tip'
 import { clockOf, useNow } from './call-store'
 import { KeyForm } from './CallPanel'
 import { Dictation, heardPart } from './dictation'
-import { setVoiceKey, voiceKey } from './live'
+import { asksForKey, NEEDS_KEY, setVoiceKey } from './live'
 
 const BARS = 5
 const QUIET = Array<number>(BARS).fill(0)
@@ -28,10 +28,10 @@ export function DictateButton({ draftKey }: { draftKey: string }) {
 
   useEffect(() => () => run.current?.cancel(), [])
 
-  const begin = (key: string) => {
+  const begin = () => {
     wrote.current = ''
     setLevels(QUIET)
-    const d = new Dictation(key, {
+    const d = new Dictation({
       onState: (s, why) => {
         if (run.current !== d) return
         if (s === 'live') setStarted(Date.now())
@@ -39,7 +39,8 @@ export function DictateButton({ draftKey }: { draftKey: string }) {
         else {
           setPhase('idle')
           run.current = null
-          if (s === 'failed') surface.toast({ text: why ?? 'Dictation stopped.', tone: 'error' })
+          if (why === NEEDS_KEY) setAsking(true)
+          else if (s === 'failed') surface.toast({ text: why ?? 'Dictation stopped.', tone: 'error' })
         }
       },
       onText: (heard) => {
@@ -64,9 +65,8 @@ export function DictateButton({ draftKey }: { draftKey: string }) {
       return
     }
     d?.cancel()
-    const key = voiceKey()
-    if (key) begin(key)
-    else setAsking(true)
+    if (asksForKey()) setAsking(true)
+    else begin()
   }
 
   const on = phase !== 'idle'
@@ -126,7 +126,7 @@ export function DictateButton({ draftKey }: { draftKey: string }) {
           onKey={(k) => {
             setVoiceKey(k)
             setAsking(false)
-            begin(k.trim())
+            begin()
           }}
         />
       </PopoverContent>
