@@ -2,6 +2,7 @@ import { env, SELF, reset, runDurableObjectAlarm, runInDurableObject } from "clo
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
+  GitHubInstallation,
   AgentDeployment,
   AgentSummary,
   AgentEvent,
@@ -9134,6 +9135,44 @@ describe("GitHub repositories and the credential environment", () => {
       state: "active",
       installation: { id: "ghi_attached", githubInstallationId: 200 },
     });
+  });
+
+  // Design 034 section 2: by GitHub's account id, by what is bound and not by what works, and for that bot alone.
+  it("acts for a bot through its own App where it has one, and through the organization's elsewhere", async () => {
+    const account = env.ACCOUNTS.getByName("resolves-installations");
+    await account.listGitHubInstallations();
+    await runInDurableObject(account, (_instance, state) => {
+      const now = new Date().toISOString();
+      const rows: [string, number, string, number | null, string, string][] = [
+        ["ghi_org_acme", 1, "org", 10, "acme", "active"],
+        ["ghi_org_beta", 2, "org", 20, "beta", "active"],
+        ["ghi_org_old", 3, "org", null, "Gamma", "active"],
+        // The same GitHub account, renamed since the organization's was bound; suspended.
+        ["ghi_a_acme", 4, "bot:cs_a", 10, "acme-inc", "suspended"],
+        ["ghi_a_gamma", 5, "bot:cs_a", 30, "gamma", "active"],
+      ];
+      for (const [id, installation, holder, accountId, login, installed] of rows) {
+        state.storage.sql.exec(
+          `INSERT INTO github_installations
+             (id, github_installation_id, holder, github_account_id, account_login, account_type,
+              repository_selection, state, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'Organization', 'selected', ?, ?, ?)`,
+          id, installation, holder, accountId, login, installed, now, now,
+        );
+      }
+    });
+    const forBot = async (bot?: string) =>
+      (await account.listGitHubInstallations(bot))
+        .map(({ id, state, own }: GitHubInstallation) => [id, state, own ?? false]);
+    const organizations = [["ghi_org_old", "active", false], ["ghi_org_acme", "active", false], ["ghi_org_beta", "active", false]];
+
+    expect(await forBot("cs_a")).toEqual([
+      ["ghi_a_acme", "suspended", true], ["ghi_a_gamma", "active", true], ["ghi_org_beta", "active", false],
+    ]);
+    expect(await forBot()).toEqual(organizations);
+    expect(await forBot("cs_b")).toEqual(organizations);
+    expect(await account.getGitHubInstallation("ghi_a_gamma")).toBeNull();
+    expect(await account.getGitHubInstallation("ghi_org_acme")).toMatchObject({ id: "ghi_org_acme" });
   });
 
   it("marks an installation deleted when GitHub rejects its installation id", async () => {

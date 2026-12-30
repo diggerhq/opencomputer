@@ -30,9 +30,9 @@ export interface BotGrantDeps {
   reached(): Promise<{ id?: number }[]>;
   put(bot: string, id: number, rights: RepositoryRights): Promise<(Repository & TokenOut) | null>;
   remove(bot: string, id: number): Promise<TokenOut>;
-  /** What the organization's GitHub installations grant: as last listed, and listed again (undefined: it was a moment ago). */
-  listed(): { id?: number; fullName: string }[];
-  relist(): Promise<{ id?: number; fullName: string }[] | undefined>;
+  /** What GitHub lets the bot reach: as last listed, and listed again (undefined: it was a moment ago). */
+  listed(bot: string): { id?: number; fullName: string }[];
+  relist(bot: string): Promise<{ id?: number; fullName: string }[] | undefined>;
   secrets: Pick<SecretsStore, "botRows" | "putForBot" | "removeForBot">;
   /** Its running sessions get the bot's secrets as they are now. */
   pushSecrets(bot: string): Promise<void>;
@@ -102,7 +102,7 @@ export class BotGrants {
   async repositoryToAsk(bot: string, fullName: string, rights: RepositoryRights): Promise<{ id: string; label: string } | "given" | "none"> {
     const named = (r: { id?: number; fullName: string }) => r.id !== undefined && r.fullName.toLowerCase() === fullName.toLowerCase();
     // Asked for now: a name in the last list may be another repository's by today.
-    const found = ((await this.deps.relist()) ?? this.deps.listed()).find(named);
+    const found = ((await this.deps.relist(bot)) ?? this.deps.listed(bot)).find(named);
     if (!found) return "none";
     return this.deps.rows(bot).some((r) => r.id === found.id && (rights === "read" || r.rights === "write")) ? "given" : { id: String(found.id), label: found.fullName };
   }
@@ -125,10 +125,10 @@ export class BotGrants {
 
   private async repositories(bot: string): Promise<BotGrant[]> {
     const rows = this.deps.rows(bot);
-    let listed = this.deps.listed();
+    let listed = this.deps.listed(bot);
     const find = (id: number) => listed.find((r) => r.id === id);
     // One the last list lacks may have come back since. GitHub not answering is no reason to have no list.
-    if (rows.some((r) => !find(r.id))) listed = (await this.deps.relist().catch(() => undefined)) ?? listed;
+    if (rows.some((r) => !find(r.id))) listed = (await this.deps.relist(bot).catch(() => undefined)) ?? listed;
     return rows.map(({ id, fullName, rights, at }) => {
       const now = find(id);
       const name = now?.fullName ?? fullName;

@@ -51,7 +51,7 @@ export async function world(audience: BotAudience = PEOPLE) {
   await runInDurableObject(bindings.COMPUTERS.getByName(org), (instance, state) => {
     state.storage.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('accountId', ?), ('repositories', ?)", org, JSON.stringify(reached));
     for (const m of [ANA, BEN]) state.storage.sql.exec("INSERT INTO dashboard_members (member, user_id) VALUES (?, ?)", m, `user_${m}`);
-    Object.assign(instance, { refreshRepositories: async () => reached, relist: async () => reached });
+    Object.assign((instance as any).repositories, { refresh: async () => reached, relist: async () => reached });
   });
   /** A connected connector of `owner`'s, with two tools of which `approved` is. */
   const connection = (owner: string, name: string, approved: string | null = "read"): Promise<string> =>

@@ -542,8 +542,8 @@ describe("a published bot writes to a repository", () => {
     const token = (): Promise<string | null> => (runInDurableObject as any)(bindings.COMPUTERS.getByName(w.person(ANA).org), async (instance: any, state: DurableObjectState) => {
       const account = instance.account();
       state.storage.sql.exec("UPDATE settings SET value = ? WHERE key = 'repositories'", JSON.stringify([{ id: 77, fullName: "acme/billing", installationId: "gh" }]));
+      Object.assign(instance.repositories, { installations: async () => [{ id: "gh", accountLogin: "acme" }] });
       Object.assign(instance, {
-        installations: async () => [{ id: "gh", accountLogin: "acme" }],
         account: () => ({ botConnections: (bot: string) => account.botConnections(bot), mintGitHubInstallationToken: async (q: any) => ({ outcome: "minted", token: `ghs_${q.permissionsUpTo.contents}`, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) }),
       });
       instance.botTokens.deps.revoke = async (value: string) => revoked.push(value) > 0;
@@ -609,7 +609,7 @@ describe("a published bot writes to a repository", () => {
     expect(await w.token()).toBe("ghs_write");
     await (runInDurableObject as any)(bindings.COMPUTERS.getByName(w.person(ANA).org), (instance: any, state: DurableObjectState) => {
       state.storage.sql.exec("UPDATE settings SET value = '[]' WHERE key = 'repositories'");
-      Object.assign(instance, { refreshRepositories: async () => [], relist: async () => [] });
+      Object.assign(instance.repositories, { refresh: async () => [], relist: async () => [] });
       instance.botTokens.deps.revoke = async () => false;
     });
     expect((await w.call(ANA, "GET", w.at)).body.grants).toMatchObject([{ rights: "write", available: false }]);

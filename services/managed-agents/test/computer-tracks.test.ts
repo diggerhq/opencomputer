@@ -1480,7 +1480,7 @@ describe("what a published bot's session is handed", () => {
       });
       instance.botTokens.deps.revoke = async (value: string) => revoked.push(value) > 0;
       for (const method of ["repositoryPushCredential", "threadMirrorPushCredential", "threadHistoryCredential"]) instance[method] = async () => ({ token: method, expiresAt: "2027-01-01T00:00:00Z" });
-      instance.refreshRepositories = async () => {
+      instance.repositories.refresh = async () => {
         instance.put("repositories", JSON.stringify(listed));
         return listed;
       };
@@ -1524,6 +1524,32 @@ describe("what a published bot's session is handed", () => {
     expect([await stub.repositoryForBot("bot_b", "acme/web", "write"), await stub.repositoryForBot("bot_b", "acme/web", "read")]).toEqual([at(102), at(102)]);
     await stub.removeBotRepository("bot_b", 102);
     expect(await stub.repositoryForBot("bot_b", "acme/web", "read")).toBeNull();
+  });
+
+  /** Design 034 section 2: `bot_a` has an App of its own in the GitHub account, which reaches less than the organization's. */
+  it("is of the bot's own App once it has one, never of the organization's, and changes nothing for another bot", async () => {
+    const { stub, mints, token } = await joined("org_bot_own_app");
+    for (const bot of ["bot_a", "bot_b"]) for (const id of [101, 102]) await stub.putBotRepository(bot, id);
+    expect(await token(BOTS, { repos: ["acme/api"] })).toBe("ghs_x");
+    let state = "active";
+    await inside(stub, (instance) => {
+      const account = instance.account();
+      const of = (id: number, own?: true) => ({ id, accountLogin: "acme", state: own ? state : "active", ...(own ? { own } : {}) });
+      instance.account = () => ({ ...account, listGitHubInstallations: async (bot?: string) => [bot === "bot_a" ? of(2, true) : of(1)] });
+      instance.put("repositories:bot_a", JSON.stringify([{ id: 101, fullName: "acme/api", installationId: 2 }]));
+      instance.put("bot_relisted_at:bot_a", String(Date.now()));
+    });
+
+    // The token kept from before is another App's.
+    expect(await token(BOTS, { repos: ["acme/api"] })).toBe("ghs_x");
+    expect(mints.map((mint) => mint.installationId)).toEqual([1, 2]);
+    expect(await token(BOTS, { repos: ["acme/web"] })).toBe("This bot was not given acme/web.");
+    expect([await stub.repositoryForBot("bot_a", "acme/api", "read"), await stub.repositoryForBot("bot_a", "acme/web", "read")]).toEqual([{ installationId: 2, repositoryId: 101 }, null]);
+    expect(await stub.repositoryForBot("bot_b", "acme/web", "read")).toEqual({ installationId: 1, repositoryId: 102 });
+
+    state = "suspended";
+    expect(await token(BOTS, { repos: ["acme/api"] })).toBe("This bot was not given acme/api.");
+    expect(mints).toHaveLength(2);
   });
 
   it("is a read token on the bot's own repositories, and nothing for one it was not given", async () => {
@@ -1586,10 +1612,10 @@ describe("what a published bot's session is handed", () => {
     await stub.putBotRepository("bot_a", 101, "write");
     await token(BOTS);
     const reach = await inside(stub, (instance) => {
-      const refresh = instance.refreshRepositories;
-      instance.refreshRepositories = async () => { throw new Error("GitHub is away"); };
+      const refresh = instance.repositories.refresh;
+      instance.repositories.refresh = async () => { throw new Error("GitHub is away"); };
       instance.botTokens.deps.revoke = async (value: string) => (revoked.push(value), false);
-      return () => (instance.refreshRepositories = refresh);
+      return () => (instance.repositories.refresh = refresh);
     });
     expect(await stub.putBotRepository("bot_a", 101, "read")).toEqual({ id: 101, fullName: "acme/api", tokenOut: true });
     expect(revoked).toEqual(["ghs_x"]);
@@ -1707,7 +1733,7 @@ describe("what a published bot's session is handed", () => {
     let listings = 0;
     const renamed = () => inside(stub, (instance) => {
       instance.put("repositories", JSON.stringify([{ id: 102, fullName: "acme/web", installationId: 1 }]));
-      instance.refreshRepositories = async () => (listings++, [{ id: 101, fullName: "acme/api-two", installationId: 1 }]);
+      instance.repositories.refresh = async () => (listings++, [{ id: 101, fullName: "acme/api-two", installationId: 1 }]);
     });
     await renamed();
     await inside(stub, (instance) => instance.put("named_relisted_at", String(Date.now())));

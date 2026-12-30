@@ -85,7 +85,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import type { GitHubTokenMint, MintedRepository } from "../../protocol.js";
 import type { ComputerGrantAudience } from "../../edge/computer-grants.js";
-import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories, revokeInstallationToken } from "../../edge/github.js";
+import { AGENT_GITHUB_PERMISSIONS, revokeInstallationToken } from "../../edge/github.js";
 import { type BillingWarning, type DeliveryAdmission, admitDelivery, outOfCreditsReason, refusal } from "./admission.js";
 import { ComputerRuntimeBilling } from "./machine/billing.js";
 import { PlatformComputerCloud } from "./machine/cloud.js";
@@ -110,11 +110,12 @@ import { type SealPurpose, seal, unseal } from "../../crypto/seal.js";
 import { type DiskReport, diskDecision } from "./machine/disk-growth.js";
 import { filePasses } from "../../slack-api/file-pass.js";
 import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.js";
-import { type ComputerInstallation, type ComputerRepository, botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
+import { botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { BotGrants } from "./held-for-org/bot-grants.js";
 import { BotRepositories } from "./held-for-org/bot-repositories.js";
 import { botPermissions, BotTokens } from "./held-for-org/bot-tokens.js";
 import { PublishedBots } from "./held-for-org/published-bots.js";
+import { type DefinitionTiming, Repositories } from "./held-for-org/repositories.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { CHATGPT_PROFILE, MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, BOT_FREE_PLAN_REFUSAL, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
@@ -338,14 +339,9 @@ interface StoredAdmission {
  */
 export const SLACK_STRANDED_GRACE_MS = 5_000;
 export const SLACK_STRANDED_MS = 60_000;
-const REPOSITORY_PAGES = 10;
 const DEFINITION_TIMEOUT_MS = 10_000;
 /** A drain re-reads the organization's repositories at most this often (`definitionCheckedAt`). */
 const DEFINITION_RECHECK_MS = 60_000;
-/** How often a checkout of a repository not in the last listing may list them all again. */
-const NAMED_RELIST_MS = 5 * 60_000;
-/** The same for published bots' tokens, apart from it: a repository renamed holds a bot up no longer than this. */
-const BOT_RELIST_MS = 60_000;
 /** What an agent may do, reading only: `workflows` has no such level. */
 const READ_GITHUB_PERMISSIONS: typeof AGENT_GITHUB_PERMISSIONS = Object.fromEntries(Object.keys(AGENT_GITHUB_PERMISSIONS).filter((name) => name !== "workflows").map((name) => [name, "read" as const]));
 
@@ -394,6 +390,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
   private readonly botRepos: BotRepositories;
+  private readonly repositories: Repositories;
   private readonly botTokens: BotTokens;
   private readonly grantsOfBots: BotGrants;
   private readonly publishedBots: PublishedBots;
@@ -541,6 +538,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         this.noteActivity();
       },
     });
+    this.repositories = new Repositories({
+      account: () => this.account(),
+      setting: (key) => this.setting(key),
+      put: (key, value) => this.put(key, value),
+      drop: (key) => void sql.exec("DELETE FROM settings WHERE key = ?", key),
+    });
     this.botRepos = new BotRepositories(sql);
     this.botTokens = new BotTokens({
       sql,
@@ -662,11 +665,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       account: () => this.account(),
       ownersOf: (member) => this.appConnections.ownersOf(member),
       rows: (bot) => this.botRepos.rows(bot),
-      reached: async () => this.refreshRepositories(await this.installations()),
+      reached: () => this.repositories.refresh(),
       put: (bot, id, rights) => this.putBotRepository(bot, id, rights),
       remove: (bot, id) => this.removeBotRepository(bot, id),
-      listed: () => this.cachedRepositories(),
-      relist: () => this.relist(),
+      listed: (bot) => this.repositories.listed(bot),
+      relist: (bot) => this.repositories.relist("named", bot),
       secrets: this.secrets,
       pushSecrets: (bot) => this.pushBotSecrets(bot),
     });
@@ -739,7 +742,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         if (!socket) return undefined;
         return subjectBlocked(spec, bot, hostFeatures(socket)) ?? (socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined);
       },
-      publishedBot: (id) => this.publishedBots.having(id, botWorkspaceRepos(this.botRepos.of(id), this.cachedRepositories())),
+      publishedBot: (id) => this.publishedBots.having(id, botWorkspaceRepos(this.botRepos.of(id), this.repositories.listed(id))),
       botName: (id) => this.publishedBots.nameOf(id),
       tellHeld: (sessionId) => this.oweHeld(sessionId),
       routeSession: async (session, member, slackUser) => {
@@ -2942,7 +2945,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         }
         return;
       case "checked-out":
-        this.ctx.waitUntil(this.recordRepositoryUse(event.sessionId, "checkout", () => this.repositoriesNamed(event.repos)));
+        this.ctx.waitUntil(this.recordRepositoryUse(event.sessionId, "checkout", () => this.repositories.named(event.repos, this.botRunning(event.sessionId))));
         return;
       case "secret-request":
         try {
@@ -3697,6 +3700,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return [...this.ctx.storage.sql.exec<{ bot: string | null }>("SELECT bot FROM sessions WHERE runner_key = ?", key)][0]?.bot;
   }
 
+  /** The published bot a session runs as, by the session's id. */
+  private botRunning(sessionId: string): string | undefined {
+    return [...this.ctx.storage.sql.exec<{ bot: string | null }>("SELECT bot FROM sessions WHERE session_id = ?", sessionId)][0]?.bot ?? undefined;
+  }
+
   /**
    * Whom the session a host names acts as now (auth/subject.ts). A bot's is asked of Org at each use, as the bot may
    * have been closed; a person's is a person's for good, so nothing of theirs waits for Org. No session here: no one.
@@ -3883,60 +3891,6 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.env.ACCOUNTS.getByName(this.accountId()) as unknown as AccountStub;
   }
 
-  private async installations(timing?: DefinitionTiming): Promise<ComputerInstallation[]> {
-    return (await timed(timing, "accountMs", this.account().listGitHubInstallations()))
-      .filter((installation) => installation.state === "active")
-      .map((installation) => ({ id: installation.id, accountLogin: installation.accountLogin }));
-  }
-
-  /**
-   * Every repository the organization's installations grant, live from GitHub; cached for token selection. The cache keeps
-   * what it had of an installation whose token failed, which the answer lacks: a repository missing from the cache is one
-   * no longer granted, and a published bot's clone of it is removed (`botWorkspaceRepos`).
-   */
-  private async refreshRepositories(installations: ComputerInstallation[], timing?: DefinitionTiming): Promise<ComputerRepository[]> {
-    const repositories: ComputerRepository[] = [];
-    const unanswered = new Set<string>();
-    for (const installation of installations) {
-      const minted = await timed(timing, "accountMs", this.account().mintGitHubInstallationToken({
-        installationId: installation.id,
-        permissions: { metadata: "read" },
-      }));
-      if (minted.outcome !== "minted") {
-        if (minted.outcome !== "not_connected") unanswered.add(installation.id);
-        continue;
-      }
-      for (let page = 1, more = true; more && page <= REPOSITORY_PAGES; page += 1) {
-        const result = await timed(timing, "githubMs", listGitHubInstallationRepositories({ token: minted.token, page, perPage: 100, details: true }));
-        for (const repository of result.repositories) {
-          repositories.push({
-            installationId: installation.id,
-            id: repository.id,
-            fullName: repository.fullName,
-            defaultBranch: repository.defaultBranch,
-            archived: repository.archived,
-            ...(repository.description ? { description: repository.description } : {}),
-            ...(repository.language ? { language: repository.language } : {}),
-            ...(repository.pushedAt ? { pushedAt: repository.pushedAt } : {}),
-          });
-        }
-        more = result.nextCursor !== null;
-      }
-    }
-    // Token selection needs only owner, name and installation; the index metadata stays out of storage.
-    const kept = this.cachedRepositories().filter((repository) => unanswered.has(repository.installationId));
-    this.put("repositories", JSON.stringify([...repositories, ...kept].map(({ description, language, pushedAt, ...rest }) => rest)));
-    return repositories;
-  }
-
-  private cachedRepositories(): ComputerRepository[] {
-    try {
-      return JSON.parse(this.setting("repositories") ?? "[]") as ComputerRepository[];
-    } catch {
-      return [];
-    }
-  }
-
   /**
    * The workspace definition for `welcome`: fresh if GitHub answers in time,
    * else the last one, else none (no change). `definition.refreshed` times
@@ -3950,7 +3904,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const data = () => ({ account_ms: timing.accountMs, github_ms: timing.githubMs });
       try {
         const fresh = await Promise.race([
-          this.installations(timing).then((installations) => this.refreshRepositories(installations, timing)),
+          this.repositories.refresh(undefined, timing),
           new Promise<null>((resolve) => setTimeout(() => resolve(null), DEFINITION_TIMEOUT_MS)),
         ]);
         if (fresh) {
@@ -4043,9 +3997,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * A list that has gone stale (a repository renamed, or no longer granted, which fails the whole mint) is read again once.
    */
   private async mintBotToken(bot: string, repos: string[] | undefined, sessionId: string | undefined): Promise<{ token: string; expiresAt: string }> {
-    const installations = await this.installations();
+    const installations = await this.repositories.installations(bot);
     let refused = "";
-    for (const list of [() => this.cachedRepositories(), () => this.relist("bot_relisted_at", BOT_RELIST_MS)]) {
+    for (const list of [() => this.repositories.listed(bot), () => this.repositories.relist("token", bot)]) {
       const listed = await list();
       if (!listed) break;
       const target = selectBotTokenTarget(repos, this.botRepos.of(bot), installations, listed);
@@ -4053,7 +4007,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         refused = target.error;
         continue;
       }
-      const wanted = { bot, asker: sessionId ?? "", rights: target.rights, repositoryIds: target.repositoryIds };
+      const wanted = { bot, asker: sessionId ?? "", installationId: target.installationId, rights: target.rights, repositoryIds: target.repositoryIds };
       const kept = await this.botTokens.kept(wanted);
       if (kept) return BotTokens.forHost(kept);
       const minted = await this.account().mintGitHubInstallationToken({
@@ -4081,13 +4035,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   async botRepositories(bot: string): Promise<BotRepository[]> {
-    const now = new Map(this.cachedRepositories().map((repository) => [repository.id, repository.fullName]));
+    const now = new Map(this.repositories.listed(bot).map((repository) => [repository.id, repository.fullName]));
     return this.botRepos.of(bot).map(({ id, fullName }) => ({ id, fullName: now.get(id) ?? fullName })).sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
   async repositoryForBot(bot: string, fullName: string, rights: RepositoryRights): ReturnType<ComputerRpc["repositoryForBot"]> {
-    const installations = await this.installations();
-    for (const list of [() => this.cachedRepositories(), () => this.relist("bot_relisted_at", BOT_RELIST_MS)]) {
+    const installations = await this.repositories.installations(bot);
+    for (const list of [() => this.repositories.listed(bot), () => this.repositories.relist("token", bot)]) {
       const target = selectBotTokenTarget([fullName], this.botRepos.of(bot), installations, (await list()) ?? []);
       if (target.ok) return rights === "write" && target.rights !== "write" ? null : { installationId: target.installationId, repositoryId: target.repositoryIds[0]! };
     }
@@ -4102,7 +4056,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const ended = await this.botTokens.takeBack(bot, id, "writes");
       return { id, fullName: has.fullName, ...(ended ? {} : { tokenOut: true as const }) };
     }
-    const listed = (await this.refreshRepositories(await this.installations())).find((repository) => repository.id === id);
+    const listed = (await this.repositories.refresh(bot)).find((repository) => repository.id === id);
     if (!listed) return null;
     const row = { id, fullName: listed.fullName };
     this.botRepos.put(bot, row, rights);
@@ -4127,10 +4081,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * `sessionId`: whom the host asks for, when it is a session.
    */
   private async mintToken(repos: string[] | undefined, sessionId: string | undefined, permissions: typeof AGENT_GITHUB_PERMISSIONS): Promise<{ token: string; expiresAt: string }> {
-    const installations = await this.installations();
-    let target = selectTokenTarget(repos, installations, this.cachedRepositories());
+    const installations = await this.repositories.installations();
+    let target = selectTokenTarget(repos, installations, this.repositories.listed());
     if (!target.ok && installations.length && repos?.some((repo) => !repo.includes("/"))) {
-      target = selectTokenTarget(repos, installations, await this.refreshRepositories(installations));
+      target = selectTokenTarget(repos, installations, await this.repositories.refresh());
     }
     if (!target.ok) throw new Error(target.error);
     const minted = await this.account().mintGitHubInstallationToken({
@@ -4154,26 +4108,6 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "bot.use_record_failed", kind: "repository", operation, message: errorText(error) }));
     }
-  }
-
-  /**
-   * The repositories with these names, with GitHub's ids: as last listed, else listed now, at most once per
-   * `NAMED_RELIST_MS`, counted from when a listing began, so also one that failed. A name not found is left out.
-   */
-  private async repositoriesNamed(names: string[]): Promise<MintedRepository[]> {
-    const wanted = new Set(names.map((name) => name.toLowerCase()));
-    const among = (listed: ComputerRepository[]) => listed.flatMap(({ id, fullName }) => (id !== undefined && wanted.has(fullName.toLowerCase()) ? [{ id, fullName }] : []));
-    const known = among(this.cachedRepositories());
-    if (known.length === wanted.size) return known;
-    const listed = await this.relist();
-    return listed ? among(listed) : known;
-  }
-
-  /** The repositories listed now, because the kept list lacks one; undefined within `every` of the last such listing, as `stamp` has it. */
-  private async relist(stamp = "named_relisted_at", every = NAMED_RELIST_MS): Promise<ComputerRepository[] | undefined> {
-    if (Date.now() - Number(this.setting(stamp) ?? 0) < every) return undefined;
-    this.put(stamp, String(Date.now()));
-    return this.refreshRepositories(await this.installations());
   }
 }
 
@@ -4206,19 +4140,6 @@ export function commandText(text: string): string {
   const trimmed = text.trim();
   const code = /^```\s*([\s\S]*?)\s*```$/.exec(trimmed) ?? /^`([^`]+)`$/.exec(trimmed);
   return code?.[1]?.trim() ?? trimmed;
-}
-
-/** Where a definition refresh spent its time (`definition.refreshed`). */
-type DefinitionTiming = { accountMs: number; githubMs: number };
-
-/** `work`, with the time it took added to `timing[part]`. */
-async function timed<T>(timing: DefinitionTiming | undefined, part: keyof DefinitionTiming, work: Promise<T>): Promise<T> {
-  const started = Date.now();
-  try {
-    return await work;
-  } finally {
-    if (timing) timing[part] += Date.now() - started;
-  }
 }
 
 function publicStatus(status: string | null): ComputerSession["status"] {

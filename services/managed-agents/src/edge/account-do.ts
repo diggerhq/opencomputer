@@ -1074,6 +1074,8 @@ interface GitHubInstallationRow {
   [key: string]: SqlStorageValue;
   id: string;
   github_installation_id: number;
+  /** Whom it acts for: `org`, or `bot:<id>` for a published bot's own App (design 034). Only its bot is ever told of that one. */
+  holder: string;
   github_app_id: number | null;
   github_account_id: number | null;
   account_login: string;
@@ -1278,6 +1280,7 @@ function gitHubInstallationFromRow(
     accountType: row.account_type,
     repositorySelection:
       row.repository_selection === "selected" ? "selected" : "all",
+    ...(row.holder === "org" ? {} : { own: true as const }),
     state: row.state as GitHubInstallation["state"],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -1815,6 +1818,7 @@ export class AccountDurableObject extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS github_installations (
           id TEXT PRIMARY KEY,
           github_installation_id INTEGER NOT NULL UNIQUE,
+          holder TEXT NOT NULL DEFAULT 'org',
           github_app_id INTEGER,
           github_account_id INTEGER,
           account_login TEXT NOT NULL,
@@ -1949,6 +1953,11 @@ export class AccountDurableObject extends DurableObject<Env> {
       const gitHubInstallationColumns = this.ctx.storage.sql
         .exec<{ name: string }>("PRAGMA table_info(github_installations)")
         .toArray();
+      if (!gitHubInstallationColumns.some((column) => column.name === "holder")) {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE github_installations ADD COLUMN holder TEXT NOT NULL DEFAULT 'org'",
+        );
+      }
       if (!gitHubInstallationColumns.some((column) => column.name === "github_app_id")) {
         this.ctx.storage.sql.exec(
           "ALTER TABLE github_installations ADD COLUMN github_app_id INTEGER",
@@ -3217,10 +3226,11 @@ export class AccountDurableObject extends DurableObject<Env> {
             `SELECT i.*, COUNT(a.installation_id) AS attachment_count
                FROM github_installations i
                LEFT JOIN github_attachments a ON a.installation_id = i.id
-              WHERE i.github_installation_id = ?
+              WHERE i.holder = 'org'
+                AND (i.github_installation_id = ?
                  OR (i.github_app_id = ? AND i.github_account_id = ?)
                  OR (i.github_app_id IS NULL AND i.github_account_id IS NULL
-                     AND i.account_login = ? AND i.account_type = ?)
+                     AND i.account_login = ? AND i.account_type = ?))
               GROUP BY i.id
               ORDER BY i.created_at, i.id`,
             summary.installationId,
@@ -3325,14 +3335,14 @@ export class AccountDurableObject extends DurableObject<Env> {
   }
 
   /**
-   * Work 168: make D1 `github_installation_orgs` hold exactly this account's installations that are
+   * Work 168: make D1 `github_installation_orgs` hold exactly the organization's installations that are
    * not deleted (github-installation-index.ts). The operator's backfill calls it for every account;
    * a bind and a mint that finds an installation gone call it through `reindexGitHubInstallations`.
    */
   async indexGitHubInstallations(accountId: string): Promise<{ written: number; removed: number }> {
     const rows = this.ctx.storage.sql
       .exec<{ id: string; github_installation_id: number }>(
-        "SELECT id, github_installation_id FROM github_installations WHERE state != 'deleted' AND github_installation_id IS NOT NULL ORDER BY created_at, id",
+        "SELECT id, github_installation_id FROM github_installations WHERE holder = 'org' AND state != 'deleted' AND github_installation_id IS NOT NULL ORDER BY created_at, id",
       )
       .toArray();
     // One installation, one row: the first bound (duplicates are merged on bind, but rows from before may remain).
@@ -3356,13 +3366,28 @@ export class AccountDurableObject extends DurableObject<Env> {
     }
   }
 
-  listGitHubInstallations(): GitHubInstallation[] {
-    return this.ctx.storage.sql
-      .exec<GitHubInstallationRow>(
-        "SELECT * FROM github_installations ORDER BY account_login, id",
-      )
-      .toArray()
-      .map(gitHubInstallationFromRow);
+  /**
+   * The installations that act for the organization, or for the published `bot` (design 034 section 2): in a GitHub
+   * account where the bot has an App of its own, that one alone, whatever its state, and elsewhere the organization's.
+   * So a bot whose App stopped working is refused there, and never acts as another App unasked.
+   */
+  listGitHubInstallations(bot?: string): GitHubInstallation[] {
+    const heldBy = (holder: string) =>
+      this.ctx.storage.sql
+        .exec<GitHubInstallationRow>(
+          "SELECT * FROM github_installations WHERE holder = ? ORDER BY account_login, id",
+          holder,
+        )
+        .toArray();
+    const own = bot === undefined ? [] : heldBy(`bot:${bot}`);
+    // An organization's row from before account ids were kept has only the login to go by.
+    const taken = (row: GitHubInstallationRow) =>
+      own.some((o) =>
+        row.github_account_id === null
+          ? row.account_login.toLowerCase() === o.account_login.toLowerCase()
+          : row.github_account_id === o.github_account_id,
+      );
+    return [...own, ...heldBy("org").filter((row) => !taken(row))].map(gitHubInstallationFromRow);
   }
 
   attachGitHub(input: {
@@ -3373,7 +3398,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     if (!this.getProject(input.projectId)) return false;
     const installation = this.ctx.storage.sql
       .exec<GitHubInstallationRow>(
-        "SELECT * FROM github_installations WHERE id = ? AND state = 'active'",
+        "SELECT * FROM github_installations WHERE id = ? AND holder = 'org' AND state = 'active'",
         input.installationId,
       )
       .toArray()[0];
@@ -3548,10 +3573,11 @@ export class AccountDurableObject extends DurableObject<Env> {
     }
   }
 
+  /** One of the organization's. */
   getGitHubInstallation(installationId: string): GitHubInstallation | null {
     const row = this.ctx.storage.sql
       .exec<GitHubInstallationRow>(
-        "SELECT * FROM github_installations WHERE id = ?",
+        "SELECT * FROM github_installations WHERE id = ? AND holder = 'org'",
         installationId,
       )
       .toArray()[0];

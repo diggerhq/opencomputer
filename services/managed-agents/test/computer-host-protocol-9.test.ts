@@ -461,7 +461,7 @@ describe("a host at protocol 9", () => {
     await inside(stub, (instance) => {
       const listed = [[1, "acme/web"], [2, "acme/api"]].map(([id, fullName]) => ({ installationId: "gh", id, fullName }));
       instance.put("repositories", JSON.stringify(listed));
-      instance.refreshRepositories = async () => listed;
+      instance.repositories.refresh = async () => listed;
     });
     const { heard } = await host(org, 9, { features: ["published-bots"] });
     await heard("welcome");
@@ -589,14 +589,40 @@ describe("a host at protocol 9", () => {
       const all = [];
       for (const outcome of outcomes) {
         instance.put("repositories", JSON.stringify([{ installationId: "gh_1", id: 1, fullName: "acme/web" }, { installationId: "gh_2", id: 2, fullName: "gone/api" }]));
-        instance.account = () => ({ mintGitHubInstallationToken: async () => outcome });
+        instance.account = () => ({
+          listGitHubInstallations: async () => [{ id: "gh_1", accountLogin: "acme", state: "active" }],
+          mintGitHubInstallationToken: async () => outcome,
+        });
         // Only what GitHub answered: a repository is given to a bot by this.
-        const answered = await instance.refreshRepositories([{ id: "gh_1", accountLogin: "acme" }]);
+        const answered = await instance.repositories.refresh();
         all.push([answered.length, JSON.parse(instance.setting("repositories")).map((repository: { id: number }) => repository.id)]);
       }
       return all;
     });
     expect(kept).toEqual([[0, [1]], [0, [1]], [0, []]]);
+  });
+
+  // Design 034 section 2. The organization's list must never lose, or gain, what only one bot's App reaches.
+  it("keeps a list for a bot with a GitHub App of its own, though it is suspended, and the organization's for every other", async () => {
+    const { stub } = await computer("nine-own-listing");
+    const lists = await inside(stub, async (instance) => {
+      const shared = [{ installationId: "gh_1", id: 1, fullName: "acme/web" }];
+      instance.put("repositories", JSON.stringify(shared));
+      let own = true;
+      instance.account = () => ({
+        listGitHubInstallations: async (bot?: string) => [own && bot === "cs_a" ? { id: "gh_2", accountLogin: "acme", state: "suspended", own } : { id: "gh_1", accountLogin: "acme", state: "active" }],
+        mintGitHubInstallationToken: async () => ({ outcome: "app_not_configured" }),
+      });
+      const listed = () => ["cs_a", "cs_b", undefined].map((bot) => instance.repositories.listed(bot).length);
+      const seen = [listed()];
+      for (const [bot, has] of [["cs_a", true], ["cs_b", true], ["cs_a", false]] as const) {
+        own = has;
+        await instance.repositories.refresh(bot);
+        seen.push(listed());
+      }
+      return seen;
+    });
+    expect(lists).toEqual([[1, 1, 1], [0, 1, 1], [0, 1, 1], [1, 1, 1]]);
   });
 
   // The host drops a frame whose list is older than one it has seen, and refuses two lists under one revision.

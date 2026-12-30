@@ -314,7 +314,8 @@ export type PublicComputerState = "provisioning" | "ready" | "parked" | "waking"
 
 /** What the edge's AccountDurableObject offers the computer. The self-hosted gateway's stand-in (selfhost/account.ts) implements it. */
 export interface AccountStub {
-  listGitHubInstallations(): Promise<GitHubInstallation[]>;
+  /** Those that act for a published bot; the organization's when none is named. */
+  listGitHubInstallations(bot?: string): Promise<GitHubInstallation[]>;
   mintGitHubInstallationToken(input: {
     installationId: string;
     permissions?: Record<string, "read" | "write">;
