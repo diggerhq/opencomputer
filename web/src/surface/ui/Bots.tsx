@@ -8,7 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useHome, useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { isUnfinished, whyNot } from '../store/bot-calls'
+import { isUnfinished } from '../store/bot-calls'
 import { asksOf, botsByActivity, looksAfter, type ThreadView } from '../store/views'
 import { LIST } from './home-row'
 import { I } from './icons'
@@ -17,7 +17,7 @@ import { NewBot } from './NewBot'
 import { IN, MEASURE, PLACE } from './pane-classes'
 import { PlaceHead } from './PlaceHead'
 import { usePeople } from './publish/people'
-import { sentence } from './publish/publish-form'
+import { A_BOT } from './start-thread'
 
 // Bots (design 033 3): the person's own, from the feed, and the published ones of others they may talk to, which the
 // feed has no rows of and the server lists as cards. A row opens the bot's chat.
@@ -40,14 +40,16 @@ export function Bots() {
   const theirs = cards.data?.filter((c) => c.maker.id !== me) ?? []
   const inSlack = new Set(cards.data?.filter((c) => c.slack).map((c) => c.id))
   const loading = !synced || (!own.length && cards.isPending)
+  const none = !loading && !own.length && !theirs.length && !cards.isError
+  const make = (
+    <Button variant="outline" size={phone ? 'default' : 'sm'} onClick={() => setMaking(true)}>
+      {I.plus}New bot
+    </Button>
+  )
   return (
     <div className={cn(IN, 'animate-in fade-in-0 duration-200 phone:animate-none')} data-pane="bots">
       <div className={cn(!phone && MEASURE, PLACE, 'gap-6')}>
-        <PlaceHead title="Bots">
-          <Button variant="outline" size={phone ? 'default' : 'sm'} onClick={() => setMaking(true)}>
-            {I.plus}New bot
-          </Button>
-        </PlaceHead>
+        <PlaceHead title="Bots">{!loading && !none && make}</PlaceHead>
         {loading ? (
           <Loading />
         ) : (
@@ -68,16 +70,17 @@ export function Bots() {
             )}
             {cards.isError && (
               <div className="flex items-center justify-between gap-3 px-3.5" role="alert">
-                <p className="text-muted-foreground text-sm text-pretty">Could not list your team’s bots. {sentence(whyNot(cards.error))}</p>
+                <p className="text-muted-foreground text-sm text-pretty">Could not list your team’s bots.</p>
                 <Button size="sm" variant="outline" className="flex-none" onClick={() => void cards.refetch()}>
                   Try again
                 </Button>
               </div>
             )}
-            {!own.length && !theirs.length && !cards.isError && (
-              <p className="text-muted-foreground px-3.5 text-sm text-pretty">
-                A bot keeps going between your messages: it remembers, checks in and does work on its own.
-              </p>
+            {none && (
+              <div className="flex flex-col items-start gap-3 px-3.5">
+                <p className="text-muted-foreground text-sm">{A_BOT}</p>
+                {make}
+              </div>
             )}
           </>
         )}
@@ -109,11 +112,15 @@ const Theirs = ({ card }: { card: BotCard }) => (
 function whoFor(t: ThreadView, about: Bot | undefined, org: string | undefined): string | null {
   if (!t.session.published) return 'Only you'
   if (!about) return null
-  if (isUnfinished(about)) return 'Not published yet'
+  if (isUnfinished(about)) return 'Not finished'
   if (about.audience === 'org') return `Everyone at ${org ?? 'your organization'}`
   const n = about.audience?.people.length ?? 0
   return n ? `${n} ${n === 1 ? 'person' : 'people'}` : 'Only you'
 }
+
+// Focused as it is hovered, with the ring inside, so that it does not cross the lines between rows.
+const ROW =
+  'hover:bg-row-hover focus-visible:bg-row-hover focus-visible:-outline-offset-1 flex w-full items-center gap-3 rounded-md px-3.5 py-2.5 text-left'
 
 // On a phone who it is for leads the summary's line, so a row is two lines at any width.
 function Line({ id, name, summary, says, asks = 0, slack }: { id: string; name: string; summary: string | null; says: string | null; asks?: number; slack: boolean }) {
@@ -131,16 +138,18 @@ function Line({ id, name, summary, says, asks = 0, slack }: { id: string; name: 
   )
   const under = (phone ? [says, summary] : [summary]).filter(Boolean).join(' · ')
   return (
-    <Pressable className="hover:bg-row-hover flex w-full items-center gap-3 px-3.5 py-2.5 text-left" data-bot={id} onClick={() => surface.openThread(id)}>
-      <Monogram name={name} />
-      <span className="flex min-h-10 min-w-0 flex-1 flex-col justify-center">
-        <span className="truncate text-sm font-medium">{name}</span>
-        {under && <span className="text-muted-foreground text-meta truncate">{under}</span>}
-      </span>
-      {waits}
-      {mark}
-      {!phone && says && <span className="text-muted-foreground text-meta max-w-48 flex-none truncate">{says}</span>}
-    </Pressable>
+    <div>
+      <Pressable className={ROW} data-bot={id} onClick={() => surface.openThread(id)}>
+        <Monogram name={name} />
+        <span className="flex min-h-10 min-w-0 flex-1 flex-col justify-center">
+          <span className="truncate text-sm font-medium">{name}</span>
+          {under && <span className="text-muted-foreground text-meta truncate">{under}</span>}
+        </span>
+        {waits}
+        {mark}
+        {!phone && says && <span className="text-muted-foreground text-meta max-w-48 flex-none truncate">{says}</span>}
+      </Pressable>
+    </div>
   )
 }
 

@@ -25,6 +25,7 @@ import { keepItem, markDone, mayPin } from './thread-acts'
 import { useConfirm } from './use-confirm'
 import { MenuItems, type MenuItem } from './MenuButton'
 import { NewBot } from './NewBot'
+import { A_BOT } from './start-thread'
 
 // S1, design 026 4.1: the list. Bots, then Threads (things and loose threads together, a
 // thing's mark a square), then the Earlier and Done folds, each in `position` order, drawn as one virtual list so a long Earlier
@@ -334,7 +335,7 @@ function RowMenu() {
 // A top-level thread: its mark, its name, and one line of where it is. A thing
 // with threads under it has a chevron that shows them.
 // One bot, two names: the one it was published from says which it is.
-const useRowName = (t: ThreadView): string => useS((s) => (!t.bot ? t.title : isUnfinished(s.bots[t.id]) ? `${t.title} · not finished` : publishedAs(s.bots, t.id) ? `${t.title} · private` : t.title))
+const useRowName = (t: ThreadView): string => useS((s) => (!t.bot ? t.title : isUnfinished(s.bots[t.id]) ? `${t.title} · not finished` : publishedAs(s.bots, t.id) ? `${t.title} · only you` : t.title))
 
 function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: boolean; dim?: boolean }) {
   const surface = useSurface()
@@ -562,7 +563,7 @@ function BotsLabel({ none }: { none: boolean }) {
   return (
     <>
       {label}
-      <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">A bot looks after something for you.</p>
+      <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">{A_BOT}</p>
     </>
   )
 }
