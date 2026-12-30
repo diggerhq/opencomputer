@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useStore } from 'zustand'
 import type { HighlightRow, ScheduleRow, derive } from '@opencomputer/sdk/computer'
 import { highlightsOf } from './store/passage'
@@ -76,6 +77,14 @@ export function useRefused(sid: string): Refused[] {
 
 // A session's conversation, watched while something shows it, with what was done to the thread
 // (renamed, moved, marked done) as lines where it happened.
+// The rows' names with the organization's members added, a teammate who owns no thread one can see included.
+function withMembers(names: Map<string, string>, members?: readonly { id: string; name: string }[]): ReadonlyMap<string, string> {
+  if (!members?.length) return names
+  const all = new Map(names)
+  for (const m of members) if (m.name && !all.has(m.id)) all.set(m.id, m.name)
+  return all
+}
+
 export function useConversation(sid: string | null): Conversation {
   const surface = useSurface()
   useEffect(() => (sid ? surface.watch(sid) : undefined), [surface, sid])
@@ -89,6 +98,8 @@ export function useConversation(sid: string | null): Conversation {
   const hasEarlier = convo?.hasEarlier ?? false
   const events = (loaded && convo?.events) || NO_EVENTS
   const open = convo?.open ?? null
+  // The organization's members name who wrote each app message; the rows' owners fill in where they cannot be read.
+  const members = useQuery({ queryKey: ['surface', 'people'], queryFn: () => surface.host.people?.() ?? null, staleTime: 60_000, retry: false }).data?.members
   const items = useMemo(() => {
     if (!sid) return []
     const rows = surface.get().rows
@@ -99,7 +110,7 @@ export function useConversation(sid: string | null): Conversation {
       thread: (id) => rows.session.get(id)?.title ?? 'A thread',
       me: `user:${surface.me}`,
     })
-    const base = buildTranscript(events, surface.me, open, answeredWords([...needs.values()].filter((n) => n.sessionId === sid)), namesOf(rows))
+    const base = buildTranscript(events, surface.me, open, answeredWords([...needs.values()].filter((n) => n.sessionId === sid)), withMembers(namesOf(rows), members))
     const held = lines.filter((i) => loaded && (!from || i.at >= from))
     // A refused message is history, placed by when it was sent: pinned at the end, the agent's later
     // replies would be drawn above it. Only what still waits stays at the end.
@@ -114,7 +125,7 @@ export function useConversation(sid: string | null): Conversation {
     const placed = [...held, ...sent.placed.filter((i) => loaded && (!from || i.at >= from)), ...outbox.filter((i) => isRefused(i) && (!from || i.at >= from))]
     const merged = placed.length ? [...base, ...placed].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : base
     return [...merged, ...sent.held, ...waiting]
-  }, [surface, sid, events, loaded, hasEarlier, open, pending, attachments, session?.inbox, ops, needs])
+  }, [surface, sid, events, loaded, hasEarlier, open, pending, attachments, session?.inbox, ops, needs, members])
   return {
     items,
     loaded,
