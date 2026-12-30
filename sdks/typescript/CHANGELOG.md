@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: a published bot's own Slack app.
+  `client.bots.slack` reads, adds and removes it (`BotSlack`,
+  `BotSlackFailure`, `BotSlackLeft`).
 - `@opencomputer/sdk/computer`: a published bot can hold secrets of its own.
   `BotGrant.kind` can be `secret`. `client.bots.grants` puts one by name with
   its `value` (`file` for one a tool reads as a file) and takes it away; no

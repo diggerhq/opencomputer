@@ -1,11 +1,12 @@
-import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotUse, Conversation, PublishBotBody, Row, SessionRow } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, Conversation, PublishBotBody, Row, SessionRow } from '@opencomputer/sdk/computer'
 
 // What the demo host answers about publishing a bot (`?fake=bot`), and about one that is published
 // (`?fake=published`; design 031 7). In the address: `uses=many` for a bot that has used forty things,
 // `publish=refused|admin|moved|already|half` for a Publish that is refused, as the publish route does; `half` leaves the bot unfinished;
 // `ended=no` for a repository lowered or taken off whose token GitHub did not confirm ended;
 // `ask=stale|tools|schedule` for a yes that is refused, an ask for a connector, and a schedule of the bot's that was paused;
-// `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in.
+// `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in;
+// `app=` and a state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to.
 
 const ME = 'usr_igor'
 const PRIVATE = 'cs_demo0releases00'
@@ -19,7 +20,7 @@ const DAY = 24 * HOUR
 
 const NAMES = ['Igor Novak', 'Dana Okafor', 'Priya Nair', 'Tom Becker', 'Mei Tanaka', 'Luis Ortega', 'Anna Lindqvist', 'Samir Haddad', 'Julia Weiss', 'Owen Clarke', 'Fatima Zahra', 'Pavel Dvorak', 'Grace Kim', 'Noah Fischer', 'Ines Moreau', 'Kofi Mensah', 'Sara Rossi', 'Ben Whitaker', 'Yuki Mori', 'Elif Demir', 'Marcus Webb', 'Chloe Martin', 'Arjun Mehta', 'Hanna Virtanen', 'Diego Santos', 'Leila Farah', 'Peter Novotny', 'Amara Obi', 'Jonas Berg', 'Nina Petrova', 'Felix Braun', 'Rosa Delgado', 'Ethan Cole', 'Maja Kowalska', 'Omar Said', 'Lucy Hart', 'Viktor Horvat', 'Emma Dubois', 'Ravi Patel', 'Tessa Vos', 'Hugo Silva', 'Alice Moretti']
 const idOf = (name: string) => `usr_${name.split(' ')[0].toLowerCase()}`
-export const demoPeople = { org: 'Acme', members: NAMES.map((name) => ({ id: idOf(name), name })) }
+export const demoPeople = { org: 'Acme', admin: true, members: NAMES.map((name) => ({ id: idOf(name), name })) }
 
 export const DOC = `# Releases
 
@@ -46,6 +47,28 @@ Drafts the release notes each Thursday from what merged, and asks before it tags
 - 3.10 went out on 11 December.
 - 3.11 is drafted: 23 commits, two of them fixes people asked for.
 `
+
+const TEAM = { id: 'T0ACME', name: 'Acme' }
+const SAID: Partial<Record<NonNullable<BotSlack['failure']>['code'], string>> = {
+  app_limit_reached: "Acme's Slack already has ten apps, the most a free Slack allows. Remove one there, or upgrade Slack.",
+  token_expired: "That token has expired. Slack's last twelve hours: make a new one there and paste it.",
+  not_allowed: "Nobody clicked Allow for Releases. Open Slack's page again. If it says an admin has to approve the app, ask one of Acme's Slack, then click Allow.",
+  removed_from_slack: "Someone removed Releases from Acme's Slack. Its Slack chats stay readable here.",
+}
+/** A bot's Slack app by the name the address gives it: a state, or why it failed. */
+function slackOf(is: string): BotSlack {
+  const code = is as keyof typeof SAID
+  const state = (SAID[code] ? (code === 'not_allowed' ? 'awaiting_consent' : 'failed') : is) as BotSlack['state']
+  if (is === 'unconnected') return { state: 'none' }
+  if (state === 'none') return { state, team: TEAM }
+  const click = state === 'awaiting_consent' || state === 'awaiting_approval' || code === 'removed_from_slack'
+  return {
+    attempt: 'bsa_demo', state, team: TEAM,
+    ...(click ? { installUrl: 'https://slack.com/oauth/v2/authorize' } : {}),
+    ...(SAID[code] ? { failure: { code, message: SAID[code] } } : {}),
+    ...(click || state === 'active' ? { app: { id: 'A0DEMO', name: 'Releases', ...(state === 'active' ? { url: 'https://slack.com/app_redirect?app=A0DEMO' } : {}) } } : {}),
+  }
+}
 
 type Heard = { status: number; body: unknown; rows?: Row[]; gone?: { kind: Row['kind']; id: string }[] }
 
@@ -83,11 +106,12 @@ export function demoPublish(o: {
     [DANAS, card(DANAS, 'Releases', { state: 'published', audience: 'org', maker: 'usr_dana' })],
   ])
   let grants: BotGrant[] = []
+  let slack = slackOf(asked.get('app') ?? 'none')
   let rev = 1
   const chats: Conversation[] = []
   const rows: Row[] = []
   const given = (g: Pick<BotGrant, 'kind' | 'id'> & { rights?: BotGrant['rights'] }): BotGrant => ({ kind: g.kind, id: g.id, rights: g.kind === 'repository' ? (g.rights ?? 'read') : 'use', label: labels.get(`${g.kind}:${g.id}`) ?? g.id, name: (labels.get(`${g.kind}:${g.id}`) ?? g.id).split(/ as | · /)[0], available: true, addedBy: ME, addedAt: iso(Date.now()) })
-  const chat = (bot: string, sessionId: string, who: string, last: number | null): Conversation => ({ key: `user:${who}`, botId: bot, sessionId, status: 'idle', needs: [], createdAt: iso(now - 2 * DAY), lastMessageAt: last === null ? null : iso(last) })
+  const chat = (bot: string, sessionId: string, key: string, last: number | null): Conversation => ({ key, botId: bot, sessionId, status: 'idle', needs: [], createdAt: iso(now - 2 * DAY), lastMessageAt: last === null ? null : iso(last) })
   const doc = (id: string, text: string, version: number): Row => ({ kind: 'doc', id, version, trackId: id, sessionId: id, rev: 4, text, spans: [] })
 
   function make(body: PublishBotBody, version: number, state: 'published' | 'publishing' = 'published'): Row[] {
@@ -97,7 +121,7 @@ export function demoPublish(o: {
     grants = body.grants.map(given)
     o.logs[PUBLISHED] = []
     o.logs[OWN_CHAT] = []
-    chats.push(chat(PUBLISHED, OWN_CHAT, ME, null))
+    chats.push(chat(PUBLISHED, OWN_CHAT, `user:${ME}`, null))
     const at = { version, createdAt: iso(Date.now()), lastActiveAt: iso(Date.now()) }
     return [
       o.thread(PUBLISHED, 'Releases', [], { ...at, bot: true, published: true, botFromSeq: null, page: { summary: bot.summary!, at: iso(now), replies: [], hiddenAt: null } }),
@@ -112,16 +136,22 @@ export function demoPublish(o: {
   if (o.published) {
     rows.push(...make({ doc: DOC, docRev: 4, audience: 'org', grants: [{ kind: 'repository', id: '101', rights: 'read' }] }, rows.length || 1))
     grants[0].addedAt = iso(now - 9 * DAY)
+    const inSlack = asked.get('app') === 'active' ? [
+      { who: 'usr_tom', key: 'slack:T0DEMO:D0TOM', at: now - 40 * 60_000, q: 'Did 3.11 go out?', a: 'Not yet. It is tagged on Thursday.' },
+      { who: 'usr_mei', key: 'slack:T0DEMO:C0RELEASES:1.1', at: now - 2 * HOUR, q: 'Who fixed the export bug?', a: 'Dana, in a change merged on Monday.' },
+    ] : []
     ;[
+      ...inSlack,
       { who: 'usr_priya', at: now - 10 * 60_000, q: 'Is the billing fix in 3.11?', a: 'I can’t see `acme/billing`, so I can’t say yet. I’ve asked Igor whether I may read it.' },
       { who: 'usr_tom', at: now - 3 * HOUR, q: 'What goes out on Thursday?', a: '3.11: 23 commits, two of them fixes people asked for. The notes are drafted.' },
       { who: 'usr_mei', at: now - DAY, q: 'What changed in 3.10?', a: 'Search got faster, and exports now carry their time zone.' },
-    ].forEach(({ who, at, q, a }, i) => {
-      const id = `cs_demo0relschat0${i}`
+    ].forEach(({ who, at, q, a, ...more }: { who: string; at: number; q: string; a: string; key?: string }, i) => {
+      const key = more.key ?? `user:${who}`
+      const id = `cs_demo0relschat0${more.key ? `s${i}` : i - inSlack.length}`
       const events = o.log(id, [{ by: 'me', input: q, answer: a, at }])
       o.logs[id] = events.map((e) => (e.type === 'message.received' ? ({ ...e, actor: { id: who, name: demoPeople.members.find((m) => m.id === who)!.name, via: 'app', client: null } }) : e))
-      rows.push(o.thread(id, 'Releases', events, { parentSession: PUBLISHED, conversation: `user:${who}`, lastText: a.replace(/`/g, '') }))
-      chats.push(chat(PUBLISHED, id, who, at))
+      rows.push(o.thread(id, 'Releases', events, { parentSession: PUBLISHED, conversation: key, holder: key.includes(':C0') ? null : who, lastText: a.replace(/`/g, '') }))
+      chats.push(chat(PUBLISHED, id, key, at))
     })
     open = true
     labels.set('repository:103', 'acme/billing')
@@ -213,11 +243,11 @@ export function demoPublish(o: {
     if (part === 'uses') return ok({ uses: id === PRIVATE ? uses : [], nextCursor: null, observedSince: iso(now - 8 * DAY) })
     if (part === 'conversations' && method === 'GET' && !a) return ok({ conversations: id === PUBLISHED ? [...chats].sort((x, y) => (y.lastMessageAt ?? '').localeCompare(x.lastMessageAt ?? '')) : [], nextCursor: null })
     if (part === 'conversations' && method === 'GET' && a === 'me')
-      return id === DANAS && o.logs[DANAS_CHAT] ? ok(chat(DANAS, DANAS_CHAT, ME, now - 2 * DAY)) : refuse(404, 'conversation_not_found', 'You have not talked to it yet.')
+      return id === DANAS && o.logs[DANAS_CHAT] ? ok(chat(DANAS, DANAS_CHAT, `user:${ME}`, now - 2 * DAY)) : refuse(404, 'conversation_not_found', 'You have not talked to it yet.')
     if (part === 'conversations' && method === 'PUT' && id === DANAS) {
       if (asked.get('access') === 'removed') return refuse(409, 'refused', 'You can no longer write to this bot. What was said here stays yours to read.', { reason: 'not_in_audience' })
       o.logs[DANAS_CHAT] ??= []
-      return ok(chat(DANAS, DANAS_CHAT, ME, null))
+      return ok(chat(DANAS, DANAS_CHAT, `user:${ME}`, null))
     }
     if (part === 'grants' && id === PUBLISHED) {
       if (method !== 'GET' && Number(body.rev ?? url.searchParams.get('rev')) !== rev) return refuse(409, 'conflict', 'What it can use changed meanwhile.')
@@ -231,6 +261,18 @@ export function demoPublish(o: {
         ...(method !== 'GET' && a === 'repository' && body.rights !== 'write' && asked.get('ended') === 'no' ? ["GitHub did not confirm that the bot's token for this repository has ended. It may work until it expires, within an hour."] : []),
       ].join(' ')
       return ok({ grants, rev, ...(notice ? { notice } : {}) }, closes ? answered(rows.find((r) => r.id === need), next(), 0) : [])
+    }
+    if (part === 'slack') {
+      if (method === 'POST') {
+        if (!/^xoxe\.xox[bp]-[\w-]+$/.test(String(body.configurationToken))) return refuse(400, 'invalid_request', 'configurationToken is not valid.', { field: 'configurationToken' })
+        slack = slackOf(asked.get('made') ?? 'awaiting_consent')
+        return { status: 201, body: slack }
+      }
+      if (method === 'DELETE') {
+        slack = slackOf('none')
+        return { status: 204, body: null }
+      }
+      return ok(slack)
     }
     if (part === 'publish' && method === 'POST') {
       const to = body as unknown as PublishBotBody

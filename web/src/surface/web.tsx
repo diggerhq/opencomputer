@@ -38,7 +38,9 @@ const FAKE_ALLOWED = import.meta.env.DEV || import.meta.env.VITE_PREVIEW === '1'
 async function people(user: AuthUser) {
   try {
     const members = await getOrgMembers()
+    const role = members.find((m) => m.id === user.id || m.email === user.email)?.role
     return {
+      admin: role === 'owner' || role === 'admin',
       org: user.orgs?.find((o) => o.isActive)?.name ?? 'your organization',
       members: members.flatMap((m) => (m.memberId ? [{ id: m.memberId, name: m.name || m.email }] : [])),
     }

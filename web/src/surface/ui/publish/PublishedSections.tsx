@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import type { BotAudience, BotGrant } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
+import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { listed } from '@/managed-agents/connectors/accounts'
 import { useS, useSurface } from '../../hooks'
@@ -17,6 +18,8 @@ import { useConfirm } from '../use-confirm'
 import { AddAccount } from './AddAccount'
 import { RepositoryMenu } from './RepositoryMenu'
 import { AudienceDialog } from './AudienceDialog'
+import { BotLine, Note } from './BotLine'
+import { InSlack } from './InSlack'
 import { iconOf } from './grant-icon'
 import { usePeople, type People } from './people'
 import { keyOf, rightsLine } from './publish-form'
@@ -29,50 +32,23 @@ const AT_LABEL = 'absolute right-1 bottom-0.5'
 const NAMED = 3
 const CHATS = 5
 
-/** One line of these sections: what it is, and a line under it. */
-export function BotLine({
-  icon,
-  title,
-  end,
-  asked = false,
-  children,
-}: {
-  icon: ReactNode
-  title: string
-  /** What can be done with it. */
-  end?: ReactNode
-  /** It waits for the reader. */
-  asked?: boolean
-  children?: ReactNode
-}) {
-  return (
-    <div
-      className={cn(
-        'group/line phone:min-h-11 flex min-h-8 min-w-0 items-center gap-2 rounded-md px-2 py-1 text-sm',
-        asked && 'bg-status-pending-bg dark:bg-status-pending/25',
-      )}
-    >
-      <span className="text-muted-foreground flex-none">{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate" title={title}>
-          {title}
-        </span>
-        {children ? (
-          <span className="text-muted-foreground block text-xs text-pretty">
-            {children}
-          </span>
-        ) : null}
-      </span>
-      {end}
-    </div>
-  )
-}
-
 /** A name for a member: one who left is no longer listed, and none is until the list is read. */
 const nameOf = (people: People | null, id: string) =>
   people
     ? (people.members.find((m) => m.id === id)?.name ?? 'Someone who left')
     : 'A teammate'
+
+/** Whose a chat is, by its key. A direct message in Slack goes by its person once its row says who that is; a thread there has several. */
+function chatOf(
+  key: string,
+  holder: string | null | undefined,
+  people: People | null,
+) {
+  const [, channel] = /^slack:[^:]+:([^:]+)/.exec(key) ?? []
+  if (!channel) return nameOf(people, key.replace(/^user:/, ''))
+  if (!channel.startsWith('D')) return 'Thread in Slack'
+  return holder ? nameOf(people, holder) : 'Direct message in Slack'
+}
 
 function whoLine(audience: BotAudience | null, people: People | null) {
   if (audience === 'org' || !audience)
@@ -260,7 +236,18 @@ export function PublishedSections({ bot }: { bot: ThreadView }) {
           </div>
         ) : null}
       </Section>
-      {half ? null : <Chats bot={bot.id} people={people} />}
+      {half ? null : (
+        <>
+          <InSlack
+            bot={bot.id}
+            name={bot.title}
+            org={people?.org}
+            open={open}
+            owner
+          />
+          <Chats bot={bot.id} people={people} />
+        </>
+      )}
       {from ? (
         <Section title="Made from">
           <Pressable
@@ -313,7 +300,8 @@ function Chats({ bot, people }: { bot: string; people: People | null }) {
   return (
     <Section title="Chats">
       {shown.map((c) => {
-        const line = sessions.get(c.sessionId)?.lastText
+        const row = sessions.get(c.sessionId)
+        const line = row?.lastText
         return (
           <Pressable
             key={c.sessionId}
@@ -321,10 +309,16 @@ function Chats({ bot, people }: { bot: string; people: People | null }) {
             className={SIDE_ROW}
             onClick={() => surface.openThread(c.sessionId)}
           >
-            <span className="text-muted-foreground flex-none">{I.chat}</span>
+            <span className="text-muted-foreground flex-none">
+              {c.key.startsWith('slack:') ? (
+                <SlackMark className="size-3.5" />
+              ) : (
+                I.chat
+              )}
+            </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate">
-                {nameOf(people, c.key.replace(/^user:/, ''))}
+                {chatOf(c.key, row?.holder, people)}
               </span>
               <span className="text-muted-foreground flex text-xs">
                 {line ? <span className="truncate">{line}</span> : null}
@@ -360,25 +354,5 @@ function Chats({ bot, people }: { bot: string; people: People | null }) {
         </Note>
       ) : null}
     </Section>
-  )
-}
-
-function Note({
-  alert = false,
-  children,
-}: {
-  alert?: boolean
-  children: ReactNode
-}) {
-  return (
-    <p
-      role={alert ? 'alert' : undefined}
-      className={cn(
-        'px-2 py-1 text-xs text-pretty',
-        alert ? 'text-destructive' : 'text-muted-foreground',
-      )}
-    >
-      {children}
-    </p>
   )
 }

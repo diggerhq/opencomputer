@@ -220,6 +220,42 @@ export interface BotUse {
   suggested: boolean;
 }
 
+export type BotSlackState = "none" | "creating" | "unknown" | "awaiting_consent" | "awaiting_approval" | "active" | "failed";
+
+/**
+ * Why an app is not made, not installed or no longer in Slack: a code, and the same in a person's words. Beside
+ * `awaiting_consent` it is why the last click on Allow did not do it; another click may.
+ */
+export interface BotSlackFailure {
+  code:
+    | "app_limit_reached" | "token_expired" | "token_not_accepted" | "rate_limited" | "name_not_accepted" | "address_not_accepted" | "app_not_accepted"
+    | "not_allowed" | "not_completed" | "permissions_missing" | "whole_enterprise" | "other_workspace"
+    | "removed_from_slack" | "workspace_changed";
+  message: string;
+}
+
+/** A published bot's own Slack app. */
+export interface BotSlack {
+  attempt?: string;
+  /** `unknown`: Slack did not answer, so the app may be there. No other is made until the attempt is removed. */
+  state: BotSlackState;
+  /** When it came to this state. */
+  since?: string;
+  /** To the bot's owner, while a click in Slack is wanted: where Allow is. For an hour, and for one click; each read gives a new one. */
+  installUrl?: string;
+  failure?: BotSlackFailure;
+  /** The organization's Slack workspace, where the app's token has to be from. Absent: none is connected, and no app can be made. */
+  team?: { id: string; name: string };
+  /** `name`: what Slack shows, which holds 35 characters. `url`: opens the app in Slack, once it is there. */
+  app?: { id: string; name: string; url?: string };
+}
+
+/** An app taken off here that Slack would not let us take out there: `message` says what its owner does. */
+export interface BotSlackLeft {
+  app: { id: string; name: string };
+  message: string;
+}
+
 /** A bot's name and settings. A `metadata` key set to null is taken away. */
 export interface BotSettings {
   name?: string;
@@ -310,6 +346,17 @@ export interface BotsClient {
     put(bot: string, entry: Pick<BotGrant, "kind" | "id">, body: { rev: number; tools?: { name: string; digest: string }[]; rights?: BotGrant["rights"]; value?: string; file?: boolean }, o?: WriteOptions): Promise<BotGrants>;
     /** Taken away at once. `notice` says what is lost with a repository, and when a token for it may still work. */
     remove(bot: string, entry: Pick<BotGrant, "kind" | "id">, q?: { rev?: number }, o?: WriteOptions): Promise<BotGrants>;
+  };
+  /** A published bot's own Slack app. */
+  slack: {
+    get(bot: string): Promise<BotSlack>;
+    /**
+     * Makes it, unless one is there that is not `failed`: then says how that one stands. `configurationToken`: Slack's app
+     * configuration access token, used once and kept nowhere. An app Slack would not make is `failed`, not an error. For its owner.
+     */
+    add(bot: string, body: { configurationToken: string }, o?: WriteOptions): Promise<BotSlack>;
+    /** Takes it out of Slack, or forgets an attempt. Null when nothing of it is left. For its owner or an organization admin. */
+    remove(bot: string, o?: WriteOptions): Promise<BotSlackLeft | null>;
   };
   /** A published bot, for whoever it talks to: who made it, and what it can use by name. */
   card(bot: string): Promise<BotCard>;
