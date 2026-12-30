@@ -37,6 +37,7 @@ import { Bots } from './ui/Bots'
 import { Scheduled } from './ui/Scheduled'
 import { HomeAndNew } from './ui/HomeAndNew'
 import { ThreadPane } from './ui/ThreadPane'
+import { CallHost } from './voice/CallPanel'
 import { PhoneApp, PhoneFrame } from './phone/PhoneApp'
 import { usePhone } from './phone/use-phone'
 
@@ -204,6 +205,8 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
                 </div>
                 <HomeAndNew />
                 {ready ? <List /> : <div className="flex-1" />}
+                {/* A voice call (design 035) runs here, so it outlives the page it began on. */}
+                {ready && <CallHost />}
                 {!listHidden && (
                   <AppUpdatePill className="mx-3 mb-2 self-start" />
                 )}

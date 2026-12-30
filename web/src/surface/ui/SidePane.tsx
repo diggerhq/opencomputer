@@ -25,7 +25,7 @@ export function SidePane({
   onBack,
   children,
 }: {
-  view: 'device' | 'doc' | 'schedule' | 'sections'
+  view: 'device' | 'doc' | 'schedule' | 'call' | 'sections'
   title: ReactNode
   sheet: boolean
   onBack?: () => void

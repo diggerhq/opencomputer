@@ -27,6 +27,9 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # A voice call (design 035) asks for the microphone; macOS shows this line.
+  extendInfo:
+    NSMicrophoneUsageDescription: OpenComputer uses the microphone when you call a thread.
   # CI notarises Developer ID builds using APPLE_ID,
   # APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID. See README.
   notarize: true

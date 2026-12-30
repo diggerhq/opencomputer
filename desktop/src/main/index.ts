@@ -184,11 +184,18 @@ async function main(): Promise<void> {
       fetch: (input, init) => net.fetch(input as string, init),
     }),
   )
-  // The app asks for no permission through a page: notifications are the
-  // main process's. Copying text is the one thing a page may do.
-  const allowed = (permission: string, origin: string) => permission === 'clipboard-sanitized-write' && origin.startsWith(APP_ORIGIN)
-  ses.setPermissionRequestHandler((wc, permission, cb) => cb(allowed(permission, wc?.getURL() ?? '')))
-  ses.setPermissionCheckHandler((_wc, permission, origin) => allowed(permission, origin))
+  // The app asks for few permissions through a page: notifications are the
+  // main process's. Copying text, and the microphone for a voice call (design
+  // 035 in serverless-agents-ws), are what a page may do; never the camera.
+  const allowed = (permission: string, origin: string) =>
+    (permission === 'clipboard-sanitized-write' || permission === 'media') && origin.startsWith(APP_ORIGIN)
+  ses.setPermissionRequestHandler((wc, permission, cb, details) => {
+    const types = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
+    const audioOnly = permission !== 'media' || (types.length > 0 && types.every((t) => t === 'audio'))
+    cb(audioOnly && allowed(permission, wc?.getURL() ?? ''))
+  })
+  ses.setPermissionCheckHandler((_wc, permission, origin, details) =>
+    allowed(permission, origin) && (permission !== 'media' || details.mediaType !== 'video'))
 
   // ---- Navigation is fenced (section 24.2), for every web contents there will ever be ----
 

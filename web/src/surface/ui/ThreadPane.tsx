@@ -21,7 +21,8 @@ import { ResultIcon } from './ResultIcon'
 import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
-import { CallPanel } from '../voice/CallPanel'
+import { CallPill, CallView } from '../voice/CallPanel'
+import { startCall, useCall } from '../voice/call-store'
 import { voiceEnabled } from '../voice/live'
 import { SubscriptionNotice } from './SubscriptionNotice'
 import { NewThread } from './NewThread'
@@ -59,6 +60,7 @@ import { agoInWords } from './bot-uses'
 import { deviceOf } from './device-meta'
 import { sideOf } from './side-of'
 import { tellPlaceholder } from './start-thread'
+import { SidePane } from './SidePane'
 import { ThreadSide } from './ThreadSide'
 import { NARROW, ThreadLine, WIDE } from './ThreadLine'
 import { Tray } from './Tray'
@@ -266,7 +268,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
   // The conversation on a voice call (design 035), and whether calls are on in this browser.
-  const [calling, setCalling] = useState<string | null>(null)
+  const calling = useCall()?.sid ?? null
   const [voice] = useState(voiceEnabled)
   const [confirm, dialog] = useConfirm()
   // The question turned to above the box, when several are open (an id, so another thread's never matches).
@@ -539,7 +541,15 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
                   }
             }
             onStop={working ? () => surface.stop(cid) : undefined}
-            onCall={!phone && !lone && voice ? () => setCalling(cid) : undefined}
+            onCall={
+              !phone && !lone && voice
+                ? () => {
+                    startCall(cid)
+                    // The call stands in the side column, so it opens.
+                    if (sideHidden) surface.toggleSide()
+                  }
+                : undefined
+            }
             className={phone ? undefined : cn(COMPOSER, 'mb-0')}
             // A thread from Slack keeps the settings Slack gave it.
             tools={
@@ -558,7 +568,6 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
         </>
       )}
       {/* A phone has these at its head. */}
-      {calling === cid && !phone && <CallPanel thread={talk} onClose={() => setCalling(null)} />}
       {!phone && <ThreadLine thread={thread} working={working} menu={menu} onDone={onDone} onStop={() => surface.stop(cid)} fixed={fixed} />}
     </>
   )
@@ -571,8 +580,9 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
       </div>
     )
 
+  const inCall = calling === cid && !phone && !face
   const pane = (
-    <div className={cn(IN, side && !face && 'flex-1', calling === cid && !phone && 'pr-92')} data-pane="thread" data-highlight={face ? undefined : own ? sid : cid} inert={sheet}>
+    <div className={cn(IN, (side || inCall) && !face && 'flex-1')} data-pane="thread" data-highlight={face ? undefined : own ? sid : cid} inert={sheet}>
       {!face && <HighlightBar sid={own ? sid : cid} />}
       {!face && <PassageMarks sid={own ? sid : cid} />}
       {dialog}
@@ -689,6 +699,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
         )}
         {listHidden && !phone && <NewThread className="phone:h-9" />}
         {/* A phone has it in the menu, and New thread on its home. */}
+        {!phone && voice && <CallPill here={cid} />}
         {!phone && <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />}
       </div>
       )}
@@ -718,11 +729,18 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
       )}
     </div>
   )
-  if (!side || face) return pane
+  if ((!side && !inCall) || face) return pane
   return (
     <div className="flex h-full min-w-0" data-pane-row="thread">
       {pane}
-      <ThreadSide thread={thread} side={side} sheet={sheet} />
+      {/* On a call, the call is the side column (design 035). */}
+      {inCall ? (
+        <SidePane view="call" title="Call" sheet={sheet}>
+          <CallView />
+        </SidePane>
+      ) : (
+        side && <ThreadSide thread={thread} side={side} sheet={sheet} />
+      )}
     </div>
   )
 }
