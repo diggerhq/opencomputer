@@ -37,7 +37,7 @@ import type { Ask, LogSummary, SessionSurface } from "../../api-objects/objects.
 import { DEFAULT_MODE, MODELS, capabilities } from "../../api-objects/capabilities.js";
 import { attachmentsOf } from "../../attachments/store.js";
 import type { ComputerEdgeEnv } from "./config.js";
-import { logBotTurnRefused } from "./admission.js";
+import { logBotTurnRefused } from "../../telemetry/bot-turn-refused.js";
 import type { ComputerKeys } from "./held-for-org/keys/keys.js";
 import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/api-shapes.js";
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";

@@ -320,9 +320,10 @@ const PLAN_TTL_MS = 10 * 60_000;
 export const ADMISSION_FRESH_MS = 60_000;
 export const ADMISSION_MAX_AGE_MS = 10 * 60_000;
 /**
- * How long all of the organization's published bots, not only the one refused, as its credits are one, pass over the platform's models once their provider refused a turn for credits: they run on
- * their owner's plan where it serves. A span, as nothing says when it ends: billing admits throughout (its view of the
- * credits and the key's limit differ). After it, one turn finds out again, and runs again on the plan.
+ * How long published bots pass over the platform's models once their provider refused a turn for credits: they run on
+ * their owner's plan where it serves. All of the organization's bots, not only the one refused, as its credits are one.
+ * A span, as nothing says when it ends: billing admits throughout (its view of the credits and the key's limit differ).
+ * After it, one turn finds out again, and runs again on the plan.
  */
 const PLATFORM_SPENT_MS = 10 * 60_000;
 /** The owed group of the billing notices to Slack: one, so a paywall, its `admitted` and the next go in order. */
