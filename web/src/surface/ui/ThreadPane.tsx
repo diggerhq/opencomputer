@@ -21,6 +21,8 @@ import { ResultIcon } from './ResultIcon'
 import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
+import { CallPanel } from '../voice/CallPanel'
+import { voiceEnabled } from '../voice/live'
 import { SubscriptionNotice } from './SubscriptionNotice'
 import { NewThread } from './NewThread'
 import { HighlightBar } from './HighlightBar'
@@ -263,6 +265,9 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
   const refused = useRefused(cid)
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
+  // The conversation on a voice call (design 035), and whether calls are on in this browser.
+  const [calling, setCalling] = useState<string | null>(null)
+  const [voice] = useState(voiceEnabled)
   const [confirm, dialog] = useConfirm()
   // The question turned to above the box, when several are open (an id, so another thread's never matches).
   const [turned, setTurned] = useState<string | null>(() => (landing(surface.get().arrive, sid) ?? landing(surface.get().arrive, cid))?.need ?? null)
@@ -534,6 +539,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
                   }
             }
             onStop={working ? () => surface.stop(cid) : undefined}
+            onCall={!phone && !lone && voice ? () => setCalling(cid) : undefined}
             className={phone ? undefined : cn(COMPOSER, 'mb-0')}
             // A thread from Slack keeps the settings Slack gave it.
             tools={
@@ -552,6 +558,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
         </>
       )}
       {/* A phone has these at its head. */}
+      {calling === cid && !phone && <CallPanel thread={talk} onClose={() => setCalling(null)} />}
       {!phone && <ThreadLine thread={thread} working={working} menu={menu} onDone={onDone} onStop={() => surface.stop(cid)} fixed={fixed} />}
     </>
   )
@@ -565,7 +572,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
     )
 
   const pane = (
-    <div className={cn(IN, side && !face && 'flex-1')} data-pane="thread" data-highlight={face ? undefined : own ? sid : cid} inert={sheet}>
+    <div className={cn(IN, side && !face && 'flex-1', calling === cid && !phone && 'pr-92')} data-pane="thread" data-highlight={face ? undefined : own ? sid : cid} inert={sheet}>
       {!face && <HighlightBar sid={own ? sid : cid} />}
       {!face && <PassageMarks sid={own ? sid : cid} />}
       {dialog}
