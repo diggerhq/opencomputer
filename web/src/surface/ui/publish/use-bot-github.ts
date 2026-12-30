@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Refused,
@@ -20,6 +20,8 @@ const nextOf = (github: BotGitHub | undefined) =>
 const SOON = 3_000
 // A link to GitHub lasts an hour, and each read gives a new one.
 const LINK = 30 * 60_000
+// As with Slack: by then they are doing something else, and the page asks again when they are back on it.
+const WAIT = 5 * 60_000
 
 export const botGitHubQuery = ({ bots }: Surface, bot: string) => ({
   queryKey: ['surface', 'bot-github', bot],
@@ -34,8 +36,13 @@ export function useBotGitHub(bot: string) {
   const client = useQueryClient()
   const read = botGitHubQuery(surface, bot)
   const key = read.queryKey
-  // They are at GitHub, so the answer may come while this page is in sight.
-  const [away, setAway] = useState(false)
+  // When they went to GitHub: the answer may come while this page is in sight.
+  const [away, setAway] = useState<number | null>(null)
+  useEffect(() => {
+    if (away === null) return
+    const t = setTimeout(() => setAway(null), WAIT)
+    return () => clearTimeout(t)
+  }, [away])
   const [starting, setStarting] = useState(false)
   const [notStarted, setNotStarted] = useState<NotStarted | null>(null)
   const q = useQuery({
@@ -43,7 +50,7 @@ export function useBotGitHub(bot: string) {
     staleTime: 0,
     refetchOnWindowFocus: 'always',
     refetchInterval: ({ state: { data } }) =>
-      nextOf(data) ? (away ? SOON : LINK) : false,
+      nextOf(data) ? (away === null ? LINK : SOON) : false,
   })
   const again = () => client.invalidateQueries({ queryKey: key })
   const now = async (github: BotGitHub) => {
@@ -52,7 +59,7 @@ export function useBotGitHub(bot: string) {
     client.setQueryData(key, github)
   }
   const go = (url: string) => {
-    setAway(true)
+    setAway(Date.now())
     surface.openExternal(url)
   }
   return {
@@ -86,7 +93,7 @@ export function useBotGitHub(bot: string) {
     async remove(): Promise<
       BotGitHubLeft | { removed: false; message: string }
     > {
-      setAway(false)
+      setAway(null)
       setNotStarted(null)
       try {
         const left = await bots.github.remove(bot)
