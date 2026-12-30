@@ -395,7 +395,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private readonly secrets: SecretsStore;
   private readonly botRepos: BotRepositories;
   private readonly botTokens: BotTokens;
-  private readonly grantsOfBots: BotGrants;
+  private readonly botGrantLists: BotGrants;
   private readonly publishedBots: PublishedBots;
   /**
    * Work 097, 6b: subscription routing behind one seam (model-access.ts).
@@ -658,7 +658,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       granted: (sessionKey, service) => this.send({ t: "connection-granted", sessionKey, service }),
     });
-    this.grantsOfBots = new BotGrants({
+    this.botGrantLists = new BotGrants({
       account: () => this.account(),
       ownersOf: (member) => this.appConnections.ownersOf(member),
       rows: (bot) => this.botRepos.rows(bot),
@@ -2586,23 +2586,27 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   repositoryToAsk(bot: string, fullName: string, rights: RepositoryRights): ReturnType<ComputerRpc["repositoryToAsk"]> {
-    return this.grantsOfBots.repositoryToAsk(bot, fullName, rights);
+    return this.botGrantLists.repositoryToAsk(bot, fullName, rights);
   }
 
   botGrants(bot: string): ReturnType<ComputerRpc["botGrants"]> {
-    return this.grantsOfBots.of(bot);
+    return this.botGrantLists.of(bot);
+  }
+
+  grantsOfBots(bots: string[]): ReturnType<ComputerRpc["grantsOfBots"]> {
+    return this.botGrantLists.ofEach(bots);
   }
 
   givableToBot(q: Parameters<ComputerRpc["givableToBot"]>[0]): ReturnType<ComputerRpc["givableToBot"]> {
-    return this.grantsOfBots.givable(q);
+    return this.botGrantLists.givable(q);
   }
 
   putBotGrant(put: PutBotGrant): ReturnType<ComputerRpc["putBotGrant"]> {
-    return this.grantsOfBots.put(put);
+    return this.botGrantLists.put(put);
   }
 
   removeBotGrant(q: Parameters<ComputerRpc["removeBotGrant"]>[0]): ReturnType<ComputerRpc["removeBotGrant"]> {
-    return this.grantsOfBots.remove(q);
+    return this.botGrantLists.remove(q);
   }
 
   /** Whether the session is beneath a published bot. */

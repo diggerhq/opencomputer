@@ -140,7 +140,8 @@ describe("who can talk to it", () => {
   });
 
   it("the list of cards is of the published bots a person may talk to now, each card as it is read alone", async () => {
-    const { BOT, PRIVATE, call, store, stub, person, agent } = await world();
+    const { BOT, PRIVATE, at, call, connection, store, admins, stub, person, agent } = await world();
+    await call(ANA, "PUT", `${at}/connection/${await connection(ANA, "Linear")}`, { rev: 0 });
     const listed = async (who: Parameters<typeof call>[0]) => (await call(who, "GET", "/bots/cards")).body.cards.map((c: any) => c.id);
     // Its owner and whom it is for; a private bot is in nobody's, nor one that is not open yet.
     const closed = BOT.replace("0f01", "0f03");
@@ -155,6 +156,11 @@ describe("who can talk to it", () => {
     const first = (await call(CAT, "GET", "/bots/cards?limit=1")).body;
     const second = (await call(CAT, "GET", `/bots/cards?limit=1&cursor=${encodeURIComponent(first.nextCursor)}`)).body;
     expect([...first.cards, ...second.cards].map((c: any) => c.id)).toEqual([closed, BOT]);
+    // Read together, each has what it was given and not what the other was.
+    await admins([ANA]);
+    await call(ANA, "PUT", `/bots/${closed}/grants/connection/${await connection(ANA, "Sentry")}`, { rev: 0 });
+    await call(ANA, "PUT", `/bots/${closed}/grants/repository/77`, { rev: 1 });
+    expect((await call(CAT, "GET", "/bots/cards")).body.cards.map((c: any) => c.canUse.map((u: any) => u.label))).toEqual([["Sentry", "acme/billing"], ["Linear"]]);
     expect(second.nextCursor).toBeNull();
     expect(error(await call(CAT, "GET", "/bots?cursor=" + encodeURIComponent(first.nextCursor)))).toEqual([400, "invalid_cursor", undefined]);
     expect((await (await world()).call(CAT, "GET", "/bots/cards")).body).toEqual({ cards: [], nextCursor: null });
@@ -573,7 +579,7 @@ describe("a published bot writes to a repository", () => {
       state.storage.sql.exec("UPDATE settings SET value = ? WHERE key = 'repositories'", JSON.stringify([{ id: 77, fullName: "acme/billing", installationId: "gh" }]));
       Object.assign(instance, {
         installations: async () => [{ id: "gh", accountLogin: "acme" }],
-        account: () => ({ botConnections: (bot: string) => account.botConnections(bot), mintGitHubInstallationToken: async (q: any) => ({ outcome: "minted", token: `ghs_${q.permissionsUpTo.contents}`, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) }),
+        account: () => ({ connectionsOfBots: (bots: string[]) => account.connectionsOfBots(bots), mintGitHubInstallationToken: async (q: any) => ({ outcome: "minted", token: `ghs_${q.permissionsUpTo.contents}`, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) }),
       });
       instance.botTokens.deps.revoke = async (value: string) => revoked.push(value) > 0;
       return instance.mintBotToken(w.BOT, ["acme/billing"], ben).then((t: { token: string }) => t.token, () => null);

@@ -63,27 +63,31 @@ interface Services {
 export class BotConnections {
   constructor(private readonly services: Services, private readonly connectors: ConnectorStore) {}
 
-  of(bot: string): BotConnection[] {
-    const given = (g: { scope: string; subject: string }) => g.scope === "bot" && g.subject === bot;
+  /** What each of `bots` was given. */
+  of(bots: string[]): Record<string, BotConnection[]> {
+    const out: Record<string, BotConnection[]> = Object.fromEntries(bots.map((bot) => [bot, []]));
+    const given = (g: { scope: string; subject: string }) => g.scope === "bot" && g.subject in out;
     const named = (name: string, account: string) => ({ name, label: `${name} as ${account}` });
-    const services = this.services.listComputerServiceAttachments().filter(given).map((a) => ({
-      id: a.connectionId,
-      ...named(serviceName(a.service), a.connection.displayName ?? a.connection.label),
-      available: a.connection.status === "connected",
-      addedAt: a.createdAt,
-    }));
+    for (const a of this.services.listComputerServiceAttachments().filter(given)) {
+      out[a.subject]!.push({
+        id: a.connectionId,
+        ...named(serviceName(a.service), a.connection.displayName ?? a.connection.label),
+        available: a.connection.status === "connected",
+        addedAt: a.createdAt,
+      });
+    }
     // One that is disconnected has none: disconnecting forgets its grants.
-    const connectors = this.connectors.grants().filter(given).map((g) => {
+    for (const g of this.connectors.grants().filter(given)) {
       const connection = this.connectors.connection(g.connectionId)!;
-      return {
+      out[g.subject]!.push({
         id: g.connectionId,
         ...named(this.connectors.connector(connection.connectorId)!.name, connection.account?.name ?? connection.label),
         tools: g.tools ?? [],
         available: true,
         addedAt: g.createdAt,
-      };
-    });
-    return [...services, ...connectors];
+      });
+    }
+    return out;
   }
 
   /** Two of one name count as one: the owner's connection says which. Null when none is called that. */
