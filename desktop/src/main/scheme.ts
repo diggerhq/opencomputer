@@ -11,13 +11,17 @@ import { COMPUTER_API_PREFIX } from './config'
 // store is the one host named here besides the app itself.
 const ATTACHMENT_STORE = 'https://*.r2.cloudflarestorage.com'
 
+// A voice call (design 035 in serverless-agents-ws) talks to Gemini Live
+// straight from the page, over its websocket only.
+const VOICE = 'wss://generativelanguage.googleapis.com'
+
 export const CSP = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: blob: ${ATTACHMENT_STORE}`,
   "font-src 'self' data:",
-  `connect-src 'self' ${ATTACHMENT_STORE}`,
+  `connect-src 'self' ${ATTACHMENT_STORE} ${VOICE}`,
   "worker-src 'self'",
   "frame-src 'none'",
   "object-src 'none'",

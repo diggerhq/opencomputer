@@ -3,12 +3,14 @@ import { AudioLines, Mic, MicOff, PhoneOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { useConversation, useSurface } from '../hooks'
+import { useConversation, useSurface, useThread } from '../hooks'
 import type { Item } from '../store/transcript'
 import type { ThreadView } from '../store/views'
+import { callStore, clockOf, statusOf, useCall, type Line } from './call-store'
 import { LiveCall, setVoiceKey, VOICE_KEY, voiceKey, type Tool } from './live'
 
-// A voice call with a thread (design 035), docked at the right of the window. The voice model relays: what
+// A voice call with a thread (design 035): run by CallHost above the pages, shown in the thread's side column
+// and as a pill on every other page. The voice model relays: what
 // the person asks goes into the thread as their message, and what the thread says comes back to be spoken.
 
 const textOf = (i: Item) =>
@@ -55,30 +57,18 @@ ${said || '(nothing yet)'}
 Start by greeting the person in one short sentence that says where the thread is.`
 }
 
-export function CallPanel({
-  thread,
-  onClose,
-}: {
-  thread: ThreadView
-  onClose: () => void
-}) {
+/** Runs the window's call, whatever page is open. */
+export function CallHost() {
+  const c = useCall()
+  return c ? (
+    <Running key={c.sid} sid={c.sid} keyed={c.phase !== 'key'} />
+  ) : null
+}
+
+function Running({ sid, keyed }: { sid: string; keyed: boolean }) {
   const surface = useSurface()
-  const sid = thread.id
+  const thread = useThread(sid)
   const { items, working } = useConversation(sid)
-  const [key, setKey] = useState(voiceKey())
-  const [state, setState] = useState<
-    'connecting' | 'live' | 'ended' | 'failed'
-  >('connecting')
-  const [why, setWhy] = useState<string | null>(null)
-  const [lines, setLines] = useState<
-    { who: 'you' | 'voice' | 'tool'; text: string; done?: boolean }[]
-  >([])
-  const [speaking, setSpeaking] = useState(false)
-  const [level, setLevel] = useState(0)
-  const [muted, setMuted] = useState(false)
-  const [started, setStarted] = useState(() => Date.now())
-  const [now, setNow] = useState(() => Date.now())
-  const call = useRef<LiveCall | null>(null)
   const latest = useRef({ thread, items, working })
   useEffect(() => {
     latest.current = { thread, items, working }
@@ -86,17 +76,27 @@ export function CallPanel({
   // What was in the conversation when the call began: only what comes after is news to tell.
   const seen = useRef<Set<string> | null>(null)
   const seenNeeds = useRef<Set<string>>(new Set())
-
-  const caption = (who: 'you' | 'voice' | 'tool', text: string) =>
-    setLines((ls) => {
-      const last = ls[ls.length - 1]
-      if (who !== 'tool' && last?.who === who && !last.done)
-        return [...ls.slice(0, -1), { who, text: last.text + text }]
-      return [...ls.slice(-40), { who, text }]
-    })
+  const live = useRef<LiveCall | null>(null)
+  const ready = !!thread
 
   useEffect(() => {
-    if (!key) return
+    callStore.patch(sid, { working })
+  }, [sid, working])
+
+  useEffect(() => {
+    const key = voiceKey()
+    if (!keyed || !key || !ready) return
+    const patch = (p: Parameters<typeof callStore.patch>[1]) =>
+      callStore.patch(sid, p)
+    const caption = (who: Line['who'], text: string) =>
+      patch(({ lines: ls }) => {
+        const last = ls[ls.length - 1]
+        if (who !== 'tool' && last?.who === who && !last.done)
+          return {
+            lines: [...ls.slice(0, -1), { who, text: last.text + text }],
+          }
+        return { lines: [...ls.slice(-40), { who, text }] }
+      })
     const tools: Tool[] = [
       {
         name: 'send_to_thread',
@@ -127,7 +127,7 @@ export function CallPanel({
           return {
             working: w,
             lastSaid: last ? clip(textOf(last) ?? '', 1500) : null,
-            openQuestions: t.needs.map((n) => ({
+            openQuestions: (t?.needs ?? []).map((n) => ({
               id: n.id,
               what: n.what,
               options: n.options?.map((o) => o.label) ?? null,
@@ -162,18 +162,25 @@ export function CallPanel({
       },
     ]
     const { thread: t, items: its } = latest.current
+    if (!t) return
     seen.current = new Set(its.map((i) => i.key))
     seenNeeds.current = new Set(t.needs.map((n) => n.id))
+    patch({ phase: 'connecting', why: null })
     const c = new LiveCall(key, briefing(t, its), tools, {
-      onState: (s, w) => {
-        setState(s)
-        setWhy(w ?? null)
-        if (s === 'live') setStarted(Date.now())
-      },
+      onState: (s, w) =>
+        live.current === c &&
+        patch({
+          phase: s,
+          why: w ?? null,
+          ...(s === 'live' ? { started: Date.now() } : {}),
+        }),
       onCaption: caption,
-      onTurnEnd: () => setLines((ls) => ls.map((l) => ({ ...l, done: true }))),
-      onSpeaking: setSpeaking,
-      onLevel: (l) => setLevel((p) => p * 0.6 + l * 0.4),
+      onTurnEnd: () =>
+        patch(({ lines }) => ({
+          lines: lines.map((l) => ({ ...l, done: true })),
+        })),
+      onSpeaking: (speaking) => patch({ speaking }),
+      onLevel: (l) => patch(({ level }) => ({ level: level * 0.6 + l * 0.4 })),
       onTool: (name, args) =>
         caption(
           'tool',
@@ -182,14 +189,21 @@ export function CallPanel({
             : `→ ${name.replace(/_/g, ' ')}`,
         ),
     })
-    call.current = c
+    live.current = c
+    callStore.setControls({
+      setMuted: (m) => (c.setMuted(m), patch({ muted: m })),
+      end: () => c.end(),
+    })
     void c.start()
-    return () => c.end()
-  }, [key, sid, surface])
+    return () => {
+      live.current = null
+      c.end()
+    }
+  }, [sid, keyed, ready, surface])
 
   // News from the thread while on the call: its finished messages, its questions, its turn ending.
   useEffect(() => {
-    const c = call.current
+    const c = live.current
     if (!c || !seen.current) return
     for (const i of items) {
       if (seen.current.has(i.key)) continue
@@ -197,129 +211,151 @@ export function CallPanel({
       seen.current.add(i.key)
       if (i.kind === 'agent') c.tell(`[Thread] said: ${clip(i.text, 2000)}`)
     }
-    for (const n of thread.needs) {
+    for (const n of thread?.needs ?? []) {
       if (seenNeeds.current.has(n.id)) continue
       seenNeeds.current.add(n.id)
       c.tell(
         `[Thread] asks the person [${n.id}]: ${n.what}${n.options?.length ? ` Options: ${n.options.map((o) => o.label).join(' / ')}` : ''}`,
       )
     }
-  }, [items, thread.needs])
+  }, [items, thread?.needs])
 
   const wasWorking = useRef(working)
   useEffect(() => {
     if (wasWorking.current && !working)
-      call.current?.tell('[Thread] finished its turn and is waiting.')
+      live.current?.tell('[Thread] finished its turn and is waiting.')
     wasWorking.current = working
   }, [working])
 
+  return null
+}
+
+function useNow(on: boolean) {
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
+    if (!on) return
     const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
-  }, [])
+  }, [on])
+  return now
+}
 
-  const secs = Math.max(0, Math.floor((now - started) / 1000))
-  const clock = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`
-  const status =
-    state === 'connecting'
-      ? 'Connecting…'
-      : state === 'failed'
-        ? (why ?? 'The call failed.')
-        : state === 'ended'
-          ? 'Call ended'
-          : speaking
-            ? 'Speaking'
-            : muted
-              ? 'Muted'
-              : 'Listening'
-
+/** The call, as the called thread's side column shows it. */
+export function CallView() {
+  const c = useCall()
+  const now = useNow(c?.phase === 'live')
+  if (!c) return null
+  const end = () => callStore.close()
+  if (c.phase === 'key')
+    return (
+      <KeyForm
+        onKey={(k) => {
+          setVoiceKey(k)
+          callStore.patch(c.sid, { phase: 'connecting' })
+        }}
+        onCancel={end}
+      />
+    )
   return (
-    <aside
-      className="bg-background z-overlay shadow-float fixed top-14 right-3 bottom-3 flex w-[22rem] flex-col overflow-hidden rounded-xl border"
-      data-call
-      aria-label={`Call with ${thread.title}`}
-    >
-      <div className="flex items-center justify-between border-b px-4 py-3">
-        <div className="text-strong min-w-0 truncate text-sm font-medium">
-          {thread.title}
-        </div>
-        <div className="text-muted-foreground text-meta tabular-nums">
-          {state === 'live' ? clock : ''}
-        </div>
-      </div>
-      {!key ? (
-        <KeyForm
-          onKey={(k) => (setVoiceKey(k), setKey(k))}
-          onCancel={onClose}
+    <div className="flex min-h-0 flex-1 flex-col" data-call>
+      <div className="flex flex-col items-center gap-3 border-b px-4 py-6">
+        <div
+          className={cn(
+            'bg-primary size-24 rounded-full transition-transform duration-150',
+            c.phase !== 'live' && 'opacity-40',
+          )}
+          style={{
+            transform: `scale(${1 + (c.speaking ? 0.08 : Math.min(c.level * 1.5, 0.15))})`,
+          }}
         />
-      ) : (
-        <>
-          <div className="flex flex-col items-center gap-3 border-b px-4 py-6">
-            <div
-              className={cn(
-                'bg-primary size-24 rounded-full transition-transform duration-150',
-                state !== 'live' && 'opacity-40',
-              )}
-              style={{
-                transform: `scale(${1 + (speaking ? 0.08 : Math.min(level * 1.5, 0.15))})`,
-              }}
-            />
-            <div className="text-muted-foreground text-meta text-center">
-              <span className="text-strong">{status}</span>
-              {state === 'live' && working ? ' · thread is working' : ''}
-            </div>
-            {state === 'failed' && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  localStorage.removeItem(VOICE_KEY)
-                  setKey(null)
-                }}
-              >
-                Use another key
-              </Button>
+        <div className="text-muted-foreground text-meta text-center">
+          <span className="text-strong">{statusOf(c)}</span>
+          {c.phase === 'live' ? ` · ${clockOf(c.started, now)}` : ''}
+          {c.phase === 'live' && c.working ? ' · thread is working' : ''}
+        </div>
+        {c.phase === 'failed' && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              localStorage.removeItem(VOICE_KEY)
+              callStore.patch(c.sid, { phase: 'key' })
+            }}
+          >
+            Use another key
+          </Button>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3 text-sm">
+        {c.lines.map((l, k) => (
+          <p
+            key={k}
+            className={cn(
+              l.who === 'you' && 'text-muted-foreground',
+              l.who === 'tool' && 'text-faint text-meta font-mono',
             )}
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3 text-sm">
-            {lines.map((l, k) => (
-              <p
-                key={k}
-                className={cn(
-                  l.who === 'you' && 'text-muted-foreground',
-                  l.who === 'tool' && 'text-faint text-meta font-mono',
-                )}
-              >
-                {l.who === 'you' ? 'You: ' : ''}
-                {l.text}
-              </p>
-            ))}
-          </div>
-          <div className="flex items-center justify-center gap-3 border-t p-3">
-            <Button
-              variant="outline"
-              size="icon-lg"
-              shape="pill"
-              aria-label={muted ? 'Unmute' : 'Mute'}
-              onClick={() => (call.current?.setMuted(!muted), setMuted(!muted))}
-            >
-              {muted ? <MicOff /> : <Mic />}
-            </Button>
-            <Button
-              variant="default"
-              tone="destructive"
-              size="lg"
-              shape="pill"
-              aria-label="End call"
-              onClick={() => (call.current?.end(), onClose())}
-            >
-              <PhoneOff />
-              End
-            </Button>
-          </div>
-        </>
-      )}
-    </aside>
+          >
+            {l.who === 'you' ? 'You: ' : ''}
+            {l.text}
+          </p>
+        ))}
+      </div>
+      <div className="flex items-center justify-center gap-3 border-t p-3">
+        <Button
+          variant="outline"
+          size="icon-lg"
+          shape="pill"
+          aria-label={c.muted ? 'Unmute' : 'Mute'}
+          onClick={() => callStore.controls()?.setMuted(!c.muted)}
+        >
+          {c.muted ? <MicOff /> : <Mic />}
+        </Button>
+        <Button
+          variant="default"
+          tone="destructive"
+          size="lg"
+          shape="pill"
+          aria-label="End call"
+          onClick={end}
+        >
+          <PhoneOff />
+          End
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** On any other page, the call as a pill: back to its thread. */
+export function CallPill({ here }: { here: string | null }) {
+  const surface = useSurface()
+  const c = useCall()
+  const thread = useThread(c?.sid ?? null)
+  const now = useNow(c?.phase === 'live')
+  if (!c || c.sid === here) return null
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      shape="pill"
+      data-call-pill
+      title={`Back to the call with ${thread?.title ?? 'a thread'}`}
+      onClick={() => surface.openThread(c.sid)}
+    >
+      <span
+        className={cn(
+          'bg-primary size-3 rounded-full transition-transform',
+          c.phase !== 'live' && 'opacity-40',
+        )}
+        style={{
+          transform: `scale(${1 + (c.speaking ? 0.25 : Math.min(c.level * 3, 0.4))})`,
+        }}
+      />
+      <span className="max-w-40 truncate">{thread?.title ?? 'Call'}</span>
+      <span className="text-muted-foreground tabular-nums">
+        {c.phase === 'live' ? clockOf(c.started, now) : '…'}
+      </span>
+    </Button>
   )
 }
 
