@@ -96,8 +96,8 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> impl
     return 0;
   }
   /** What a published bot was given: repositories alone, which the Computer keeps. */
-  async botConnections(): Promise<[]> {
-    return [];
+  async botConnections(): Promise<Record<string, never>> {
+    return {};
   }
   async connectorToAsk(): Promise<null> {
     return null;

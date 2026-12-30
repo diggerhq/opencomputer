@@ -816,8 +816,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   /** The cards of these bots, which the caller may read. */
   private async cards(p: Principal, list: SessionRec[]): Promise<BotCard[]> {
     if (list.length === 0) return [];
-    const [slack, grants] = await Promise.all([this.inSlack(p, list.map((b) => b.id)), Promise.all(list.map((b) => this.out.computer(b.machine!).botGrants(b.id)))]);
-    return list.map((b, i) => bots.cardView(this.sql, b, grants[i]!, slack[b.id] ?? null));
+    const on = Map.groupBy(list, (b) => b.machine!);
+    const [slack, ...grants] = await Promise.all([this.inSlack(p, list.map((b) => b.id)), ...[...on].map(([machine, those]) => this.out.computer(machine).grantsOfBots(those.map((b) => b.id)))]);
+    const canUse = Object.assign({}, ...grants) as (typeof grants)[number];
+    return list.map((b) => bots.cardView(this.sql, b, canUse[b.id]!, slack[b.id] ?? null));
   }
 
   async writeBot(p: Principal, asked: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {

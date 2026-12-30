@@ -7245,8 +7245,8 @@ export class AccountDurableObject extends DurableObject<Env> {
     this.connectorStore,
   );
 
-  botConnections(bot: string): BotConnection[] {
-    return this.botGrants.of(bot);
+  botConnections(bots: string[]): Record<string, BotConnection[]> {
+    return this.botGrants.of(bots);
   }
 
   connectorToAsk(q: { wanted: string; owners: string[]; bot: string }): ConnectorToAsk | null {
