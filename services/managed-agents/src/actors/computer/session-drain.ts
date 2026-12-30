@@ -212,6 +212,8 @@ const COLUMNS: Array<[string, string]> = [
   ["bot", "TEXT"],
   // Where it is in Slack as that bot's conversation (design 031 6.2), from `start`: the platform's alone, never sent to a host.
   ["bot_place", "TEXT"],
+  // The member whose own plan the published bot runs on (design 031 3.2), from its last route; null: nobody's.
+  ["model_seat", "TEXT"],
   // When the session was last sent a frame that starts its runner; null once a runner of it reports itself.
   ["start_sent_at", "INTEGER"],
 ];
