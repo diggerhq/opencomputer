@@ -135,6 +135,8 @@ export async function signIn(): Promise<void> {
     code_challenge_method: 'S256',
     state,
     device_name: deviceName(),
+    // The in-app browser keeps its cookies past sign-out: without this, the person signed out comes straight back.
+    prompt: 'login',
   }).toString()
   const back = await new Promise<URLSearchParams>((resolve, reject) => {
     const handles = [
