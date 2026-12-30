@@ -241,7 +241,8 @@ test('the off switch removes all that was held, and can be turned on again', asy
   await open(page)
   expect(await from(page)).toBe('device')
   await works(page)
-  await expect.poll(() => caught(page)).toBe(0)
+  // It takes over a few seconds after the page has loaded (worker-off.ts).
+  await expect.poll(() => caught(page), { timeout: 20_000 }).toBe(0)
   // The page opened from the device registers `/sw.js` once it has started (page.ts).
   await page.waitForTimeout(SETTLE_MS + 1000)
   await open(page)
