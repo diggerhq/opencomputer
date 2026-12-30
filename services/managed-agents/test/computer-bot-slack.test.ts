@@ -405,7 +405,7 @@ it.each([
   await w.say(1, `<@${ONE.user}> what shipped?`);
   const refused = { by: ONE, channel: "C1", under: 1, text: "/managed-agents/connections" };
   await w.shown(refused);
-  expect(messages.find((m) => m.text.includes(refused.text))!.text).toMatch(/no OpenComputer credits left.*no Claude plan, ChatGPT plan or API key of its own.* nor a plan of my owner's.*\/billing/);
+  expect(messages.find((m) => m.text.includes(refused.text))!.text).toMatch(/no OpenComputer credits left.*no Claude plan, ChatGPT plan or API key of its own.* nor a plan of my owner's.*An admin or my owner can connect one.*An admin can see to billing.*\/billing/);
   expect(w.inputs).toEqual([]);
 
   const added = await inComputer((computer) =>
