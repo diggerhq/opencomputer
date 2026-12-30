@@ -1,7 +1,7 @@
 DESCRIPTION >
     The old derivation of `turns`, from `calvin_events`, kept for a week after the switch to the copies (work 216 gap 3, 12-28) as the way back and for `turns_copies_diff`. Remove after 01-04 when the daily diffs stay empty.
 
-    One row per turn (work 054, "The turn row"), derived from the facts in `calvin_events`: the runner reports what happened and to which turn and trace (runner/turn-events.ts), and every interval, offset and KPI input is computed here. The gateway and host join on `trace_id`. `*_ms` offsets are from `sent_at` and null when the milestone did not happen. Read it like a table: `SELECT … FROM turns WHERE sent_at …`. A dead runner never ends its turn; `turn.abandoned` covers that turn.
+    One row per turn (work 054, "The turn row"), derived from the facts in `calvin_events`: the runner reports what happened and to which turn and trace (runner/turn-events.ts), and every interval, offset and KPI input is computed here. The gateway and host join on `trace_id`. `*_ms` offsets are from `sent_at` and null when the milestone did not happen. Where `sent_at` starts: for a Slack message the sender's own time (Slack's `ts`; a message typed in the app has none, so the runner's receipt), for a turn without a trace (API turns) the runner starting it; an API turn's wait before that is `queue_ms` (from the gateway's `received_at`), never in the offsets. Read it like a table: `SELECT … FROM turns WHERE sent_at …`. A dead runner never ends its turn; `turn.abandoned` covers that turn.
 
 TOKEN "calvin_read" READ
 
@@ -376,6 +376,12 @@ SQL >
         multiIf(shown_source = 'slack', first_visible_at, shown_source = 'session', tf.shown_at, NULL) AS answer_shown_at,
         -- From the gateway's receipt: what the sender waited, queue included.
         dateDiff('millisecond', received_at, answer_shown_at) AS shown_ms,
+        -- What the sender waited for this turn's answer, without the wait behind their own running turn: `shown_ms` less `queue_busy_ms`. Blank when `shown_ms` is; never estimated.
+        shown_ms - queue_busy_ms AS shown_net_ms,
+        -- The gateway's breakdown of `queue_ms`: receipt → its send, then the send → the runner starting the turn. Two machines'
+        -- clocks: a negative span is left blank, not clamped. An API turn's `sent_at` is that runner start, a Slack turn's Slack's `ts`.
+        if(dispatched_at >= received_at, dateDiff('millisecond', received_at, dispatched_at), NULL) AS gateway_ms,
+        if(tf.started_at >= dispatched_at, dateDiff('millisecond', dispatched_at, tf.started_at), NULL) AS dispatch_start_ms,
         -- Who sent the message that started the turn (person, agent); blank when the runner did not say or nothing did.
         -- Every reply-speed cut reads this: a person who only steered did not wait for the start.
         if(pf.started_by IN ('person', 'agent'), pf.started_by, '') AS started_by,
@@ -601,6 +607,9 @@ SQL >
         queue_busy_ms,
         shown_source,
         shown_ms,
+        shown_net_ms,
+        gateway_ms,
+        dispatch_start_ms,
         started_by,
         self_opened,
         path_source,
@@ -684,6 +693,9 @@ SQL >
         CAST(NULL, 'Nullable(Int64)') AS queue_busy_ms,
         '' AS shown_source,
         CAST(NULL, 'Nullable(Int64)') AS shown_ms,
+        CAST(NULL, 'Nullable(Int64)') AS shown_net_ms,
+        CAST(NULL, 'Nullable(Int64)') AS gateway_ms,
+        CAST(NULL, 'Nullable(Int64)') AS dispatch_start_ms,
         '' AS started_by,
         false AS self_opened,
         if(path != '', 'runner', '') AS path_source,
