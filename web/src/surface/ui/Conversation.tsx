@@ -970,7 +970,7 @@ const pointable = (item: Item) =>
 
 // A message ends short of the pane's edge by what its acts need beside it (4.25rem): the pane, less the
 // margin before it (MEASURE) and that. The widest panes have the room outside the measure.
-const BESIDE = 'max-w-180 [@media(hover:hover)]:max-w-[min(45rem,100cqw-5.25rem,50cqw+18.25rem)]'
+const BESIDE = 'max-w-[min(45rem,100%)] [@media(hover:hover)]:max-w-[min(45rem,100cqw-5.25rem,50cqw+18.25rem)]'
 
 // What can be done with a whole message, right beside it while the pointer is on it: level with its first
 // line, and with the top of the view once that has scrolled away, so they are straight across from any
