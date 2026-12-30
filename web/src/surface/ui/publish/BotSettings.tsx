@@ -18,7 +18,7 @@ import { agoInWords, usedLine, useBotUses } from '../bot-uses'
 import { MenuButton } from '../MenuButton'
 import { SettingsPickers } from '../SettingsPickers'
 import { doneLabel, forLife, markDone } from '../thread-acts'
-import { Summary } from '../Tray'
+import { SummaryLead } from '../Tray'
 import { useConfirm } from '../use-confirm'
 import { AddAccount } from './AddAccount'
 import { AskRow } from './AskRow'
@@ -28,7 +28,7 @@ import { audienceLine } from './bot-words'
 import { iconOf } from './grant-icon'
 import { usePeople } from './people'
 import { Publish } from './PublishButton'
-import { keyOf } from './publish-form'
+import { keyOf, rightsLine } from './publish-form'
 import { SlackRow } from './SlackRow'
 import { useOpenAsks } from './use-ask'
 import { useGrants, type Told } from './use-grants'
@@ -46,7 +46,7 @@ export function BotSettings({ bot }: { bot: ThreadView }) {
   return (
     <BotPage
       name={bot.title}
-      summary={summary ? <Summary text={summary} /> : undefined}
+      summary={summary ? <SummaryLead text={summary} /> : undefined}
     >
       <Itself bot={bot} open={open} />
       <Who bot={bot} published={published} half={half} open={open} />
@@ -97,9 +97,9 @@ function Itself({ bot, open }: { bot: ThreadView; open: boolean }) {
       {/* One from Slack keeps the settings Slack gave it. */}
       {open && !origin.slack ? (
         <SettingsRow label="Model">
-          <div className="-ml-2">
+          <div className="-ml-[9px] phone:-ml-[calc(--spacing(2.5)+var(--button-pad)+1px)]">
             <SettingsPickers
-              className="text-foreground text-sm"
+              row
               value={{
                 model: settings.model ?? undefined,
                 effort: settings.effort ?? undefined,
@@ -362,6 +362,8 @@ function CanUse({
                   ]}
                 />
               </>
+            ) : g.kind === 'repository' ? (
+              <Rights rights={g.rights} />
             ) : null
           }
         >
@@ -371,7 +373,7 @@ function CanUse({
               g.available
                 ? undefined
                 : g.kind === 'repository'
-                  ? 'Out of reach: OpenComputer’s GitHub App is not on it'
+                  ? 'Out of our GitHub App’s reach'
                   : 'Disconnected, so it can’t use it now'
             }
           >
@@ -520,6 +522,11 @@ export function Named({
     </span>
   )
 }
+
+/** What it may do in a repository, where that is not to be changed. */
+export const Rights = ({ rights }: { rights: BotGrant['rights'] }) => (
+  <span className="text-muted-foreground text-meta">{rightsLine(rights)}</span>
+)
 
 const Quiet = ({ children }: { children: ReactNode }) => (
   <SettingsRow>

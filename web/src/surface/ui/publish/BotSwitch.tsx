@@ -13,19 +13,21 @@ export const Waits = ({ className }: { className?: string }) => (
   </span>
 )
 
-/** The dot of a bot's Settings: only a published one that is open has what can wait. */
+/** The dot of a bot's Settings: an ask, or its Slack app. */
 export function BotWaits({ bot, className }: { bot: string; className?: string }) {
-  const open = useS((s) => {
-    const b = s.bots[bot]
-    return b?.state === 'published' && !b.endedAt && !isUnfinished(b)
-  })
-  return open ? <Dot bot={bot} className={className} /> : null
+  const about = useS((s) => s.bots[bot])
+  const asks = useAsks(bot)
+  if (about?.endedAt) return null
+  if (asks.length) return <Waits className={className} />
+  // Only a published one has an app to read.
+  return about?.state === 'published' && !isUnfinished(about) ? (
+    <SlackWaits bot={bot} className={className} />
+  ) : null
 }
 
-function Dot({ bot, className }: { bot: string; className?: string }) {
-  const asks = useAsks(bot)
+function SlackWaits({ bot, className }: { bot: string; className?: string }) {
   const { slack } = useBotSlack(bot)
-  return asks.length || slackWaits(slack) ? <Waits className={className} /> : null
+  return slackWaits(slack) ? <Waits className={className} /> : null
 }
 
 const PART =

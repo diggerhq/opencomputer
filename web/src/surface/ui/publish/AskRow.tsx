@@ -10,7 +10,7 @@ import { useAsk, type OpenAsk } from './use-ask'
 export function AskRow({ open, name }: { open: OpenAsk; name: string }) {
   const field = useId()
   const { ask, why, onDismiss } = open
-  const { label, kind, rights, asked, tools } = ask.proposal
+  const { label, asked } = ask.proposal
   const { who, reads, secret, value, setValue, sending, over, ready, yes, answer } =
     useAsk(open, name)
   const no = (ask.options?.length ?? 0) - 1
@@ -22,26 +22,20 @@ export function AskRow({ open, name }: { open: OpenAsk; name: string }) {
       className="bg-status-pending-bg dark:bg-status-pending/15 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 px-5 py-3 text-sm first:rounded-t-[calc(var(--radius-lg)-1px)] last:rounded-b-[calc(var(--radius-lg)-1px)] phone:grid-cols-1"
     >
       <div className="min-w-0">
-        <p className="line-clamp-2 break-words">
-          {kind === 'secret'
-            ? 'Wants the secret '
-            : kind === 'connection'
-              ? 'Wants to use '
-              : rights === 'write'
-                ? 'Wants to write to '
-                : 'Wants to read '}
-          <span className="font-medium">{label}</span>
-        </p>
-        <p className="text-muted-foreground text-meta mt-0.5 text-pretty">
+        {/* More than a read: the platform's own words say all that a yes gives. */}
+        <div className="break-words text-pretty">
+          {reads ? (
+            <>
+              Wants to read <span className="font-medium">{label}</span>
+            </>
+          ) : (
+            <NeedAsk need={ask} />
+          )}
+        </div>
+        <p className="text-muted-foreground text-meta mt-1 text-pretty">
           {who ? `Talking with ${who} ` : 'Asked '}
           {agoInWords(asked.at)}: “{asked.reason}”
         </p>
-        {/* More than a read: the platform's own words say all that a yes gives. */}
-        {!over && (tools || (kind !== 'connection' && !reads)) ? (
-          <div className="text-meta mt-2 text-pretty">
-            <NeedAsk need={ask} />
-          </div>
-        ) : null}
         {secret && !over ? (
           <form
             className="max-w-80"

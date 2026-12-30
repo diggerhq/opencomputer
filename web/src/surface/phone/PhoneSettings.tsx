@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
 import type { Capabilities } from '@opencomputer/sdk/computer'
 import { Toggle } from '@/components/ui/toggle'
 import { Button } from '@/components/ui/button'
@@ -12,12 +12,14 @@ type Model = Capabilities['models'][number]
 
 // The model and effort on a phone (work 195): one control that says both, and one panel for both. Efforts are
 // at its foot, nearest the thumb; the models scroll above them where the keyboard leaves little room.
-export function PhoneSettings({ models, model, effort, onModel, onEffort }: {
+export function PhoneSettings({ models, model, effort, onModel, onEffort, row = false }: {
   models: Model[]
   model: Model
   effort: string
   onModel: (id: string) => void
   onEffort: (effort: string) => void
+  // The value of a settings row, not a tool of the box.
+  row?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const pick = (run: () => void) => () => {
@@ -37,12 +39,14 @@ export function PhoneSettings({ models, model, effort, onModel, onEffort }: {
             aria-label={`Model ${model.name}, effort ${effort}`}
             size="sm"
             shape="pill"
+            tone={row ? 'strong' : undefined}
             className="relative min-w-0 shrink gap-1.5 after:absolute after:inset-x-0 after:-inset-y-2"
             onMouseDown={keepFocus}
           >
-            <span className="truncate">{model.name}</span>
+            <span className={cn('truncate', row && 'text-sm')}>{model.name}</span>
             {/* Beside Thread and Bot, the narrowest phones have room for the model's name alone. */}
-            {model.efforts.length > 1 && <span className="text-faint flex-none capitalize in-data-[start-as]:max-[374px]:hidden">{effort}</span>}
+            {model.efforts.length > 1 && <span className={cn('flex-none capitalize in-data-[start-as]:max-[374px]:hidden', row ? 'text-muted-foreground text-sm' : 'text-faint')}>{effort}</span>}
+            {row && <ChevronDown className="text-muted-foreground" />}
           </Button>
         </PopoverTrigger>
       }

@@ -164,9 +164,12 @@ function Page({
             {name}
           </h1>
           <BotSwitch bot={card.id} own={false} />
-          <span className="text-muted-foreground text-meta min-w-0 truncate">
-            by {maker}
-          </span>
+          {/* The page beside says it itself. */}
+          {about ? null : (
+            <span className="text-muted-foreground text-meta min-w-0 truncate">
+              by {maker}
+            </span>
+          )}
         </header>
       )}
       {about ? (

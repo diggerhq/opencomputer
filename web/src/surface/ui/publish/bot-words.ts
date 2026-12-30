@@ -13,7 +13,7 @@ export const memberName = (people: People | null, id: string) =>
     ? (people.members.find((m) => m.id === id)?.name ?? 'Someone who left')
     : 'A teammate'
 
-/** "Everyone at Acme", "Dana Okafor", "Dana, Priya and 2 more". */
+/** "Everyone at Acme", "Dana Okafor", "Dana and someone who left", "Dana, Priya and 2 more". */
 export function audienceLine(
   audience: BotAudience | null,
   people: People | null,
@@ -27,8 +27,9 @@ export function audienceLine(
   if (!here.length) return left === 1 ? 'Someone who left' : `${left} people who left`
   if (ids.length === 1) return here[0]
   const first = here.map((name) => name.split(' ')[0])
-  return ids.length <= NAMED && !left
-    ? listed(first)
+  const gone = left ? [left === 1 ? 'someone who left' : `${left} who left`] : []
+  return ids.length <= NAMED
+    ? listed([...first, ...gone])
     : `${first.slice(0, NAMED - 1).join(', ')} and ${ids.length - Math.min(first.length, NAMED - 1)} more`
 }
 
@@ -83,7 +84,8 @@ export function slackLine(
     }
     case 'failed':
       return {
-        value: failure?.message ?? failedTitle(undefined),
+        value: failedTitle(failure?.code),
+        why: failure?.message,
         step: connect
           ? 'connect'
           : failure?.code === 'removed_from_slack' && installUrl

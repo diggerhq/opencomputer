@@ -6,6 +6,9 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, C
 // `ended=no` for a repository lowered or taken off whose token GitHub did not confirm ended;
 // `ask=stale|tools|schedule` for a yes that is refused, an ask for a connector, and a schedule of the bot's that was paused;
 // `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in;
+// `people=named|left` for a published bot three people can talk to, one of whom may have left; `grants=none|many` for one that may use nothing,
+// or everything a row can say; `names=long` for names no row has room for; `closed=yes` for one that was closed;
+// `fails=` and `waits=`, any of `bot,grants,uses,slack` by commas: reads that are refused, or never answered;
 // `app=` and a state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to.
 
 const ME = 'usr_igor'
@@ -70,6 +73,7 @@ function slackOf(is: string): BotSlack {
   }
 }
 
+// `status: 0`: never answered.
 type Heard = { status: number; body: unknown; rows?: Row[]; gone?: { kind: Row['kind']; id: string }[] }
 
 export function demoPublish(o: {
@@ -85,6 +89,9 @@ export function demoPublish(o: {
   const refuse = (status: number, code: string, message: string, more: object = {}): Heard => ({ status, body: { error: { code, message, ...more } } })
   const ok = (body: unknown, rows?: Row[], gone?: Heard['gone']): Heard => ({ status: 200, body, rows, gone })
   const labels = new Map<string, string>()
+  const reads = (param: string) => asked.get(param)?.split(',') ?? []
+  const long = asked.get('names') === 'long'
+  const NAME = long ? 'Release notes, changelogs and everything else that goes out on a Thursday' : 'Releases'
 
   const use = (kind: BotUse['kind'], id: string, label: string, operation: BotUse['operation'], last: number): BotUse =>
     ({ kind, id, label, operation, first: iso(now - 7 * DAY), last: iso(last), suggested: operation === 'checkout' })
@@ -93,6 +100,7 @@ export function demoPublish(o: {
     ...['Linear as Igor', 'Notion as Igor', 'Sentry as Igor', 'Google Calendar as Igor'].map((a, i) => use('connection', `conn_${i}`, a, 'call', now - (3 + 20 * i) * HOUR)),
     ...['mobile', 'infra', 'docs', 'design-tokens', 'search', 'payments', 'emails', 'admin', 'webhooks', 'sdk-go', 'sdk-python', 'sdk-ruby', 'cli', 'terraform', 'status', 'auth', 'ledger', 'exports', 'reports', 'imports', 'queue', 'scheduler', 'gateway', 'edge', 'assets', 'icons', 'blog', 'careers', 'handbook', 'playground', 'examples', 'fixtures', 'benchmarks'].map((r, i) => use('repository', `${200 + i}`, `acme/${r}`, 'mint', now - (1 + (i % 9)) * DAY)),
   ]
+  if (long) uses[0] = { ...uses[0], label: 'acme/a-repository-named-by-someone-who-wanted-its-name-to-say-all-that-it-holds' }
   for (const u of uses) labels.set(`${u.kind}:${u.id}`, u.label)
 
   const card = (id: string, name: string, more: Partial<Bot>): Bot => ({
@@ -115,7 +123,7 @@ export function demoPublish(o: {
   const doc = (id: string, text: string, version: number): Row => ({ kind: 'doc', id, version, trackId: id, sessionId: id, rev: 4, text, spans: [] })
 
   function make(body: PublishBotBody, version: number, state: 'published' | 'publishing' = 'published'): Row[] {
-    const bot = card(PUBLISHED, 'Releases', { state, audience: body.audience, publishedFrom: PRIVATE, createdAt: iso(Date.now()), lastActiveAt: null })
+    const bot = card(PUBLISHED, NAME, { state, audience: body.audience, publishedFrom: PRIVATE, createdAt: iso(Date.now()), lastActiveAt: null })
     bots.set(PUBLISHED, bot)
     if (state === 'published') bots.set(PRIVATE, { ...bots.get(PRIVATE)!, publishedAs: PUBLISHED })
     grants = body.grants.map(given)
@@ -124,7 +132,7 @@ export function demoPublish(o: {
     chats.push(chat(PUBLISHED, OWN_CHAT, `user:${ME}`, null))
     const at = { version, createdAt: iso(Date.now()), lastActiveAt: iso(Date.now()) }
     return [
-      o.thread(PUBLISHED, 'Releases', [], { ...at, bot: true, published: true, botFromSeq: null, page: { summary: bot.summary!, at: iso(now), replies: [], hiddenAt: null } }),
+      o.thread(PUBLISHED, NAME, [], { ...at, bot: true, published: true, botFromSeq: null, page: { summary: bot.summary!, at: iso(now), replies: [], hiddenAt: null } }),
       o.thread(OWN_CHAT, 'Releases', [], { ...at, parentSession: PUBLISHED, conversation: `user:${ME}` }),
       doc(PUBLISHED, body.doc, version),
     ]
@@ -134,8 +142,25 @@ export function demoPublish(o: {
   const paused = 'nd_demo0relspause0'
   let open = false
   if (o.published) {
-    rows.push(...make({ doc: DOC, docRev: 4, audience: 'org', grants: [{ kind: 'repository', id: '101', rights: 'read' }] }, rows.length || 1))
+    const people = { named: ['usr_dana', 'usr_priya', 'usr_tom'], left: ['usr_dana', 'usr_gone'] }[asked.get('people') ?? '']
+    rows.push(...make({ doc: DOC, docRev: 4, audience: people ? { people } : 'org', grants: [{ kind: 'repository', id: '101', rights: 'read' }] }, rows.length || 1))
     grants[0].addedAt = iso(now - 9 * DAY)
+    if (asked.get('grants') === 'none') grants = []
+    if (asked.get('grants') === 'many') {
+      labels.set('repository:102', long ? 'acme/another-repository-whose-name-goes-on-past-the-end-of-any-row' : 'acme/website').set('repository:104', 'acme/ledger').set('connection:conn_linear', 'Linear as Igor').set('connection:conn_notion', 'Notion as Igor').set('secret:STRIPE_KEY', 'STRIPE_KEY')
+      grants.push(
+        given({ kind: 'repository', id: '102', rights: 'write' }),
+        { ...given({ kind: 'repository', id: '104' }), available: false },
+        given({ kind: 'connection', id: 'conn_linear' }),
+        { ...given({ kind: 'connection', id: 'conn_notion' }), available: false },
+        given({ kind: 'secret', id: 'STRIPE_KEY' }),
+      )
+    }
+    if (asked.get('closed')) {
+      const endedAt = iso(now - DAY)
+      bots.set(PUBLISHED, { ...bots.get(PUBLISHED)!, endedAt })
+      Object.assign(rows.find((r) => r.id === PUBLISHED)!, { doneAt: endedAt })
+    }
     const inSlack = asked.get('app') === 'active' ? [
       { who: 'usr_tom', key: 'slack:T0DEMO:D0TOM', at: now - 40 * 60_000, q: 'Did 3.11 go out?', a: 'Not yet. It is tagged on Thursday.' },
       { who: 'usr_mei', key: 'slack:T0DEMO:C0RELEASES:1.1', at: now - 2 * HOUR, q: 'Who fixed the export bug?', a: 'Dana, in a change merged on Monday.' },
@@ -201,6 +226,12 @@ export function demoPublish(o: {
   /** The answer to a read or a write of a bot; undefined for another path. */
   function api(method: string, url: URL, body: Record<string, unknown> = {}, next: () => number = () => 1): Heard | undefined {
     const path = url.pathname
+    const what = /^\/bots(?:\/[^/]+(?:\/(grants|uses|slack))?)?$/.exec(path)
+    if (what && method === 'GET') {
+      const read = what[1] ?? 'bot'
+      if (reads('waits').includes(read)) return { status: 0, body: null }
+      if (reads('fails').includes(read)) return refuse(503, 'unavailable', 'It could not be read just now.')
+    }
     if (method === 'GET' && path === '/bots') return ok({ bots: [...bots.values()].filter((b) => b.maker === ME), nextCursor: null })
     const reply = /^\/(?:work|bots\/[^/]+)\/needs\/([^/]+)\/answer$/.exec(path)
     if (reply && reply[1] === paused) {

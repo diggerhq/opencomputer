@@ -1,9 +1,8 @@
 import type { BotCard } from '@opencomputer/sdk/computer'
 import { SettingsRow, SettingsSection } from '@/components/settings'
 import { BotPage } from './BotPage'
-import { InTheApp, Named } from './BotSettings'
+import { InTheApp, Named, Rights } from './BotSettings'
 import { usePeople } from './people'
-import { rightsLine } from './publish-form'
 import { SlackRow } from './SlackRow'
 
 /** A bot's About, to those who talk to it: what its Settings say, to read (design 033 4.3). */
@@ -21,12 +20,8 @@ export function BotAbout({
   return (
     <BotPage
       name={name}
-      summary={
-        <>
-          {card.summary ? <span className="block">{card.summary}</span> : null}
-          <span className="block">by {maker}</span>
-        </>
-      }
+      summary={card.summary}
+      maker={maker}
     >
       <SettingsSection title="Where to talk to it" description={card.notice}>
         <InTheApp bot={card.id} />
@@ -45,9 +40,7 @@ export function BotAbout({
               key={`${u.kind}:${u.label}`}
               action={
                 u.kind === 'repository' && u.available ? (
-                  <span className="text-muted-foreground text-meta">
-                    {rightsLine(u.rights)}
-                  </span>
+                  <Rights rights={u.rights} />
                 ) : null
               }
             >

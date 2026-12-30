@@ -7,18 +7,21 @@ import { Monogram } from './Monogram'
 export function BotPage({
   name,
   summary,
+  maker,
   children,
 }: {
   name: string
   summary?: ReactNode
+  /** Whose it is, to others. */
+  maker?: string
   children: ReactNode
 }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" data-bot-page>
       <div className="mx-auto w-full max-w-[768px] px-6 pt-8 pb-16 phone:px-4 phone:pt-4 phone:pb-[max(4rem,env(safe-area-inset-bottom))]">
-        <div className="mb-8 flex items-center gap-3">
+        <div className="mb-8 flex gap-3">
           <Monogram name={name} />
-          <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col justify-center">
             <h2
               className="truncate text-xl font-semibold tracking-tight"
               title={name}
@@ -29,6 +32,11 @@ export function BotPage({
               <div className="text-muted-foreground line-clamp-2 text-sm">
                 {summary}
               </div>
+            ) : null}
+            {maker ? (
+              <p className="text-muted-foreground truncate text-sm">
+                by {maker}
+              </p>
             ) : null}
           </div>
         </div>
@@ -65,7 +73,12 @@ export function Value({
   )
 }
 
-export const ValueSkeleton = () => <Skeleton className="h-3.5 w-48 max-w-full" />
+/** As high as the row's action will be, so nothing moves when both arrive. */
+export const ValueSkeleton = () => (
+  <span className="flex h-7 items-center">
+    <Skeleton className="h-3.5 w-48 max-w-full" />
+  </span>
+)
 
 /** What a change came to, under the row it was made on. */
 export const Said = ({

@@ -176,7 +176,7 @@ let schedules: DemoSchedules | null = null
 // What `?fake=bot` adds.
 let bots: DemoBot | null = null
 
-function reply(path: string, empty: boolean): Response {
+function reply(path: string, empty: boolean): Response | Promise<Response> {
   const url = new URL(path, 'http://demo')
   const after = url.searchParams.get('after')
   const feed = replies['/feed'] as {
@@ -199,7 +199,7 @@ function reply(path: string, empty: boolean): Response {
     )
   }
   const known = bots?.api('GET', url, {}, actor.next)
-  if (known) return json(known.status, known.body)
+  if (known) return known.status ? json(known.status, known.body) : new Promise(() => {})
   const added = (after === null ? schedules?.read(url.pathname) : undefined) ?? bots?.read(url)
   if (added) return json(200, added)
   // Inspect's reads (demo-inspect.ts).
