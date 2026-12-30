@@ -5,6 +5,8 @@
 //      the host is the judge of a burst (oc-ci answers `full` when ci.slice lacks the memory).
 //   3. Otherwise overflow, when it is on and allowed (PR 5). While the computer prepares its first
 //      golden (`preparing`), overflow is free, and taken whether the organization turned it on or not.
+//   (0. Computers off for CI, CI_ON_COMPUTERS=off: every job goes to overflow, free, whether the
+//      organization turned overflow on or not; the computer is never asked.)
 //   4. Otherwise wait, up to WAIT_MS from when the job was queued, waking the computer included; then fail.
 //
 // Invariants:
@@ -42,7 +44,9 @@ export type ComputerView =
   | { state: "waking" }
   | { state: "asleep" }
   | { state: "unavailable"; reason: string }
-  | { state: "preparing"; reason: string };
+  | { state: "preparing"; reason: string }
+  /** CI runs on no computer (CI_ON_COMPUTERS=off): overflow takes every job, free. */
+  | { state: "off" };
 
 export interface RouteInput {
   eligibility: Eligibility;
@@ -71,12 +75,15 @@ export function route(i: RouteInput): Route {
   if (i.eligibility.kind === "unknown") return late ? { action: "fail", code: "plan_unknown" } : { action: "wait", why: "confirming the plan" };
   const fits = i.usedUnits + i.units <= BURST_UNITS;
   if (i.computer.state === "ready" && fits && !i.hostFull) return { action: "assign", burst: i.usedUnits + i.units > GUARANTEED_UNITS };
-  const preparing = i.computer.state === "preparing";
-  if ((i.eligibility.overflow || preparing) && i.overflowRefused === undefined) return preparing ? { action: "overflow", free: true } : { action: "overflow" };
+  // Free overflow, taken whether the organization turned it on or not: the computer preparing its first golden, or CI off on computers.
+  const free = i.computer.state === "preparing" || i.computer.state === "off";
+  if ((i.eligibility.overflow || free) && i.overflowRefused === undefined) return free ? { action: "overflow", free: true } : { action: "overflow" };
   const why =
     i.computer.state === "unavailable" || i.computer.state === "preparing"
       ? i.computer.reason
-      : i.computer.state !== "ready"
+      : i.computer.state === "off"
+        ? "overflow did not take it"
+        : i.computer.state !== "ready"
         ? "the computer is waking"
         : "every slot is taken";
   if (!late) return { action: "wait", why };

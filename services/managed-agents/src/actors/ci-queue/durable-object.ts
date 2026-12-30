@@ -25,6 +25,8 @@ export interface CiQueueEnv extends ActorEnv, CiOverflowWiringEnv {
   OPENCOMPUTER_BILLING?: ManagedAgentBillingService;
   /** The dashboard's origin, for the links a failed job carries. */
   OPENCOMPUTER_APP_URL?: string;
+  /** "off": CI runs on no organization's computer; every job goes to overflow, free (router.ts onComputers). */
+  CI_ON_COMPUTERS?: string;
 }
 
 const DEFAULT_APP_URL = "https://app.opencomputer.dev";
@@ -120,6 +122,7 @@ export class CiQueueDurableObject extends DurableObject<CiQueueEnv> implements C
       },
       overflow: ciQueueOverflow(env, github, log),
       appUrl: env.OPENCOMPUTER_APP_URL || DEFAULT_APP_URL,
+      onComputers: env.CI_ON_COMPUTERS?.trim() !== "off",
       now: () => Date.now(),
       log,
     });

@@ -1489,14 +1489,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
   }
 
-  /** The host's CI marker: on while the organization turned CI on and is on Max. An unknown plan changes nothing. Never throws. */
+  /** The host's CI marker: on while the organization turned CI on and is on Max, and CI_ON_COMPUTERS is not off. An unknown plan changes nothing. Never throws. */
   private async syncCiMarker(known?: OrgCiSettings): Promise<void> {
     if (!this.ci.speaksCi() || isPoolId(this.setting("accountId") ?? "")) return;
     try {
       const settings = known ?? (await this.actors.org().ciSettings());
       const plan = await this.knownPlan();
       if (!plan.known) return;
-      const on = settings.enabled && plan.usagePlan === "max";
+      const on = settings.enabled && plan.usagePlan === "max" && this.env.CI_ON_COMPUTERS?.trim() !== "off";
       this.ci.marker(on);
       // CI's own disk at LUN 1, asked for once; turning CI off keeps it (it holds only a cache).
       if (on && this.lifecycle.needsCiDisk()) {

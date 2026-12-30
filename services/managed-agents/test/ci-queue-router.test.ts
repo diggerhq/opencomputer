@@ -40,7 +40,7 @@ function launcher() {
   return { overflow, launches, finishes, ctl };
 }
 
-function harness(opts: { eligibility?: Eligibility; overflow?: OverflowLauncher; store?: CiJobStore } = {}) {
+function harness(opts: { eligibility?: Eligibility; overflow?: OverflowLauncher; store?: CiJobStore; onComputers?: boolean } = {}) {
   const clock = { now: T0 };
   let nextRunner = 100;
   const names = { computer: 0, overflow: 0 };
@@ -75,6 +75,7 @@ function harness(opts: { eligibility?: Eligibility; overflow?: OverflowLauncher;
     appUrl: "https://app.test",
     now: () => clock.now,
     log: () => undefined,
+    ...(opts.onComputers !== undefined ? { onComputers: opts.onComputers } : {}),
     runnerName: (location) => (location === "computer" ? `oc-c${String(++names.computer)}` : `oc-o${String(++names.overflow)}`),
   });
   let delivery = 0;
@@ -568,6 +569,30 @@ describe("CI router while the computer prepares its first golden", () => {
     await h.event("queued", 2);
     await h.router.pump();
     expect(o.launches[1]).toMatchObject({ free: true });
+  });
+
+  it("CI off on computers: every job overflows free with overflow off, the computer is never asked, and a failed job gets no reject runner", async () => {
+    const o = launcher();
+    const h = harness({ overflow: o.overflow, onComputers: false });
+    await h.event("queued", 1);
+    await h.event("queued", 2, { size: "8x32" });
+    await h.router.pump();
+    expect(o.launches.map((l) => l.free)).toEqual([true, true]);
+    expect(h.live().sort()).toEqual(["oc-o1", "oc-o2"]);
+    expect(h.computer.ciPrepare).not.toHaveBeenCalled();
+    expect(h.computer.ciAsk).not.toHaveBeenCalled();
+
+    o.ctl.refuse = { outcome: "unavailable", reason: "no region took it" };
+    await h.event("queued", 3);
+    h.clock.now = T0 + WAIT_MS;
+    await h.router.tick();
+    h.clock.now = T0 + WAIT_MS + RUNNER_START_MS;
+    await h.router.tick();
+    await h.router.tick();
+    expect(h.store.get(3)).toMatchObject({ state: "failed" });
+    expect(h.computer.ciPrepare).not.toHaveBeenCalled();
+    expect(h.computer.ciAsk).not.toHaveBeenCalled();
+    expect(h.computer.ciLease).not.toHaveBeenCalled();
   });
 
   it("past the window it is unavailable: overflow off waits and fails, overflow on is billed", async () => {
