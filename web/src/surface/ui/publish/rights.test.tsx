@@ -69,7 +69,8 @@ const draw = async (
         },
       },
     } as unknown as Row)
-  const store = createStore(() => ({
+  const store = createStore<{ asks: object }>(() => ({
+    asks: {},
     rows: d.done(),
     me: 'usr_me',
     bots: { cs_bot: { id: 'cs_bot', state: 'published', audience: 'org' } },
@@ -77,6 +78,8 @@ const draw = async (
   const surface = {
     store,
     me: 'usr_me',
+    askCame: (id: string, to: unknown) =>
+      store.setState({ asks: { [id]: to } }),
     host: { platform: 'web', people: vi.fn() },
     bots: {
       needs: { answer },

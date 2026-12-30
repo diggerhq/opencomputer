@@ -31,6 +31,7 @@ import { heldKey, useAnswerNeed, useHeld } from '../held'
 import { useIsPhone } from '../phone/context'
 import { Foot } from '../phone/kit'
 import { atOnce } from '../phone/nav'
+import { PhoneFaceHead } from '../phone/PhoneFaceHead'
 import { PhoneThreadHead } from '../phone/PhoneThreadHead'
 import type { State } from '../store/surface-state'
 import { BackToList } from './BackToList'
@@ -39,6 +40,11 @@ import { Conversation } from './Conversation'
 import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
 import { BotAsks } from './publish/BotAsks'
+import { BotSettings } from './publish/BotSettings'
+import { BotSwitch } from './publish/BotSwitch'
+import { Publish } from './publish/PublishButton'
+import { dropSlackReturn, slackReturn } from './publish/slack-words'
+import { isOwnBot, mayPublish } from './publish/who-sees'
 import { NoBox } from './publish/NoBox'
 import { usePeople } from './publish/people'
 import { TheirBot } from './publish/TheirBot'
@@ -65,10 +71,13 @@ const landing = (a: State['arrive'], sid: string) => (a?.sid === sid ? a : null)
 
 function Name({
   thread,
+  beside = false,
   editing,
   setEditing,
 }: {
   thread: ThreadView
+  // Something stands right after it.
+  beside?: boolean
   editing: boolean
   setEditing: (on: boolean) => void
 }) {
@@ -76,7 +85,7 @@ function Name({
   if (!editing)
     return (
       <h1
-        className="text-reading min-w-0 flex-1 truncate font-semibold select-text"
+        className={cn('text-reading min-w-0 truncate font-semibold select-text', !beside && 'flex-1')}
         onDoubleClick={() => setEditing(true)}
       >
         {thread.title}
@@ -209,8 +218,10 @@ function PublishedLine({ bot, at }: { bot: string; at: string }) {
   )
 }
 
-export function ThreadPane({ sid, sheet = false }: {
+export function ThreadPane({ sid, settings: asSettings = false, sheet = false }: {
   sid: string
+  // A bot's Settings, in place of its chat.
+  settings?: boolean
   // On a phone, whether what is in the thread is slid in over the conversation.
   sheet?: boolean
 }) {
@@ -301,8 +312,28 @@ export function ThreadPane({ sid, sheet = false }: {
     trackShareOpened(sid)
   }, [finished, ownerId, me, sid])
 
+  // A bot of the reader's own, which has a Settings beside its chat.
+  const mine = isOwnBot(thread, me, visitor)
+  const face = mine && asSettings
+  // Slack's Allow page comes back to the bot's address: how it went is said in its Settings, once.
+  const [back, setBack] = useState(slackReturn)
+  const backShown = useRef(false)
+  useEffect(dropSlackReturn, [])
+  useEffect(() => {
+    if (!back || !mine) return
+    if (face) backShown.current = true
+    else if (backShown.current) setBack(null)
+    else surface.openSettings(sid, { replace: true })
+  }, [back, mine, face, sid, surface])
+  const publishable = useS((s) => mayPublish(thread, s.me, s.bots))
+
   // The reader's own chat with a teammate's bot, by its own link: the page is the bot's.
   const theirs = theirBotOf(rows, me, sid)
+  // Any other thread has no Settings: their address becomes its own.
+  const stray = asSettings && !!me && !!thread && !mine && !theirs
+  useEffect(() => {
+    if (stray) surface.leaveSettings(sid)
+  }, [stray, sid, surface])
   if ((!thread && missing) || theirs) {
     const none = (
       <div
@@ -316,7 +347,7 @@ export function ThreadPane({ sid, sheet = false }: {
       </div>
     )
     // A teammate's bot has no row in the feed: it is asked for by name.
-    return <TheirBot key={theirs ?? sid} bot={theirs ?? sid} sheet={sheet} otherwise={none} />
+    return <TheirBot key={theirs ?? sid} bot={theirs ?? sid} about={asSettings} otherwise={none} />
   }
   if (!thread && unopened)
     return (
@@ -525,10 +556,18 @@ export function ThreadPane({ sid, sheet = false }: {
     </>
   )
 
+  if (face && phone)
+    return (
+      <div className={IN} data-pane="thread">
+        <PhoneFaceHead title="Settings" />
+        <BotSettings bot={thread} back={back} />
+      </div>
+    )
+
   const pane = (
-    <div className={cn(IN, side && 'flex-1')} data-pane="thread" data-highlight={own ? sid : cid} inert={sheet}>
-      <HighlightBar sid={own ? sid : cid} />
-      <PassageMarks sid={own ? sid : cid} />
+    <div className={cn(IN, side && !face && 'flex-1')} data-pane="thread" data-highlight={face ? undefined : own ? sid : cid} inert={sheet}>
+      {!face && <HighlightBar sid={own ? sid : cid} />}
+      {!face && <PassageMarks sid={own ? sid : cid} />}
       {dialog}
       {phone && renaming !== sid ? (
         <PhoneThreadHead
@@ -538,6 +577,17 @@ export function ThreadPane({ sid, sheet = false }: {
           onSide={() => surface.openPane('side')}
           menu={menu}
           onDone={onDone}
+          before={
+            publishable ? (
+              <Publish bot={thread}>
+                {(open) => (
+                  <Button variant="ghost" phone="act" onClick={() => atOnce(open)}>
+                    Publish
+                  </Button>
+                )}
+              </Publish>
+            ) : null
+          }
           fixed={fixed}
         />
       ) : (
@@ -569,9 +619,11 @@ export function ThreadPane({ sid, sheet = false }: {
         )}
         <Name
           thread={thread}
+          beside={mine}
           editing={renaming === sid}
           setEditing={(on) => setRenaming(on && !visitor ? sid : null)}
         />
+        {mine && !phone && <BotSwitch bot={sid} own />}
         <span className="text-muted-foreground text-meta truncate select-text phone:hidden">
           {thread.done ? (
             <span className="inline-flex items-center gap-1">
@@ -606,7 +658,7 @@ export function ThreadPane({ sid, sheet = false }: {
             Open in Slack
           </Button>
         )}
-        {side && (
+        {side && !face && (
           <Tip label={side.device && !side.under && !side.doc ? 'Device' : 'Side column'}>
             <Button
               variant="ghost"
@@ -619,11 +671,24 @@ export function ThreadPane({ sid, sheet = false }: {
             </Button>
           </Tip>
         )}
+        {publishable && !phone && (
+          <Publish bot={thread}>
+            {(open) => (
+              <Button variant="ghost" size="sm" onClick={open}>
+                Publish
+              </Button>
+            )}
+          </Publish>
+        )}
         {listHidden && !phone && <NewThread className="phone:h-9" />}
         {/* A phone has it in the menu, and New thread on its home. */}
         {!phone && <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />}
       </div>
       )}
+      {face ? (
+        <BotSettings bot={thread} back={back} />
+      ) : (
+      <>
       {/* On a phone its name opens them. */}
       {!phone && thread.results.length > 0 && (
         // With the side column open, what it made is listed there.
@@ -642,9 +707,11 @@ export function ThreadPane({ sid, sheet = false }: {
       {/* Not on a bot's page: most of what a bot looks after needs no GitHub. A thread under it asks. Nor in a chat only read here. */}
       {!thread.bot && !visitor && <ConnectCard />}
       {phone ? <Foot>{foot}</Foot> : foot}
+      </>
+      )}
     </div>
   )
-  if (!side) return pane
+  if (!side || face) return pane
   return (
     <div className="flex h-full min-w-0" data-pane-row="thread">
       {pane}

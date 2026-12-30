@@ -10,6 +10,9 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, C
 // `ended=no` for a repository lowered or taken off whose token GitHub did not confirm ended;
 // `ask=stale|tools|schedule` for a yes that is refused, an ask for a connector, and a schedule of the bot's that was paused;
 // `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in;
+// `people=named|left|none` for a published bot three people can talk to, one of whom may have left, or nobody yet; `grants=none|many` for one that may use nothing,
+// or everything a row can say; `names=long` for names no row has room for; `closed=yes` for one that was closed;
+// `fails=` and `waits=`, any of `bot,grants,uses,slack` by commas: reads that are refused, or never answered;
 // `list=many` for a page of bots with more of them and long names (also `?fake=empty&list=many`: none of the reader's own),
 // `list=failed|loading` for their cards refused or not come yet;
 // `app=` and a state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to (`made=slow`: nothing yet);
@@ -119,6 +122,9 @@ export function demoPublish(o: {
   const refuse = (status: number, code: string, message: string, more: object = {}): Heard => ({ status, body: { error: { code, message, ...more } } })
   const ok = (body: unknown, rows?: Row[], gone?: Heard['gone']): Heard => ({ status: 200, body, rows, gone })
   const labels = new Map<string, string>()
+  const reads = (param: string) => asked.get(param)?.split(',') ?? []
+  const long = asked.get('names') === 'long'
+  const NAME = long ? 'Release notes, changelogs and everything else that goes out on a Thursday' : 'Releases'
 
   const used = (kind: BotUse['kind'], id: string, label: string, operation: BotUse['operation'], last: number): BotUse =>
     ({ kind, id, label, operation, first: iso(now - 7 * DAY), last: iso(last), suggested: operation === 'checkout' })
@@ -134,6 +140,7 @@ export function demoPublish(o: {
     ...['Linear as Igor', 'Notion as Igor', 'Sentry as Igor', 'Google Calendar as Igor'].map((a, i) => used('connection', `conn_${i}`, a, 'call', now - (3 + 20 * i) * HOUR)),
     ...['mobile', 'infra', 'docs', 'design-tokens', 'search', 'payments', 'emails', 'admin', 'webhooks', 'sdk-go', 'sdk-python', 'sdk-ruby', 'cli', 'terraform', 'status', 'auth', 'ledger', 'exports', 'reports', 'imports', 'queue', 'scheduler', 'gateway', 'edge', 'assets', 'icons', 'blog', 'careers', 'handbook', 'playground', 'examples', 'fixtures', 'benchmarks'].map((r, i) => used('repository', `${200 + i}`, `acme/${r}`, 'mint', now - (1 + (i % 9)) * DAY)),
   ]
+  if (long) uses[0] = { ...uses[0], label: 'acme/a-repository-named-by-someone-who-wanted-its-name-to-say-all-that-it-holds' }
   for (const u of uses) labels.set(`${u.kind}:${u.id}`, u.label)
 
   const card = (id: string, name: string, more: Partial<Bot>): Bot => ({
@@ -149,6 +156,7 @@ export function demoPublish(o: {
   let grants: BotGrant[] = []
   let slack = slackOf(asked.get('app') ?? 'none')
   let rev = 1
+  let danasInSlack = true
   // How often an app that waits for Allow was asked about.
   let looked = 0
   let docRev = 4
@@ -160,7 +168,7 @@ export function demoPublish(o: {
   const doc = (id: string, text: string, version: number): Row => ({ kind: 'doc', id, version, trackId: id, sessionId: id, rev: 4, text, spans: [] })
 
   function make(body: PublishBotBody, version: number, state: 'published' | 'publishing' = 'published'): Row[] {
-    const bot = card(PUBLISHED, 'Releases', { state, audience: body.audience, publishedFrom: PRIVATE, createdAt: iso(Date.now()), lastActiveAt: null })
+    const bot = card(PUBLISHED, NAME, { state, audience: body.audience, publishedFrom: PRIVATE, createdAt: iso(Date.now()), lastActiveAt: null })
     bots.set(PUBLISHED, bot)
     if (state === 'published') bots.set(PRIVATE, { ...bots.get(PRIVATE)!, publishedAs: PUBLISHED })
     grants = body.grants.map(given)
@@ -169,7 +177,7 @@ export function demoPublish(o: {
     chats.push(chat(PUBLISHED, OWN_CHAT, `user:${ME}`, null))
     const at = { version, createdAt: iso(Date.now()), lastActiveAt: iso(Date.now()) }
     return [
-      o.thread(PUBLISHED, 'Releases', [], { ...at, bot: true, published: true, botFromSeq: null, page: { summary: bot.summary!, at: iso(now), replies: [], hiddenAt: null } }),
+      o.thread(PUBLISHED, NAME, [], { ...at, bot: true, published: true, botFromSeq: null, page: { summary: bot.summary!, at: iso(now), replies: [], hiddenAt: null } }),
       o.thread(OWN_CHAT, 'Releases', [], { ...at, parentSession: PUBLISHED, conversation: `user:${ME}` }),
       doc(PUBLISHED, body.doc, version),
     ]
@@ -179,8 +187,25 @@ export function demoPublish(o: {
   const paused = 'nd_demo0relspause0'
   let open = false
   if (o.published) {
-    rows.push(...make({ doc: DOC, docRev: 4, audience: 'org', grants: [{ kind: 'repository', id: '101', rights: 'read' }] }, rows.length || 1))
+    const people = { named: ['usr_dana', 'usr_priya', 'usr_tom'], left: ['usr_dana', 'usr_gone'], none: [] }[asked.get('people') ?? '']
+    rows.push(...make({ doc: DOC, docRev: 4, audience: people ? { people } : 'org', grants: [{ kind: 'repository', id: '101', rights: 'read' }] }, rows.length || 1))
     grants[0].addedAt = iso(now - 9 * DAY)
+    if (asked.get('grants') === 'none') grants = []
+    if (asked.get('grants') === 'many') {
+      labels.set('repository:102', long ? 'acme/another-repository-whose-name-goes-on-past-the-end-of-any-row' : 'acme/website').set('repository:104', 'acme/ledger').set('connection:conn_linear', 'Linear as Igor').set('connection:conn_notion', 'Notion as Igor').set('secret:STRIPE_KEY', 'STRIPE_KEY')
+      grants.push(
+        given({ kind: 'repository', id: '102', rights: 'write' }),
+        { ...given({ kind: 'repository', id: '104' }), available: false },
+        given({ kind: 'connection', id: 'conn_linear' }),
+        { ...given({ kind: 'connection', id: 'conn_notion' }), available: false },
+        given({ kind: 'secret', id: 'STRIPE_KEY' }),
+      )
+    }
+    if (asked.get('closed')) {
+      const endedAt = iso(now - DAY)
+      bots.set(PUBLISHED, { ...bots.get(PUBLISHED)!, endedAt })
+      Object.assign(rows.find((r) => r.id === PUBLISHED)!, { doneAt: endedAt })
+    }
     const inSlack = asked.get('app') === 'active' ? [
       { who: 'usr_tom', key: 'slack:T0DEMO:D0TOM', at: now - 40 * 60_000, q: 'Did 3.11 go out?', a: 'Not yet. It is tagged on Thursday.' },
       { who: 'usr_mei', key: 'slack:T0DEMO:C0RELEASES:1.1', at: now - 2 * HOUR, q: 'Who fixed the export bug?', a: 'Dana, in a change merged on Monday.' },
@@ -202,25 +227,25 @@ export function demoPublish(o: {
     labels.set('repository:103', 'acme/billing')
     rows.push({
       kind: 'need', id: need, version: 1, sessionId: PUBLISHED, state: 'open', turnId: null, atSeq: null, atCall: null, what: 'Let Releases read acme/billing?',
-      options: [{ label: 'Yes, it can read it' }, { label: 'No' }], recommend: null, holds: null, answer: null, answeredBy: null, answeredAt: null, createdAt: iso(now - 10 * 60_000),
+      options: [{ label: 'Allow' }, { label: 'No' }], recommend: null, holds: null, answer: null, answeredBy: null, answeredAt: null, createdAt: iso(now - 10 * 60_000),
       proposal: { kind: 'repository', id: '103', name: 'acme/billing', label: 'acme/billing', rights: 'read', audience: 'org', asked: { sessionId: 'cs_demo0relschat00', reason: 'to see whether the billing fix is in 3.11', at: iso(now - 10 * 60_000) } },
     } as unknown as Row)
     if (asked.get('ask') === 'tools') {
       const row = rows[rows.length - 1] as unknown as { what: string; options: object[]; proposal: object }
       const tools = ['list_issues', 'get_issue', 'search_issues', 'create_comment', 'list_releases'].map((name) => ({ name, digest: 'demo' }))
       labels.set('connection:conn_tracker', 'Tracker as Igor')
-      Object.assign(row, { what: 'Let Releases use Tracker as Igor?', options: [{ label: 'Yes, it can use it' }, { label: 'No' }] })
+      Object.assign(row, { what: 'Let Releases use Tracker as Igor?', options: [{ label: 'Allow' }, { label: 'No' }] })
       Object.assign(row.proposal, { kind: 'connection', id: 'conn_tracker', name: 'Tracker', label: 'Tracker as Igor', rights: 'use', tools })
     }
     if (asked.get('ask') === 'write') {
       const row = rows[rows.length - 1] as unknown as { proposal: object }
-      Object.assign(row, { what: "Let Releases push to acme/billing, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.", options: [{ label: 'Yes, it can write to it' }, { label: 'No' }] })
+      Object.assign(row, { what: "Let Releases push to acme/billing, and open, approve and merge pull requests there, as far as its branch rules allow? Anyone who can talk to it can ask it to. What it pushes runs that repository's CI with its secrets, and a person's thread may run it later.", options: [{ label: 'Allow' }, { label: 'No' }] })
       Object.assign(row.proposal, { rights: 'write' })
     }
     if (asked.get('ask') === 'secret') {
       const row = rows[rows.length - 1] as unknown as { proposal: object }
       labels.set('secret:STRIPE_KEY', 'STRIPE_KEY')
-      Object.assign(row, { what: 'Releases asks you for the secret STRIPE_KEY. Anyone who can talk to it can get the value out of it, so give it one made for this bot, which reaches no more than it needs.', options: [{ label: 'Give it a value' }, { label: 'No' }] })
+      Object.assign(row, { what: 'Releases asks you for the secret STRIPE_KEY. Anyone who can talk to it can get the value out of it, so give it one made for this bot, which reaches no more than it needs.', options: [{ label: 'Give it' }, { label: 'No' }] })
       Object.assign(row.proposal, { kind: 'secret', id: 'STRIPE_KEY', name: 'STRIPE_KEY', label: 'STRIPE_KEY', rights: 'use' })
     }
     if (asked.get('ask') === 'schedule') {
@@ -257,6 +282,12 @@ export function demoPublish(o: {
       const own = [...bots.values()].filter((b) => b.maker === ME && b.state === 'published').map(cardOf)
       return ok({ cards: [...own, ...demoTeamCards(asked.get('list'))], nextCursor: null })
     }
+    const what = /^\/bots(?:\/[^/]+(?:\/(grants|uses|slack))?)?$/.exec(path)
+    if (what && method === 'GET') {
+      const read = what[1] ?? 'bot'
+      if (reads('waits').includes(read)) return { ...ok(null), silent: 'never' }
+      if (reads('fails').includes(read)) return refuse(503, 'unavailable', 'It could not be read just now.')
+    }
     if (method === 'GET' && path === '/bots') return ok({ bots: [...bots.values()].filter((b) => b.maker === ME), nextCursor: null })
     const reply = /^\/(?:work|bots\/[^/]+)\/needs\/([^/]+)\/answer$/.exec(path)
     if (reply && reply[1] === paused) {
@@ -286,7 +317,12 @@ export function demoPublish(o: {
     if (!m || !bot) return undefined
     const [, id, part, a, b] = m
     if (!part) {
-      if (method === 'PATCH') bots.set(id, { ...bot, audience: (body.audience as BotAudience | undefined) ?? bot.audience })
+      if (method === 'PATCH') {
+        if (body.name === 'refused') return refuse(503, 'unavailable', 'It could not be changed just now.')
+        bots.set(id, { ...bot, name: (body.name as string | undefined) ?? bot.name, audience: (body.audience as BotAudience | undefined) ?? bot.audience })
+        const row = rows.find((r) => r.kind === 'session' && r.id === id)
+        if (body.name && row) return ok(bots.get(id), [Object.assign(row, { title: body.name, version: next() })])
+      }
       if (method === 'DELETE' && bot.state === 'publishing') {
         bots.delete(id)
         return ok(undefined, [], [{ kind: 'session', id }])
@@ -296,7 +332,7 @@ export function demoPublish(o: {
     if (part === 'card') {
       if (id === DANAS && asked.get('access') === 'removed') return refuse(404, 'not_found', 'There is no such bot.')
       if (id !== DANAS) return ok(cardOf(bot))
-      return ok({ ...demoTeamCards(null)[0], canUse: [{ kind: 'repository', label: 'acme/api', rights: 'read', available: true }, { kind: 'connection', label: 'Linear', rights: 'use', available: true }] } satisfies BotCard)
+      return ok({ ...demoTeamCards(null)[0], ...(danasInSlack ? {} : { slack: null }), canUse: [{ kind: 'repository', label: 'acme/api', rights: 'read', available: true }, { kind: 'connection', label: 'Linear', rights: 'use', available: true }] } satisfies BotCard)
     }
     if (part === 'uses' && unread) {
       unread--
@@ -325,6 +361,13 @@ export function demoPublish(o: {
       return ok({ grants, rev, ...(notice ? { notice } : {}) }, closes ? answered(rows.find((r) => r.id === need), next(), 0) : [])
     }
     if (part === 'slack') {
+      if (id === DANAS && method === 'DELETE') {
+        if (asked.get('gone') === 'no') return { ...ok(null), silent: 'lost' }
+        danasInSlack = false
+        return asked.get('gone') === 'left' ? ok({ app: { id: 'A0DEMO', name: 'Release notes' }, message: 'It is yours to delete.' }) : { status: 204, body: null }
+      }
+      // Its owner's to read.
+      if (bot.maker !== ME) return refuse(404, 'not_found', 'There is no such bot.')
       if (method === 'POST') {
         if (!/^xoxe\.xox[bp]-[\w-]+$/.test(String(body.configurationToken))) return refuse(400, 'invalid_request', 'configurationToken is not valid.', { field: 'configurationToken' })
         if (asked.get('made') === 'slow') return { ...ok(null), silent: 'never' }

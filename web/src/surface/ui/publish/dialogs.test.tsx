@@ -57,7 +57,7 @@ const surface = {
   readDoc: vi.fn(),
   setAudience: vi.fn(),
   connectionOptions: vi.fn(),
-  openThread: vi.fn(),
+  openSettings: vi.fn(),
 }
 const onClose = vi.fn()
 
@@ -190,7 +190,7 @@ describe('Publish', () => {
       audience: 'org',
       grants: [API],
     })
-    expect(surface.openThread).toHaveBeenCalledWith('cs_new')
+    expect(surface.openSettings).toHaveBeenCalledWith('cs_new')
   })
 
   it('asks the same again when the platform could not answer yet, and anew after a no', async () => {
@@ -368,7 +368,7 @@ describe('Publish', () => {
     expect(all('button').some((b) => b.textContent === 'Publish')).toBe(false)
     expect(document.activeElement).toBe(button('Open it'))
     await press('Open it')
-    expect(surface.openThread).toHaveBeenCalledWith('cs_before')
+    expect(surface.openSettings).toHaveBeenCalledWith('cs_before')
     expect(surface.publishBot).toHaveBeenCalledTimes(1)
   })
 })

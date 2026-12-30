@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -12,15 +12,17 @@ import { I } from '../icons'
 import { keyOf, type Entry } from './publish-form'
 import { useAccounts } from './use-accounts'
 
-/** Gives a bot an account it has not used. `have`: the entries it has, by key. */
+/** Gives a bot an account it has not used. `have`: the entries it has, by key. `outlined`: as the button of a page's section. */
 export function AddAccount({
   bot,
   have,
   onAdd,
+  outlined = false,
 }: {
   bot: string
   have: ReadonlySet<string>
   onAdd: (entry: Entry) => void
+  outlined?: boolean
 }) {
   const surface = useSurface()
   const { connections } = surface.host
@@ -30,9 +32,15 @@ export function AddAccount({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Button size="xs" variant="ghost" phone="act" className="-mr-2">
-          {I.plus} Add
-        </Button>
+        {outlined ? (
+          <Button size="sm" variant="outline">
+            <Plus /> Add
+          </Button>
+        ) : (
+          <Button size="xs" variant="ghost" phone="act" className="-mr-2">
+            {I.plus} Add
+          </Button>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-w-80 min-w-56">
         {left.map((a) => (

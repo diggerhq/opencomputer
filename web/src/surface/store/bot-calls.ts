@@ -1,7 +1,7 @@
 import type { StoreApi } from 'zustand/vanilla'
 import { Refused, type Bot, type BotAudience, type BotCard, type Client, type DocRow, type PublishBotBody, type Row } from '@opencomputer/sdk/computer'
 import { sayFailure } from './failure-text'
-import type { State } from './surface-state'
+import type { RefusedAsk, State } from './surface-state'
 
 /** Why a call to the API failed, as the end of a sentence. */
 export const whyNot = (e: unknown): string => (e instanceof Refused ? sayFailure(e).replace(/\.$/, '') : 'the service is not reachable right now')
@@ -109,6 +109,16 @@ export function botCalls({ client, store, addUnder }: { client: Client; store: S
     /** A bot's Doc as the platform has it now, for one who knows of a revision the feed has not brought yet. */
     async readDoc(bot: string): Promise<DocRow> {
       return (await client.read<{ doc: DocRow }>(`/work/threads/${encodeURIComponent(bot)}/doc`)).doc
+    },
+    /** Resolves once the server has it. The thread's own name comes with the feed. */
+    async renameBot(id: string, name: string) {
+      const bot = await client.bots.update(id, { name })
+      wrote(id)
+      keep(bot)
+    },
+    /** What came of answering one of a bot's asks. */
+    askCame(id: string, to: 'answered' | RefusedAsk) {
+      store.setState((s) => ({ asks: { ...s.asks, [id]: to } }))
     },
     async setAudience(id: string, audience: BotAudience) {
       const bot = await client.bots.update(id, { audience })

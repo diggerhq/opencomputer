@@ -59,7 +59,7 @@ export interface BotRepository {
 /** What a published bot may do with a repository. `write` is also to read. */
 export type RepositoryRights = "read" | "write";
 /** By id, and never by its name, which may be another repository's by the time GitHub is asked. */
-export type GivenRepository = { installationId: string; repositoryId: number };
+export type GivenRepository = { bot: string; installationId: string; repositoryId: number };
 
 /** One thing a published bot can use (design 031 3.1), as the store that holds it says it. */
 export interface BotGrant {
@@ -149,6 +149,8 @@ export interface ComputerRpc {
   // ---------------------------------------------------------------- what a published bot can use (held-for-org/bot-grants.ts)
   // The Org decides who may call, and sends one change to a bot at a time.
   botGrants(bot: string): Promise<BotGrant[]>;
+  /** The same of each of `bots`, by id, in one read. */
+  grantsOfBots(bots: string[]): Promise<Record<string, BotGrant[]>>;
   /** Whether a bot of `owner`'s could be given all of `grants`: the first that it could not. Writes nothing. */
   givableToBot(q: { owner: string; grants: Pick<PutBotGrant, "kind" | "id" | "tools">[] }): Promise<EntryRefused | null>;
   putBotGrant(put: PutBotGrant): Promise<GrantsAfter | { refused: GiveRefusal }>;
@@ -312,10 +314,16 @@ export interface ApiReply {
 /** What the dashboard shows of a machine's state; Org's `MachineState`. */
 export type PublicComputerState = "provisioning" | "ready" | "parked" | "waking" | "failed" | "deleting";
 
+/** `own`: of the published bot's own GitHub App. It acts for that bot alone. */
+export type ActingInstallation = GitHubInstallation & { own?: true };
+
 /** What the edge's AccountDurableObject offers the computer. The self-hosted gateway's stand-in (selfhost/account.ts) implements it. */
 export interface AccountStub {
-  listGitHubInstallations(): Promise<GitHubInstallation[]>;
+  /** Those that act for a published bot; the organization's when none is named. */
+  listGitHubInstallations(bot?: string): Promise<ActingInstallation[]>;
   mintGitHubInstallationToken(input: {
+    /** Whom it is for, as in `listGitHubInstallations`: an installation not among those is `not_connected`. */
+    bot?: string;
     installationId: string;
     permissions?: Record<string, "read" | "write">;
     permissionsUpTo?: Record<string, "read" | "write">;
@@ -335,7 +343,7 @@ export interface AccountStub {
   ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
   revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
   moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
-  botConnections(bot: string): Promise<BotConnection[]>;
+  connectionsOfBots(bots: string[]): Promise<Record<string, BotConnection[]>>;
   connectorToAsk(q: { wanted: string; owners: string[]; bot: string }): Promise<ConnectorToAsk | null>;
   giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
   givableToBot(list: Pick<GiveConnection, "connectionId" | "owners" | "tools">[]): Promise<NotGivable | null>;

@@ -1,4 +1,4 @@
-import type { ApiEvent, Bot, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Bot, NeedRow, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
 import type { Host, Location } from '../host'
 import type { Refusal } from './pulls'
 import type { Rows } from './rows'
@@ -86,6 +86,13 @@ export interface Kept {
 // What stands above the box of the thread the person lands in: this question, of several.
 export type Landing = { need?: string }
 
+/** An ask whose last answer was not taken. `over`: refused as it stood, so there is nothing left to answer. */
+export interface RefusedAsk<Ask extends NeedRow = NeedRow> {
+  ask: Ask
+  why: string
+  over: boolean
+}
+
 export interface State extends Kept {
   me: string
   // Storage has been read: what was seen before is on screen (R43).
@@ -106,6 +113,8 @@ export interface State extends Kept {
   counts: Counts
   // By id: the bots the API was asked about (bot-calls.ts).
   bots: Record<string, Bot>
+  // By need: what came of answering a published bot's ask here, which the feed says later or not at all.
+  asks: Record<string, 'answered' | RefusedAsk>
   convos: Record<string, Convo>
   // By bot: what its page shows above the line, read so far (design 028 8.3).
   above: Record<string, Above>

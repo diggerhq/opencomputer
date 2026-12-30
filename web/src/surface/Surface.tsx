@@ -293,7 +293,11 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
                   id="thread"
                 >
                   {ready && loc.thread && (
-                    <ThreadPane key={loc.thread} sid={loc.thread} />
+                    <ThreadPane
+                      key={loc.thread}
+                      sid={loc.thread}
+                      settings={loc.settings}
+                    />
                   )}
                   {ready && home && <Home />}
                   {ready && !loc.thread && loc.scheduled && <Scheduled />}

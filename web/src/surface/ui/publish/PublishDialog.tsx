@@ -127,7 +127,7 @@ export function PublishDialog({
   }
   const openBefore = (id: string) => {
     onClose()
-    surface.openThread(id)
+    surface.openSettings(id)
   }
 
   const publish = async () => {
@@ -146,7 +146,7 @@ export function PublishDialog({
     try {
       const made = await surface.publishBot(bot.id, body, attempt.current.key)
       onClose()
-      surface.openThread(made.id)
+      surface.openSettings(made.id)
     } catch (e) {
       // Answered, so the next press is another request; one that could not be answered yet is asked again.
       if (e instanceof Refused && !passing(e)) attempt.current = null

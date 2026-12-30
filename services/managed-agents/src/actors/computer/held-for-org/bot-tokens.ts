@@ -36,6 +36,8 @@ type Minted = Extract<GitHubTokenMint, { outcome: "minted" }>;
 export interface BotTokenFor {
   bot: string;
   asker: string;
+  /** Which GitHub App it is of, and where: another App bound for the bot is another installation (design 034 section 7). */
+  installationId: string;
   rights: RepositoryRights;
   repositoryIds: number[];
 }
@@ -69,30 +71,33 @@ export class BotTokens {
       sealed TEXT NOT NULL,
       expires_at INTEGER NOT NULL
     )`);
-    try {
-      deps.sql.exec("ALTER TABLE bot_tokens ADD COLUMN owed INTEGER NOT NULL DEFAULT 0");
-    } catch {
-      // Already there.
+    // A token kept from before `installation_id` was is used no more, and still taken back with the others.
+    for (const column of ["owed INTEGER NOT NULL DEFAULT 0", "installation_id TEXT NOT NULL DEFAULT ''"]) {
+      try {
+        deps.sql.exec(`ALTER TABLE bot_tokens ADD COLUMN ${column}`);
+      } catch {
+        // Already there.
+      }
     }
   }
 
-  async kept({ bot, asker, rights, repositoryIds }: BotTokenFor): Promise<string | null> {
+  async kept({ bot, asker, installationId, rights, repositoryIds }: BotTokenFor): Promise<string | null> {
     this.dropExpired();
     const [row] = [...this.deps.sql.exec<Row>(
-      "SELECT id, bot, sealed FROM bot_tokens WHERE bot = ? AND asker = ? AND rights = ? AND repo_ids = ? AND owed = 0 AND expires_at > ? ORDER BY expires_at DESC LIMIT 1",
-      bot, asker, rights, JSON.stringify(repositoryIds), Date.now() + LEFT_MS,
+      "SELECT id, bot, sealed FROM bot_tokens WHERE bot = ? AND asker = ? AND installation_id = ? AND rights = ? AND repo_ids = ? AND owed = 0 AND expires_at > ? ORDER BY expires_at DESC LIMIT 1",
+      bot, asker, installationId, rights, JSON.stringify(repositoryIds), Date.now() + LEFT_MS,
     )];
     return row ? this.open(row) : null;
   }
 
   /** Whether the bot may still have it: what it can use may have changed while GitHub was asked. One it may not is revoked. */
-  async keep({ bot, asker, rights, repositoryIds }: BotTokenFor, { token, expiresAt }: Minted): Promise<boolean> {
+  async keep({ bot, asker, installationId, rights, repositoryIds }: BotTokenFor, { token, expiresAt }: Minted): Promise<boolean> {
     const sealed = await this.deps.seal(token, bot);
     const has = new Map(this.deps.repositories.of(bot).map((r) => [r.id, r.rights]));
     const may = repositoryIds.every((id) => has.has(id) && (rights === "read" || has.get(id) === "write"));
     const row = this.deps.sql.exec<Row>(
-      "INSERT INTO bot_tokens (bot, asker, rights, repo_ids, sealed, expires_at, owed) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, bot, sealed",
-      bot, asker, rights, JSON.stringify(repositoryIds), sealed, Date.parse(expiresAt), may ? 0 : 1,
+      "INSERT INTO bot_tokens (bot, asker, installation_id, rights, repo_ids, sealed, expires_at, owed) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, bot, sealed",
+      bot, asker, installationId, rights, JSON.stringify(repositoryIds), sealed, Date.parse(expiresAt), may ? 0 : 1,
     ).one();
     if (!may) {
       this.deps.owe(bot);

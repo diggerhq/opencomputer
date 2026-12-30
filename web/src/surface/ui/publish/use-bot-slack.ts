@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Refused, type BotSlack } from '@opencomputer/sdk/computer'
+import type { BotSlack } from '@opencomputer/sdk/computer'
 import { useSurface } from '../../hooks'
-import { refusedToken, whyNotMade, type NotMade } from './slack-words'
+import type { Surface } from '../../store/surface-store'
+import {
+  notTakenOut,
+  refusedToken,
+  whyNotMade,
+  type NotMade,
+} from './slack-words'
 
 const SOON = 3_000
 // A link to Slack's Allow page lasts an hour, and each read gives a new one.
@@ -10,12 +16,19 @@ const LINK = 30 * 60_000
 // Someone who has not allowed it by then is doing something else: the page asks again when they are back on it.
 const WAIT = 5 * 60_000
 
+export const botSlackQuery = ({ bots }: Surface, bot: string) => ({
+  queryKey: ['surface', 'bot-slack', bot],
+  queryFn: () => bots.slack.get(bot),
+  retry: false,
+})
+
 /** A published bot's own Slack app, as the platform says it, and what its owner does with it. */
 export function useBotSlack(bot: string) {
   const surface = useSurface()
   const { bots } = surface
   const client = useQueryClient()
-  const key = ['surface', 'bot-slack', bot]
+  const read = botSlackQuery(surface, bot)
+  const key = read.queryKey
   // When Allow was pressed: the answer may come while this page is in sight.
   const [allowed, setAllowed] = useState<number | null>(null)
   const stopWaiting = () => setAllowed(null)
@@ -27,9 +40,7 @@ export function useBotSlack(bot: string) {
   const [making, setMaking] = useState(false)
   const [notMade, setNotMade] = useState<NotMade | null>(null)
   const q = useQuery({
-    queryKey: key,
-    queryFn: () => bots.slack.get(bot),
-    retry: false,
+    ...read,
     staleTime: 0,
     refetchOnWindowFocus: 'always',
     refetchInterval: ({ state: { data } }) =>
@@ -88,13 +99,7 @@ export function useBotSlack(bot: string) {
         return { gone: true, said: left?.message ?? null }
       } catch (e) {
         void again()
-        return {
-          gone: false,
-          said:
-            e instanceof Refused
-              ? whyNotMade(e).message
-              : 'We couldn’t reach the service, so we don’t know whether it was removed.',
-        }
+        return { gone: false, said: notTakenOut(e) }
       }
     },
   }

@@ -11,10 +11,6 @@ import { sentence } from './publish-form'
 /** Where a person makes the token, and finds the apps they made. */
 export const SLACK_APPS = 'https://api.slack.com/apps'
 
-/** Said to the owner while the app is there: what we cannot keep for them. */
-export const YOURS_IN_SLACK =
-  'In Slack the app is yours. You, and anyone you add to it at api.slack.com/apps, can read its signing secret and token there, and change what it may do.'
-
 const NOT_ACCESS = 'That isn’t an access token. Slack’s begins with xoxe.xoxp-.'
 
 /** What is wrong with the token as typed, by its shape; null while it may still become one. */
@@ -120,6 +116,20 @@ export function whyNotMade(e: unknown): NotMade {
   }
 }
 
+/** What is asked before a bot is taken out of Slack, by its owner or an admin. */
+export const askTakeOut = (name: string, where: string) => ({
+  title: `Remove ${name} from Slack?`,
+  description: `It stops answering in ${where} at once. Its Slack chats stay readable here.`,
+  confirmLabel: 'Remove',
+  destructive: true,
+})
+
+/** Why it was not taken out, or that nobody knows. */
+export const notTakenOut = (e: unknown): string =>
+  e instanceof Refused
+    ? whyNotMade(e).message
+    : 'We couldn’t reach the service, so we don’t know whether it was removed.'
+
 /** The title over a failure's own sentence. */
 export function failedTitle(code: BotSlackFailure['code'] | undefined) {
   if (code === 'removed_from_slack' || code === 'workspace_changed')
@@ -128,8 +138,10 @@ export function failedTitle(code: BotSlackFailure['code'] | undefined) {
   return 'Slack wouldn’t make the app'
 }
 
+export type SlackReturn = { reason: string | null }
+
 /** What Slack's Allow page came back with, in the address it came back to. */
-export function slackReturn(): { reason: string | null } | null {
+export function slackReturn(): SlackReturn | null {
   const q = new URLSearchParams(window.location.search)
   return q.has('slack') ? { reason: q.get('reason') } : null
 }

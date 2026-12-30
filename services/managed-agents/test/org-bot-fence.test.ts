@@ -212,7 +212,7 @@ describe("a repository a thread names", () => {
   it("is reached with the bot's own grant beneath a published bot, with nothing once it takes no message, and with the organization's elsewhere", () =>
     withActor("fence-reach", async (org, fakes, sql) => {
       const asked: unknown[] = [];
-      const given = { installationId: "1", repositoryId: 101 };
+      const given = { bot: PUB, installationId: "1", repositoryId: 101 };
       fakes.canUse = { ...noGrants, repositoryForBot: async (...q) => (asked.push(q), q[2] === "read" ? given : null) };
       await org.createSession(member("usr_a", "fence-reach"), { id: OWN });
       publish(sql, PUB, "fence-reach", OWN);
@@ -236,7 +236,7 @@ describe("a repository a thread names", () => {
         ...noGrants,
         repositoryForBot: async (bot, name) => {
           if (name === "acme/down") throw new Error("no answer");
-          return bot === PUB && name === "acme/web" ? { installationId: "1", repositoryId: 101 } : null;
+          return bot === PUB && name === "acme/web" ? { bot, installationId: "1", repositoryId: 101 } : null;
         },
       };
       await org.createSession(a, { id: OWN });
