@@ -189,6 +189,8 @@ export function sandboxPrune(d: PruneDeps) {
         } catch (e) {
           why = `prune failed: ${msg(e)}`; // tried again at the next pass
         }
+        // Once per ask (an hour, or a use): why an idle thread stays is otherwise only in the status report.
+        if (why) log.info(`workspaces: kept idle thread ${r.key} (${person}): ${why}`);
       }
       if (why) rows.push({ name: `sessions/${storageNames(r).dir}`, problem: `idle beyond retention, kept: ${why}` });
     }
