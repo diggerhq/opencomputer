@@ -287,6 +287,15 @@ describe('SessionApi', () => {
     expect(w.of('turn.cancelled')).toHaveLength(2);
   });
 
+  it('a turn the provider refused for credits fails in the log, so the app shows why (the harness ends it as done, with nothing said)', async () => {
+    const w = await world();
+    await w.call('turns.send', { input: 'job' });
+    await w.t.feed(w.T.first(), { t: 'limit', kind: 'credits' }, { t: 'turn_ended', reason: 'done', usage: { input: 1 } });
+    await w.t.settle();
+    expect(w.of('turn.completed')).toHaveLength(0);
+    expect(w.of('turn.failed').map((e) => e.data)).toEqual([{ error: { code: 'model_rejected', message: 'This turn stopped: there are no credits left to run it on.', detail: 'credits' }, text: null }]);
+  });
+
   it.each(['!stop', '!esc', 'retire'])('distinguishes %s from a harness failure during retirement', async (action) => {
     const w = await world();
     await w.call('turns.send', { input: 'job' });

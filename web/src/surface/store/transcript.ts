@@ -365,10 +365,13 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       }
       case 'turn.failed': {
         settle(e)
-        const err = d.error as { message?: unknown } | undefined
+        const err = d.error as { message?: unknown; detail?: unknown } | undefined
         const message = str(err?.message)
+        // Refused for credits mid-turn (a plan at its limit, with no credits to fall back on): its way out.
+        if (err?.detail === 'credits')
+          items.push({ kind: 'line', key: e.id, text: message ?? 'This turn stopped: there are no credits left to run it on.', tone: 'error', at: e.createdAt, fix: 'credits' })
         // The harness's own word for a key the provider refused (work 164).
-        if (message && /authentication_failed|invalid api key|invalid x-api-key/i.test(message))
+        else if (message && /authentication_failed|invalid api key|invalid x-api-key/i.test(message))
           items.push({ kind: 'line', key: e.id, text: 'The model provider refused the key this turn ran on.', tone: 'error', at: e.createdAt, fix: 'keys' })
         else items.push({ kind: 'line', key: e.id, text: message ?? 'The turn failed.', tone: 'error', at: e.createdAt })
         // Steers its turn did not take start the next one.
