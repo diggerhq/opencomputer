@@ -72,6 +72,11 @@ export interface JournaledBatch {
   postMs?: number;
   /** Frame received → ack sent; absent when not acked. */
   ackMs?: number;
+  /** `Date.now()` when the append RPC was sent and when its answer came: with the log's two stamps, the round trip in three. */
+  sentAt?: number;
+  answeredAt?: number;
+  /** Other sessions of this Computer with an append out when this one was sent. */
+  sessionsOut?: number;
   result: AppendResult;
 }
 
@@ -174,6 +179,10 @@ export class ApiTelemetry {
           ...ms("do_pre_ms", batch.preMs),
           ...ms("do_post_ms", batch.postMs),
           ...ms("do_ack_ms", batch.ackMs),
+          ...(batch.sessionsOut === undefined ? {} : { do_sessions_out: batch.sessionsOut }),
+          ...ms("log_in_ms", at(st?.enteredAt) - at(batch.sentAt)),
+          ...ms("log_queue_ms", at(st?.beganAt) - at(st?.enteredAt)),
+          ...ms("log_out_ms", at(batch.answeredAt) - at(st?.beganAt)),
           ...(st
             ? {
                 store_ms: Math.round(st.storeMs),
@@ -275,6 +284,11 @@ export class ApiTelemetry {
       // Never into the DO.
     }
   }
+}
+
+/** A stamp, or NaN when it was not taken: a span with one end missing is left out by `ms`. */
+function at(stamp: number | undefined): number {
+  return stamp === undefined ? Number.NaN : stamp;
 }
 
 /** A duration field, whole ms, when measured. */

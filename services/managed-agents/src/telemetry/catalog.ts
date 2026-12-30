@@ -350,9 +350,13 @@ export const CATALOG = {
   // do_ack_ms received → ack sent (acked batches). Workers clocks stand still during synchronous
   // work, so the do_* spans count awaits (I/O, the chain), not CPU: DO CPU comes from Cloudflare GraphQL
   // (durableObjectsInvocationsAdaptiveGroups sum.cpuTime).
+  // append_ms in three, from the log's two stamps (its clock, so log_in_ms and log_out_ms carry the skew, clamped
+  // at 0): log_in_ms sent → `append` called in the log; log_queue_ms called → its turn at the log's write lock;
+  // log_out_ms its turn → the answer back here. do_sessions_out: other sessions of this Computer with an append
+  // out when this one was sent.
   'sessionlog.append': gateway(
     'epoch', 'events', 'turns', 'ended', 'append_ms', 'commit_lag_ms_max', 'commit_lag_ms_min', 'refused',
-    'do_chain_wait_ms', 'do_pre_ms', 'do_post_ms', 'do_ack_ms',
+    'do_chain_wait_ms', 'do_pre_ms', 'do_post_ms', 'do_ack_ms', 'do_sessions_out', 'log_in_ms', 'log_queue_ms', 'log_out_ms',
     'store_ms', 'rows', 'dupes', 'mismatches', 'bytes', 'spills_sync', 'spill_sync_bytes', 'spill_sync_ms', 'spills_due',
     'refolded', 'refold_ms', 'storage_bytes',
   ),

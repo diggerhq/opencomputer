@@ -1245,14 +1245,19 @@ export class ComputerSessionsApi {
     // review r3 P1-1): answered as a stale batch is, rate-limited. At the log's epoch it is nothing.
     // The epoch is the SessionLog's (spec 40.10): read there, never kept here.
     let sent = received;
+    let sentAt = 0;
+    let sessionsOut = 0;
     const send = () => {
+      // The other sessions of this Computer with an append out now (telemetry: is the Computer what they share).
+      for (const [id, c] of this.chains) if (id !== sessionId && c.out > 0) sessionsOut++;
       chain.out++;
       sent = performance.now();
+      sentAt = Date.now();
       return new Promise<AppendResult | Awaited<ReturnType<SessionLogRpc["epochTail"]>>>((resolve) =>
         resolve(events.length ? log.append(this.identity(sessionId), epoch, events) : log.epochTail(this.identity(sessionId))),
       ).then(
-        (value) => ({ value, at: performance.now() }),
-        (error: unknown) => ({ error, at: performance.now() }),
+        (value) => ({ value, at: performance.now(), wall: Date.now() }),
+        (error: unknown) => ({ error, at: performance.now(), wall: Date.now() }),
       );
     };
     // At most `JOURNAL_OUT_MOST` out; one past that waits for its turn, and so does every one behind it, or it
@@ -1287,6 +1292,9 @@ export class ComputerSessionsApi {
         preMs: sent - received,
         postMs: acked - ran,
         ...(result.ok ? { ackMs: acked - received } : {}),
+        sentAt,
+        answeredAt: answer.wall,
+        sessionsOut,
         result,
       });
     };

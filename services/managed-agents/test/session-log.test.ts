@@ -428,6 +428,9 @@ describe("SessionLog telemetry (work 084): the batch is the unit", () => {
     if (!result.ok) throw new Error("refused");
     expect(result.stats).toMatchObject({ rows: 10, dupes: 0, mismatches: 0, spillsDue: 2, syncSpills: 0 });
     expect(result.stats!.storageBytes).toBeGreaterThan(0);
+    // When the call came in and when its turn at the write lock began, on this object's clock.
+    expect(result.stats!.enteredAt).toBeGreaterThan(0);
+    expect(result.stats!.beganAt).toBeGreaterThanOrEqual(result.stats!.enteredAt!);
     await runInDurableObject(log.object, async (instance) => {
       await (instance as unknown as SessionLogDurableObject).spilling;
     });
