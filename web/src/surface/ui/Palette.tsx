@@ -17,6 +17,7 @@ import { FoundList, Option } from './Found'
 import { I } from './icons'
 import { oneLayer } from './one-layer'
 import { SettingsPickers } from './SettingsPickers'
+import { StartVisibility } from './StartVisibility'
 import { useFound, type Hit } from './use-found'
 
 const NONE: string[] = []
@@ -156,6 +157,8 @@ function Open() {
           focus()
         }}
       />
+      {/* Under the open thread, it takes that thread's access. */}
+      {sel !== UNDER && <StartVisibility />}
     </>
   )
   return (
