@@ -8,7 +8,7 @@ import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useChat, useConversation, useRefused, useS, useSurface, useThread } from '../hooks'
 import { takesBack } from '../store/transcript'
-import { ixOf, nameOf, theirBotOf, visitorOf, type ThreadView } from '../store/views'
+import { ixOf, nameIn, nameOf, theirBotOf, visitorOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
 import { editsFor } from '../store/doc-change'
@@ -269,6 +269,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
   const [renaming, setRenaming] = useState<string | null>(null)
   // The conversation on a voice call (design 035), and whether calls are on in this browser.
   const calling = useCall()?.sid ?? null
+  const callingName = useS((st) => (calling ? nameIn(st.rows, calling) : null))
   // On a call, which of its tabs the side column shows (design 035).
   const [callTab, setCallTab] = useState<'call' | 'side'>('call')
   const [voice] = useState(voiceEnabled)
@@ -546,10 +547,21 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
             onCall={
               !phone && !lone && voice
                 ? () => {
-                    startCall(cid)
-                    setCallTab('call')
-                    // The call stands in the side column, so it opens.
-                    if (sideHidden) surface.toggleSide()
+                    const begin = () => {
+                      startCall(cid)
+                      setCallTab('call')
+                      // The call stands in the side column, so it opens.
+                      if (sideHidden) surface.toggleSide()
+                    }
+                    // One call at a time: one with another thread is ended only when the person says so.
+                    if (calling && calling !== cid)
+                      confirm({
+                        title: 'End the other call?',
+                        description: `You are on a call with ${callingName ?? 'another thread'}. It ends when this one starts.`,
+                        confirmLabel: 'End it and call',
+                        onConfirm: begin,
+                      })
+                    else begin()
                   }
                 : undefined
             }
