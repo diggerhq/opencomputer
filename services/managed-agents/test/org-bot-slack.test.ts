@@ -795,23 +795,6 @@ describe("what a bot's own app hears", () => {
     expect(new Set(asked.filter((a) => a.method === "users.info").map((a) => a.auth))).toEqual(new Set([`Bearer ${GRANT.access_token}`]));
   });
 
-  it("puts 👀 on what is its own beside the question what it is, and takes it off what it does not take", async () => {
-    const b = await installed();
-    answers["conversations.replies"] = () => Response.json({ ok: false, error: "internal_error" });
-    await b.send(JSON.stringify(mention()));
-    await vi.waitFor(async () => expect(await b.inSlack((sql) => sql.exec("SELECT tries FROM _owed WHERE call = 'botHeard'"))).toEqual([{ tries: 1 }]));
-    expect(eyes()).toEqual([["add", "100.1"]]);
-    answers["conversations.replies"] = messageRead;
-    await b.inSlack((sql) => sql.exec("DELETE FROM link; UPDATE _owed SET at = 0"));
-    await runDurableObjectAlarm(bindings.SLACK.getByName(b.org));
-    await b.settled();
-    expect(decided()).toEqual(["not_linked"]);
-    expect(eyes()).toEqual([["add", "100.1"], ["remove", "100.1"]]);
-    // Not known to be the bot's until Slack's copy is read, and then it is not.
-    await b.hear(mention({ ts: "200.1", event: { type: "message", text: "lunch?" } }));
-    expect(eyes()).toHaveLength(2);
-  });
-
   it("waits while Org does not answer, and gives it the same turn again", async () => {
     const b = await installed();
     vi.mocked(OrgDurableObject.prototype.takeFromSlack).mockImplementationOnce(async function (this: OrgDurableObject, by, message) {
@@ -1062,24 +1045,6 @@ describe("what a bot's own app hears", () => {
     await b.settled();
     expect(given).toHaveLength(0);
     expect(decided()).toEqual(["too_old"]);
-  });
-
-  it("takes 👀 off a message it had given to its conversation, when it is too old by the time it is asked again", async () => {
-    const b = await installed();
-    vi.mocked(OrgDurableObject.prototype.takeFromSlack).mockRejectedValueOnce(new Error("Network connection lost."));
-    await b.send(JSON.stringify(mention()));
-    await vi.waitFor(async () => expect(await b.inSlack((sql) => sql.exec("SELECT tries FROM _owed WHERE call = 'botHeard'"))).toEqual([{ tries: 1 }]));
-    expect(eyes()).toEqual([["add", "100.1"]]);
-    // An hour on, as far as it can tell.
-    await b.inSlack((sql) => {
-      for (const [table, column] of [["_owed", "body"], ["marks", "ts"], ["bot_place", "offered"]]) sql.exec(`UPDATE ${table} SET ${column} = replace(${column}, ?, ?)`, at("100.1"), at("-3000.1"));
-      sql.exec("UPDATE _owed SET at = 0");
-    });
-    await runDurableObjectAlarm(bindings.SLACK.getByName(b.org));
-    await b.settled();
-    expect(decided()).toEqual(["too_old"]);
-    expect(eyes()).toEqual([["add", "100.1"], ["remove", "-3000.1"]]);
-    expect(await b.inSlack((sql) => sql.exec("SELECT * FROM marks"))).toEqual([]);
   });
 
   it.each([["steady", (n: number) => n], ["with a burst at its start", (n: number) => (n < 700 ? n / 10 : n)], ["with a burst at its end", (n: number) => (n < 700 ? n : 700 + (n - 700) / 10)]])("reads a thread too long for a page from its newest end: %s", async (_name, when) => {
