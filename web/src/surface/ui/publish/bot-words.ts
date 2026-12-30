@@ -13,7 +13,7 @@ export const memberName = (people: People | null, id: string) =>
     ? (people.members.find((m) => m.id === id)?.name ?? 'Someone who left')
     : 'A teammate'
 
-/** "Everyone at Acme", "Dana Okafor", "Dana and someone who left", "Dana, Priya and 2 more". */
+/** "Everyone at Acme", "No one else yet", "Dana Okafor", "Dana and someone who left", "Dana, Priya and 2 more". */
 export function audienceLine(
   audience: BotAudience | null,
   people: People | null,
@@ -21,6 +21,7 @@ export function audienceLine(
   if (audience === 'org' || !audience)
     return `Everyone at ${people?.org ?? 'your organization'}`
   const ids = audience.people
+  if (!ids.length) return 'No one else yet'
   if (!people) return `${ids.length} ${ids.length === 1 ? 'person' : 'people'}`
   const here = ids.flatMap(
     (id) => people.members.find((m) => m.id === id)?.name ?? [],

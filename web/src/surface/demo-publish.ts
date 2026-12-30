@@ -6,7 +6,7 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, C
 // `ended=no` for a repository lowered or taken off whose token GitHub did not confirm ended;
 // `ask=stale|tools|schedule` for a yes that is refused, an ask for a connector, and a schedule of the bot's that was paused;
 // `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in;
-// `people=named|left` for a published bot three people can talk to, one of whom may have left; `grants=none|many` for one that may use nothing,
+// `people=named|left|none` for a published bot three people can talk to, one of whom may have left, or nobody yet; `grants=none|many` for one that may use nothing,
 // or everything a row can say; `names=long` for names no row has room for; `closed=yes` for one that was closed;
 // `fails=` and `waits=`, any of `bot,grants,uses,slack` by commas: reads that are refused, or never answered;
 // `app=` and a state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to.
@@ -142,7 +142,7 @@ export function demoPublish(o: {
   const paused = 'nd_demo0relspause0'
   let open = false
   if (o.published) {
-    const people = { named: ['usr_dana', 'usr_priya', 'usr_tom'], left: ['usr_dana', 'usr_gone'] }[asked.get('people') ?? '']
+    const people = { named: ['usr_dana', 'usr_priya', 'usr_tom'], left: ['usr_dana', 'usr_gone'], none: [] }[asked.get('people') ?? '']
     rows.push(...make({ doc: DOC, docRev: 4, audience: people ? { people } : 'org', grants: [{ kind: 'repository', id: '101', rights: 'read' }] }, rows.length || 1))
     grants[0].addedAt = iso(now - 9 * DAY)
     if (asked.get('grants') === 'none') grants = []

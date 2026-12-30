@@ -213,7 +213,7 @@ function PublishedLine({ bot, at }: { bot: string; at: string }) {
   const when = agoInWords(at)
   return (
     <p className="text-muted-foreground text-meta mx-[max(1rem,calc(50%-22.5rem))] mb-2 px-1 text-pretty phone:mx-1">
-      Published {when}{from && ` from ${from} · private`}. This is your own chat with it; it starts empty.
+      Published {when}{from && ` from ${from} · only you`}. This is your own chat with it; it starts empty.
     </p>
   )
 }

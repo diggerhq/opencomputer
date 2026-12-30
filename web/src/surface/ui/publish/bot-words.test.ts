@@ -21,6 +21,10 @@ describe('who can talk to a bot', () => {
     expect(to('dana', 'priya', 'tom', 'x')).toBe('Dana, Priya and 2 more')
   })
 
+  it('says that nobody is named yet', () => {
+    expect(to()).toBe('No one else yet')
+  })
+
   it('says that one left, and never by an id', () => {
     expect(to('x')).toBe('Someone who left')
     expect(to('dana', 'x')).toBe('Dana and someone who left')
