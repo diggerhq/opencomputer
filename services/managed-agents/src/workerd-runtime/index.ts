@@ -2216,7 +2216,31 @@ export class OpenCodeSessionDurableObject extends DurableObject<Env> {
         );
       }
       if (lease.state === "starting") {
-        throw new Error("The computer is still being acquired; retry the termination");
+        // Every acquisition runs under the slot this termination holds, so a
+        // lease still `starting` here is one whose acquisition threw or died
+        // with its isolate; nothing will ever move it. Its generation may
+        // have a computer the platform made before the reply was lost, and
+        // termination needs that computer's id: the acquisition is finished
+        // first (the platform dedupes ensure on the generation), then the
+        // computer is retired like any other. Refusing instead left the stop
+        // retrying forever (session 3a0420b9, over a million attempts).
+        console.warn(
+          JSON.stringify({
+            level: "warn",
+            event: "workerd.abandoned_acquisition_terminated",
+            sessionID: lease.session_id,
+            generation: lease.generation,
+            reason,
+          }),
+        );
+        const acquired = await this.acquireSandbox(lease.session_id, lease);
+        await this.retireLease(acquired, reason);
+        return {
+          terminated: true,
+          generation: acquired.generation,
+          sandboxId: acquired.sandbox_id,
+          alreadyTerminated: false,
+        };
       }
       const sandboxId = lease.sandbox_id;
       await this.retireLease(lease, reason);
