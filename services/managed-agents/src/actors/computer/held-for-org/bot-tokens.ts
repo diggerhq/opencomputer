@@ -112,13 +112,28 @@ export class BotTokens {
    */
   async takeBack(bot: string, id: number | undefined, only?: "writes"): Promise<boolean> {
     this.dropExpired();
-    const rows = [...this.deps.sql.exec<Row>(
+    return this.end(bot, [...this.deps.sql.exec<Row>(
       `UPDATE bot_tokens SET owed = 1 WHERE bot = ? AND owed = 0 ${id === undefined ? "" : "AND EXISTS (SELECT 1 FROM json_each(repo_ids) WHERE value = ?)"} ${only ? "AND rights = 'write'" : ""} RETURNING id, bot, sealed`,
       ...[bot, ...(id === undefined ? [] : [id])],
-    )];
+    )]);
+  }
+
+  private async end(bot: string, rows: Row[]): Promise<boolean> {
     if (rows.length === 0) return true;
     this.deps.owe(bot);
     return this.revoke(rows);
+  }
+
+  /**
+   * The bot acts through these installations now: what it was handed of any other is taken back. What it has of these
+   * stays, so a change it is told of late, or twice, ends nothing it is at work with. False as in `takeBack`.
+   */
+  async takeBackOthers(bot: string, installationIds: string[]): Promise<boolean> {
+    this.dropExpired();
+    return this.end(bot, [...this.deps.sql.exec<Row>(
+      "UPDATE bot_tokens SET owed = 1 WHERE bot = ? AND owed = 0 AND installation_id NOT IN (SELECT value FROM json_each(?)) RETURNING id, bot, sealed",
+      bot, JSON.stringify(installationIds),
+    )]);
   }
 
   /** The bot's owed tokens once more. False while one may still work. */

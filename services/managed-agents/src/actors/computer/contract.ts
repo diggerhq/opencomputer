@@ -144,7 +144,7 @@ export interface ComputerRpc {
   endBot(bot: string): Promise<void>;
   /**
    * What the bot reaches on GitHub is another now (design 034 section 2): its list is read again. `revoke`: so is whom it
-   * acts as, and every token it holds is taken back. Call it once the Account object has the change.
+   * acts as, and every token it holds of an installation that acts for it no more is taken back. Call it once the Account object has the change.
    */
   gitHubIdentityChanged(bot: string, change: { revoke: boolean }): Promise<TokenOut>;
 

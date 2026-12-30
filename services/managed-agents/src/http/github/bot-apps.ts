@@ -91,10 +91,10 @@ async function create(env: BotGitHubEnv, _url: URL, link: InstallLink): Promise<
 <script nonce="${nonce}">document.forms[0].submit()</script>`);
 }
 
-/** GitHub's code is only in this address, and is still good: the person comes back with it, rather than make a second app. */
-function again(url: URL): Response {
+/** `to`: where the person goes on. */
+function again(to: string): Response {
   return page("GitHub did not answer", () => `<p>GitHub did not answer. Nothing is lost.</p>
-<p><a href="${escaped(url.search)}">Try again</a></p>`, 503);
+<p><a href="${escaped(to)}">Try again</a></p>`, 503);
 }
 
 function page(title: string, body: (nonce: string) => string, status = 200): Response {
@@ -126,7 +126,8 @@ async function created(env: BotGitHubEnv, url: URL, link: InstallLink): Promise<
   const code = url.searchParams.get("code");
   if (!code) return back(env, link.bot, "not_created");
   const app = await gitHubAppsOf(env, link.org).created(link, code);
-  return app.ok ? redirect(app.next) : app.reason === "unavailable" ? again(url) : back(env, link.bot, app.reason);
+  // GitHub's code for the app is only in this address, and is still good: with it the person need not make a second app.
+  return app.ok ? redirect(app.next) : app.reason === "unavailable" ? again(url.search) : back(env, link.bot, app.reason);
 }
 
 async function installed(env: BotGitHubEnv, url: URL, link: InstallLink): Promise<Response> {
@@ -135,13 +136,7 @@ async function installed(env: BotGitHubEnv, url: URL, link: InstallLink): Promis
   if (!code) return back(env, link.bot, "not_installed");
   const id = Number(url.searchParams.get("installation_id"));
   const app = await gitHubAppsOf(env, link.org).installed(link, code, Number.isSafeInteger(id) && id > 0 ? id : null);
-  if (!app.ok) return app.reason === "unavailable" ? again(url) : back(env, link.bot, app.reason);
-  // Bound is bound. Until its Computer has heard, the bot is given no token of before (it is asked for by installation),
-  // and one it holds ends within its hour.
-  await retried(() => orgOf(env, link.org).botActsAsAnother(link.bot), () => undefined).catch((error: unknown) => {
-    console.error(JSON.stringify({ level: "error", event: "bot_github.change_untold", attempt: link.attempt, ...faultOf(error) }));
-  });
-  return back(env, link.bot);
+  return app.ok ? back(env, link.bot) : app.signIn ? again(app.signIn) : back(env, link.bot, app.reason);
 }
 
 async function heard(request: Request, env: BotGitHubEnv, token: string): Promise<Response> {

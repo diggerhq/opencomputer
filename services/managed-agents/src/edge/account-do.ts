@@ -177,13 +177,14 @@ import {
   GITHUB_APPS_SCHEMA,
   GitHubApps,
   type GitHubAppsDeps,
-  nextUninstall,
+  nextGitHubAppsDue,
   ownAppJwt,
   ownKeyTaken,
   recheckOwn,
-  uninstallDue,
+  gitHubAppsDue,
 } from "./github-apps.js";
 import { publicOrigin, type PublicOriginEnv } from "./public-origin.js";
+import { type ActorEnv, orgOf } from "../actors/addresses.js";
 import type { ActingInstallation } from "../actors/computer/contract.js";
 import { labelsMatch, readLabels } from "./session-labels.js";
 import { startSandboxSessionRuntime } from "./sandbox-runtime-start.js";
@@ -1356,6 +1357,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     orgInstallation: (installation) => this.orgInstallation(installation),
     grantChanged: (installation) => void this.grantedPermissions.delete(installation),
     dueChanged: () => this.resetAlarm(),
+    actsAsAnother: (bot) => orgOf(this.env as unknown as ActorEnv, this.ctx.id.name ?? "").botActsAsAnother(bot),
   };
 
   /** The same over RPC, as `connectors()`. It answers no secret. */
@@ -3580,14 +3582,14 @@ export class AccountDurableObject extends DurableObject<Env> {
     return granted.outcome === "granted" ? granted.permissions : null;
   }
 
-  /** An installation as GitHub tells the environment's App of it; null when it is not told. */
+  /** An installation as GitHub tells the environment's App of it; null when it is not told. Throws when GitHub did not answer. */
   private async orgInstallation(githubInstallationId: number): Promise<GitHubInstallationSummary | null> {
     const config = this.gitHubAppConfig();
     if (!config) return null;
     try {
       return await getGitHubInstallation(await gitHubAppJwt(config.appId, await importGitHubAppKey(config.privateKey)), githubInstallationId);
     } catch (error) {
-      if (error instanceof GitHubMintError) return null;
+      if (error instanceof GitHubMintError && !error.retryable) return null;
       throw error;
     }
   }
@@ -4017,7 +4019,7 @@ export class AccountDurableObject extends DurableObject<Env> {
       nextApproval,
       nextActivation,
       nextLinearDeliveryAttempt(this.ctx.storage.sql),
-      nextUninstall(this.ctx.storage.sql),
+      nextGitHubAppsDue(this.ctx.storage.sql),
     ]
       .filter((value): value is string => typeof value === "string")
       .map((value) => new Date(value).getTime());
@@ -4843,7 +4845,7 @@ export class AccountDurableObject extends DurableObject<Env> {
     }
     await this.linearIngress().enactDue(now.toISOString());
     await this.expireApprovals(now.toISOString());
-    await uninstallDue(this.gitHubAppsDeps, now.toISOString());
+    await gitHubAppsDue(this.gitHubAppsDeps, now.toISOString());
     const reconcileAt = await this.ctx.storage.get<number>(SESSION_RECONCILE_ALARM_KEY);
     if (typeof reconcileAt === "number" && reconcileAt <= now.getTime()) {
       await this.reconcileSessionPublications({});

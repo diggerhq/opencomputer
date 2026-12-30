@@ -36,6 +36,8 @@ const CREATE_WITHIN_MS = 60 * 60_000;
 const RECHECK_MS = 60_000;
 /** An uninstall GitHub did not answer is tried again after 1, 2, 4 … minutes and at least every 6 hours: for two days. */
 const UNINSTALL_TRIES = 16;
+/** The Account object tells Org itself that a bot acts as another; where that did not go through, again after this. */
+const TELL_AGAIN_MS = 60_000;
 const uninstallWait = (tries: number) => Math.min(60_000 * 2 ** tries, 6 * 60 * 60_000);
 
 export const GITHUB_APPS_SCHEMA = `
@@ -65,6 +67,7 @@ export const GITHUB_APPS_SCHEMA = `
     retry_at TEXT
   );
   CREATE UNIQUE INDEX IF NOT EXISTS github_apps_holder ON github_apps(holder) WHERE removed_at IS NULL;
+  CREATE TABLE IF NOT EXISTS github_identity_untold (bot TEXT PRIMARY KEY, due_at TEXT NOT NULL);
 `;
 
 interface AppRow {
@@ -115,12 +118,14 @@ export interface GitHubAppsDeps {
   sealKey(): string | undefined;
   /** Where people and GitHub reach us. */
   origin(): string;
-  /** An installation of the organization's, as GitHub tells OpenComputer's App of it. Null when it does not. */
+  /** An installation of the organization's, as GitHub tells OpenComputer's App of it. Null when it does not; throws a retryable `GitHubMintError` when it did not answer. */
   orgInstallation(githubInstallationId: number): Promise<GitHubInstallationSummary | null>;
   /** What this installation grants may have changed. */
   grantChanged(githubInstallationId: number): void;
-  /** An uninstall is due at another time. */
+  /** Something of `gitHubAppsDue` is due at another time. */
   dueChanged(): Promise<void>;
+  /** Org takes it over: it tells the bot's Computer until that has heard. */
+  actsAsAnother(bot: string): Promise<void>;
 }
 
 /** Why a click on GitHub did not do it, for the address the person comes back to. */
@@ -181,6 +186,9 @@ const settingsUrl = (owner: ConvertedGitHubApp["owner"], slug: string) =>
 /** How the App is not what the manifest asks for, as far as its conversion tells. Its webhook address is asked for before it is bound. */
 function wrongWith(app: ConvertedGitHubApp, account: number): string | null {
   if (app.owner.id !== account) return "other_account";
+  // Where GitHub does not say (null) it is taken for private, as our manifest had it made: GitHub does not document the
+  // field, so to refuse then could refuse every App. A public one harms little here: only the installation in this
+  // account is ever bound or heard, and nobody else's gives the bot anything.
   if (app.public) return notAsAsked("public");
   const asked: Record<string, string> = PERMISSIONS;
   if (Object.entries(app.permissions).some(([name, level]) => !Object.hasOwn(asked, name) || (level !== "read" && level !== asked[name]))) return notAsAsked("permissions");
@@ -270,11 +278,36 @@ async function uninstall(deps: GitHubAppsDeps, row: AppRow): Promise<BotGitHubLe
   return outcome === "uninstalled" || outcome === "none" ? outcome : "manual";
 }
 
-/** When the next uninstall is due, for the object's one alarm. */
-export const nextUninstall = (sql: SqlStorage): string | null =>
-  sql.exec<{ at: string | null }>("SELECT MIN(retry_at) AS at FROM github_apps WHERE removed_at IS NOT NULL").one().at;
+// ------------------------------------------------------------------ whom the bot acts as
 
-export async function uninstallDue(deps: GitHubAppsDeps, now: string): Promise<void> {
+/** Written in the step that binds or removes an App, so that no stop after it leaves the bot with what it was handed as another. */
+function oweTelling(sql: SqlStorage, bot: string): void {
+  sql.exec("INSERT OR REPLACE INTO github_identity_untold (bot, due_at) VALUES (?, ?)", bot, new Date(Date.now() + TELL_AGAIN_MS).toISOString());
+}
+
+async function tell(deps: GitHubAppsDeps, bot: string): Promise<void> {
+  const { sql } = deps.storage();
+  const owed = sql.exec<{ due_at: string }>("SELECT due_at FROM github_identity_untold WHERE bot = ?", bot).toArray()[0];
+  if (!owed) return;
+  try {
+    await deps.actsAsAnother(bot);
+    // Not one that was written meanwhile.
+    sql.exec("DELETE FROM github_identity_untold WHERE bot = ? AND due_at = ?", bot, owed.due_at);
+  } catch (error) {
+    console.error(JSON.stringify({ level: "error", event: "bot_github.change_untold", org: deps.org(), bot, name: error instanceof Error ? error.name : typeof error }));
+    oweTelling(sql, bot);
+  }
+}
+
+// ------------------------------------------------------------------ what is due
+
+/** When there is next something to do, for the object's one alarm. */
+export const nextGitHubAppsDue = (sql: SqlStorage): string | null =>
+  sql.exec<{ at: string | null }>("SELECT MIN(at) AS at FROM (SELECT retry_at AS at FROM github_apps WHERE removed_at IS NOT NULL UNION ALL SELECT due_at FROM github_identity_untold)").one().at;
+
+export async function gitHubAppsDue(deps: GitHubAppsDeps, now: string): Promise<void> {
+  // First: it is quick, and an uninstall waits for GitHub.
+  for (const { bot } of deps.storage().sql.exec<{ bot: string }>("SELECT bot FROM github_identity_untold WHERE due_at <= ? LIMIT 20", now).toArray()) await tell(deps, bot);
   for (const row of rowsOf(deps, "removed_at IS NOT NULL AND retry_at <= ? LIMIT 20", now)) await uninstall(deps, row);
 }
 
@@ -308,7 +341,7 @@ export class GitHubApps extends RpcTarget {
   /** Starts one, or takes up the one that is under way. Who may ask was asked before. */
   async start(input: { bot: string; name: string; by: string; account?: number }): Promise<Reply<{ made: boolean; github: BotGitHub }>> {
     const holder = holderOf(input.bot);
-    await this.#nameOrgAccounts();
+    const unanswered = await this.#nameOrgAccounts();
     const row = liveOf(this.#deps, holder);
     const now = row && stateOf(row, boundOf(this.#deps, row));
     if (row?.installation_id) return refused("exists", "The bot has a GitHub App. Remove it first.");
@@ -319,7 +352,9 @@ export class GitHubApps extends RpcTarget {
     const { sql } = this.#deps.storage();
     // Which installation acts for the bot is told by GitHub's account id. Beside one of the organization's that has none,
     // the bot could go on through that one where its own App is suspended. GitHub did not tell it: connecting again does.
-    const nameless = this.#nameless()[0];
+    const all = this.#nameless();
+    const nameless = all.find(({ id }) => !unanswered.has(id));
+    if (!nameless && all.length) return { ok: false, code: "unavailable", status: 503, message: "GitHub did not answer. Try again shortly.", retryAfterMs: 5_000 };
     if (nameless) return refused("github_reconnect", `The organization's GitHub connection to ${nameless.login} is from before a bot could have its own app. Connect GitHub again, then start here.`);
     const accounts = sql
       .exec<{ id: number; login: string; type: string }>(
@@ -374,16 +409,20 @@ export class GitHubApps extends RpcTarget {
     const row = this.#take(link, "app_id IS NULL");
     if (!row) return { ok: false, reason: "invalid_state" };
     let app: ConvertedGitHubApp | null = null;
+    let failure: string | null = "expired";
+    let secrets: (string | null)[] = [null, null, null];
     try {
       app = await convertGitHubManifest(code);
+      if (app) failure = wrongWith(app, row.account_id);
+      const sealed = async (value: string) => seal(value, this.#deps.sealKey(), "bot-github-app", contextOf(this.#deps, row));
+      // The secrets of an App we will not use are not kept.
+      if (app && !failure) secrets = await Promise.all([app.privateKey, app.clientSecret, app.webhookSecret!].map(sealed));
     } catch (error) {
-      if (!(error instanceof GitHubMintError)) throw error;
-      if (error.retryable) return this.#later("created", row);
+      if (error instanceof GitHubMintError && error.retryable) return this.#later("created", row);
+      // GitHub's code is good once, and may be spent: whatever went wrong, this App's key is not to be had again.
+      console.error(JSON.stringify({ level: "error", event: "bot_github.not_taken", org: this.#deps.org(), attempt: row.id, name: error instanceof Error ? error.name : typeof error }));
+      failure = "expired";
     }
-    const failure = app === null ? "expired" : wrongWith(app, row.account_id);
-    const sealed = async (value: string) => seal(value, this.#deps.sealKey(), "bot-github-app", contextOf(this.#deps, row));
-    // The secrets of an App we will not use are not kept.
-    const secrets = app && !failure ? await Promise.all([app.privateKey, app.clientSecret, app.webhookSecret!].map(sealed)) : [null, null, null];
     // Removed while GitHub was asked: nothing is written, and the App is the person's to delete.
     const written = this.#deps.storage().sql.exec(
       `UPDATE github_apps SET since = ?, failure = ?, app_id = ?, slug = ?, name = ?, client_id = ?, app_url = ?, private_key = ?, client_secret = ?, webhook_secret = ?
@@ -399,8 +438,9 @@ export class GitHubApps extends RpcTarget {
   /**
    * The person is back with the App installed. GitHub's address names the installation, and anyone can write an
    * address: it counts only when the person's own code shows that they can see it, and that it is this App in this account.
+   * `signIn`: GitHub did not answer, and this brings the person back with another code, since theirs may be spent.
    */
-  async installed(link: InstallLink, code: string, named: number | null): Promise<{ ok: true } | { ok: false; reason: ReturnReason }> {
+  async installed(link: InstallLink, code: string, named: number | null): Promise<{ ok: true } | { ok: false; reason: ReturnReason; signIn?: string }> {
     const row = this.#take(link, "app_id IS NOT NULL AND failure IS NULL AND installation_id IS NULL");
     if (!row) return { ok: false, reason: "invalid_state" };
     const id = named ?? row.seen_installation;
@@ -416,7 +456,13 @@ export class GitHubApps extends RpcTarget {
       seen = await waitForGitHubUserInstallation(userToken, id);
     } catch (error) {
       if (!(error instanceof GitHubMintError)) throw error;
-      if (error.retryable) return this.#later("install_refused", row);
+      if (error.retryable) {
+        // GitHub's sign-in does not name the installation, so it is kept as one its webhook told of: proof of nothing.
+        this.#deps.storage().sql.exec("UPDATE github_apps SET seen_installation = ? WHERE id = ? AND installation_id IS NULL", id, row.id);
+        const later = this.#later("install_refused", row);
+        const now = this.#attempt(link);
+        return now ? { ...later, signIn: await this.#installUrl(now, link.by) } : later;
+      }
       this.#log("install_refused", row, { outcome: error.code });
       return { ok: false, reason: "not_installed" };
     }
@@ -431,9 +477,16 @@ export class GitHubApps extends RpcTarget {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         installation, seen.installationId, row.holder, seen.appId, seen.accountId, seen.accountLogin, seen.accountType, seen.repositorySelection, seen.suspended ? "suspended" : "active", now, now,
       );
+      oweTelling(sql, link.bot);
       return true;
     });
     this.#log("installed", row, { outcome: bound ? "ok" : "invalid_state" });
+    if (bound) {
+      // The alarm first, as in `remove`.
+      await this.#deps.dueChanged();
+      await tell(this.#deps, link.bot);
+      await this.#deps.dueChanged();
+    }
     return bound ? { ok: true } : { ok: false, reason: "invalid_state" };
   }
 
@@ -444,7 +497,11 @@ export class GitHubApps extends RpcTarget {
     if (row) {
       this.#deps.storage().transactionSync(() => {
         const { sql } = this.#deps.storage();
-        if (row.installation_id) sql.exec("DELETE FROM github_installations WHERE id = ?", row.installation_id);
+        if (row.installation_id) {
+          sql.exec("DELETE FROM github_installations WHERE id = ?", row.installation_id);
+          // Whoever asked tells the Computer at once, for the answer; this is for when they were stopped.
+          oweTelling(sql, bot);
+        }
         const now = new Date().toISOString();
         sql.exec("UPDATE github_apps SET removed_at = ?, retry_at = ? WHERE id = ?", now, now, row.id);
       });
@@ -522,13 +579,19 @@ export class GitHubApps extends RpcTarget {
     return this.#deps.storage().sql.exec<{ id: string; github_installation_id: number; login: string }>("SELECT id, github_installation_id, account_login AS login FROM github_installations WHERE holder = 'org' AND state != 'deleted' AND github_account_id IS NULL ORDER BY account_login").toArray();
   }
 
-  /** Gives each the id GitHub tells, as connecting it again would. One it does not tell stays as it is. */
-  async #nameOrgAccounts(): Promise<void> {
+  /** Gives each the id GitHub tells, as connecting it again would. One it does not tell stays as it is. Answers those GitHub did not answer about. */
+  async #nameOrgAccounts(): Promise<Set<string>> {
+    const unanswered = new Set<string>();
     await Promise.all(this.#nameless().map(async ({ id, github_installation_id }) => {
-      const is = await this.#deps.orgInstallation(github_installation_id);
+      const is = await this.#deps.orgInstallation(github_installation_id).catch((error: unknown) => {
+        if (!(error instanceof GitHubMintError)) throw error;
+        unanswered.add(id);
+        return null;
+      });
       // Not where the account has another row already: which of the two stays is for connecting again to say.
       if (is) this.#deps.storage().sql.exec("UPDATE OR IGNORE github_installations SET github_app_id = ?, github_account_id = ? WHERE id = ? AND github_account_id IS NULL", is.appId, is.accountId, id);
     }));
+    return unanswered;
   }
 
   /** Whether GitHub sends this App's webhooks to the address its manifest named. */
