@@ -139,7 +139,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       // Find in the open thread, also while typing. With no thread or a review open, the browser's own find.
       '$mod+f': (e) => {
         const s = surface.get()
-        if (!s.loc.thread || s.loc.result || s.palette || s.keysSheet) return
+        if (!s.loc.thread || s.loc.settings || s.loc.result || s.palette || s.keysSheet) return
         // Asked for again from the bar: the browser's own.
         if (e.target instanceof Element && e.target.closest('[data-find-bar]')) return
         e.preventDefault()
@@ -152,7 +152,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         const t = openThread()
         if (!t || t.done || t.shared) return
         // Asked first, by its page.
-        if (forLife(t)) return document.querySelector<HTMLElement>('[data-thread-line] [data-done]')?.click()
+        if (forLife(t)) return document.querySelector<HTMLElement>('[data-done]')?.click()
         const p = t.proposals.find((x) => x.type === 'done')
         const opt = s.loc.result ? { stay: true } : undefined
         if (p) surface.accept(p.id, opt)

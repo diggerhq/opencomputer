@@ -197,6 +197,12 @@ export function Summary({ text }: { text: string }) {
   )
 }
 
+// Its first paragraph, which is enough alone: under a bot's name on its Settings.
+export function SummaryLead({ text }: { text: string }) {
+  const lead = useMemo(() => parseSummary(text).find((b) => b.kind === 'text'), [text])
+  return lead ? <Text text={lead.text} /> : null
+}
+
 // ---- the next step ----
 
 const KEY = 'phone:hidden pointer-coarse:hidden'

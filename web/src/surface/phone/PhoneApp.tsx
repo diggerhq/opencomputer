@@ -54,7 +54,7 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
       <div ref={root} className="relative flex min-h-0 flex-1 flex-col overflow-clip">
       {loc.thread ? (
         <section className="@container flex min-h-0 flex-1 flex-col overflow-hidden pt-[env(safe-area-inset-top)]" id="thread" inert={list}>
-          {ready && <ThreadPane key={loc.thread} sid={loc.thread} sheet={loc.pane === 'side'} />}
+          {ready && <ThreadPane key={loc.thread} sid={loc.thread} settings={loc.settings} sheet={loc.pane === 'side'} />}
         </section>
       ) : (
         <div className="contents" inert={list}>

@@ -45,7 +45,8 @@ const calm = () => !!document.querySelector('.surface[data-keyboard]') || matchM
 const moveOf = (from: Location, to: Location) => {
   if (from.pane === 'threads' || to.pane === 'threads') return null
   if (!!to.result !== !!from.result) return to.result ? 'push' : 'pop'
-  return to.thread ? (to.thread !== from.thread ? 'push' : null) : from.thread ? 'pop' : atHome(to) !== atHome(from) ? (atHome(to) ? 'pop' : 'push') : null
+  if (to.thread && to.thread === from.thread) return to.settings === from.settings ? null : to.settings ? 'push' : 'pop'
+  return to.thread ? 'push' : from.thread ? 'pop' : atHome(to) !== atHome(from) ? (atHome(to) ? 'pop' : 'push') : null
 }
 
 function follow(surface: Surface) {
@@ -87,7 +88,7 @@ function follow(surface: Surface) {
         // The store says where it is before it writes the address; the browser's back and forward
         // change the address first. Its own listeners have all run by the next task, `drawn` with them.
         const at = surface.host.location.get()
-        if (at.thread === to.thread && at.result === to.result) setTimeout(() => move(dir, true))
+        if (at.thread === to.thread && at.result === to.result && at.settings === to.settings) setTimeout(() => move(dir, true))
         else move(dir, false)
       })
     },

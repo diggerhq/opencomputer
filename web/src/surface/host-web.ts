@@ -7,9 +7,9 @@ import { onPhone } from './phone/use-phone'
 // The browser's host (spec 25): the dashboard's cookie, one socket per tab,
 // the URL as the location.
 
-// /<base> (home), /<base>/new, /<base>/scheduled, /<base>/bots, /<base>/t/<thread>?at=<seq>&call=<id>&q=<passage>, and old /<base>/k/<track> links; ?r=<result> over any of them.
+// /<base> (home), /<base>/new, /<base>/scheduled, /<base>/bots, /<base>/t/<thread>[/settings]?at=<seq>&call=<id>&q=<passage>, and old /<base>/k/<track> links; ?r=<result> over any of them.
 const pathOf = (l: Location) =>
-  l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : l.scheduled ? '/scheduled' : l.bots ? '/bots' : ''
+  l.thread ? `/t/${encodeURIComponent(l.thread)}${l.settings ? '/settings' : ''}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : l.scheduled ? '/scheduled' : l.bots ? '/bots' : ''
 
 const PANES: Pane[] = ['threads', 'side', 'search']
 
@@ -39,7 +39,7 @@ const params = (q: URLSearchParams, l: Location) => {
 export function urlLocation(base: string): Host['location'] {
   const read = (): Location => {
     const rest = location.pathname.startsWith(base) ? location.pathname.slice(base.length) : ''
-    const [, kind, id] = rest.split('/')
+    const [, kind, id, part] = rest.split('/')
     const q = new URLSearchParams(location.search)
     const thread = kind === 't' && id ? decodeURIComponent(id) : null
     const at = thread ? Number.parseInt(q.get('at') ?? '', 10) : Number.NaN
@@ -52,6 +52,7 @@ export function urlLocation(base: string): Host['location'] {
       q: Number.isFinite(at) ? q.get('q') : null,
       start: kind === 'new',
       scheduled: kind === 'scheduled',
+      settings: !!thread && part === 'settings',
       bots: kind === 'bots',
       result: q.get('r'),
       pane: PANES.find((p) => p === q.get('pane')) ?? null,

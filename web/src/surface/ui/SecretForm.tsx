@@ -41,6 +41,7 @@ export function SecretField({
         id={id}
         type="password"
         autoComplete="off"
+        placeholder="Paste its value"
         className="bg-card mt-2 h-8"
         value={value}
         disabled={disabled}

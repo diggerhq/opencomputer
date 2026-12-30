@@ -102,15 +102,15 @@ const question = (bot: SessionRec, e: Entry & Pick<BotProposal, "label" | "file"
     const room = 500 - words("").length;
     return {
       what: words(e.label.length > room ? `${e.label.slice(0, room - 1)}…` : e.label),
-      options: [{ label: "Yes, it can write to it" }, { label: "No" }],
+      options: [{ label: "Allow" }, { label: "No" }],
     };
   }
   if (e.kind === "secret")
     return {
       what: `${titleOf(bot).slice(0, 80)} asks you for the secret ${e.label}${e.file ? ", as a file" : ""}. Anyone who can talk to it can get the value out of it, so give it one made for this bot, which reaches no more than it needs.`,
-      options: [{ label: "Give it a value" }, { label: "No" }],
+      options: [{ label: "Give it" }, { label: "No" }],
     };
-  return { what: `Let ${titleOf(bot)} ${verb} ${e.label}${withTools(e)}?`, options: [{ label: `Yes, it can ${verb} it` }, { label: "No" }] };
+  return { what: `Let ${titleOf(bot)} ${verb} ${e.label}${withTools(e)}?`, options: [{ label: "Allow" }, { label: "No" }] };
 };
 
 /** `grant.ask`: the need on the bot, or the open one for the same entry, with this session among those that asked. */

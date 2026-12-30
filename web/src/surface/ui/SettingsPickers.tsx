@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { SettingsPatch } from '@opencomputer/sdk/computer'
 import { Select } from '@/components/form'
+import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { PhoneSettings } from '../phone/PhoneSettings'
 import { usePhone } from '../phone/use-phone'
@@ -12,15 +13,19 @@ import { oneLayer } from './one-layer'
 
 const PICKER =
   'text-muted-foreground hover:bg-hover hover:text-foreground h-7 w-auto border-transparent px-2 text-xs whitespace-nowrap'
+const ROW = 'text-foreground text-sm'
 
 export function SettingsPickers({
   value,
   onChange,
   onCloseAutoFocus,
+  row = false,
 }: {
   value: SettingsPatch
   onChange: (patch: SettingsPatch) => void
   onCloseAutoFocus?: (e: Event) => void
+  // The value of a settings row, not a tool of the box: in its size and colour.
+  row?: boolean
 }) {
   const surface = useSurface()
   const phone = usePhone()
@@ -44,7 +49,7 @@ export function SettingsPickers({
     onChange(keep ? { model: id } : { model: id, effort: undefined })
   }
   const setEffort = (e: string) => onChange({ effort: e })
-  if (phone) return model ? <PhoneSettings models={caps.models} model={model} effort={effort} onModel={setModel} onEffort={setEffort} /> : null
+  if (phone) return model ? <PhoneSettings models={caps.models} model={model} effort={effort} onModel={setModel} onEffort={setEffort} row={row} /> : null
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1">
       {caps.models.length > 1 && (
@@ -52,7 +57,7 @@ export function SettingsPickers({
           value={model?.id ?? ''}
           onValueChange={setModel}
           options={caps.models.map((m) => ({ value: m.id, label: m.name }))}
-          className={PICKER}
+          className={cn(PICKER, row && ROW)}
           onEscapeKeyDown={oneLayer}
           onCloseAutoFocus={onCloseAutoFocus}
         />
@@ -62,7 +67,7 @@ export function SettingsPickers({
           value={effort}
           onValueChange={setEffort}
           options={model.efforts.map((e) => ({ value: e, label: e }))}
-          className={`${PICKER} capitalize`}
+          className={cn(PICKER, 'capitalize', row && ROW)}
           onEscapeKeyDown={oneLayer}
           onCloseAutoFocus={onCloseAutoFocus}
         />
