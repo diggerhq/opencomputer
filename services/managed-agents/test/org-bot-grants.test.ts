@@ -9,7 +9,7 @@ import { summaryOf } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import type { ConnectorStore } from "../src/edge/connectors/store.js";
 import { ANA, BEN, bindings, CAT, error, PEOPLE, world } from "./bot-world.js";
-import { open, publish } from "./published-bot.js";
+import { open, publish, setAudience } from "./published-bot.js";
 
 /**
  * What a published bot can use, over the API (design 031 3.1, 7). Permissions: an entry gives everyone who can talk to
@@ -137,6 +137,35 @@ describe("who can talk to it", () => {
     await call(ANA, "PATCH", `/bots/${BOT}`, { audience: { people: [CAT] } });
     expect((await call(BEN, "GET", `/bots/${BOT}/conversations/me`)).status).toBe(200);
     expect((await call(BEN, "GET", `/bots/${BOT}/card`)).status).toBe(404);
+  });
+
+  it("the list of cards is of the published bots a person may talk to now, each card as it is read alone", async () => {
+    const { BOT, PRIVATE, call, store, stub, person, agent } = await world();
+    const listed = async (who: Parameters<typeof call>[0]) => (await call(who, "GET", "/bots/cards")).body.cards.map((c: any) => c.id);
+    // Its owner and whom it is for; a private bot is in nobody's, nor one that is not open yet.
+    const closed = BOT.replace("0f01", "0f03");
+    await store((sql) => publish(sql, closed, person(ANA).org, null, "org"));
+    expect([await listed(ANA), await listed(BEN), await listed(CAT)]).toEqual([[BOT], [BOT], []]);
+    expect((await call(BEN, "GET", "/bots/cards")).body.cards[0]).toEqual((await call(BEN, "GET", `/bots/${BOT}/card`)).body);
+    expect(await listed(person(NOBODY))).toEqual([]);
+    // An agent, where the person it works for reads the bot: what it sees itself, by its own rule.
+    expect(await listed(agent(PRIVATE))).toEqual([]);
+    // For everyone: whoever is in the organization, page by page, and in no other's list.
+    await store((sql) => (open(sql, closed), setAudience(sql, BOT, "org")));
+    const first = (await call(CAT, "GET", "/bots/cards?limit=1")).body;
+    const second = (await call(CAT, "GET", `/bots/cards?limit=1&cursor=${encodeURIComponent(first.nextCursor)}`)).body;
+    expect([...first.cards, ...second.cards].map((c: any) => c.id)).toEqual([closed, BOT]);
+    expect(second.nextCursor).toBeNull();
+    expect(error(await call(CAT, "GET", "/bots?cursor=" + encodeURIComponent(first.nextCursor)))).toEqual([400, "invalid_cursor", undefined]);
+    expect((await (await world()).call(CAT, "GET", "/bots/cards")).body).toEqual({ cards: [], nextCursor: null });
+    // Taken out: also one who has talked to it. Nobody is told of one whose owner left, or that ended.
+    await call(BEN, "POST", `/bots/${BOT}/conversations/me/messages`, { text: "Hi" });
+    await call(ANA, "PATCH", `/bots/${BOT}`, { audience: { people: [CAT] } });
+    expect([await listed(BEN), await listed(CAT)]).toEqual([[closed], [closed, BOT]]);
+    await stub.mutate({ ...person(ANA), kind: "member", via: "app" }, { name: "thread.done", args: { sid: closed }, idem: "ended" });
+    expect(await listed(CAT)).toEqual([BOT]);
+    await stub.memberLeft(ANA);
+    expect(await listed(CAT)).toEqual([]);
   });
 });
 

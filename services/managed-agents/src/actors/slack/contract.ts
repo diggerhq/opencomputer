@@ -3,6 +3,7 @@
 
 import type { ThreadWriterBinder } from "../thread-writer/contract.js";
 import type { Principal } from "../../auth/principal.js";
+import type { BotCard } from "../../api-objects/bot.js";
 import type { BotSlack } from "../../api-objects/bot-slack.js";
 import type { LeftInSlack } from "./bot-apps.js";
 import type { BotDelivered, BotDelivery } from "./bot-events.js";
@@ -102,6 +103,8 @@ export interface SlackRpc extends ThreadWriterBinder {
   joinRequest(teamId: string, requesterUserId: string): Promise<{ installerNotified: boolean }>;
   // A published bot's own Slack app (bot-apps.ts). Who may ask is Org's to say (`botForSlack`), before these.
   botApp(p: Principal, bot: string, link: boolean): Promise<BotSlack>;
+  /** Of these bots those that are in Slack, by id, as their cards say it. */
+  botsInSlack(p: Principal, bots: string[]): Promise<Record<string, NonNullable<BotCard["slack"]>>>;
   /** `made`: Slack was asked now; otherwise the attempt that is there answers. */
   startBotApp(p: Principal, ask: { bot: string; name: string; configurationToken: string; retryKey?: string }): Promise<Reply<{ slack: BotSlack; made: boolean }>>;
   /** Out of Slack too. `slack_unavailable`: Slack may do it later, and it is still there. `left`: Slack will not, and it is forgotten here. */

@@ -16,7 +16,8 @@ import type { Subject } from "../../auth/subject.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type GrantsAfter, type RepositoryRights, type StartSpec } from "../computer/contract.js";
-import type { BotAudience } from "../../api-objects/bot.js";
+import type { BotAudience, BotCard } from "../../api-objects/bot.js";
+import type { SlackRpc } from "../slack/contract.js";
 import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type GrantWrite, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Refusal, type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
@@ -793,7 +794,30 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async botCard(p: Principal, id: string): ReturnType<OrgRpc["botCard"]> {
     this.seen(p);
     const bot = bots.carded(this.sql, p, id);
-    return "ok" in bot ? bot : { ok: true, card: bots.cardView(this.sql, bot, await this.out.computer(bot.machine!).botGrants(bot.id)) };
+    return "ok" in bot ? bot : { ok: true, card: (await this.cards(p, [bot]))[0]! };
+  }
+
+  async listBotCards(p: Principal, q: bots.PageQuery): ReturnType<OrgRpc["listBotCards"]> {
+    this.seen(p);
+    const page = bots.listCarded(this.sql, p, q);
+    return "ok" in page ? page : { ok: true, cards: await this.cards(p, page.rows), nextCursor: page.nextCursor };
+  }
+
+  /** Those of these bots that are in Slack. A card says it and does not hang on it: when Slack's object cannot be asked, none is. */
+  private async inSlack(p: Principal, ids: string[]): ReturnType<SlackRpc["botsInSlack"]> {
+    try {
+      return await this.out.slack().botsInSlack(p, ids);
+    } catch (error) {
+      console.error(JSON.stringify({ level: "error", event: "org.cards_slack_failed", bots: ids.length, message: error instanceof Error ? error.message : String(error) }));
+      return {};
+    }
+  }
+
+  /** The cards of these bots, which the caller may read. */
+  private async cards(p: Principal, list: SessionRec[]): Promise<BotCard[]> {
+    if (list.length === 0) return [];
+    const [slack, grants] = await Promise.all([this.inSlack(p, list.map((b) => b.id)), Promise.all(list.map((b) => this.out.computer(b.machine!).botGrants(b.id)))]);
+    return list.map((b, i) => bots.cardView(this.sql, b, grants[i]!, slack[b.id] ?? null));
   }
 
   async writeBot(p: Principal, asked: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {

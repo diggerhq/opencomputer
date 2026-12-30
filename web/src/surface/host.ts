@@ -24,6 +24,8 @@ export type Location = {
   start: boolean
   // The person's schedules (`/scheduled`, design 027 4.3), in home's place.
   scheduled: boolean
+  // The bots a person has and may talk to (`/bots`, design 033 3), in home's place.
+  bots: boolean
   // On a phone, what is over the place: the list of threads, what is in the open one, or search (`?pane=`).
   pane: Pane | null
 }
@@ -104,6 +106,8 @@ export interface Host {
   // Where the organization connects its own model keys and subscriptions (its
   // fallbacks, work 164), where the host has such a page.
   connections?: string
+  // The organization's name, where the host holds it from the start.
+  orgName?: string
   // The organization's name and members, and whether the reader is an admin of it, where the host can read them; null when it could not.
   people?(): Promise<{ org: string; admin: boolean; members: { id: string; name: string }[] } | null>
   onOpen(
@@ -161,5 +165,9 @@ export const NOWHERE: Location = {
   result: null,
   start: false,
   scheduled: false,
+  bots: false,
   pane: null,
 }
+
+/** Home itself, rather than a thread or a page in its place. */
+export const atHome = (l: Location): boolean => !l.thread && !l.scheduled && !l.bots

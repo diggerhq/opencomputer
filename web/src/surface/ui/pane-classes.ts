@@ -22,6 +22,9 @@ export const IN =
 // least 1rem either side. As padding on a scroll area it holds the content;
 // as margin it places a composer under it.
 export const MEASURE = 'px-[max(1rem,calc(50%-22.5rem))]'
+// A page in home's place (Bots, Scheduled), down the pane; on a phone it is as wide as the screen.
+export const PLACE =
+  'flex min-h-0 flex-1 flex-col overflow-y-auto pt-[max(8vh,2rem)] pb-6 phone:pt-1 phone:pb-[max(1.5rem,env(safe-area-inset-bottom))]'
 // A pane's composer, on the conversation's measure.
 export const COMPOSER =
   'mx-[max(1rem,calc(50%-22.5rem))] mt-2 mb-[max(1rem,env(safe-area-inset-bottom))]'

@@ -34,6 +34,8 @@ const inInspect = () => isInspect(BASE, location.pathname)
 
 const FAKE_ALLOWED = import.meta.env.DEV || import.meta.env.VITE_PREVIEW === '1'
 
+const orgNameOf = (user: AuthUser) => user.orgs?.find((o) => o.isActive)?.name
+
 // Members by the id the computer API knows them by.
 async function people(user: AuthUser) {
   try {
@@ -41,7 +43,7 @@ async function people(user: AuthUser) {
     const role = members.find((m) => m.id === user.id || m.email === user.email)?.role
     return {
       admin: role === 'owner' || role === 'admin',
-      org: user.orgs?.find((o) => o.isActive)?.name ?? 'your organization',
+      org: orgNameOf(user) ?? 'your organization',
       members: members.flatMap((m) => (m.memberId ? [{ id: m.memberId, name: m.name || m.email }] : [])),
     }
   } catch {
@@ -67,6 +69,7 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
   const host = webHost({
     principal,
     name: user.email.split('@')[0],
+    orgName: orgNameOf(user),
     api: API,
     base: BASE,
     signedOut: () => void login(),

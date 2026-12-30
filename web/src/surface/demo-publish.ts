@@ -6,6 +6,8 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotSlack, BotUse, C
 // `ended=no` for a repository lowered or taken off whose token GitHub did not confirm ended;
 // `ask=stale|tools|schedule` for a yes that is refused, an ask for a connector, and a schedule of the bot's that was paused;
 // `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in;
+// `list=many` for a page of bots with more of them and long names (also `?fake=empty&list=many`: none of the reader's own),
+// `list=failed|loading` for their cards refused or not come yet;
 // `app=` and a state of a bot's Slack app, or why it failed (`app=active`, `app=token_expired`), and `made=` for what the paste of a token comes to.
 
 const ME = 'usr_igor'
@@ -70,6 +72,22 @@ function slackOf(is: string): BotSlack {
   }
 }
 
+/** The cards of teammates' bots the page of bots lists; Dana's alone unless the address asks for more. */
+export function demoTeamCards(list: string | null): BotCard[] {
+  const at = (days: number) => new Date(Date.now() - days * DAY).toISOString()
+  const card = (id: string, name: string, who: string, summary: string | null, slack = false): BotCard => {
+    const maker = demoPeople.members.find((p) => p.name === who)!
+    return { id, name, summary, state: 'published', maker, canUse: [], notice: `${who.split(' ')[0]} can read this chat. ${name} may use what you say with anyone it talks to.`, slack: slack ? { team: TEAM, url: 'https://slack.com/app_redirect?app=A0DEMO' } : null, createdAt: at(12), endedAt: null }
+  }
+  const danas = card(DANAS, 'Release notes', 'Dana Okafor', 'Knows what went out in each release, and which one has the fix you ask about.', true)
+  return list !== 'many' ? [danas] : [
+    danas,
+    card('cs_demo0team000001', 'On-call', 'Tom Becker', 'Says who is on call, what paged last night and what was done about it.', true),
+    card('cs_demo0team000002', 'Customer research and interview notes for the whole product organization', 'Anna Lindqvist', 'Keeps what customers said in interviews and support threads, finds the quotes for a question and says how many people asked for the same thing this quarter.'),
+    card('cs_demo0team000003', 'Expenses', 'Mei Tanaka', null),
+  ]
+}
+
 type Heard = { status: number; body: unknown; rows?: Row[]; gone?: { kind: Row['kind']; id: string }[] }
 
 export function demoPublish(o: {
@@ -103,7 +121,7 @@ export function demoPublish(o: {
   const bots = new Map<string, Bot>([
     [PRIVATE, card(PRIVATE, 'Releases', {})],
     ['cs_demo0triage0000', card('cs_demo0triage0000', 'Support triage', { summary: null, createdAt: iso(now - DAY) })],
-    [DANAS, card(DANAS, 'Releases', { state: 'published', audience: 'org', maker: 'usr_dana' })],
+    [DANAS, card(DANAS, 'Release notes', { state: 'published', audience: 'org', maker: 'usr_dana' })],
   ])
   let grants: BotGrant[] = []
   let slack = slackOf(asked.get('app') ?? 'none')
@@ -198,9 +216,20 @@ export function demoPublish(o: {
   if (asked.get('access'))
     o.logs[DANAS_CHAT] = o.log(DANAS_CHAT, [{ by: 'me', input: 'Which release has the export fix?', answer: '3.10, which went out on 11 December. Exports now carry their time zone.', at: now - 2 * DAY }])
 
+  const cardOf = ({ id, name, summary, state, maker: by, createdAt, endedAt }: Bot): BotCard => {
+    const maker = demoPeople.members.find((p) => p.id === by)!
+    const canUse: BotCard['canUse'] = grants.map(({ kind, name: label, rights, available }) => ({ kind, label, rights, available }))
+    const inSlack = slack.state === 'active' && slack.app?.url ? { team: slack.team!, url: slack.app.url } : null
+    return { id, name, summary, state, maker, canUse, notice: `${maker.name.split(' ')[0]} can read this chat. ${name} may use what you say with anyone it talks to.`, slack: inSlack, createdAt, endedAt }
+  }
+
   /** The answer to a read or a write of a bot; undefined for another path. */
   function api(method: string, url: URL, body: Record<string, unknown> = {}, next: () => number = () => 1): Heard | undefined {
     const path = url.pathname
+    if (method === 'GET' && path === '/bots/cards') {
+      const own = [...bots.values()].filter((b) => b.maker === ME && b.state === 'published').map(cardOf)
+      return ok({ cards: [...own, ...demoTeamCards(asked.get('list'))], nextCursor: null })
+    }
     if (method === 'GET' && path === '/bots') return ok({ bots: [...bots.values()].filter((b) => b.maker === ME), nextCursor: null })
     const reply = /^\/(?:work|bots\/[^/]+)\/needs\/([^/]+)\/answer$/.exec(path)
     if (reply && reply[1] === paused) {
@@ -235,10 +264,8 @@ export function demoPublish(o: {
     }
     if (part === 'card') {
       if (id === DANAS && asked.get('access') === 'removed') return refuse(404, 'not_found', 'There is no such bot.')
-      const maker = demoPeople.members.find((p) => p.id === bot.maker)!
-      const canUse: BotCard['canUse'] = id === DANAS ? [{ kind: 'repository', label: 'acme/api', rights: 'read', available: true }, { kind: 'connection', label: 'Linear', rights: 'use', available: true }] : grants.map(({ kind, name: label, rights, available }) => ({ kind, label, rights, available }))
-      const { name, summary, state, createdAt, endedAt } = bot
-      return ok({ id, name, summary, state, maker, canUse, notice: `${maker.name.split(' ')[0]} can read this chat. ${name} may use what you say with anyone it talks to.`, createdAt, endedAt } satisfies BotCard)
+      if (id !== DANAS) return ok(cardOf(bot))
+      return ok({ ...demoTeamCards(null)[0], canUse: [{ kind: 'repository', label: 'acme/api', rights: 'read', available: true }, { kind: 'connection', label: 'Linear', rights: 'use', available: true }] } satisfies BotCard)
     }
     if (part === 'uses') return ok({ uses: id === PRIVATE ? uses : [], nextCursor: null, observedSince: iso(now - 8 * DAY) })
     if (part === 'conversations' && method === 'GET' && !a) return ok({ conversations: id === PUBLISHED ? [...chats].sort((x, y) => (y.lastMessageAt ?? '').localeCompare(x.lastMessageAt ?? '')) : [], nextCursor: null })

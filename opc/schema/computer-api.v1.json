@@ -321,6 +321,12 @@
       "scope": "sessions:read"
     },
     {
+      "name": "bots.cards.list",
+      "method": "GET",
+      "path": "/bots/cards",
+      "scope": "sessions:read"
+    },
+    {
       "name": "bots.get",
       "method": "GET",
       "path": "/bots/{bot}",

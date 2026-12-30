@@ -57,7 +57,7 @@ import {
   computerHeld,
   sessionGoneText,
 } from "./access.js";
-import { botApp, type BotAppsAt, dropBotApp, leaveWorkspace, startBotApp } from "./bot-apps.js";
+import { botApp, type BotAppsAt, botsInSlack, dropBotApp, leaveWorkspace, startBotApp } from "./bot-apps.js";
 import { askOwner } from "./bot-asks.js";
 import { checkBotApp, type Eyes, eyesOf, hearBotApp, type Hint, type Notice, putEyes, tellNotice, tokenOfBot } from "./bot-events.js";
 import { placeOf, readHeard } from "./bot-heard.js";
@@ -1551,6 +1551,10 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   async botApp(p: Principal, bot: string, link: boolean): ReturnType<SlackRpc["botApp"]> {
     return botApp(await this.botAppsFor(p), bot, link ? p.subject : null);
+  }
+
+  async botsInSlack(p: Principal, bots: string[]): ReturnType<SlackRpc["botsInSlack"]> {
+    return botsInSlack(await this.botAppsFor(p), bots);
   }
 
   async startBotApp(p: Principal, ask: Parameters<SlackRpc["startBotApp"]>[1]): ReturnType<SlackRpc["startBotApp"]> {

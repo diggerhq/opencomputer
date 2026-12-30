@@ -15,7 +15,7 @@ import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
 export interface OrgOut {
   computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "setSurfaces" | "changed" | "accessCarry" | "botGrants" | "repositoryForBot" | "givableToBot" | "putBotGrant" | "removeBotGrant" | "endBot">;
   log(sessionId: string): Pick<SessionLogRpc, "setAccess" | "accept" | "destroy" | "events">;
-  slack(): Pick<SlackRpc, "announce" | "notify" | "sessionGone" | "dropBotApp" | "askOwner">;
+  slack(): Pick<SlackRpc, "announce" | "notify" | "sessionGone" | "dropBotApp" | "askOwner" | "botsInSlack">;
   live(): Pick<LiveRpc, "publish">;
   /** The usage row of a created session (D1 `session_creations`). */
   created(sessionId: string, createdAt: number): Promise<void>;
