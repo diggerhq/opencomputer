@@ -184,8 +184,8 @@ export interface ScheduleRunsQuery {
   cursor?: string;
 }
 
-/** A change of a session's model, effort or mode (`PATCH /sessions/{id}`, spec 19.1). */
-export type SettingsPatch = { model?: string; effort?: string; mode?: string };
+/** A change of a session's model, effort, mode or access (`PATCH /sessions/{id}`, spec 19.1). */
+export type SettingsPatch = { model?: string; effort?: string; mode?: string; access?: AccessInput };
 
 /** `GET /capabilities`: what a session may be started with or changed to. */
 export interface Capabilities {

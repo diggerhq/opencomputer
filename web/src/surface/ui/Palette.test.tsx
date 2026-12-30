@@ -158,7 +158,7 @@ describe('the ⌘K box', () => {
     expect(tools()).toBe(0)
     press('ArrowDown')
     await settle(() => {})
-    expect(tools()).toBe(3)
+    expect(tools()).toBe(4)
     press('ArrowUp')
     expect(tools()).toBe(0)
   })
