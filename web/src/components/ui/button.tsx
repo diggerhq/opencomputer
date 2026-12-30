@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 //   outline      the others beside it
 //   ghost        acts that should not draw the eye: icons, Undo, Dismiss
 //   destructive  cannot be taken back
-//   chip         a named thing that opens: a result, a pull request in a line of text
+//   chip         a named thing that opens: a result, a pull request in a line of text; it shrinks to fit, so a long title truncates instead of widening its line
 //   field        sits among inputs and opens a list to pick from; drawn as Input
 //   float        lies over what scrolls under it: Jump to latest, +3 more
 //   link         words in a sentence that act; it has no box, so no height or padding
@@ -40,7 +40,7 @@ const buttonVariants = cva(
           'bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40',
         float:
           'border-button-edge bg-popover text-button-quiet font-(number:--button-quiet-weight) shadow-overlay hover:border-button-edge-hover hover:bg-panel-2 hover:text-foreground active:bg-panel-2',
-        chip: 'min-w-0 max-w-full bg-button-tint font-normal text-secondary-foreground hover:bg-button-tint-hover active:bg-button-tint-pressed',
+        chip: 'min-w-0 max-w-full shrink bg-button-tint font-normal text-secondary-foreground hover:bg-button-tint-hover active:bg-button-tint-pressed',
         field:
           'border-input bg-transparent font-normal text-foreground aria-expanded:border-ring/60',
         link: 'text-primary underline-offset-4 hover:underline',
