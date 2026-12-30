@@ -9,7 +9,8 @@ import { AddToSlack } from './AddToSlack'
 import { Said, Value, ValueSkeleton } from './BotPage'
 import { Waits } from './BotSwitch'
 import { slackLine, slackWaits, type SlackStep } from './bot-words'
-import { askTakeOut, SLACK_APPS, type SlackReturn } from './slack-words'
+import type { AppReturn } from './app-return'
+import { askTakeOut, SLACK_APPS } from './slack-words'
 import { useBotSlack } from './use-bot-slack'
 
 /** A published bot's own Slack app, to its owner: where it stands, and the one next step. */
@@ -26,8 +27,8 @@ export function SlackRow({
   org: string | undefined
   /** It still answers. */
   open: boolean
-  /** How Slack's Allow page sent its reader back here, if it did. */
-  back: SlackReturn | null
+  /** How its reader was sent back here, if they were. */
+  back: AppReturn | null
 }) {
   const surface = useSurface()
   const app = useBotSlack(bot)
@@ -148,7 +149,11 @@ export function SlackRow({
             : []
   const Act = step?.waits ? Button : SettingsAction
   // The link did nothing: it was used, or too old.
-  const spent = !allowed && back?.reason === 'invalid_state' && !!link
+  const spent =
+    !allowed &&
+    back?.from === 'slack' &&
+    back.reason === 'invalid_state' &&
+    !!link
 
   return (
     <>

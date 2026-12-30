@@ -43,7 +43,7 @@ import { BotAsks } from './publish/BotAsks'
 import { BotSettings } from './publish/BotSettings'
 import { BotSwitch } from './publish/BotSwitch'
 import { Publish } from './publish/PublishButton'
-import { dropSlackReturn, slackReturn } from './publish/slack-words'
+import { appReturn, dropAppReturn } from './publish/app-return'
 import { isOwnBot, mayPublish } from './publish/who-sees'
 import { NoBox } from './publish/NoBox'
 import { usePeople } from './publish/people'
@@ -315,10 +315,10 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
   // A bot of the reader's own, which has a Settings beside its chat.
   const mine = isOwnBot(thread, me, visitor)
   const face = mine && asSettings
-  // Slack's Allow page comes back to the bot's address: how it went is said in its Settings, once.
-  const [back, setBack] = useState(slackReturn)
+  // Slack's Allow page and GitHub come back to the bot's address: how it went is said in its Settings, once.
+  const [back, setBack] = useState(appReturn)
   const backShown = useRef(false)
-  useEffect(dropSlackReturn, [])
+  useEffect(dropAppReturn, [])
   useEffect(() => {
     if (!back || !mine) return
     if (face) backShown.current = true

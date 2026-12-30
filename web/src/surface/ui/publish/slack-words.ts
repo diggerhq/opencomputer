@@ -137,22 +137,3 @@ export function failedTitle(code: BotSlackFailure['code'] | undefined) {
   if (code === 'other_workspace') return 'That was another Slack workspace'
   return 'Slack wouldn’t make the app'
 }
-
-export type SlackReturn = { reason: string | null }
-
-/** What Slack's Allow page came back with, in the address it came back to. */
-export function slackReturn(): SlackReturn | null {
-  const q = new URLSearchParams(window.location.search)
-  return q.has('slack') ? { reason: q.get('reason') } : null
-}
-
-export function dropSlackReturn() {
-  const url = new URL(window.location.href)
-  url.searchParams.delete('slack')
-  url.searchParams.delete('reason')
-  window.history.replaceState(
-    window.history.state,
-    '',
-    url.pathname + url.search + url.hash,
-  )
-}

@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useS, useSurface, useThread } from '../../hooks'
 import { cn } from '@/lib/utils'
 import { slackWaits } from './bot-words'
+import { githubWaits } from './github-words'
 import { useOpenAsks } from './use-ask'
+import { botGitHubQuery } from './use-bot-github'
 import { botSlackQuery } from './use-bot-slack'
 import { standingOf } from './who-sees'
 
@@ -17,7 +19,7 @@ export const Waits = ({ className }: { className?: string }) => (
   </span>
 )
 
-/** The dot of a bot's Settings: an ask among its rows, or its Slack app. */
+/** The dot of a bot's Settings: an ask among its rows, or its app in Slack or on GitHub. */
 export function BotWaits({
   bot,
   className,
@@ -30,15 +32,22 @@ export function BotWaits({
   const about = useS((s) => s.bots[bot])
   const open = !!thread && standingOf(thread, about) === 'open'
   const asks = useOpenAsks(bot)
-  // Read once: its Settings reads it again, into the same place, whenever that is open.
-  const { data: slack } = useQuery({
-    ...botSlackQuery(surface, bot),
+  // Read once: its Settings reads them again, into the same place, whenever that is open.
+  const once = {
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     // Only a published one has an app.
     enabled: open && about?.state === 'published',
+  }
+  const { data: slack } = useQuery({ ...botSlackQuery(surface, bot), ...once })
+  const { data: github } = useQuery({
+    ...botGitHubQuery(surface, bot),
+    ...once,
   })
-  return open && (asks.length || slackWaits(slack ?? null)) ? (
+  return open &&
+    (asks.length ||
+      slackWaits(slack ?? null) ||
+      githubWaits(github ?? null)) ? (
     <Waits className={className} />
   ) : null
 }
