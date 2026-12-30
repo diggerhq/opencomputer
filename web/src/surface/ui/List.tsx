@@ -629,7 +629,7 @@ type Row =
   | { kind: 'more'; key: string; n: number; what: 'earlier' | 'done' }
   | { kind: 'gap'; key: string }
   | { kind: 'scheduled'; key: string; n: number }
-  | { kind: 'team'; key: string }
+  | { kind: 'team'; key: string; none: boolean }
   | { kind: 'mate'; key: string; t: ThreadView }
 
 type Shown = {
@@ -675,13 +675,12 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   if (list.pinned.length) rows.push({ kind: 'pinned', key: 'sec:pinned' })
   for (const t of list.pinned) top(t, !t.thing)
   const threads = threadsOf(list)
-  // The Mine/Team flip shows only where there is a teammate's thread to see, so a person alone is not shown it.
-  const flip = s.team || teamView(s.rows, s.me).length > 0
-  if (threads.length || flip) rows.push({ kind: 'threads', key: 'sec:threads', flip })
+  // The Mine/Team flip is on the Threads label, there with no thread of one's own too, so Team can be found.
+  rows.push({ kind: 'threads', key: 'sec:threads', flip: true })
   for (const t of threads) top(t, !t.thing)
   if (s.team) {
     const mates = teamView(s.rows, s.me)
-    if (mates.length) rows.push({ kind: 'team', key: 'sec:team' })
+    rows.push({ kind: 'team', key: 'sec:team', none: !mates.length })
     for (const t of mates) rows.push({ kind: 'mate', key: `m:${t.id}`, t })
   }
   rows.push({ kind: 'gap', key: 'gap:scheduled' }, { kind: 'scheduled', key: 'scheduled', n: scheduledView(s.rows, s.me).length })
@@ -721,8 +720,9 @@ function sizeOf(r: Row): number {
   switch (r.kind) {
     case 'pinned':
     case 'threads':
-    case 'team':
       return 36
+    case 'team':
+      return r.none ? 60 : 36
     case 'bots':
       return r.none ? 60 : 36
     case 'gap':
@@ -865,7 +865,12 @@ export function List() {
       case 'kid':
         return <KidRow t={r.t} kids={r.kids} on={on} />
       case 'team':
-        return <div className={SEC}>Team</div>
+        return (
+          <>
+            <div className={SEC}>Team</div>
+            {r.none && <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">Threads your teammates share show here.</p>}
+          </>
+        )
       case 'mate':
         return <MateRow t={r.t} />
       case 'old':
