@@ -11,6 +11,8 @@ import { usePath } from '../ui/home-row'
 import { I } from '../ui/icons'
 import { TRAY } from '../ui/pane-classes'
 import { NeedAsk } from '../ui/NeedAsk'
+import { atHome } from '../host'
+import { Bots } from '../ui/Bots'
 import { Scheduled } from '../ui/Scheduled'
 import { SettingsPickers } from '../ui/SettingsPickers'
 import { StartAs } from '../ui/StartAs'
@@ -61,10 +63,10 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
               {I.side}
             </Button>
           </header>
-          <div className="relative min-h-0 flex-1">{ready && (loc.scheduled ? <Scheduled /> : <PhoneHome />)}</div>
+          <div className="relative min-h-0 flex-1">{ready && (loc.scheduled ? <Scheduled /> : loc.bots ? <Bots /> : <PhoneHome />)}</div>
           {/* Being answered, a question has the screen: the rest steps back, and a tap on it leaves. */}
           {need && <Pressable type="button" aria-label="Not now" className="bg-background/70 animate-in fade-in-0 absolute inset-0 z-6 duration-200" onClick={leave} />}
-          {!loc.scheduled && <Foot fade>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>}
+          {atHome(loc) && <Foot fade>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>}
         </div>
       )}
       {loc.result && (

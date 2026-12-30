@@ -22,18 +22,32 @@ const env = {
   SESSION_JWT_SECRET: "test-secret", WORKOS_CLIENT_ID: "client_test", WORKOS_API_KEY: "sk_test", WORKER_ENV: "test",
 } as unknown as Env;
 
-/** A browser: it keeps the cookies it is given, and follows nothing by itself. */
+/**
+ * A browser: it keeps the cookies a browser would, and follows nothing by itself. The callback is always
+ * opened from another site, WorkOS or a link someone sent; everything else from this one.
+ */
 class Browser {
-  readonly cookies = new Map<string, string>();
+  readonly cookies = new Map<string, { value: string; strict: boolean }>();
+  constructor(private readonly separator = "; ") {}
   async open(url: string): Promise<{ status: number; to: URL | null; body: string }> {
-    const cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
-    const response = await worker.fetch(new Request(new URL(url, ORIGIN), { headers: cookie ? { cookie } : {} }), env, ctx);
-    for (const set of (response.headers as unknown as { getSetCookie(): string[] }).getSetCookie()) {
-      const [, name, value] = /^([^=]+)=([^;]*)/.exec(set)!;
-      this.cookies.set(name!, value!);
-    }
+    const target = new URL(url, ORIGIN);
+    const fromElsewhere = target.pathname === "/auth/callback";
+    const cookie = [...this.cookies].filter(([, c]) => !(fromElsewhere && c.strict)).map(([name, c]) => `${name}=${c.value}`).join(this.separator);
+    const response = await worker.fetch(new Request(target, { headers: cookie ? { cookie } : {} }), env, ctx);
+    for (const set of (response.headers as unknown as { getSetCookie(): string[] }).getSetCookie()) this.keep(set);
     const location = response.headers.get("location");
     return { status: response.status, to: location ? new URL(location, ORIGIN) : null, body: await response.text() };
+  }
+  /** Takes a `set-cookie`, or refuses it by the rules of `__Host-` and `SameSite=None`. */
+  keep(set: string): void {
+    const [pair, ...rest] = set.split("; ");
+    const attributes = new Map(rest.map((part): [string, string | undefined] => { const [key, value] = part.toLowerCase().split("="); return [key!, value]; }));
+    const name = pair!.slice(0, pair!.indexOf("="));
+    const secure = attributes.has("secure");
+    if (name.startsWith("__Host-") && !(secure && attributes.get("path") === "/" && !attributes.has("domain"))) return;
+    if (attributes.get("samesite") === "none" && !secure) return;
+    if (attributes.get("max-age") === "0") this.cookies.delete(name);
+    else this.cookies.set(name, { value: pair!.slice(name.length + 1), strict: attributes.get("samesite") === "strict" });
   }
   /** Starts a login and returns the callback address WorkOS sends the browser to. */
   async login(path = "/auth/login"): Promise<string> {
@@ -83,10 +97,34 @@ describe("a dashboard login belongs to the browser that started it", () => {
     expect(browser.signedIn).toBe(true);
   });
 
-  it("finishes the logins of several tabs, whichever started last", async () => {
+  it("signs in once for several tabs, and lands each where it was going", async () => {
     const browser = new Browser();
-    const tabs = [await browser.login(), await browser.login(), await browser.login()];
-    for (const tab of [tabs[1]!, tabs[0]!, tabs[2]!]) expect((await browser.open(tab)).to?.pathname).toBe("/dashboard");
+    const tabs: string[] = [];
+    for (const tab of ["/a", "/b", "/c"]) tabs.push(await browser.login(`/auth/login?returnTo=${encodeURIComponent(tab)}`));
+    expect((await browser.open(tabs[1]!)).to?.pathname).toBe("/b");
+    // The value ended with that sign-in: the others start again, both before either is back.
+    const again: string[] = [];
+    for (const late of [tabs[0]!, tabs[2]!]) again.push(await browser.login((await browser.open(late)).to!.href));
+    expect(exchange).toHaveBeenCalledTimes(1);
+    expect((await browser.open(again[0]!)).to?.pathname).toBe("/a");
+    expect((await browser.open(again[1]!)).to?.pathname).toBe("/c");
+    expect(exchange).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the cookie from a client that puts no space between cookies", async () => {
+    const browser = new Browser(";");
+    browser.keep("other=1; Path=/");
+    await browser.open(await browser.login());
+    expect(browser.signedIn).toBe(true);
+  });
+
+  it("does not take a value a subdomain set under a name that only looks the same", async () => {
+    const sender = new Browser();
+    const sent = await sender.login();
+    const person = new Browser();
+    person.keep(`\u00a0__Host-oc_login=${sender.cookies.get("__Host-oc_login")!.value}; Domain=example.com; Path=/`);
+    await person.open(sent);
+    expect([exchange.mock.calls.length, person.signedIn]).toEqual([0, false]);
   });
 
   it("restarts once for a browser that keeps no cookies, then says so", async () => {

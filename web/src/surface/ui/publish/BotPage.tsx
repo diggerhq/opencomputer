@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Monogram } from './Monogram'
+import { Monogram } from '../Monogram'
 
 // The page of a bot beside its chat, laid out as the app's own Settings.
 
@@ -20,7 +20,7 @@ export function BotPage({
     <div className="min-h-0 flex-1 overflow-y-auto" data-bot-page>
       <div className="phone:px-4 phone:pt-4 phone:pb-[max(4rem,env(safe-area-inset-bottom))] mx-auto w-full max-w-[768px] px-6 pt-8 pb-16">
         <div className="mb-8 flex gap-3">
-          <Monogram name={name} />
+          <Monogram name={name} className="size-10 text-base" />
           <div className="flex min-w-0 flex-1 flex-col justify-center">
             <h2
               className="truncate text-xl font-semibold tracking-tight"

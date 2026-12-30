@@ -48,6 +48,7 @@ const cardFrom = (chat: SessionRow, bot: string): BotCard => ({
   maker: { id: chat.owner.id, name: chat.owner.name },
   canUse: [],
   notice: `${chat.owner.name ?? 'Its maker'} can read this chat.`,
+  slack: null,
   createdAt: chat.createdAt,
   endedAt: null,
 })

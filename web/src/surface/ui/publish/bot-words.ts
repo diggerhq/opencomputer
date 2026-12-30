@@ -3,7 +3,7 @@ import { listed } from '@/managed-agents/connectors/accounts'
 import type { People } from './people'
 import { failedTitle } from './slack-words'
 
-// What a bot's Settings say of it: whose words stand for an audience, and for each state of its Slack app.
+// What is said of a bot wherever it is shown: who can talk to it, and the state of its Slack app.
 
 const NAMED = 3
 
@@ -13,13 +13,14 @@ export const memberName = (people: People | null, id: string) =>
     ? (people.members.find((m) => m.id === id)?.name ?? 'Someone who left')
     : 'A teammate'
 
-/** "Everyone at Acme", "No one else yet", "Dana Okafor", "Dana and someone who left", "Dana, Priya and 2 more". */
+/** "Everyone at Acme", "No one else yet", "Dana Okafor", "Dana and someone who left", "Dana, Priya and 2 more". Counted while `people` is null. `org`: its name, where that is known sooner. */
 export function audienceLine(
   audience: BotAudience | null,
   people: People | null,
+  org = people?.org,
 ): string {
   if (audience === 'org' || !audience)
-    return `Everyone at ${people?.org ?? 'your organization'}`
+    return org ? `Everyone at ${org}` : 'Everyone'
   const ids = audience.people
   if (!ids.length) return 'No one else yet'
   if (!people) return `${ids.length} ${ids.length === 1 ? 'person' : 'people'}`

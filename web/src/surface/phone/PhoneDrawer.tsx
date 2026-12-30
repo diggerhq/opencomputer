@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
+import { atHome } from '../host'
 import { useS, useSurface } from '../hooks'
 import { I } from '../ui/icons'
 import { List } from '../ui/List'
@@ -25,7 +26,7 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
   const surface = useSurface()
   const ready = useS((s) => s.ready)
   const offline = useS((s) => s.status === 'offline')
-  const home = useS((s) => !s.loc.thread)
+  const home = useS((s) => atHome(s.loc))
   const needsYou = useNeedsYou().length
   const { dark, setDark } = useTheme()
   const list = useKeptScroll('threads', (el) => el.querySelector('[data-slot="surface-list"]'))

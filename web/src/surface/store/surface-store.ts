@@ -21,7 +21,7 @@ import {
 import type { To } from '../ui/ToPicker'
 import type { RouteView } from './routes'
 import type { Location, Pane } from '../host'
-import { NOWHERE } from '../host'
+import { atHome, NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
 import { readAbove } from './above'
 import { botCalls } from './bot-calls'
@@ -77,7 +77,7 @@ export function createSurface(o: SurfaceOptions) {
     // A cache that does not parse is dropped.
   }
   const here = host.location.get()
-  const somewhere = here.thread || here.track || here.start || here.scheduled
+  const somewhere = here.thread || here.track || here.start || here.scheduled || here.bots
 
   const store: StoreApi<State> = createStore<State>(() => ({
     me,
@@ -490,7 +490,7 @@ export function createSurface(o: SurfaceOptions) {
       : get().arrive
         ? { arrive: null }
         : {}
-  const isHome = (loc: Location) => !loc.thread && !loc.scheduled && !loc.track
+  const isHome = (loc: Location) => atHome(loc) && !loc.track
   // That home's box starts a bot is chosen for what is written in it: with nothing there it is a thread again.
   const stillBot = () => get().startBot && !!get().drafts.new?.trim()
   // Home, its box focused. `bot`: it is chosen to start one.
@@ -898,6 +898,9 @@ export function createSurface(o: SurfaceOptions) {
     },
     openScheduled() {
       go({ ...NOWHERE, scheduled: true })
+    },
+    openBots() {
+      go({ ...NOWHERE, bots: true })
     },
     changeSchedule(s: ScheduleRow, change: Omit<MutationArgs['schedule.change'], 'sid' | 'scheduleId'>) {
       const sent = mutate('schedule.change', { sid: s.sessionId, scheduleId: s.id, ...change })

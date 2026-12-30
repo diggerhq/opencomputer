@@ -220,7 +220,7 @@ function Audience({
     >
       <Value under={half ? 'Its publishing is not finished.' : undefined}>
         {open
-          ? audienceLine(about.audience, people)
+          ? audienceLine(about.audience, people, surface.host.orgName)
           : half
             ? 'Nobody yet'
             : 'Nobody any more'}

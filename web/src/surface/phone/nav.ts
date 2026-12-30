@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import type { Location } from '../host'
+import { atHome, type Location } from '../host'
 import { useSurface } from '../hooks'
 import type { Surface } from '../store/surface-store'
 
@@ -46,7 +46,7 @@ const moveOf = (from: Location, to: Location) => {
   if (from.pane === 'threads' || to.pane === 'threads') return null
   if (!!to.result !== !!from.result) return to.result ? 'push' : 'pop'
   if (to.thread && to.thread === from.thread) return to.settings === from.settings ? null : to.settings ? 'push' : 'pop'
-  return to.thread ? 'push' : from.thread ? 'pop' : to.scheduled !== from.scheduled ? (to.scheduled ? 'push' : 'pop') : null
+  return to.thread ? 'push' : from.thread ? 'pop' : atHome(to) !== atHome(from) ? (atHome(to) ? 'pop' : 'push') : null
 }
 
 function follow(surface: Surface) {

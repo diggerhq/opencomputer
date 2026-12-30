@@ -18,6 +18,7 @@ const START = 'I want a bot to '
 export function NewBot({ close }: { close: () => void }) {
   const surface = useSurface()
   const phone = useIsPhone()
+  const [from] = useState(() => document.activeElement)
   const [text, setText] = useState(START)
   const [settings, setSettings] = useState<SettingsPatch>({})
   const ready = !!text.trim() && text.trim() !== START.trim()
@@ -38,6 +39,8 @@ export function NewBot({ close }: { close: () => void }) {
         showCloseButton={false}
         className="top-[12vh] flex max-h-[76vh] translate-y-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-140 phone:inset-0 phone:h-dvh phone:max-h-none phone:max-w-none phone:translate-x-0 phone:rounded-none phone:border-0 phone:pt-[env(safe-area-inset-top)]"
         onEscapeKeyDown={oneLayer}
+        // Closed without a bot, the keyboard is back where it was; a bot made has put it in its own box.
+        onCloseAutoFocus={() => document.activeElement === document.body && from instanceof HTMLElement && from.focus()}
       >
         <div className="flex-none px-5 pt-4 pb-3">
           <DialogTitle className="text-base font-medium">New bot</DialogTitle>

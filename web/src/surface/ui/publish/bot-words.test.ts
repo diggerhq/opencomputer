@@ -33,6 +33,8 @@ describe('who can talk to a bot', () => {
 
   it('counts while the names are not read', () => {
     expect(audienceLine({ people: ['dana', 'priya'] }, null)).toBe('2 people')
+    expect(audienceLine('org', null)).toBe('Everyone')
+    expect(audienceLine('org', null, 'Acme')).toBe('Everyone at Acme')
   })
 })
 
