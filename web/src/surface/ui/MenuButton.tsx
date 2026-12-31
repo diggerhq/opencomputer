@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import {
@@ -55,10 +55,13 @@ export function MenuButton({
   items,
   label = 'More',
   className,
+  icon,
 }: {
   items: () => MenuItem[]
   label?: string
   className?: string
+  // In place of the dots: a phone's avatar (PhoneDrawer).
+  icon?: ReactNode
 }) {
   const phone = useIsPhone()
   const [open, setOpen] = useState(false)
@@ -74,12 +77,12 @@ export function MenuButton({
             // Pressed at a thumb's size on a phone.
             className={cn('phone:relative phone:after:absolute phone:after:-inset-2', className)}
           >
-            {I.dots}
+            {icon ?? I.dots}
           </Button>
         </DropdownMenuTrigger>
       </Tip>
       <DropdownMenuContent
-        align="end"
+        align={icon ? 'start' : 'end'}
         className="min-w-52"
         onEscapeKeyDown={oneLayer}
         // An item that put the caret in a field (Find, Rename) keeps it there.

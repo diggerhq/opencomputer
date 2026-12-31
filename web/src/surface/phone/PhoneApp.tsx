@@ -1,5 +1,5 @@
-import { lazy, Suspense, useRef, type ReactNode, type RefObject } from 'react'
-import { X } from 'lucide-react'
+import { lazy, Suspense, useCallback, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { SquarePen, X } from 'lucide-react'
 import type { NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
@@ -14,8 +14,6 @@ import { NeedAsk } from '../ui/NeedAsk'
 import { atHome } from '../host'
 import { Bots } from '../ui/Bots'
 import { Scheduled } from '../ui/Scheduled'
-import { SettingsPickers } from '../ui/SettingsPickers'
-import { StartAs } from '../ui/StartAs'
 import { BOT_PLACEHOLDER } from '../ui/start-thread'
 import { ThreadPane } from '../ui/ThreadPane'
 import { PhoneContext } from './context'
@@ -24,7 +22,9 @@ import { Foot } from './kit'
 import { useShown } from './nav'
 import { PhoneCall } from './PhoneCall'
 import { PhoneDrawer } from './PhoneDrawer'
-import { PhoneHome } from './PhoneHome'
+import { PhoneHome, PhoneNeeds } from './PhoneHome'
+import { startThread } from '../ui/start-thread'
+import { atOnce } from './nav'
 import { PhoneRowMenu } from './PhoneRowMenu'
 import { useSwipes } from './swipe'
 import { useViewport } from './viewport'
@@ -49,10 +49,13 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
   const root = useRef<HTMLDivElement>(null)
   // Search is opened from the list, and back is to it.
   const list = loc.pane === 'threads' || loc.pane === 'search'
+  // What waits on the person, one at a time, opened from home's pill.
+  const [needs, setNeeds] = useState(false)
+  const closeNeeds = useCallback(() => setNeeds(false), [])
   useSwipes(root)
   return (
     <PhoneContext.Provider value={true}>
-      <div ref={root} className="relative flex min-h-0 flex-1 flex-col overflow-clip">
+      <div ref={root} data-phone-app="" className="relative flex min-h-0 flex-1 flex-col overflow-clip">
       {loc.thread ? (
         <section className="@container flex min-h-0 flex-1 flex-col overflow-hidden pt-[env(safe-area-inset-top)]" id="thread" inert={list}>
           {ready && <ThreadPane key={loc.thread} sid={loc.thread} settings={loc.settings} sheet={loc.pane === 'side'} />}
@@ -63,18 +66,18 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
             <Button variant="ghost" size="icon-touch" className="[&_svg]:size-[1.125rem]" aria-label="Threads" onClick={() => surface.openPane('threads')}>
               {I.side}
             </Button>
-            {/* Whose app this is, at a glance: the mark and the name, centred over home. */}
-            <span className="text-muted-foreground pointer-events-none absolute inset-x-0 mx-auto flex w-fit items-center gap-2 text-sm font-medium select-none">
-              <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-5 rounded-sm" />
-              OpenComputer
-            </span>
+            {/* The keyboard comes up only for a focus given within the tap. */}
+            <Button variant="ghost" size="icon-touch" className="ml-auto [&_svg]:size-[1.125rem]" aria-label="New thread" onClick={() => startThread(surface, atOnce)}>
+              <SquarePen />
+            </Button>
           </header>
-          <div className="relative min-h-0 flex-1">{ready && (loc.scheduled ? <Scheduled /> : loc.bots ? <Bots /> : <PhoneHome />)}</div>
+          <div className="relative min-h-0 flex-1">{ready && (loc.scheduled ? <Scheduled /> : loc.bots ? <Bots /> : <PhoneHome onNeeds={() => setNeeds(true)} />)}</div>
           {/* Being answered, a question has the screen: the rest steps back, and a tap on it leaves. */}
           {need && <Pressable type="button" aria-label="Not now" className="bg-background/70 animate-in fade-in-0 absolute inset-0 z-6 duration-200" onClick={leave} />}
           {atHome(loc) && <Foot fade>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>}
         </div>
       )}
+      {needs && !loc.thread && <PhoneNeeds onClose={closeNeeds} />}
       {loc.result && (
         <Suspense fallback={null}>
           <Review key={loc.result} resultId={loc.result} />
@@ -111,17 +114,11 @@ function NewBox({ focus }: { focus: boolean }) {
       <SubscriptionNotice />
       <Composer
         draftKey="new"
-        placeholder={bot ? BOT_PLACEHOLDER : 'A question or a fix…'}
+        placeholder={bot ? BOT_PLACEHOLDER : 'Ask anything'}
         // eslint-disable-next-line jsx-a11y/no-autofocus
         autoFocus={focus}
         // Started from New, the thread takes its place: back is where the person was before.
         onSend={(text) => void (bot ? surface.startBot(text, { settings, replace: focus }) : surface.start(text, { open: true, draftKey: 'new', settings, replace: focus }))}
-        tools={
-          <div data-start-as className="flex min-w-0 items-center gap-1">
-            <StartAs />
-            <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
-          </div>
-        }
       />
     </>
   )

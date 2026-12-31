@@ -274,6 +274,8 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
   const [callTab, setCallTab] = useState<'call' | 'side'>('call')
   const [voice] = useState(voiceEnabled)
   const [confirm, dialog] = useConfirm()
+  // On a phone the summary and its suggested replies wait in the menu until asked (mock 3).
+  const [summaryAsked, setSummaryAsked] = useState(false)
   // The question turned to above the box, when several are open (an id, so another thread's never matches).
   const [turned, setTurned] = useState<string | null>(() => (landing(surface.get().arrive, sid) ?? landing(surface.get().arrive, cid))?.need ?? null)
   // Pressed in the side column of this page, it is turned to as well.
@@ -411,6 +413,28 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
   const onDone = () => markDone(surface, thread, confirm)
 
   // The rest of the thread's actions; Done, Bring back and Stop are on the line (ThreadLine).
+  // A voice call (design 035) with this thread.
+  const call =
+    !lone && voice
+      ? () => {
+          const begin = () => {
+            startCall(cid)
+            // A phone gives the call the screen (PhoneCall); wider, it stands in the side column.
+            if (phone) return
+            setCallTab('call')
+            if (sideHidden) surface.toggleSide()
+          }
+          // One call at a time: one with another thread is ended only when the person says so.
+          if (calling && calling !== cid)
+            confirm({
+              title: 'End the other call?',
+              description: `You are on a call with ${callingName ?? 'another thread'}. It ends when this one starts.`,
+              confirmLabel: 'End it and call',
+              onConfirm: begin,
+            })
+          else begin()
+        }
+      : undefined
   const menu = (): MenuItem[] => {
     const items: MenuItem[] = [
       { label: 'Find in thread', onSelect: () => (phone ? atOnce(() => surface.openFind()) : surface.openFind()) },
@@ -441,9 +465,13 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
         onSelect: () => surface.place(sid, null),
       })
     // While it works, Stop is on the line and this stops it too.
-    if (!thread.done && (working || half) && !visitor)
+    if (phone && call) items.unshift({ label: 'Call', onSelect: call })
+    if (phone && thread.session.page?.summary)
+      items.unshift({ label: summaryAsked ? 'Hide summary' : 'Summary', onSelect: () => setSummaryAsked(!summaryAsked) })
+    // A phone's head has no Done of its own: it is here, as is Bring back.
+    if (!thread.done && (working || half || (phone && !fixed)) && !visitor)
       items.push({ label: doneLabel(surface, thread), onSelect: onDone })
-    if (!thread.done && thread.earlier)
+    if ((!thread.done && thread.earlier) || (phone && thread.done && !fixed))
       items.push({ label: 'Bring back', onSelect: () => surface.reopen(sid) })
     if (mayBeBot(surface, thread)) items.push(botItem(surface, thread))
     const keep = visitor ? null : keepItem(surface, thread)
@@ -527,7 +555,14 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
                       ? 'Reply…'
                       : 'Reply in this thread…'
             }
-            above={lone && !step ? undefined : <Tray key={cid} thread={above} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
+            above={
+              lone && !step ? undefined : phone && !summaryAsked ? (
+                // Only what waits on the person; a suggested reply is not that.
+                step && step.kind !== 'replies' ? <Tray key={cid} thread={above} step={step} onTurn={setTurned} noSummary /> : undefined
+              ) : (
+                <Tray key={cid} thread={above} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />
+              )
+            }
             noFiles={lone}
             onSend={reply}
             onUp={() => {
@@ -544,28 +579,8 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
                   }
             }
             onStop={working ? () => surface.stop(cid) : undefined}
-            onCall={
-              !lone && voice
-                ? () => {
-                    const begin = () => {
-                      startCall(cid)
-                      // A phone gives the call the screen (PhoneCall); wider, it stands in the side column.
-                      if (phone) return
-                      setCallTab('call')
-                      if (sideHidden) surface.toggleSide()
-                    }
-                    // One call at a time: one with another thread is ended only when the person says so.
-                    if (calling && calling !== cid)
-                      confirm({
-                        title: 'End the other call?',
-                        description: `You are on a call with ${callingName ?? 'another thread'}. It ends when this one starts.`,
-                        confirmLabel: 'End it and call',
-                        onConfirm: begin,
-                      })
-                    else begin()
-                  }
-                : undefined
-            }
+            // On a phone, Call is in the menu: the box keeps the mic only (mock 3).
+            onCall={phone ? undefined : call}
             className={phone ? undefined : cn(COMPOSER, 'mb-0')}
             // A thread from Slack keeps the settings Slack gave it.
             tools={

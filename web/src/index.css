@@ -95,6 +95,15 @@
   --text-reading--line-height: 1.5rem;
   --text-reading--letter-spacing: -0.005em;
   --text-meta: 0.8125rem;
+  /* The phone's own steps (work 195, mock 3): fewer things, set larger. */
+  --text-phone: 1.0625rem;
+  --text-phone--line-height: 1.5rem;
+  --text-phone-meta: 0.9375rem;
+  --text-phone-meta--line-height: 1.375rem;
+  --text-phone-title: 1.5rem;
+  --text-phone-title--line-height: 2rem;
+  --text-phone-hero: 1.75rem;
+  --text-phone-hero--line-height: 2.25rem;
   --text-meta--line-height: 1.25rem;
   --text-mono: 0.8125rem;
   --text-mono--line-height: 1.3125rem;
@@ -849,4 +858,47 @@ html:has(.surface) * {
 ::highlight(find-now) {
   background-color: var(--live);
   color: var(--background);
+}
+
+/* The phone, dark (work 195, mock 3): black and greys only, so nothing but what is written draws the eye.
+   Phone-only; the wide layout keeps its warm dark. */
+@media (max-width: 700px) {
+  .dark {
+    --background: #000;
+    --foreground: #ededed;
+    --strong: #fff;
+    --card: #0d0d0d;
+    --card-foreground: #ededed;
+    --popover: #141414;
+    --popover-foreground: #ededed;
+    --panel: #0d0d0d;
+    --panel-2: #141414;
+    --scrim: rgb(0 0 0 / 0.7);
+    --secondary: #1a1a1a;
+    --secondary-foreground: #ededed;
+    --muted: #141414;
+    --accent: #1a1a1a;
+    --accent-foreground: #ededed;
+    --muted-foreground: #8a8a8a;
+    --faint: #6b6b6b;
+    --border: #262626;
+    --input: #2a2a2a;
+    --ring: #8a8a8a;
+    --primary: #ededed;
+    --primary-foreground: #000;
+    --status-pending: #ededed;
+    --status-pending-bg: #1a1a1a;
+    --code: #0d0d0d;
+    --code-border: #1f1f1f;
+    --terminal: #050505;
+    --sidebar: #000;
+    --sidebar-foreground: #ededed;
+    --sidebar-border: #1a1a1a;
+    --sidebar-accent: #141414;
+    --sidebar-accent-foreground: #ededed;
+  }
+  /* The box is a pill at rest. */
+  [data-phone-app] [data-composer]:not([data-written]) {
+    border-radius: 1.75rem;
+  }
 }

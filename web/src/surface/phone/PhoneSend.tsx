@@ -19,7 +19,7 @@ export function PhoneSend({ ready, stops, onSend, onStop, onElsewhere, beside = 
   // While the agent works.
   onStop?: () => void
   onElsewhere?: () => void
-  // The mic stands before it, and takes the free space.
+  // The mic stands before it, and takes the free space; with nothing to send, the mic stands alone (mock 3).
   beside?: boolean
 }) {
   const surface = useSurface()
@@ -74,7 +74,7 @@ export function PhoneSend({ ready, stops, onSend, onStop, onElsewhere, beside = 
           variant={ready ? 'default' : 'secondary'}
           size="icon"
           shape="pill"
-          className={cn('relative order-3 m-0.5 flex-none touch-manipulation select-none [-webkit-touch-callout:none] after:absolute after:-inset-1.5', beside ? 'ml-0.5' : 'ml-auto', ways && 'writing:ml-0.5')}
+          className={cn('relative order-3 m-0.5 flex-none touch-manipulation select-none [-webkit-touch-callout:none] after:absolute after:-inset-1.5', beside ? 'ml-0.5' : 'ml-auto', ways && 'writing:ml-0.5', beside && !ready && !stops && 'hidden')}
           aria-label={stops ? 'Stop' : 'Send'}
           data-more-ways={more || undefined}
           disabled={!ready && !stops}

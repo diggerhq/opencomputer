@@ -1,3 +1,4 @@
+import { MenuItems, type MenuItem } from './MenuButton'
 import { useState } from 'react'
 import {
   Check,
@@ -36,7 +37,8 @@ const PAGES = [
   { path: '/billing', label: 'Billing', icon: CreditCard, cloud: true },
 ] as const
 
-export function AccountMenu({ name, side = 'top' }: { name: string; side?: 'top' | 'bottom' }) {
+// `extra`: on a phone, what the list keeps behind the avatar (PhoneDrawer), and only the avatar shows.
+export function AccountMenu({ name, side = 'top', extra }: { name: string; side?: 'top' | 'bottom'; extra?: MenuItem[] }) {
   const surface = useSurface()
   const account = surface.host.account!
   const [orgs, setOrgs] = useState<OrgChoice[] | null>(null)
@@ -65,7 +67,7 @@ export function AccountMenu({ name, side = 'top' }: { name: string; side?: 'top'
               {name[0].toUpperCase()}
             </span>
           )}
-          <span className="truncate">{name || 'Account'}</span>
+          {!extra && <span className="truncate">{name || 'Account'}</span>}
         </Pressable>
       </DropdownMenuTrigger>
       <DropdownMenuContent side={side} align="start" className="min-w-56">
@@ -77,6 +79,12 @@ export function AccountMenu({ name, side = 'top' }: { name: string; side?: 'top'
             </span>
           )}
         </DropdownMenuLabel>
+        {extra && (
+          <>
+            <DropdownMenuSeparator />
+            <MenuItems items={extra} />
+          </>
+        )}
         {orgs && orgs.length > 1 && (
           <>
             <DropdownMenuSeparator />
