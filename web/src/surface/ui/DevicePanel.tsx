@@ -110,7 +110,7 @@ export function DevicePanel({
           </p>
         )}
       </div>
-      <div className="flex flex-col gap-4 px-4 py-3 text-sm">
+      <div className="flex flex-col gap-4 px-4 py-3 text-sm phone:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {lives.length > 1 && (
           <div className="flex gap-1" data-device-switch>
             {lives.map((r) => {

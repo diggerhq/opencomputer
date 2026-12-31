@@ -73,7 +73,8 @@ export function SidePane({
         style={{ width }}
         className={cn(
           'bg-background relative flex outline-none max-w-[min(60%,calc(100%-22rem))] min-w-0 flex-none flex-col border-l',
-          'phone:bg-sidebar phone:absolute phone:inset-y-0 phone:right-0 phone:z-10 phone:border-l-0',
+          // Placed against the whole screen, past the thread's own inset: it keeps clear of the status bar itself.
+          'phone:bg-sidebar phone:absolute phone:inset-y-0 phone:right-0 phone:z-10 phone:border-l-0 phone:pt-[env(safe-area-inset-top)]',
           // What it opens in its place needs the whole screen.
           view === 'sections' ? 'phone:w-[min(19.5rem,86%)]! phone:max-w-full' : 'phone:w-full! phone:max-w-full',
           phone ? paneMoves('side', sheet) : 'phone:hidden',
