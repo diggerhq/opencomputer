@@ -138,7 +138,7 @@ export function Composer({
           onClick={(e) => e.target === e.currentTarget && e.currentTarget.querySelector<HTMLElement>('[data-draft]')?.focus()}
         >
           {canAttach && (
-            <AttachButton onFiles={attach} className="relative order-1 size-9 after:absolute after:-inset-1.5 writing:order-2" onMouseDown={keepFocus} />
+            <AttachButton onFiles={attach} icon={I.plus} className="relative order-1 size-9 after:absolute after:-inset-1.5 writing:order-2" onMouseDown={keepFocus} />
           )}
           {input}
           {/* Room left for what follows on its row: the other ways, Send, and the mic when there is one. */}

@@ -359,6 +359,9 @@ function Work({ item }: { item: Extract<Item, { kind: 'work' }> }) {
 }
 
 function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
+  // A phone shows what was said, not how long it took (mock 3); a turn with a failed step still says so.
+  const phone = useIsPhone()
+  if (phone && !failures(item.entries)) return null
   const said = (
     <span className="min-w-0 text-left">
       {workLabel(item)}

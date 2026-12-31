@@ -93,8 +93,10 @@ export function DraftChip({ id, draftKey }: { id: string; draftKey: string }) {
 // `ids`: the draft's, of which only those the client still holds are drawn
 // (one sent or dropped elsewhere leaves an id behind).
 // The paperclip under a composer.
-export function AttachButton({ onFiles, className, onMouseDown }: {
+export function AttachButton({ onFiles, className, onMouseDown, icon }: {
   onFiles: (files: FileList | null) => void
+  // In place of the paperclip: a phone's plus (mock 3).
+  icon?: ReactNode
   className?: string
   onMouseDown?: MouseEventHandler
 }) {
@@ -115,7 +117,7 @@ export function AttachButton({ onFiles, className, onMouseDown }: {
       />
       <Tip label="Attach files">
         <Button variant="ghost" size="icon-sm" className={className} aria-label="Attach files" onMouseDown={onMouseDown} onClick={() => input.current?.click()}>
-          {I.attach}
+          {icon ?? I.attach}
         </Button>
       </Tip>
     </>

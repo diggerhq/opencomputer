@@ -421,15 +421,17 @@ function useHereSince(): number {
   return here
 }
 
-export function Tray({ thread, step: next, onTurn, onDone }: {
+export function Tray({ thread, step: next, onTurn, onDone, noSummary }: {
   thread: ThreadView
   step: NextStep | null
   onTurn: (needId: string) => void
   // On a phone, whose line under the box is at its head: Done, once the agent thinks it is finished.
   onDone?: () => void
+  // On a phone, until asked from the menu: what waits on the person, without the summary.
+  noSummary?: boolean
 }) {
   const surface = useSurface()
-  const page = thread.session.page
+  const page = noSummary ? undefined : thread.session.page
   // On a phone a question, or a call to allow, stands alone and whole: it is what the person is here to answer.
   const phone = useIsPhone()
   const press = usePress()
