@@ -10,7 +10,7 @@ import { cursor } from "../../durable/cursor.js";
 import { firstTurnId, isId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackChannelPost, slackPost, tellTrack } from "./agent-posts.js";
 import { ciStatus } from "./ci-status.js";
-import { voiceToken, type VoiceEnv } from "./voice.js";
+import { voiceEnd, voiceToken, type VoiceEnv } from "./voice.js";
 import { endSessionDevices, startDevice, stopDevice, stopDeviceResult, stopSessionDevices, type DevicesEnv } from "./devices.js";
 import { resultMerge, resultRevert, seedPull } from "./result-merge.js";
 import { liveUpgrade } from "./live-upgrade.js";
@@ -132,6 +132,8 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       return tellTrack(request, env, p, idem, trace, org, out);
     case "work.voice.token":
       return voiceToken(request, env, p, out, waitUntil);
+    case "work.voice.end":
+      return voiceEnd(request, env, p, out);
     case "work.device.start":
       return startDevice(request, env, p, out, waitUntil);
     case "work.device.stop":

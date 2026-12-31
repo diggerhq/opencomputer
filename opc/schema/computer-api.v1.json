@@ -255,6 +255,12 @@
       "scope": "work:write"
     },
     {
+      "name": "work.voice.end",
+      "method": "POST",
+      "path": "/work/voice/end",
+      "scope": "work:write"
+    },
+    {
       "name": "work.tell",
       "method": "POST",
       "path": "/work/tell-track",
@@ -1070,6 +1076,7 @@
     "work.device.stop": "DELETE /work/devices/{deviceId}",
     "work.device.stop_all": "DELETE /work/devices",
     "work.voice.token": "POST /work/voice/token",
+    "work.voice.end": "POST /work/voice/end",
     "work.tell": "POST /work/tell-track",
     "work.diff": "GET /work/results/{resultId}/diff",
     "work.review": "GET /work/results/{resultId}/review",
@@ -4355,13 +4362,51 @@
                 "token": {
                   "type": "string"
                 },
+                "id": {
+                  "type": "string"
+                },
                 "expiresAt": {
                   "type": "number"
+                },
+                "limited": {
+                  "type": "boolean"
                 }
               },
               "required": [
                 "token",
-                "expiresAt"
+                "expiresAt",
+                "limited"
+              ]
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ]
+        },
+        "work.voice.end": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "usedMs": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "usedMs"
               ]
             }
           },
@@ -7120,6 +7165,7 @@
         "work.device.stop_all",
         "work.device.halt",
         "work.voice.token",
+        "work.voice.end",
         "work.tell",
         "work.repository.get",
         "work.repository.put",

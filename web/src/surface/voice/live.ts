@@ -56,8 +56,21 @@ export const ownKey = () => serverVoice === false && !!voiceKey()
 /** The host's API fetch (`surface.host.api.fetch`): the web app's and the desktop shell's API are at different paths. */
 export type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>
 
-/** The Gemini Live URL to connect to: with a server token, else the browser's key; null when there is neither. */
-export async function liveUrl(api: ApiFetch, use: 'call' | 'dictation'): Promise<string | null> {
+/** Where a session connects; `done` once it ends gives back the minutes it did not use. */
+export interface Live {
+  url: string
+  /** The server's token ran out with the person's minutes for today, before a whole session. */
+  limitedAt?: number
+  done: () => void
+}
+
+/** The server refused a token for a reason to show as it is: today's minutes are used up. */
+export class VoiceRefused extends Error {}
+
+const ignore = () => {}
+
+/** Where to connect: with a server token, else the browser's key; null when there is neither. Throws VoiceRefused. */
+export async function liveUrl(api: ApiFetch, use: 'call' | 'dictation'): Promise<Live | null> {
   if (serverVoice !== false) {
     const r = await api('/work/voice/token', {
       method: 'POST',
@@ -65,18 +78,43 @@ export async function liveUrl(api: ApiFetch, use: 'call' | 'dictation'): Promise
       body: JSON.stringify({ use }),
     }).catch(() => null)
     if (r?.ok) {
-      const t = (await r.json().catch(() => null)) as { token?: unknown } | null
+      const t = (await r.json().catch(() => null)) as { token?: unknown; id?: unknown; expiresAt?: unknown; limited?: unknown } | null
       if (typeof t?.token === 'string') {
         serverVoice = true
-        return `${TOKEN_URL_BASE}?access_token=${encodeURIComponent(t.token)}`
+        const id = typeof t.id === 'string' ? t.id : null
+        let ended = false
+        return {
+          url: `${TOKEN_URL_BASE}?access_token=${encodeURIComponent(t.token)}`,
+          ...(t.limited === true && typeof t.expiresAt === 'number' && { limitedAt: t.expiresAt }),
+          done: () => {
+            if (ended || !id) return
+            ended = true
+            void api('/work/voice/end', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ id }),
+              keepalive: true,
+            }).catch(ignore)
+          },
+        }
       }
+    }
+    if (r?.status === 429) {
+      const e = (await r.json().catch(() => null)) as { error?: { message?: unknown } } | null
+      throw new VoiceRefused(typeof e?.error?.message === 'string' ? e.error.message : "Today's voice minutes are used up.")
     }
     // 409: no key on the server; 404: a server from before tokens. Anything else may pass, so it is tried again.
     if (r && (r.status === 409 || r.status === 404)) serverVoice = false
   }
   const key = voiceKey()
-  return key ? `${URL_BASE}?key=${encodeURIComponent(key)}` : null
+  return key ? { url: `${URL_BASE}?key=${encodeURIComponent(key)}`, done: ignore } : null
 }
+
+/** Why a session closed: past a capped token's end, the day's minutes. */
+export const closedWhy = (live: Live | null, reason: string, code: number) =>
+  live?.limitedAt && Date.now() >= live.limitedAt - 5_000
+    ? "That was today's voice minutes; more tomorrow."
+    : reason || (code === 1000 ? undefined : `Closed (${code}).`)
 
 export interface Tool {
   name: string
@@ -132,6 +170,7 @@ interface ServerMessage {
 
 export class LiveCall {
   private ws: WebSocket | null = null
+  private live: Live | null = null
   private mic: MediaStream | null = null
   private inCtx: AudioContext | null = null
   private outCtx: AudioContext | null = null
@@ -169,9 +208,17 @@ export class LiveCall {
       this.ev.onState('failed', 'The microphone was not allowed.')
       return
     }
-    const url = this.closed ? null : await liveUrl(this.api, 'call')
+    let live: Live | null = null
+    try {
+      live = this.closed ? null : await liveUrl(this.api, 'call')
+    } catch (e) {
+      this.stop()
+      this.ev.onState('failed', e instanceof VoiceRefused ? e.message : 'Could not start the call.')
+      return
+    }
+    this.live = live
     if (this.closed) return this.stop()
-    if (!url) {
+    if (!live) {
       this.stop()
       this.ev.onState('failed', NEEDS_KEY)
       return
@@ -180,7 +227,7 @@ export class LiveCall {
     // Made after an await, outside the press: a phone's web view may start it suspended.
     void this.outCtx.resume().catch(() => {})
     const model = liveModel()
-    const ws = new WebSocket(url)
+    const ws = new WebSocket(live.url)
     this.ws = ws
     ws.onopen = () => {
       ws.send(
@@ -213,10 +260,8 @@ export class LiveCall {
     ws.onclose = (e) => {
       if (this.closed) return
       this.stop()
-      this.ev.onState(
-        e.code === 1000 ? 'ended' : 'failed',
-        e.reason || (e.code === 1000 ? undefined : `Closed (${e.code}).`),
-      )
+      const why = closedWhy(live, e.reason, e.code)
+      this.ev.onState(e.code === 1000 && !why ? 'ended' : 'failed', why)
     }
   }
 
@@ -380,6 +425,7 @@ export class LiveCall {
 
   private stop() {
     this.closed = true
+    this.live?.done()
     if (this.drain) clearTimeout(this.drain)
     this.flush()
     this.proc?.disconnect()

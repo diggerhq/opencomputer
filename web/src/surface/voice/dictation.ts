@@ -2,7 +2,7 @@
 // the box as they come. The session is set up as a call's is, so the words stream the same way (with its turn
 // detection off they came only at the end, if at all); the model is told not to answer, and nothing it says is
 // played. It connects as a call does (live.ts liveUrl).
-import { type ApiFetch, b64, IN_RATE, liveModel, liveUrl, NEEDS_KEY } from './live'
+import { type ApiFetch, b64, closedWhy, IN_RATE, type Live, liveModel, liveUrl, NEEDS_KEY, VoiceRefused } from './live'
 
 export interface DictationEvents {
   onState: (s: 'connecting' | 'live' | 'ended' | 'failed', why?: string) => void
@@ -32,6 +32,7 @@ interface ServerMessage {
 
 export class Dictation {
   private ws: WebSocket | null = null
+  private live: Live | null = null
   private mic: MediaStream | null = null
   private ctx: AudioContext | null = null
   private proc: ScriptProcessorNode | null = null
@@ -57,10 +58,16 @@ export class Dictation {
       return
     }
     if (this.closed) return this.release()
-    const url = await liveUrl(this.api, 'dictation')
+    let live: Live | null
+    try {
+      live = await liveUrl(this.api, 'dictation')
+    } catch (e) {
+      return this.fail(e instanceof VoiceRefused ? e.message : 'Could not start dictation.')
+    }
+    this.live = live
     if (this.closed) return this.release()
-    if (!url) return this.fail(NEEDS_KEY)
-    const ws = new WebSocket(url)
+    if (!live) return this.fail(NEEDS_KEY)
+    const ws = new WebSocket(live.url)
     this.ws = ws
     ws.onopen = () =>
       this.send({
@@ -78,8 +85,9 @@ export class Dictation {
     ws.onerror = () => this.fail('Could not reach Gemini Live.')
     ws.onclose = (e) => {
       if (this.closed) return
-      if (this.stopping || e.code === 1000) this.finish()
-      else this.fail(e.reason || `Closed (${e.code}).`)
+      const why = closedWhy(live, e.reason, e.code)
+      if (this.stopping || (e.code === 1000 && !why)) this.finish()
+      else this.fail(why ?? `Closed (${e.code}).`)
     }
   }
 
@@ -159,6 +167,7 @@ export class Dictation {
   }
 
   private release() {
+    this.live?.done()
     this.proc?.disconnect()
     this.proc = null
     this.mic?.getTracks().forEach((t) => t.stop())
