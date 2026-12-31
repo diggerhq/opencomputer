@@ -141,7 +141,7 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
   const me = surface.host.name ?? ''
   const web = surface.host.platform === 'web'
 
-  // A call (design 035) shows at the top of the list on every page but its own thread's.
+  // A call (design 035) shows at the top of the list on pages without a thread; a thread has it in its header.
   const [voice] = useState(voiceEnabled)
   const callHere = loc.result ? null : loc.thread
   const sideButton = (
@@ -208,7 +208,7 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
                   </div>
                 </div>
                 <HomeAndNew />
-                {ready && voice && !listHidden && (
+                {ready && voice && !listHidden && !(loc.thread && !loc.result) && (
                   <CallPill here={callHere} className="mx-2 mb-2" />
                 )}
                 {ready ? <List /> : <div className="flex-1" />}

@@ -20,7 +20,7 @@ describe('liveUrl', () => {
   it("asks the host's API for a token and connects with it", async () => {
     const { liveUrl } = await load()
     const api = vi.fn(answer(200, { token: 'auth_tokens/x', expiresAt: 1 }))
-    expect(await liveUrl(api, 'call')).toMatch(/\?access_token=auth_tokens%2Fx$/)
+    expect(await liveUrl(api, 'call')).toMatch(/v1alpha\.GenerativeService\.BidiGenerateContentConstrained\?access_token=auth_tokens%2Fx$/)
     expect(api).toHaveBeenCalledWith('/work/voice/token', expect.objectContaining({ method: 'POST', body: '{"use":"call"}' }))
   })
 

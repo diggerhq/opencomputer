@@ -18,7 +18,7 @@ export interface VoiceEnv extends TelemetryEnv {
   GEMINI_API_KEY?: string;
 }
 
-export const GEMINI_TOKENS = "https://generativelanguage.googleapis.com/v1beta/auth_tokens";
+export const GEMINI_TOKENS = "https://generativelanguage.googleapis.com/v1alpha/auth_tokens";
 /** How long a token may be used once its session started, and how soon that session must start. */
 export const SESSION_MS = 30 * 60_000;
 export const NEW_SESSION_MS = 60_000;
