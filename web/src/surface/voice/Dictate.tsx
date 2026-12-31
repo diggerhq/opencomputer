@@ -51,7 +51,7 @@ export function DictateButton({ draftKey }: { draftKey: string }) {
         surface.setDraft(draftKey, base + wrote.current)
       },
       onLevel: (l) => setLevels((ls) => [...ls.slice(1 - BARS), l]),
-    })
+    }, (path, init) => surface.host.api.fetch(path, init))
     run.current = d
     void d.start()
   }

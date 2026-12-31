@@ -2,7 +2,7 @@
 // the box as they come. The session is set up as a call's is, so the words stream the same way (with its turn
 // detection off they came only at the end, if at all); the model is told not to answer, and nothing it says is
 // played. It connects as a call does (live.ts liveUrl).
-import { b64, IN_RATE, liveModel, liveUrl, NEEDS_KEY } from './live'
+import { type ApiFetch, b64, IN_RATE, liveModel, liveUrl, NEEDS_KEY } from './live'
 
 export interface DictationEvents {
   onState: (s: 'connecting' | 'live' | 'ended' | 'failed', why?: string) => void
@@ -43,6 +43,7 @@ export class Dictation {
 
   constructor(
     private ev: DictationEvents,
+    private api: ApiFetch,
   ) {}
 
   async start() {
@@ -56,7 +57,7 @@ export class Dictation {
       return
     }
     if (this.closed) return this.release()
-    const url = await liveUrl('dictation')
+    const url = await liveUrl(this.api, 'dictation')
     if (this.closed) return this.release()
     if (!url) return this.fail(NEEDS_KEY)
     const ws = new WebSocket(url)

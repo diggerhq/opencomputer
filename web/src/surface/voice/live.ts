@@ -50,10 +50,13 @@ export const asksForKey = () => serverVoice === false && !voiceKey()
 /** The calls here run on the person's own key, so another may be tried. */
 export const ownKey = () => serverVoice === false && !!voiceKey()
 
+/** The host's API fetch (`surface.host.api.fetch`): the web app's and the desktop shell's API are at different paths. */
+export type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>
+
 /** The Gemini Live URL to connect to: with a server token, else the browser's key; null when there is neither. */
-export async function liveUrl(use: 'call' | 'dictation'): Promise<string | null> {
+export async function liveUrl(api: ApiFetch, use: 'call' | 'dictation'): Promise<string | null> {
   if (serverVoice !== false) {
-    const r = await fetch('/work/voice/token', {
+    const r = await api('/work/voice/token', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ use }),
@@ -146,6 +149,7 @@ export class LiveCall {
     private instructions: string,
     private tools: Tool[],
     private ev: LiveEvents,
+    private api: ApiFetch,
   ) {}
 
   async start() {
@@ -162,7 +166,7 @@ export class LiveCall {
       this.ev.onState('failed', 'The microphone was not allowed.')
       return
     }
-    const url = this.closed ? null : await liveUrl('call')
+    const url = this.closed ? null : await liveUrl(this.api, 'call')
     if (this.closed) return this.stop()
     if (!url) {
       this.stop()

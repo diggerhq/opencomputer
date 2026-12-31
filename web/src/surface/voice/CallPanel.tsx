@@ -195,7 +195,7 @@ function Running({ sid, keyed }: { sid: string; keyed: boolean }) {
             ? `→ thread: ${typeof args.text === 'string' ? args.text : ''}`
             : `→ ${name.replace(/_/g, ' ')}`,
         ),
-    })
+    }, (path, init) => surface.host.api.fetch(path, init))
     live.current = c
     callStore.setControls({
       setMuted: (m) => (c.setMuted(m), patch({ muted: m })),
