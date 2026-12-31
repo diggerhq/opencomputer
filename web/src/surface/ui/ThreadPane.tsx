@@ -545,12 +545,13 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
             }
             onStop={working ? () => surface.stop(cid) : undefined}
             onCall={
-              !phone && !lone && voice
+              !lone && voice
                 ? () => {
                     const begin = () => {
                       startCall(cid)
+                      // A phone gives the call the screen (PhoneCall); wider, it stands in the side column.
+                      if (phone) return
                       setCallTab('call')
-                      // The call stands in the side column, so it opens.
                       if (sideHidden) surface.toggleSide()
                     }
                     // One call at a time: one with another thread is ended only when the person says so.

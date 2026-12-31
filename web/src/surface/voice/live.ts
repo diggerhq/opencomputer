@@ -177,6 +177,8 @@ export class LiveCall {
       return
     }
     this.outCtx = new AudioContext({ sampleRate: OUT_RATE })
+    // Made after an await, outside the press: a phone's web view may start it suspended.
+    void this.outCtx.resume().catch(() => {})
     const model = liveModel()
     const ws = new WebSocket(url)
     this.ws = ws
@@ -221,6 +223,7 @@ export class LiveCall {
   private startMic() {
     if (!this.mic) return
     const ctx = new AudioContext({ sampleRate: IN_RATE })
+    void ctx.resume().catch(() => {})
     this.inCtx = ctx
     const src = ctx.createMediaStreamSource(this.mic)
     // ScriptProcessor: deprecated, but needs no worklet module, which a strict script-src would refuse.

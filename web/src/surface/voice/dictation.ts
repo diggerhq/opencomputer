@@ -102,6 +102,7 @@ export class Dictation {
   private startMic() {
     if (!this.mic) return
     const ctx = new AudioContext({ sampleRate: IN_RATE })
+    void ctx.resume().catch(() => {})
     this.ctx = ctx
     const src = ctx.createMediaStreamSource(this.mic)
     // As a call's: a ScriptProcessor needs no worklet module, which a strict script-src would refuse.

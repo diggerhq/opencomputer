@@ -15,7 +15,7 @@ import { asksForKey, NEEDS_KEY, setVoiceKey } from './live'
 const BARS = 5
 const QUIET = Array<number>(BARS).fill(0)
 
-export function DictateButton({ draftKey }: { draftKey: string }) {
+export function DictateButton({ draftKey, className, big = false }: { draftKey: string; className?: string; big?: boolean }) {
   const surface = useSurface()
   const [phase, setPhase] = useState<'idle' | 'connecting' | 'live'>('idle')
   // The last few levels heard, newest last: the meter beside the clock.
@@ -74,13 +74,13 @@ export function DictateButton({ draftKey }: { draftKey: string }) {
   return (
     <Popover open={asking} onOpenChange={setAsking}>
       <PopoverAnchor asChild>
-        <span className="inline-flex">
+        <span className={cn('inline-flex', className)}>
           <Tip label={on ? 'Stop dictating' : 'Dictate'}>
             {on ? (
               // Listening, as Grok shows it: stop, the time, and a meter that moves with the voice.
               <Button
                 variant="secondary"
-                size="sm"
+                size={big ? 'default' : 'sm'}
                 shape="pill"
                 aria-label="Stop dictating"
                 aria-pressed
@@ -105,7 +105,7 @@ export function DictateButton({ draftKey }: { draftKey: string }) {
             ) : (
               <Button
                 variant="secondary"
-                size="icon-sm"
+                size={big ? 'icon' : 'icon-sm'}
                 shape="pill"
                 aria-label="Dictate"
                 aria-pressed={false}

@@ -27,7 +27,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>To attach a photo or video you take to a message.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>To record sound with a video you attach to a message.</string>
+	<string>To talk to a thread on a call, dictate a message, or record sound with a video you attach.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

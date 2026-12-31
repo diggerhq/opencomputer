@@ -11,7 +11,7 @@ import { useHold } from './hold'
 
 // Send on a phone, and Stop in its place while there is nothing to send (work 195). The other ways to
 // send, which the wide layout has as ⌘Enter and a button, are beside it while writing, and on holding it.
-export function PhoneSend({ ready, stops, onSend, onStop, onElsewhere }: {
+export function PhoneSend({ ready, stops, onSend, onStop, onElsewhere, beside = false }: {
   ready: boolean
   // It is Stop now.
   stops: boolean
@@ -19,6 +19,8 @@ export function PhoneSend({ ready, stops, onSend, onStop, onElsewhere }: {
   // While the agent works.
   onStop?: () => void
   onElsewhere?: () => void
+  // The mic stands before it, and takes the free space.
+  beside?: boolean
 }) {
   const surface = useSurface()
   const [open, setOpen] = useState(false)
@@ -59,7 +61,7 @@ export function PhoneSend({ ready, stops, onSend, onStop, onElsewhere }: {
               variant="ghost"
               size="icon"
               tone="muted"
-              className="relative order-3 ml-auto hidden flex-none after:absolute after:-inset-y-1.5 after:inset-x-0 writing:inline-flex"
+              className={cn('relative order-3 hidden flex-none after:absolute after:-inset-y-1.5 after:inset-x-0 writing:inline-flex', beside ? 'ml-0.5' : 'ml-auto')}
               aria-label="Other ways to send"
               disabled={!more}
               onMouseDown={keepFocus}
@@ -72,7 +74,7 @@ export function PhoneSend({ ready, stops, onSend, onStop, onElsewhere }: {
           variant={ready ? 'default' : 'secondary'}
           size="icon"
           shape="pill"
-          className={cn('relative order-3 m-0.5 ml-auto flex-none touch-manipulation select-none [-webkit-touch-callout:none] after:absolute after:-inset-1.5', ways && 'writing:ml-0.5')}
+          className={cn('relative order-3 m-0.5 flex-none touch-manipulation select-none [-webkit-touch-callout:none] after:absolute after:-inset-1.5', beside ? 'ml-0.5' : 'ml-auto', ways && 'writing:ml-0.5')}
           aria-label={stops ? 'Stop' : 'Send'}
           data-more-ways={more || undefined}
           disabled={!ready && !stops}

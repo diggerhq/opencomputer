@@ -22,6 +22,7 @@ import { PhoneContext } from './context'
 import { heldKey, useAnswerNeed, useHeld, useReply } from '../held'
 import { Foot } from './kit'
 import { useShown } from './nav'
+import { PhoneCall } from './PhoneCall'
 import { PhoneDrawer } from './PhoneDrawer'
 import { PhoneHome } from './PhoneHome'
 import { PhoneRowMenu } from './PhoneRowMenu'
@@ -76,6 +77,7 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
       )}
       <PhoneDrawer open={list} me={me} />
       <PhoneRowMenu />
+      {ready && <PhoneCall />}
       </div>
     </PhoneContext.Provider>
   )
