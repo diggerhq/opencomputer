@@ -327,6 +327,8 @@ function write(path: string, init?: RequestInit): Promise<Response> {
     if (answered.rows || answered.gone) queueMicrotask(() => actor.push(answered.rows ?? [], answered.gone))
     return Promise.resolve(json(answered.status, answered.body))
   }
+  // No server voice key in the demo: a call or dictation asks for the person's own (design 035).
+  if (path === '/work/voice/token') return Promise.resolve(json(409, { error: { code: 'feature_unavailable', message: 'Voice is not enabled on this server.' } }))
   const heard = actor.write(init?.method ?? 'POST', path, body)
   if (heard) return Promise.resolve(json(200, heard))
   const turn = /^\/sessions\/([^/]+)\/turns$/.exec(path)

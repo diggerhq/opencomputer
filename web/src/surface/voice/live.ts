@@ -3,8 +3,11 @@
 // thinking. The browser connects with a one-session token our server mints (`POST /work/voice/token`), so the
 // Gemini key stays on the server; where the server has none, with a key of the person's own (localStorage).
 
-export const URL_BASE =
-  'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
+const WS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage'
+export const URL_BASE = `${WS}.v1beta.GenerativeService.BidiGenerateContent`
+// A server token only opens the constrained method, on v1alpha (as @google/genai connects with one); the plain
+// method answers it "Permission denied on the service".
+export const TOKEN_URL_BASE = `${WS}.v1alpha.GenerativeService.BidiGenerateContentConstrained`
 export const IN_RATE = 16000
 // How long the caller must have been quiet before news from the thread goes in.
 const QUIET_MS = 1500
@@ -65,7 +68,7 @@ export async function liveUrl(api: ApiFetch, use: 'call' | 'dictation'): Promise
       const t = (await r.json().catch(() => null)) as { token?: unknown } | null
       if (typeof t?.token === 'string') {
         serverVoice = true
-        return `${URL_BASE}?access_token=${encodeURIComponent(t.token)}`
+        return `${TOKEN_URL_BASE}?access_token=${encodeURIComponent(t.token)}`
       }
     }
     // 409: no key on the server; 404: a server from before tokens. Anything else may pass, so it is tried again.

@@ -595,7 +595,8 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
       </div>
     )
 
-  const inCall = calling === cid && !phone && !face
+  // A call stays in the side column on every thread, as it runs whatever is open (design 035).
+  const inCall = !!calling && !phone && !face
   const pane = (
     <div className={cn(IN, (side || inCall) && !face && 'flex-1')} data-pane="thread" data-highlight={face ? undefined : own ? sid : cid} inert={sheet}>
       {!face && <HighlightBar sid={own ? sid : cid} />}
@@ -712,8 +713,8 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
             )}
           </Publish>
         )}
-        {/* With the list hidden, the call shows here instead of at its top. */}
-        {listHidden && !phone && voice && <CallPill here={cid} className="max-w-56" />}
+        {/* A call on another thread shows here, at the top, where it is seen. */}
+        {!phone && voice && <CallPill here={cid} className="max-w-56" />}
         {listHidden && !phone && <NewThread className="phone:h-9" />}
         {/* A phone has it in the menu, and New thread on its home. */}
         {!phone && <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />}
@@ -753,7 +754,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
       {/* On a call, the call is the side column (design 035). */}
       {inCall && (callTab === 'call' || !side) ? (
         <SidePane view="call" title={side ? tabs : 'Call'} sheet={sheet}>
-          <CallView />
+          <CallView away={calling !== cid} />
         </SidePane>
       ) : (
         side && <ThreadSide thread={thread} side={side} sheet={sheet} tabs={inCall ? tabs : undefined} />
