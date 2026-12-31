@@ -141,7 +141,8 @@ export function Composer({
             <AttachButton onFiles={attach} className="relative order-1 size-9 after:absolute after:-inset-1.5 writing:order-2" onMouseDown={keepFocus} />
           )}
           {input}
-          {tools && <div className="order-2 hidden max-w-[calc(100%-7.5rem)] min-w-0 writing:flex">{tools}</div>}
+          {/* Room left for what follows on its row: the other ways, Send, and the mic when there is one. */}
+          {tools && <div className={cn('order-2 hidden min-w-0 writing:flex', dictates ? 'max-w-[calc(100%-10rem)]' : 'max-w-[calc(100%-7.5rem)]')}>{tools}</div>}
           {/* The mic, then Call in an empty box or Send, as on the wide layout. */}
           {dictates && <DictateButton draftKey={draftKey} big className="relative order-3 m-0.5 ml-auto" />}
           {onCall && !stops && !ready && !failed && !text.trim() ? (
