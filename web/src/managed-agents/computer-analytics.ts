@@ -67,11 +67,14 @@ export function trackAgentChosen(choice: AgentChoice): void {
   posthog.capture('computer.setup.agent_chosen', { choice })
 }
 
-/** `via: 'command'`: connected with the one-command CLI (work 082). */
+/**
+ * `via: 'command'`: connected with the one-command CLI (work 082);
+ * `'browser'`: signed in to ChatGPT from the page.
+ */
 export function trackAgentConnected(props: {
   provider: SubscriptionProvider
   verified: boolean
-  via: ComputerAgentConnect['via'] | 'command'
+  via: ComputerAgentConnect['via'] | 'command' | 'browser'
 }): void {
   posthog.capture('computer.setup.agent_connected', props)
   // Meta too, from the browser and from the edge with the signup's click

@@ -358,6 +358,20 @@ export function connectCommand(provider: SubscriptionProvider, code: string) {
   return `npx -y @opencomputer/cli@latest model connect ${provider} --code ${code}`
 }
 
+/**
+ * Connects the person's ChatGPT plan with the Codex CLI's auth.json, from
+ * the page's own ChatGPT sign-in. Never aborted, as the Claude connect.
+ */
+export async function connectCodexSubscription(authJson: unknown) {
+  return (
+    await apiFetch(
+      '/managed-agents/computer/agent/codex',
+      { method: 'PUT', body: JSON.stringify({ authJson }) },
+      computerAgentResultSchema,
+    )
+  ).agent
+}
+
 export async function disconnectCodexSubscription() {
   await apiFetch('/managed-agents/computer/agent/codex', { method: 'DELETE' })
 }
