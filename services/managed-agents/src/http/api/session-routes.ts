@@ -114,7 +114,7 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
     const firstTurn = create.turnId ?? firstTurnId(session.id);
     if (made.acts === false) return out.send(202, { accepted: true, id: firstTurn, session });
     // Accepting it again (the same id and body, so a duplicate) waits for it.
-    const sent = await sendEntry(env, p, session.id, { id: firstTurn, kind: "turn", body: { input: create.input, ifBusy: "queue", ...(attachments ? { attachments } : {}) } }, trace, out);
+    const sent = await sendEntry(env, p, session.id, { id: firstTurn, kind: "turn", body: { input: create.input, ifBusy: "queue", ...(attachments ? { attachments } : {}) }, ...(person?.name ? { name: person.name } : {}) }, trace, out);
     if ("response" in sent) return sent.response;
     if ("waking" in sent) return out.send(202, { accepted: true, id: firstTurn, session });
     const result = (asObject(sent.delivered) ?? {}) as { turn?: unknown; delivery?: unknown; seq?: number; duplicate?: boolean };
@@ -233,7 +233,7 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       if (!reserved.ok) return refusalOf(out, reserved);
       body.attachments = reserved.attachments;
     }
-    const sent = await sendEntry(env, p, sessionId, { id, kind, body }, trace, out);
+    const sent = await sendEntry(env, p, sessionId, { id, kind, body, ...(person?.name ? { name: person.name } : {}) }, trace, out);
     if ("response" in sent) return sent.response;
     if ("waking" in sent) return out.send(202, { accepted: true, id });
     return out.send(200, sent.delivered);

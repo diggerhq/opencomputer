@@ -209,7 +209,8 @@ export interface InboxEntry {
   /** `by` of who sent it (spec 34.1). */
   by: string;
   /** The principal it was accepted from, less its credential: what the host records as the actor. */
-  actor: { subject: string; kind: Principal["kind"]; via: Principal["via"]; admin: boolean };
+  /** `name`: the sender's, as the edge knew it when it took the message; absent before names were kept, or when unknown. */
+  actor: { subject: string; kind: Principal["kind"]; via: Principal["via"]; admin: boolean; name?: string };
   trace: string | null;
   at: number;
   /** The surface it came from (design 022 3.1); null when no surface sent it (X19), or accepted before surfaces. */
@@ -275,7 +276,7 @@ export interface SessionLogRpc {
    * `cause`: why the turn runs (design 026 5.7), kept only from the platform; a person's is `person`, or `answer:<need>` for one need's answer, an agent's `agent:<its session>`.
    * `surfaceId`: the Slack actor only: the thread's surface (design 022 3.1); read only from a principal via `slack`.
    */
-  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts?: { wait?: boolean; starts?: boolean }): Promise<AcceptResult>;
+  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string; name?: string }, opts?: { wait?: boolean; starts?: boolean }): Promise<AcceptResult>;
 
   // ---------------------------------------------------------------- Org
   /** Kept only if `access.revision` is newer. */
