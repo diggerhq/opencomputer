@@ -17,6 +17,10 @@
 //   stopping one of them detaches it and keeps the sandbox while the other runs.
 // - A stop the agent did not make (a person's, a thread done) marks the device's result `ended`
 //   itself, as the platform, as the tool's `stop` does.
+// - An iOS device runs one Limrun model (iPhone, iPad, Apple Watch, iPhone Duo…), labelled with it
+//   and its iOS version when one was asked for: Limrun's reuse matches labels, not the model, so a
+//   start that names another model or version than the session's running iOS device deletes that one
+//   and creates the new one, attached to the same Xcode sandbox.
 // - At most DEVICES_PER_ORG devices run at once per organization, counted from Limrun by label.
 //   The count and the create are not atomic: two starts at the same moment can both pass.
 // - Free during beta; every start and stop is one `device.*` telemetry event and one log line,
@@ -42,6 +46,14 @@ export const INACTIVITY = "5m";
 export const HARD_TIMEOUT = "4h";
 export const ORG_LABEL = "opencomputer-org";
 export const SESSION_LABEL = "opencomputer-session";
+export const MODEL_LABEL = "opencomputer-model";
+export const OS_LABEL = "opencomputer-os";
+
+/** The iOS simulator models Limrun runs (its `spec.model`); iphone is an iPhone 16 Pro. */
+export const IOS_MODELS = ["iphone", "iphone-se", "iphone-17e", "iphone-16-pro-max", "ipad-pro-13", "iphone-duo", "ipad", "watch"] as const;
+export type IosModel = (typeof IOS_MODELS)[number];
+/** Major OS versions Limrun's OSVersion clue takes; which model runs which, Limrun checks. */
+export const IOS_VERSIONS = ["17", "18", "26", "27"] as const;
 
 export type Platform = "ios" | "android" | "macos";
 const PLATFORMS: readonly Platform[] = ["ios", "android", "macos"];
@@ -54,6 +66,8 @@ const BUILD = {
 /** The build sandbox kinds, each once (iOS and macOS share Xcode). */
 const KINDS = [...new Set(PLATFORMS.map((pl) => BUILD[pl].kind))];
 const BAD_PLATFORM = "platform is ios, android or macos.";
+const BAD_MODEL = `model is one of ${IOS_MODELS.join(", ")}, for platform ios.`;
+const BAD_VERSION = `osVersion is one of ${IOS_VERSIONS.join(", ")}, for platform ios.`;
 const LIVE = new Set(["creating", "assigned", "ready"]);
 const INSTANCE_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,199}$/;
 
@@ -112,28 +126,44 @@ export async function startDevice(request: Request, env: DevicesEnv, p: Principa
   const body = asObject(parsed.value);
   const platform = (body?.platform ?? "ios") as Platform;
   if (!PLATFORMS.includes(platform)) return out.error(400, "invalid_request", BAD_PLATFORM, { field: "platform" });
+  const asked = body?.model as IosModel | undefined;
+  const os = body?.osVersion as string | undefined;
+  if (asked !== undefined && (platform !== "ios" || !IOS_MODELS.includes(asked))) return out.error(400, "invalid_request", BAD_MODEL, { field: "model" });
+  if (os !== undefined && (platform !== "ios" || !(IOS_VERSIONS as readonly string[]).includes(os))) return out.error(400, "invalid_request", BAD_VERSION, { field: "osVersion" });
+  const model = platform === "ios" ? (asked ?? "iphone") : undefined;
   const lim = limrun(key);
   const labels = { [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid };
   try {
     // The organization's running devices; this session's of this platform is reused, so it does not count.
     const running = (await Promise.all(PLATFORMS.map(async (pl) => {
       const list = (await lim<Instance[]>("GET", `/v1/${pl}_instances?labelSelector=${selector({ [ORG_LABEL]: who.org })}&limit=100`)) ?? [];
-      return list.filter((i) => LIVE.has(i.status.state)).map((i) => ({ platform: pl, session: i.metadata.labels?.[SESSION_LABEL], id: i.metadata.id }));
+      return list.filter((i) => LIVE.has(i.status.state)).map((i) => ({ platform: pl, session: i.metadata.labels?.[SESSION_LABEL], id: i.metadata.id, labels: i.metadata.labels ?? {} }));
     }))).flat();
     const own = running.find((d) => d.platform === platform && d.session === who.sid);
+    // An iOS device is reused when it runs the model (unlabelled: an iPhone, from before models) and the version asked for,
+    // by its own labels; otherwise the new one is labelled with its model and version.
+    const same = !!own && (!model || ((own.labels[MODEL_LABEL] ?? "iphone") === model && (os === undefined || own.labels[OS_LABEL] === os)));
+    const want: Record<string, string> = !model ? labels : same ? own!.labels : { ...labels, [MODEL_LABEL]: model, ...(os ? { [OS_LABEL]: os } : {}) };
+    if (own && !same) {
+      // Another model or version than the running one: replace it (one iOS device per session).
+      await lim("DELETE", `/v1/${platform}_instances/${encodeURIComponent(own.id)}`);
+      usage(env, who, "device.stopped", { platform, instance_id: own.id, by: "replaced" }, waitUntil);
+      running.splice(running.indexOf(own), 1);
+    }
     if (!own && running.length >= DEVICES_PER_ORG) {
       return out.error(429, "device_limit", `Your organization already runs ${running.length} devices, the most it may run at once (${DEVICES_PER_ORG}); stop one before starting another.`, {
         reason: "device_limit", limit: DEVICES_PER_ORG, retryable: false,
       });
     }
-    const create = (kind: string) =>
+    const create = (kind: string, extra: { labels?: Record<string, string>; spec?: Record<string, unknown> } = {}) =>
       lim<Instance>("POST", `/v1/${kind}_instances?reuseIfExists=true&wait=true`, {
-        metadata: { displayName: `OpenComputer ${who.sid}`, labels },
-        spec: { inactivityTimeout: INACTIVITY, hardTimeout: HARD_TIMEOUT },
+        metadata: { displayName: `OpenComputer ${who.sid}`, labels: extra.labels ?? labels },
+        spec: { inactivityTimeout: INACTIVITY, hardTimeout: HARD_TIMEOUT, ...extra.spec },
       });
     const { kind, attach } = BUILD[platform];
+    const pick = model ? { labels: want, spec: { model, ...(os ? { clues: [{ kind: "OSVersion", osVersion: os }] } : {}) } } : {};
     // The build sandbox is a help, not the device: without one the device still starts.
-    const [device, build] = await Promise.all([create(platform), create(kind).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))]);
+    const [device, build] = await Promise.all([create(platform, pick), create(kind).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))]);
     const s = device?.status;
     if (!device || !s || s.state !== "ready" || !s.apiUrl || !s.token || !s.endpointWebSocketUrl || !s.streamToken) {
       return out.error(502, "device_failed", `The device is ${s?.state ?? "missing"}${s?.errorMessage ? `: ${s.errorMessage}` : ""}.`, { retryable: true });
@@ -152,11 +182,13 @@ export async function startDevice(request: Request, env: DevicesEnv, p: Principa
       buildOut = { kind, id: build.metadata.id, apiUrl: build.status.apiUrl, token: build.status.token, attached };
     }
     usage(env, who, "device.started", {
-      platform, instance_id: device.metadata.id, reused: own?.id === device.metadata.id, ...(buildOut ? { build_id: buildOut.id, attached: buildOut.attached } : {}),
+      platform, instance_id: device.metadata.id, reused: own?.id === device.metadata.id, ...(model ? { model } : {}), ...(buildOut ? { build_id: buildOut.id, attached: buildOut.attached } : {}),
     }, waitUntil);
     return answerWork(out, "work.device.start", {
       id: device.metadata.id,
       platform,
+      ...(model ? { model } : {}),
+      ...(want[OS_LABEL] ? { osVersion: want[OS_LABEL] } : {}),
       apiUrl: s.apiUrl,
       token: s.token,
       ...(s.adbWebSocketUrl ? { adbUrl: s.adbWebSocketUrl } : {}),

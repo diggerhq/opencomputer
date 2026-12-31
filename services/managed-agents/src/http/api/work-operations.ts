@@ -18,6 +18,9 @@ type DocOf = { threadId: string } | { trackId: string };
 export interface StartedDevice {
   id: string;
   platform: "ios" | "android" | "macos";
+  /** iOS: the Limrun simulator model (iphone, ipad, watch, iphone-duo…), and its major iOS version when one was asked for. */
+  model?: string;
+  osVersion?: string;
   apiUrl: string;
   token: string;
   adbUrl?: string;
@@ -51,7 +54,7 @@ export interface WorkOperations {
   "work.review": { params: { resultId: string }; result: Protocol & { review: ReviewRow } };
   /** The file's bytes, with its own content type; not JSON. */
   "work.file": { params: { resultId: string }; result: string };
-  "work.device.start": { params: { platform?: "ios" | "android" | "macos" }; result: StartedDevice };
+  "work.device.start": { params: { platform?: "ios" | "android" | "macos"; model?: "iphone" | "iphone-se" | "iphone-17e" | "iphone-16-pro-max" | "ipad-pro-13" | "iphone-duo" | "ipad" | "watch"; osVersion?: "17" | "18" | "26" | "27" }; result: StartedDevice };
   "work.device.stop": { params: { deviceId: string; platform?: "ios" | "android" | "macos" }; result: StoppedDevice };
   "work.device.stop_all": { params: {}; result: { stopped: string[] } };
   "work.device.halt": { params: { resultId: string }; result: StoppedDevice };

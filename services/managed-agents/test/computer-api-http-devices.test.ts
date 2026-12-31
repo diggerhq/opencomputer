@@ -41,7 +41,11 @@ function limrun(running: Inst[] = [], builds: Inst[] = []) {
       const found = [...running, ...builds].find((i) => i.metadata.id === id);
       return found ? Response.json(found) : new Response("not found", { status: 404 });
     }
-    if (method === "DELETE") return new Response(null, { status: 204 });
+    if (method === "DELETE") {
+      const at = running.findIndex((i) => i.metadata.id === u.pathname.split("/")[3]);
+      if (at >= 0) running.splice(at, 1);
+      return new Response(null, { status: 204 });
+    }
     const body = JSON.parse(String(init.body));
     const own = running.find((i) => kind.startsWith(i.metadata.id.split("_")[0]!) && i.metadata.labels?.["opencomputer-session"] === SID);
     if (own && kind !== "xcode_instances") return Response.json(own);
@@ -135,6 +139,45 @@ describe("POST /work/devices", () => {
     limrun([others[0]!, inst("ios_mine", mine)]);
     const reuse = await call("POST", "/work/devices", { body: { platform: "ios" } });
     expect(reuse).toMatchObject({ status: 200, body: { id: "ios_mine" } });
+  });
+
+  it("starts the iOS model and version asked for, labelled with them; another model replaces the session's iPhone", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    let seen = limrun();
+    const r = await call("POST", "/work/devices", { body: { platform: "ios", model: "ipad", osVersion: "27" } });
+    expect(r).toMatchObject({ status: 200, body: { id: "ios_new", platform: "ios", model: "ipad", osVersion: "27", build: { kind: "xcode", attached: true } } });
+    const device = seen.find((s) => s.method === "POST" && s.url.startsWith("https://api.limrun.com/v1/ios_instances"))!;
+    expect(device.body).toMatchObject({
+      metadata: { labels: { ...mine, "opencomputer-model": "ipad", "opencomputer-os": "27" } },
+      spec: { model: "ipad", clues: [{ kind: "OSVersion", osVersion: "27" }], inactivityTimeout: INACTIVITY },
+    });
+    // The Xcode sandbox is the session's, whatever the model.
+    expect(seen.find((s) => s.method === "POST" && s.url.startsWith("https://api.limrun.com/v1/xcode_instances"))!.body).toMatchObject({ metadata: { labels: mine } });
+    expect(seen.find((s) => s.url === "https://api.limrun.com/v1/ios_instances/ios_mine")).toBeUndefined();
+
+    // The session runs an iPhone: a watch replaces it, and the iPhone does not count against the limit.
+    const other = inst("android_b", { "opencomputer-org": ORG, "opencomputer-session": "cs_bbbbbbbbbbbbbbbb" });
+    seen = limrun([other, inst("ios_mine", { ...mine, "opencomputer-model": "iphone" })]);
+    const w = await call("POST", "/work/devices", { body: { platform: "ios", model: "watch" } });
+    expect(w).toMatchObject({ status: 200, body: { id: "ios_new", model: "watch" } });
+    expect(w.body.osVersion).toBeUndefined();
+    expect(seen.filter((s) => s.method === "DELETE").map((s) => s.url)).toEqual(["https://api.limrun.com/v1/ios_instances/ios_mine"]);
+    expect(seen.find((s) => s.method === "POST" && s.url.startsWith("https://api.limrun.com/v1/ios_instances"))!.body).toMatchObject({
+      metadata: { labels: { ...mine, "opencomputer-model": "watch" } }, spec: { model: "watch" },
+    });
+
+    // An unlabelled iPhone (started before models) is reused for the default model, by its own labels.
+    seen = limrun([inst("ios_mine", mine)]);
+    expect(await call("POST", "/work/devices", { body: { platform: "ios" } })).toMatchObject({ status: 200, body: { id: "ios_mine", model: "iphone" } });
+    expect(seen.some((s) => s.method === "DELETE")).toBe(false);
+    expect(seen.find((s) => s.method === "POST" && s.url.startsWith("https://api.limrun.com/v1/ios_instances"))!.body).toMatchObject({ metadata: { labels: mine }, spec: { model: "iphone" } });
+
+    // A model only on iOS, and only one Limrun runs.
+    seen = limrun();
+    expect((await call("POST", "/work/devices", { body: { platform: "android", model: "ipad" } })).status).toBe(400);
+    expect((await call("POST", "/work/devices", { body: { platform: "ios", model: "pixel" } })).status).toBe(400);
+    expect((await call("POST", "/work/devices", { body: { platform: "ios", osVersion: "16" } })).status).toBe(400);
+    expect(seen).toEqual([]);
   });
 
   it("without a key: devices are off; only a session's agent may start one", async () => {

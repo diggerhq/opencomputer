@@ -26,6 +26,9 @@
 //   not by `lim … set-instance`, which pins per git worktree: a build in another
 //   directory would find no pin and create an unmanaged sandbox. An env pin is
 //   never replaced, and builds pass --no-create, so a lost one errors instead.
+// - An iOS device is one Limrun model (`model`: iPhone, iPad, Apple Watch, iPhone Duo…); starting
+//   another model replaces the thread's iOS device (the edge deletes the old one), so the pin and
+//   the result follow the new one. A watch build names --sdk watchsimulator.
 
 import { z } from 'zod';
 import { log } from '../log.js';
@@ -40,6 +43,20 @@ const START_TIMEOUT = 300_000;
 
 const PLATFORMS = ['ios', 'android', 'macos'] as const;
 type Platform = (typeof PLATFORMS)[number];
+/** Limrun's iOS simulator models (the edge's IOS_MODELS), with what each is called. */
+const MODELS = {
+  iphone: 'iPhone 16 Pro',
+  'iphone-se': 'iPhone SE',
+  'iphone-17e': 'iPhone 17e',
+  'iphone-16-pro-max': 'iPhone 16 Pro Max',
+  'ipad-pro-13': 'iPad Pro 13-inch',
+  'iphone-duo': 'iPhone Duo',
+  ipad: 'iPad Pro 11-inch',
+  watch: 'Apple Watch',
+} as const;
+type Model = keyof typeof MODELS;
+const MODEL_IDS = Object.keys(MODELS) as [Model, ...Model[]];
+const OS_VERSIONS = ['17', '18', '26', '27'] as const;
 
 const app = z
   .object({
@@ -58,6 +75,8 @@ type App = z.infer<typeof app>;
 interface Started {
   id: string;
   platform: Platform;
+  model?: Model;
+  osVersion?: string;
   apiUrl: string;
   token: string;
   adbUrl?: string;
@@ -70,6 +89,9 @@ interface Started {
 export interface DeviceMeta {
   provider: 'limrun';
   platform: Platform;
+  /** iOS: the simulator model, and its major iOS version when one was asked for. */
+  model?: Model;
+  osVersion?: string;
   state: 'ready' | 'ended';
   startedAt: number;
   endedAt?: number;
@@ -85,6 +107,10 @@ const BUILD_CMD: Record<Platform, string> = {
   android: 'lim gradle build --no-create',
   macos: 'lim xcode build --sdk macosx --no-create',
 };
+/** The build command for a device: an Apple Watch builds for the watch simulator. */
+const buildCmd = (pl: Platform, model?: Model) => (pl === 'ios' && model === 'watch' ? BUILD_CMD.ios.replace('iphonesimulator', 'watchsimulator') : BUILD_CMD[pl]);
+/** What the person calls a device: its model on iOS. */
+const nameOf = (m: { platform: Platform; model?: Model }) => (m.model ? MODELS[m.model] : NAMES[m.platform]);
 /** How to drive each platform's device with `lim`. */
 const DRIVE: Record<Platform, string> = {
   ios: 'lim ios screenshot | ax tree | tap | type | record start, then record stop -o demo.mp4 (send it with send_file)',
@@ -130,7 +156,7 @@ export function deviceTool(w: Work, pin?: Pin): CalvinTool {
   // The devices this session started, by instance id: what update and stop publish again.
   const mine = new Map<string, DeviceMeta>();
   const publish = (id: string, m: DeviceMeta, key: string) =>
-    mutate(w, 'result.add', { resultId: mintId('res'), sid: w.session().id, kind: 'device', ref: id, title: [NAMES[m.platform], m.app?.name].filter(Boolean).join(' · '), meta: { ...m } }, { key });
+    mutate(w, 'result.add', { resultId: mintId('res'), sid: w.session().id, kind: 'device', ref: id, title: [nameOf(m), m.app?.name].filter(Boolean).join(' · '), meta: { ...m } }, { key });
   const pick = (id?: string) => {
     if (id) return mine.has(id) ? id : undefined;
     return [...mine].reverse().find(([, m]) => m.state === 'ready')?.[0];
@@ -144,6 +170,9 @@ export function deviceTool(w: Work, pin?: Pin): CalvinTool {
       'this session (LIM_IOS_INSTANCE_URL and _TOKEN, LIM_XCODE_INSTANCE_URL and _TOKEN; LIM_MACOS_…, Android and Gradle alike), from any directory; pass `app` there or with `update` after each build so the tab shows what ' +
       'runs (name, bundle id, branch, commit, build time, a note on what to try). `stop` when the work is done: a device is ephemeral, it ends after ' +
       `${INACTIVITY} unused and when the thread is done, and you rebuild it from the branch when needed. An organization runs at most a few devices at once.\n` +
+      `iOS models (\`model\`, default iphone, an iPhone 16 Pro): ${MODEL_IDS.join(', ')}; ipad and ipad-pro-13 are iPads, watch an Apple Watch (watchOS; build ` +
+      'with --sdk watchsimulator), iphone-duo an iPhone Duo. `osVersion` picks the major iOS version (iphone runs 18, 26 and 27; ipad 26 and 27; watch ' +
+      '26; the others 27). A thread has one iOS device: starting another model or version replaces it, attached to the same Xcode sandbox.\n' +
       'Drive it with the `lim` CLI (preinstalled; if missing, `npm install --global lim`): `lim ios screenshot`, `lim ios ax tree`, `lim ios tap`, ' +
       '`lim ios type`, `lim ios record start|stop -o demo.mp4` (Android: `lim android …`; macOS: `lim macos screenshot shot.jpg`, `tap X Y` to click, `type`, ' +
       '`record`, `app-log <bundle id>`). Build in the sandbox from the project directory (iOS `lim xcode build . --sdk iphonesimulator --no-create`, macOS ' +
@@ -154,17 +183,30 @@ export function deviceTool(w: Work, pin?: Pin): CalvinTool {
     {
       action: z.enum(['start', 'update', 'stop']),
       platform: z.enum(PLATFORMS).optional().describe('For start; default ios'),
+      model: z.enum(MODEL_IDS).optional().describe('For start on ios: the simulator model; default iphone'),
+      osVersion: z.enum(OS_VERSIONS).optional().describe("For start on ios: the major iOS version; default Limrun's for the model"),
       id: z.string().max(200).optional().describe('For update and stop: the instance id; default the device this thread started last'),
       app: app.optional(),
     },
-    async ({ action, platform = 'ios', id, app: a }, tc) => {
-      if (action === 'start')
+    async ({ action, platform = 'ios', model, osVersion, id, app: a }, tc) => {
+      if (action === 'start') {
+        if ((model || osVersion) && platform !== 'ios') return said('model and osVersion are for platform ios', true);
         return answer('no device started', async () => {
-          const d = (await w.api.call('POST', '/work/devices', { body: { platform }, timeout: START_TIMEOUT })) as Started;
+          const d = (await w.api.call('POST', '/work/devices', { body: { platform, model, osVersion }, timeout: START_TIMEOUT })) as Started;
           const was = mine.get(d.id);
+          // The edge replaced this thread's device of the platform (another iOS model): its result ends.
+          for (const [i, o] of mine)
+            if (i !== d.id && o.platform === platform && o.state === 'ready') {
+              const { stream: _, ...rest } = o;
+              const ended: DeviceMeta = { ...rest, state: 'ended', endedAt: Date.now() };
+              mine.set(i, ended);
+              await publish(i, ended, keyOf(tc, i));
+            }
           const m: DeviceMeta = {
             provider: 'limrun',
             platform,
+            ...(d.model ? { model: d.model } : {}),
+            ...(d.osVersion ? { osVersion: d.osVersion } : {}),
             state: 'ready',
             startedAt: was?.state === 'ready' ? was.startedAt : Date.now(),
             ...((a ?? was?.app) ? { app: { ...was?.app, ...a } } : {}),
@@ -177,6 +219,7 @@ export function deviceTool(w: Work, pin?: Pin): CalvinTool {
           const shared = [...mine].find(([i, o]) => i !== d.id && o.state === 'ready' && o.platform !== platform && BUILD_KIND[o.platform] === BUILD_KIND[platform]);
           return JSON.stringify(started(d, !!pin, shared?.[1].platform));
         });
+      }
       const at = pick(id);
       if (!at) return said(id ? `${id} is not a device this thread started` : 'this thread has no running device; start one', true);
       const m = mine.get(at)!;
@@ -219,13 +262,13 @@ function started(d: Started, pinned: boolean, shares?: Platform) {
         id: d.build.id,
         attached: d.build.attached,
         how: d.build.attached
-          ? `from the project directory: ${BUILD_CMD[pl]}; every successful build installs and launches on the device`
-          : `the sandbox is not attached to the device: run start again (it reuses both and attaches them), or build with ${BUILD_CMD[pl]} and install the result`,
+          ? `from the project directory: ${buildCmd(pl, d.model)}; every successful build installs and launches on the device`
+          : `the sandbox is not attached to the device: run start again (it reuses both and attaches them), or build with ${buildCmd(pl, d.model)} and install the result`,
         ...(shares
           ? {
               shared:
                 `this thread's ${NAMES[shares]} (${shares}) is attached to the same Xcode sandbox: always name the SDK, --sdk macosx for the Mac app and ` +
-                '--sdk iphonesimulator for the iOS app; each build installs only on the device of its SDK',
+                '--sdk iphonesimulator for the iOS app (watchsimulator on an Apple Watch); each build installs only on the device of its SDK',
             }
           : {}),
       }
@@ -233,6 +276,8 @@ function started(d: Started, pinned: boolean, shares?: Platform) {
   return {
     id: d.id,
     platform: pl,
+    ...(d.model ? { model: d.model, device: MODELS[d.model] } : {}),
+    ...(d.osVersion ? { osVersion: d.osVersion } : {}),
     state: 'ready',
     ...select,
     build,
