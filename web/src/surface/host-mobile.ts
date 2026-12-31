@@ -7,7 +7,6 @@ import { Keyboard, KeyboardStyle } from '@capacitor/keyboard'
 import type { Principal } from '@opencomputer/sdk/computer'
 import type { Host, OrgChoice } from './host'
 import { socketChannel, urlLink, urlLocation, xhrUpload } from './host-web'
-import { VOICE_FLAG } from './voice/live'
 
 // The phone app's host (work 195): a Capacitor shell around the desktop bundle.
 // The page itself signs in, in the system browser (authorization code with PKCE,
@@ -29,13 +28,6 @@ type Stored = { refreshToken: string; deviceId: string }
 type Reply = { access_token: string; expires_in: number; refresh_token: string; device_id: string }
 
 const ios = () => Capacitor.getPlatform() === 'ios'
-
-// Calls and dictation (design 035) are on in the phone app, which has no `?voice=1` to set them.
-try {
-  localStorage.setItem(VOICE_FLAG, '1')
-} catch {
-  /* no storage */
-}
 
 const b64url = (b: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(b)))

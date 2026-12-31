@@ -27,16 +27,16 @@ export const read = (k: string): string | null => {
   }
 }
 
-/** Calls are on for this browser: `?voice=1` once, or the flag set by hand. */
+/** Calls and dictation are on for everyone; `?voice=0` turns them off in this browser, `?voice=1` back on. */
 export function voiceEnabled(): boolean {
   try {
     const q = new URLSearchParams(location.search).get('voice')
-    if (q === '1') localStorage.setItem(VOICE_FLAG, '1')
-    if (q === '0') localStorage.removeItem(VOICE_FLAG)
+    if (q === '0') localStorage.setItem(VOICE_FLAG, '0')
+    if (q === '1') localStorage.removeItem(VOICE_FLAG)
   } catch {
     /* no storage */
   }
-  return read(VOICE_FLAG) === '1'
+  return read(VOICE_FLAG) !== '0'
 }
 
 export const voiceKey = () => read(VOICE_KEY)
