@@ -4249,6 +4249,28 @@
                     "android",
                     "macos"
                   ]
+                },
+                "model": {
+                  "type": "string",
+                  "enum": [
+                    "iphone",
+                    "iphone-se",
+                    "iphone-17e",
+                    "iphone-16-pro-max",
+                    "ipad-pro-13",
+                    "iphone-duo",
+                    "ipad",
+                    "watch"
+                  ]
+                },
+                "osVersion": {
+                  "type": "string",
+                  "enum": [
+                    "17",
+                    "18",
+                    "26",
+                    "27"
+                  ]
                 }
               }
             },
@@ -15756,6 +15778,13 @@
             "android",
             "macos"
           ]
+        },
+        "model": {
+          "type": "string",
+          "description": "iOS: the Limrun simulator model (iphone, ipad, watch, iphone-duo…), and its major iOS version when one was asked for."
+        },
+        "osVersion": {
+          "type": "string"
         },
         "apiUrl": {
           "type": "string"

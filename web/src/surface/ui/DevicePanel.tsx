@@ -6,7 +6,7 @@ import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { resultTitle } from './result-text'
-import { deviceMeta, liveDevices, PLATFORM_NAME } from './device-meta'
+import { deviceMeta, deviceName, liveDevices, MODEL_NAME } from './device-meta'
 
 // A thread's Device tab (native-apps-ws work 002): the simulator or emulator
 // or macOS virtual machine the agent builds and tests on (the `device` tool,
@@ -69,7 +69,18 @@ export function DevicePanel({
       'Build',
       a.buildSeconds !== undefined && `${Math.round(a.buildSeconds)} s`,
     ],
-    ['Device', m.platform && PLATFORM[m.platform]],
+    [
+      'Device',
+      m.platform &&
+        [
+          PLATFORM[m.platform],
+          m.model && MODEL_NAME[m.model],
+          m.osVersion &&
+            `${m.model === 'watch' ? 'watchOS' : 'iOS'} ${m.osVersion}`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+    ],
     [
       live ? 'Started' : 'Ended',
       live ? m.startedAt && since(m.startedAt) : m.endedAt && since(m.endedAt),
@@ -114,7 +125,7 @@ export function DevicePanel({
         {lives.length > 1 && (
           <div className="flex gap-1" data-device-switch>
             {lives.map((r) => {
-              const p = deviceMeta(r).platform
+              const dm = deviceMeta(r)
               return (
                 <Button
                   key={r.id}
@@ -122,7 +133,7 @@ export function DevicePanel({
                   size="xs"
                   onClick={() => setPick({ over: latest.id, id: r.id })}
                 >
-                  {(p && PLATFORM_NAME[p]) || r.ref}
+                  {deviceName(dm) || r.ref}
                 </Button>
               )
             })}
