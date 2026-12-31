@@ -63,6 +63,11 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
             <Button variant="ghost" size="icon-touch" className="[&_svg]:size-[1.125rem]" aria-label="Threads" onClick={() => surface.openPane('threads')}>
               {I.side}
             </Button>
+            {/* Whose app this is, at a glance: the mark and the name, centred over home. */}
+            <span className="text-muted-foreground pointer-events-none absolute inset-x-0 mx-auto flex w-fit items-center gap-2 text-sm font-medium select-none">
+              <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-5 rounded-sm" />
+              OpenComputer
+            </span>
           </header>
           <div className="relative min-h-0 flex-1">{ready && (loc.scheduled ? <Scheduled /> : loc.bots ? <Bots /> : <PhoneHome />)}</div>
           {/* Being answered, a question has the screen: the rest steps back, and a tap on it leaves. */}
