@@ -56,19 +56,19 @@ const capMs = (env: VoiceEnv) => {
 
 /** Takes up to `want` ms of the person's day; answers what it took, 0 when less than MIN_LEFT_MS is left. */
 async function reserve(db: D1Database, subject: string, today: string, cap: number, want: number): Promise<number> {
-  const row = await db.prepare("SELECT used_ms FROM voice_minutes WHERE subject = ? AND day = ?").bind(subject, today).first<{ used_ms: number }>();
+  const row = await db.prepare("SELECT used_ms FROM voice_minutes WHERE person = ? AND day = ?").bind(subject, today).first<{ used_ms: number }>();
   const used = row?.used_ms ?? 0;
   const take = Math.min(want, cap - used);
   if (take < MIN_LEFT_MS) return 0;
   // Only if no other reservation moved it since the read: two at once cannot both take the last minutes.
   const r = row
-    ? await db.prepare("UPDATE voice_minutes SET used_ms = used_ms + ? WHERE subject = ? AND day = ? AND used_ms = ?").bind(take, subject, today, used).run()
-    : await db.prepare("INSERT INTO voice_minutes (subject, day, used_ms) VALUES (?, ?, ?) ON CONFLICT DO NOTHING").bind(subject, today, take).run();
+    ? await db.prepare("UPDATE voice_minutes SET used_ms = used_ms + ? WHERE person = ? AND day = ? AND used_ms = ?").bind(take, subject, today, used).run()
+    : await db.prepare("INSERT INTO voice_minutes (person, day, used_ms) VALUES (?, ?, ?) ON CONFLICT DO NOTHING").bind(subject, today, take).run();
   return r.meta.changes === 1 ? take : reserve(db, subject, today, cap, want);
 }
 
 const giveBack = (db: D1Database, subject: string, today: string, ms: number) =>
-  db.prepare("UPDATE voice_minutes SET used_ms = MAX(0, used_ms - ?) WHERE subject = ? AND day = ?").bind(ms, subject, today).run();
+  db.prepare("UPDATE voice_minutes SET used_ms = MAX(0, used_ms - ?) WHERE person = ? AND day = ?").bind(ms, subject, today).run();
 
 export async function voiceToken(request: Request, env: VoiceEnv, p: Principal, out: Reply, waitUntil?: (p: Promise<unknown>) => void): Promise<Response> {
   if (!isPerson(p)) return out.error(403, "forbidden", "Only a person starts a call or dictation.", { reason: "people_only" });
@@ -115,7 +115,7 @@ export async function voiceToken(request: Request, env: VoiceEnv, p: Principal, 
   let id: string | undefined;
   if (db) {
     id = `vs_${crypto.randomUUID().replaceAll("-", "")}`;
-    await db.prepare("INSERT INTO voice_sessions (id, subject, day, reserved_ms, minted_at) VALUES (?, ?, ?, ?, ?)").bind(id, p.subject, today, ms, now).run();
+    await db.prepare("INSERT INTO voice_sessions (id, person, day, reserved_ms, minted_at) VALUES (?, ?, ?, ?, ?)").bind(id, p.subject, today, ms, now).run();
   }
   const limited = ms < SESSION_MS;
   const data = { use, reserved_ms: ms, limited };
@@ -137,7 +137,7 @@ export async function voiceEnd(request: Request, env: VoiceEnv, p: Principal, ou
   const db = env.SERVERLESS_AGENTS_DB;
   if (!db) return answerWork(out, "work.voice.end", { usedMs: 0 });
   const now = Date.now();
-  const s = await db.prepare("UPDATE voice_sessions SET ended_at = ? WHERE id = ? AND subject = ? AND ended_at IS NULL RETURNING day, reserved_ms, minted_at")
+  const s = await db.prepare("UPDATE voice_sessions SET ended_at = ? WHERE id = ? AND person = ? AND ended_at IS NULL RETURNING day, reserved_ms, minted_at")
     .bind(now, id, p.subject).first<{ day: string; reserved_ms: number; minted_at: number }>();
   if (!s) return out.error(404, "not_found", "No such voice session, or it already ended.", { field: "id" });
   const usedMs = Math.min(s.reserved_ms, Math.max(0, now - s.minted_at));
