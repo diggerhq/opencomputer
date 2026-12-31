@@ -55,6 +55,16 @@ const OVER =
 
 // The way into search that is seen (work 193): it opens the box ⌘K opens. Beside the list's button it says
 // its name while there is room, and stays where it is when the list goes.
+// Whose app this is, at a glance: the mark and the name at the head of the list.
+function Brand() {
+  return (
+    <span className="text-muted-foreground flex min-w-0 flex-1 items-center gap-2 pl-1 font-medium select-none">
+      <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-5 flex-none rounded-sm" />
+      <span className="truncate">OpenComputer</span>
+    </span>
+  )
+}
+
 function SearchButton({
   short,
   className,
@@ -201,10 +211,8 @@ function Shell({ me: meSlot, banner }: { me?: ReactNode; banner?: ReactNode }) {
                     )}
                   >
                     {sideButton}
-                    <SearchButton
-                      short={listHidden}
-                      className={cn(!listHidden && 'min-w-0 flex-1')}
-                    />
+                    {!listHidden && <Brand />}
+                    <SearchButton short />
                   </div>
                 </div>
                 <HomeAndNew />
