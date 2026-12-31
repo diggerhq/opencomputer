@@ -1018,7 +1018,8 @@ export class ComputerSessionsApi {
         // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
         params: { ...body, sessionId: row.sessionId, ...(turnId ? { turnId } : {}) },
         ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
-        actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
+        // Named, so every surface shows who wrote it: as the edge knew them, else the owner's name when it is the owner.
+        actor: { id: entry.actor.subject, name: entry.actor.name ?? (entry.actor.subject === row.ownerUserId ? row.ownerName : null), via: apiVia(entry.actor.via), client: null },
         member: entry.actor.subject,
         idempotencyKey: entry.id,
         ...(entry.trace ? { requestId: entry.trace } : {}),

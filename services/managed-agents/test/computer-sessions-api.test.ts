@@ -537,6 +537,16 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(f.frames("api")[0]!.actor.via).toBe("app");
   });
 
+  it("a turn goes to the runner with its sender's name, so every surface shows who wrote it", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const said = entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", ifBusy: "queue" });
+    f.logOf(SID).entries = [{ ...said, actor: { ...said.actor, subject: "usr_teammate", name: "Ada Lovelace" } }];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]!.actor).toMatchObject({ id: "usr_teammate", name: "Ada Lovelace" });
+  });
+
   it("a Slack turn routes its model as the Slack user who posted it; a body from any other caller names nobody", async () => {
     const routed: Array<[string | undefined, string | undefined]> = [];
     const f = fixture({ routeSession: async (session, member, slackUser) => (routed.push([member, slackUser]), { session }) });

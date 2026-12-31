@@ -786,7 +786,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
    * agent that starts one it is not above (at the top level, say) may write nothing more to it: it is honoured
    * only for a turn, on a log that holds nothing else.
    */
-  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts: { wait?: boolean; starts?: boolean } = {}): Promise<AcceptResult> {
+  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string; name?: string }, opts: { wait?: boolean; starts?: boolean } = {}): Promise<AcceptResult> {
     let access = await this.accessFor(p);
     // Closed as last told: Org says whether it still is, since what opened it again may not have reached here yet.
     if (access?.closed && (putsToWork(entry.kind) || isPerson(p))) {
@@ -804,7 +804,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const hash = await hashOf({ kind: entry.kind, body: p.via === "slack" ? withoutNames(body) : body });
     const now = Date.now();
     const by = byOf(p);
-    const actor = JSON.stringify({ subject: p.subject, kind: p.kind, via: p.via, admin: p.admin });
+    // The sender's name rides with the actor, not the body: a retry that knows it no longer is the same entry.
+    const actor = JSON.stringify({ subject: p.subject, kind: p.kind, via: p.via, admin: p.admin, ...(entry.name ? { name: entry.name } : {}) });
     // The surface it came from (design 022 3.1): the principal's own, or the thread the Slack actor names; else none (X19).
     const surface = await principalSurface(sessionId, p);
     const surfaceId = p.via === "slack" ? (isSurfaceId(entry.surfaceId) ? entry.surfaceId : null) : (surface?.id ?? null);

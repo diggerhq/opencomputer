@@ -22,6 +22,15 @@ describe("a Slack message delivered twice", () => {
   });
 });
 
+describe("a sender's name", () => {
+  it("rides on the entry's actor, and a retry without it is the same turn", async () => {
+    const log = await openLog();
+    expect(await log.stub.accept(member(MATE_ID), { ...turn("tn_n"), name: "Ada Lovelace" })).toMatchObject({ ok: true, duplicate: false });
+    expect(await log.stub.accept(member(MATE_ID), turn("tn_n"))).toMatchObject({ ok: true, duplicate: true });
+    expect((await log.stub.inbox()).entries[0]!.actor).toMatchObject({ subject: MATE_ID, name: "Ada Lovelace" });
+  });
+});
+
 describe("access", () => {
   it("reads Org once when it holds none, and answers not_found when Org has none", async () => {
     const log = await openLog();
