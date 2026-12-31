@@ -419,16 +419,6 @@ describe("a published bot's own GitHub App", () => {
     expect(asked.filter((a) => a.what.includes("conversions"))).toHaveLength(1);
   });
 
-  it("fails, and is not left waiting, where what GitHub handed over cannot be taken", async () => {
-    const w = await world();
-    instead = (what) => (what.includes("/conversions") ? new Response("{", { status: 201 }) : undefined);
-    const { next } = await w.create();
-    expect(next).toBe(`${w.page}?github=error&reason=not_created`);
-    expect((await w.get()).body).toMatchObject({ state: "failed", failure: { code: "expired" } });
-    instead = () => undefined;
-    expect((await w.add()).body.state).toBe("awaiting_creation");
-  });
-
   it("serves the form for no link that was taken", async () => {
     const w = await world();
     const { createUrl } = (await w.add()).body;

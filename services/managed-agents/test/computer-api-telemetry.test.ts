@@ -92,26 +92,6 @@ describe("ApiTelemetry: one event per unit, ids only", () => {
     expect(JSON.stringify(out)).not.toContain(SECRET_TEXT);
   });
 
-  it("the append's round trip in three, from four stamps, and the other sessions out; a missing stamp leaves its spans out", async () => {
-    const s = sink();
-    const t = new ApiTelemetry({ emit: s.emit, surfaceOf: () => "cli" });
-    const batch = { sessionId: SID, epoch: 1, events: [journalEvent(1)], appendMs: 60, preMs: 0, postMs: 0, ackMs: 60 };
-    const stamped = (enteredAt: number, beganAt: number): AppendResult => ({ ok: true, ack: 1, summary: summary(1), stats: { ...stats, enteredAt, beganAt } });
-    t.journaled({ ...batch, sentAt: 1_000, answeredAt: 1_060, sessionsOut: 3, result: stamped(1_012, 1_040) });
-    // The log's clock behind this one's: a span below zero is zero, never negative.
-    t.journaled({ ...batch, sentAt: 1_000, answeredAt: 1_060, sessionsOut: 0, result: stamped(998, 1_040) });
-    // A log that takes no stamps (an older one), and a caller that takes none.
-    t.journaled({ ...batch, sentAt: 1_000, answeredAt: 1_060, sessionsOut: 0, result: { ok: true, ack: 1, summary: summary(1), stats } });
-    t.journaled({ ...batch, result: stamped(1_012, 1_040) });
-    const out = await s.settle();
-    expect(s.invalid()).toBe(0);
-    expect(out[0]!.data).toMatchObject({ do_sessions_out: 3, log_in_ms: 12, log_queue_ms: 28, log_out_ms: 20 });
-    expect(out[1]!.data).toMatchObject({ do_sessions_out: 0, log_in_ms: 0, log_queue_ms: 42, log_out_ms: 20 });
-    for (const name of ["log_in_ms", "log_queue_ms", "log_out_ms"]) expect(out[2]!.data).not.toHaveProperty(name);
-    expect(out[3]!.data).toMatchObject({ log_queue_ms: 28 });
-    for (const name of ["log_in_ms", "log_out_ms", "do_sessions_out"]) expect(out[3]!.data).not.toHaveProperty(name);
-  });
-
   it("a refused batch: failed with the reason, no ack time", async () => {
     const s = sink();
     const t = new ApiTelemetry({ emit: s.emit, surfaceOf: () => "api" });

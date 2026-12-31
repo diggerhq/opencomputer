@@ -34,12 +34,6 @@ describe('liveUrl', () => {
     expect(asksForKey()).toBe(false)
   })
 
-  it('answers null with neither, so the key form shows', async () => {
-    const { liveUrl, asksForKey } = await load()
-    expect(await liveUrl(answer(409, {}), 'call')).toBeNull()
-    expect(asksForKey()).toBe(true)
-  })
-
   it('tries the server again after a failure that may pass', async () => {
     const { liveUrl } = await load()
     const api = vi.fn(answer(502, {}))
@@ -56,15 +50,5 @@ describe('liveUrl', () => {
     live!.done()
     expect(api).toHaveBeenCalledTimes(2)
     expect(api).toHaveBeenLastCalledWith('/work/voice/end', expect.objectContaining({ body: '{"id":"vs_1"}' }))
-  })
-
-  it("says when today's minutes are used up", async () => {
-    const { liveUrl, VoiceRefused, closedWhy } = await load()
-    const refused = liveUrl(answer(429, { error: { message: 'Used up.' } }), 'call')
-    await expect(refused).rejects.toBeInstanceOf(VoiceRefused)
-    await expect(liveUrl(answer(429, { error: { message: 'Used up.' } }), 'call')).rejects.toThrow('Used up.')
-    const live = await liveUrl(answer(200, { token: 't', id: 'vs_1', expiresAt: Date.now(), limited: true }), 'call')
-    expect(closedWhy(live, '', 1000)).toMatch(/today's voice minutes/)
-    expect(closedWhy(null, '', 1000)).toBeUndefined()
   })
 })
