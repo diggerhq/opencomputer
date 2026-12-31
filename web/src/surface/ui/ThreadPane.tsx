@@ -596,8 +596,8 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
       </div>
     )
 
-  // A call stays in the side column on every thread, as it runs whatever is open (design 035).
-  const inCall = !!calling && !phone && !face
+  // The call is the side column on its own thread only; elsewhere the header's pill goes back to it (design 035).
+  const inCall = calling === cid && !phone && !face
   const pane = (
     <div className={cn(IN, (side || inCall) && !face && 'flex-1')} data-pane="thread" data-highlight={face ? undefined : own ? sid : cid} inert={sheet}>
       {!face && <HighlightBar sid={own ? sid : cid} />}
@@ -755,7 +755,7 @@ export function ThreadPane({ sid, settings: asSettings = false, sheet = false }:
       {/* On a call, the call is the side column (design 035). */}
       {inCall && (callTab === 'call' || !side) ? (
         <SidePane view="call" title={side ? tabs : 'Call'} sheet={sheet}>
-          <CallView away={calling !== cid} />
+          <CallView />
         </SidePane>
       ) : (
         side && <ThreadSide thread={thread} side={side} sheet={sheet} tabs={inCall ? tabs : undefined} />
