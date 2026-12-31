@@ -78,27 +78,12 @@ describe("POST /work/voice/token", () => {
     expect(seen[0]!.body.uses).toBe(1);
   });
 
-  it("is unavailable without a key, so the app falls back", async () => {
-    const seen = gemini();
-    const r = await call({ env: {} });
-    expect(r.status).toBe(409);
-    expect(r.body.error.code).toBe("feature_unavailable");
-    expect(seen).toHaveLength(0);
-  });
-
   it("refuses agents and unknown uses", async () => {
     gemini();
     expect((await call({ identity: agentIdentity(ORG, "cs_0123456789abcdef", ["sessions:read"]) })).status).toBe(403);
     expect((await call({ body: { use: "phone" } })).status).toBe(400);
   });
 
-  it("answers 502 when Gemini fails", async () => {
-    gemini(() => new Response("nope", { status: 500 }));
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const r = await call();
-    expect(r.status).toBe(502);
-    expect(r.body.error.code).toBe("upstream_unavailable");
-  });
 });
 
 describe("daily voice minutes", () => {

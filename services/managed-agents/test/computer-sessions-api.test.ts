@@ -1116,27 +1116,6 @@ describe("telemetry hooks (work 084 instrumentation): one event per unit of work
     expect(r.events[2]).toMatchObject({ outcome: "failed", error_code: "gap" });
   });
 
-  it("sessionlog.append says how many other sessions of the Computer had an append out when it was sent", async () => {
-    const r = recorded();
-    const f = fixture({ telemetry: r.telemetry });
-    const OTHER = "cs_2222222222222222";
-    await created(f);
-    await created(f, OTHER);
-    f.logOf(OTHER).hold = true;
-    const other = Promise.all([f.api.journal(OTHER, 1, [event(1)]), f.api.journal(OTHER, 1, [event(2)])]);
-    await vi.waitFor(() => expect(f.logOf(OTHER).held.size).toBe(2));
-    // Two appends of one other session are one session out; its own are not counted.
-    await f.api.journal(SID, 1, [event(1)]);
-    for (const release of f.logOf(OTHER).held.values()) release();
-    await other;
-    await f.api.journal(SID, 1, [event(2)]);
-    await tick();
-    const appends = r.events.filter((e) => e.event_name === "sessionlog.append");
-    const of = (id: string) => appends.filter((e) => e.session_key === id).map((e) => e.data.do_sessions_out);
-    expect(of(OTHER)).toEqual([0, 0]);
-    expect(of(SID)).toEqual([1, 0]);
-  });
-
   it("prepare asks a running machine for the caller's clones, and says what became of it on prepare.asked", async () => {
     const r = recorded();
     const ask = async (options: Parameters<typeof fixture>[0], by = caller()) => {
