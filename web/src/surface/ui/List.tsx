@@ -682,6 +682,9 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     rows.push({ kind: 'top', key: `t:${t.id}`, t, open, kids, apart: levels(rows[rows.length - 1]) > 0, dim })
     if (open) under(t.id, 1)
   }
+  // Bots stay on top in both Mine and Team: they are the org's, not one person's threads.
+  rows.push({ kind: 'bots', key: 'sec:bots', none: !list.bots.length })
+  for (const t of list.bots) top(t)
   // Team keeps one's pinned threads on top, then only teammates' threads under the flip.
   if (s.team) {
     if (list.pinned.length) rows.push({ kind: 'pinned', key: 'sec:pinned' })
@@ -693,8 +696,6 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     for (const t of mates) rows.push({ kind: 'mate', key: `m:${t.id}`, t })
     return rows
   }
-  rows.push({ kind: 'bots', key: 'sec:bots', none: !list.bots.length })
-  for (const t of list.bots) top(t)
   if (list.pinned.length) rows.push({ kind: 'pinned', key: 'sec:pinned' })
   for (const t of list.pinned) top(t, !t.thing)
   const threads = threadsOf(list)
