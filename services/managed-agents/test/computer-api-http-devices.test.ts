@@ -79,7 +79,7 @@ describe("POST /work/devices", () => {
     const r = await call("POST", "/work/devices", { body: { platform: "ios" } });
     expect(r.status).toBe(200);
     expect(r.body).toEqual({
-      id: "ios_new", platform: "ios", apiUrl: "https://ios_new.lim/api", token: "tok-ios_new",
+      id: "ios_new", platform: "ios", model: "iphone", apiUrl: "https://ios_new.lim/api", token: "tok-ios_new",
       stream: { url: "wss://ios_new.lim/ws", token: "stream-ios_new" },
       build: { kind: "xcode", id: "sandbox_new", apiUrl: "https://sandbox_new.lim/api", token: "tok-sandbox_new", attached: true },
     });
