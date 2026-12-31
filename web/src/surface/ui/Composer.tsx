@@ -142,13 +142,30 @@ export function Composer({
           )}
           {input}
           {tools && <div className="order-2 hidden max-w-[calc(100%-7.5rem)] min-w-0 writing:flex">{tools}</div>}
-          <PhoneSend
-            ready={ready}
-            stops={stops}
-            onSend={send}
-            onStop={onStop}
-            onElsewhere={onElsewhere && !ids.length ? goElsewhere : undefined}
-          />
+          {/* The mic, then Call in an empty box or Send, as on the wide layout. */}
+          {dictates && <DictateButton draftKey={draftKey} big className="relative order-3 m-0.5 ml-auto" />}
+          {onCall && !stops && !ready && !failed && !text.trim() ? (
+            <Button
+              size="icon"
+              variant="default"
+              shape="pill"
+              className={cn('relative order-3 m-0.5 flex-none after:absolute after:-inset-1.5', dictates ? 'ml-0.5' : 'ml-auto')}
+              aria-label="Call"
+              onMouseDown={keepFocus}
+              onClick={onCall}
+            >
+              <AudioLines />
+            </Button>
+          ) : (
+            <PhoneSend
+              ready={ready}
+              stops={stops}
+              onSend={send}
+              onStop={onStop}
+              onElsewhere={onElsewhere && !ids.length ? goElsewhere : undefined}
+              beside={dictates}
+            />
+          )}
         </div>
       </div>
     )
