@@ -265,8 +265,11 @@ function Running({ sid, keyed }: { sid: string; keyed: boolean }) {
 }
 
 /** The call, as the called thread's side column shows it. */
-export function CallView() {
+/** The call, in the side column. `away`: shown on another thread than the call's, so it names that thread. */
+export function CallView({ away = false }: { away?: boolean }) {
+  const surface = useSurface()
   const c = useCall()
+  const thread = useThread(c?.sid ?? null)
   const now = useNow(c?.phase === 'live')
   if (!c) return null
   const end = () => callStore.close()
@@ -283,6 +286,11 @@ export function CallView() {
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-call>
       <div className="flex flex-col items-center gap-3 border-b px-4 py-6">
+        {away && (
+          <Button variant="ghost" size="sm" className="max-w-full" onClick={() => surface.openThread(c.sid)}>
+            <span className="truncate">With {thread?.title ?? 'a thread'}</span>
+          </Button>
+        )}
         <div
           className={cn(
             'bg-primary size-24 rounded-full transition-transform duration-150',
