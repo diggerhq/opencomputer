@@ -116,9 +116,12 @@ const failed = (script: string, e: unknown, seconds: number, ranOut = false) => 
   return new ScriptError(script, e.code ?? null, killed ? `timed out after ${seconds} s` : e.stderr, killed);
 };
 
+/** A script of bin/ this runs: `ws-` and lowercase words joined by hyphens (`ws-restore-fetch.sh`), so never a path. */
+export const WS_SCRIPT = /^ws-[a-z]+(?:-[a-z]+)*\.sh$/;
+
 export function sandboxScripts(d: ScriptsDeps) {
   const bin = (script: string) => {
-    if (!/^ws-[a-z]+\.sh$/.test(script)) throw new Error(`not a workspace script: ${script}`);
+    if (!WS_SCRIPT.test(script)) throw new Error(`not a workspace script: ${script}`);
     return path.join(d.root, 'bin', script);
   };
 
