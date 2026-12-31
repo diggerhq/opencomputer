@@ -443,8 +443,9 @@ export const CATALOG = {
   // by: who stopped it, agent | person | thread.done | thread.delete.
   'device.started': edge('platform', 'instance_id', 'build_id', 'reused', 'attached'),
   'device.stopped': edge('platform', 'instance_id', 'build_id', 'by'),
-  // A Gemini Live token minted for a call or dictation (voice.ts); use call|dictation.
-  'voice.token': edge('use'),
+  // A Gemini Live token minted for a call or dictation (voice.ts); use call|dictation; reserved_ms of the person's
+  // daily minutes it may run; limited: the cap made it shorter than a whole session.
+  'voice.token': edge('use', 'reserved_ms', 'limited'),
   // From the computer's object: a paid computer's VM deleted (parked, disks kept) after `days_unpaid` days halted.
   'billing.vm_terminated': gateway('days_unpaid'),
   // ---------------------------------------------------------------- collector
