@@ -27,14 +27,14 @@ afterEach(() => {
 })
 
 const row = { kind: 'session', id: 'cs_1', version: 1, title: 'Its name now', status: 'idle', lastSeq: 0, asks: [], blocked: false, inbox: [], owner: { kind: 'member', id: 'usr_me' }, origin: {}, settings: {}, parentSession: null, position: 1, doneAt: null, earlierAt: null } as unknown as SessionRow
-function draw(id: string) {
+function draw(id: string, platform: 'web' | 'mobile' = 'web') {
   const rows = { ...emptyRows(), session: new Map([['cs_1', row]]) }
   const store = createStore(() => ({ rows, me: 'usr_me' }) as unknown as State)
-  const surface = { store, openThread, linkOf: () => 'https://x/t/cs_1' } as unknown as Surface
+  const surface = { store, openThread, linkOf: () => 'https://x/t/cs_1', host: { platform } } as unknown as Surface
   act(() =>
     root.render(
       <SurfaceContext.Provider value={surface}>
-        <ThreadLink id={id} at={6} q="open it" plain={<span>as written</span>} />
+        <ThreadLink id={id} at={6} q="open it" plain={<a href="https://x/t/cs_2">as written</a>} />
       </SurfaceContext.Provider>,
     ),
   )
@@ -51,4 +51,19 @@ it("says the thread's name and opens it at the passage", () => {
 it('leaves a thread the reader does not have as it was written', () => {
   draw('cs_2')
   expect(el.textContent).toBe('as written')
+})
+
+it('opens a thread the reader does not have in the app, not the system browser', () => {
+  draw('cs_2', 'mobile')
+  const a = el.querySelector('a')!
+  expect(a.textContent).toBe('as written')
+  act(() => a.click())
+  expect(openThread).toHaveBeenCalledWith('cs_2', { at: 6, call: null, q: 'open it' })
+})
+
+it('leaves it to the browser on the web', () => {
+  draw('cs_2')
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+  act(() => void el.querySelector('a')!.dispatchEvent(click))
+  expect(openThread).not.toHaveBeenCalled()
 })
