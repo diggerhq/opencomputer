@@ -141,7 +141,7 @@ export async function memberSubscription(
   const { provider, health, limitedUntil } = subscription;
   const codex = provider === "codex";
   const active = subscription.plans?.find(p => p.active);
-  if (!codex && active && (health === "limited" || health === "invalid")) {
+  if (active && (health === "limited" || health === "invalid")) {
     return { provider, health, limitedUntil: limitedUntil ?? null, fallback: "personal", activePlan: active.label };
   }
   // As the seat's route decides it: a Codex thread leaves its seat for our models only at a usage limit.

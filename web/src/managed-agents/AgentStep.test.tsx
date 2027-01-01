@@ -189,6 +189,32 @@ describe('choosing the coding agent', () => {
     await settle(() => text().includes(until), until)
   }
 
+  it('shows personal Codex priority and starts a named ChatGPT login', async () => {
+    const codex = {
+      provider: 'codex',
+      health: 'limited',
+      setAt: '2026-10-22T10:00:00Z',
+      plans: [
+        { id: 'initial', label: 'Home', health: 'limited', active: false },
+        { id: 'second', label: 'Work', health: 'ok', active: true },
+      ],
+    }
+    const agent = {
+      ...fresh,
+      choice: 'codex',
+      harnesses: ['claude', 'codex'],
+      subscription: codex,
+      subscriptions: { claude: null, codex },
+    }
+    await show({ ...empty, agent }, 'Plan priority', CONNECTIONS)
+    expect(text()).toContain('Codex uses the first available plan')
+    expect(text()).toContain('Work')
+    expect(text()).toContain('In use')
+    act(() => button('Add plan')!.click())
+    expect(text()).toContain('Add a ChatGPT plan')
+    expect(button('Continue')?.disabled).toBe(true)
+  })
+
   async function openPaste() {
     // The command is hidden until someone chooses a subscription. Let that
     // choice finish saving before a token is sent, or the later answer can

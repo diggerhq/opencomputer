@@ -1743,6 +1743,18 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   // ------------------------------------------------------------------ the person's agent (routes.ts, work 081)
 
+  async agentCodexPlans(accountId: string, userId: string, add: boolean, input: Record<string, unknown>): Promise<CodexConnectResult> {
+    this.bind(accountId);
+    await this.noteDashboardUser(userId);
+    const { agents } = this.access;
+    if (!agents.addCodexPlan || !agents.editCodexPlan) {
+      return { ok: false, status: 404, code: "plans_unavailable", message: "Multiple Codex plans are unavailable." };
+    }
+    return this.withSeats(add
+      ? agents.addCodexPlan(userId, input.authJson, input.label, input.replaceId)
+      : agents.editCodexPlan(userId, input));
+  }
+
   async agentClaudePlans(accountId: string, userId: string, add: boolean, input: Record<string, unknown>): Promise<ConnectResult | CodexConnectResult> {
     this.bind(accountId);
     await this.noteDashboardUser(userId);

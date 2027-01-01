@@ -285,15 +285,18 @@ export function connectClaudeSubscription(
   )
 }
 
-export async function editClaudePlan(input: {
-  id: string
-  action: 'move' | 'rename' | 'remove'
-  over?: string
-  label?: string
-}) {
+export async function editPersonalPlan(
+  input: {
+    id: string
+    action: 'move' | 'rename' | 'remove'
+    over?: string
+    label?: string
+  },
+  provider: SubscriptionProvider,
+) {
   return (
     await apiFetch(
-      '/managed-agents/computer/agent/claude/plans',
+      `/managed-agents/computer/agent/${provider}/plans`,
       { method: 'POST', body: JSON.stringify(input) },
       computerAgentResultSchema,
     )
@@ -362,11 +365,16 @@ export function connectCommand(provider: SubscriptionProvider, code: string) {
  * Connects the person's ChatGPT plan with the Codex CLI's auth.json, from
  * the page's own ChatGPT sign-in. Never aborted, as the Claude connect.
  */
-export async function connectCodexSubscription(authJson: unknown) {
+export async function connectCodexSubscription(
+  authJson: unknown,
+  plan?: { label: string; replaceId?: string },
+) {
   return (
     await apiFetch(
-      '/managed-agents/computer/agent/codex',
-      { method: 'PUT', body: JSON.stringify({ authJson }) },
+      plan
+        ? '/managed-agents/computer/agent/codex/plans'
+        : '/managed-agents/computer/agent/codex',
+      { method: 'PUT', body: JSON.stringify({ authJson, ...plan }) },
       computerAgentResultSchema,
     )
   ).agent

@@ -48,13 +48,13 @@ import {
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import {
-  editClaudePlan,
+  editPersonalPlan,
   type AgentSubscription,
   type ComputerAgent,
 } from './computer-api'
 
 type Plan = NonNullable<AgentSubscription['plans']>[number]
-type Edit = Parameters<typeof editClaudePlan>[0]
+type Edit = Parameters<typeof editPersonalPlan>[0]
 type Action =
   | { kind: 'rename' | 'remove' | 'reconnect'; plan: Plan }
   | { kind: 'add' }
@@ -100,7 +100,11 @@ function PlanRow({
   } = useSortable({ id: plan.id, disabled: busy || count === 1 })
   const limited = plan.health === 'limited'
   const invalid = plan.health === 'invalid'
-  const active = plan.active && runs && available && plan.health === 'ok'
+  const active =
+    plan.active &&
+    runs &&
+    available &&
+    (plan.health === 'ok' || plan.health === 'unchecked')
   const state =
     limited && plan.limitedUntil
       ? 'Resets ' + resetTime(plan.limitedUntil)
@@ -253,7 +257,7 @@ function PlanRow({
   )
 }
 
-export function ClaudePlans({
+export function PersonalPlans({
   subscription,
   available,
   runs,
@@ -271,6 +275,9 @@ export function ClaudePlans({
     pending: (value: boolean) => void,
   ) => ReactNode
 }) {
+  const provider = subscription.provider
+  const nameOfAgent = provider === 'codex' ? 'Codex' : 'Claude'
+  const account = provider === 'codex' ? 'ChatGPT' : 'Claude'
   const plans = subscription.plans ?? [
     {
       id: 'initial',
@@ -292,11 +299,11 @@ export function ClaudePlans({
     }),
   )
   const edit = useMutation({
-    mutationFn: (input: Edit) => editClaudePlan(input),
+    mutationFn: (input: Edit) => editPersonalPlan(input, provider),
     onSuccess: async (agent, input) => {
       await save(agent)
       setAction(null)
-      const updated = agent.subscriptions?.claude?.plans ?? []
+      const updated = agent.subscriptions?.[provider]?.plans ?? []
       const idx = updated.findIndex((p) => p.id === input.id)
       setAnnouncement(
         input.action === 'move' && idx >= 0
@@ -358,8 +365,8 @@ export function ClaudePlans({
       </div>
       {plans.length > 1 && (
         <p className="text-muted-foreground text-xs leading-relaxed">
-          Drag to reorder. Claude uses the first available plan and switches
-          back automatically after a reset.
+          Drag to reorder. {nameOfAgent} uses the first available plan and
+          switches back automatically after a reset.
         </p>
       )}
       <DndContext
@@ -389,7 +396,7 @@ export function ClaudePlans({
         <SortableContext items={shown} strategy={verticalListSortingStrategy}>
           <ol
             className="bg-panel divide-y rounded-lg border [&>li:first-child]:rounded-t-lg [&>li:last-child]:rounded-b-lg"
-            aria-label="Claude plans in priority order"
+            aria-label={`${nameOfAgent} plans in priority order`}
           >
             {shown.map((plan, index) => (
               <PlanRow
@@ -425,14 +432,14 @@ export function ClaudePlans({
                 ? 'Rename plan'
                 : action?.kind === 'reconnect'
                   ? `Reconnect ${action.plan.label}`
-                  : 'Add a Claude plan'}
+                  : `Add a ${account} plan`}
             </DialogTitle>
             <DialogDescription>
               {action?.kind === 'rename'
                 ? 'Only the name changes. Your priority order stays the same.'
                 : action?.kind === 'reconnect'
                   ? 'Sign in again to keep this plan in its current position.'
-                  : 'Sign in with another Claude account. This plan starts at the end of your list.'}
+                  : `Sign in with another ${account} account. This plan starts at the end of your list.`}
             </DialogDescription>
           </DialogHeader>
           {action?.kind === 'rename' ? (
@@ -513,8 +520,8 @@ export function ClaudePlans({
           <>
             {action?.kind === 'remove' && action.plan.active && runs
               ? next
-                ? `Claude will switch to ${next.label}.`
-                : 'No other Claude plan is available. Your workspace fallback settings will apply.'
+                ? `${nameOfAgent} will switch to ${next.label}.`
+                : `No other ${account} plan is available. Your workspace fallback settings will apply.`
               : 'The other plans will keep their current order.'}
             {error}
           </>
