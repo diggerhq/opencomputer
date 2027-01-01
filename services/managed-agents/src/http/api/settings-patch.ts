@@ -11,10 +11,8 @@
 // - When Org refuses the patch after billing changed the quantity, billing is set back to the stored count.
 
 import { orgOf, type ActorEnv } from "../../actors/addresses.js";
-import type { OrgSettingsPatch } from "../../actors/org/contract.js";
-import { checkMachinesPatch } from "../../actors/org/machines.js";
+import { checkMachinesPatch, isMember, type OrgSettingsPatch } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
-import { isMember } from "../../actors/org/who-may.js";
 import type { ManagedAgentBillingService } from "../../edge/billing-admission.js";
 import { refusalOf, type Reply } from "./reply.js";
 
