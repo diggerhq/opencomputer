@@ -3430,7 +3430,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** The extra machine a host socket is (work 224), or null for the organization's first machine. */
   private machineOf(ws: WebSocket): string | null {
-    const tag = this.ctx.getTags(ws).find((t) => t.startsWith(MACHINE_TAG));
+    let tags: string[];
+    try {
+      tags = this.ctx.getTags(ws);
+    } catch {
+      // Not a socket this object accepted (a stand-in): the first machine's, as every socket was before.
+      return null;
+    }
+    const tag = tags.find((t) => t.startsWith(MACHINE_TAG));
     return tag ? tag.slice(MACHINE_TAG.length) : null;
   }
 
