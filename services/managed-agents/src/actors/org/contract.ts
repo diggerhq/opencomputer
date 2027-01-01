@@ -212,6 +212,8 @@ export interface OrgSettings {
   slackFiles: "copy" | "link";
   /** CI runners (work 168, org/ci-settings.ts). */
   ci: OrgCiSettings;
+  /** Extra machines (work 224, org/machines.ts). */
+  machines: OrgMachinesSettings;
 }
 /** Whether `runs-on: opencomputer` jobs run on the organization's Computer (Max only), and their overflow. */
 export interface OrgCiSettings {
@@ -221,8 +223,33 @@ export interface OrgCiSettings {
   /** The month's overflow spend at which overflow stops, in dollars. */
   overflowCapUsd: number;
 }
-/** `PATCH /settings`: any field, and any field of `ci`. */
-export type OrgSettingsPatch = { apiAccessDefault?: OrgSettings["apiAccessDefault"]; slackFiles?: OrgSettings["slackFiles"]; ci?: OrgCiSettings };
+/** An organization's extra machines (work 224, org/machines.ts): what its admins set. On for every organization. */
+export interface OrgMachinesSettings {
+  /** Always-on machines beyond the first: never sleep, get work before burst ones, billed flat monthly. */
+  alwaysOn: number;
+  /** Burst machines that may wake when every awake machine is full (Off, 1, 2, 4, 8). */
+  burst: 0 | 1 | 2 | 4 | 8;
+  /** The month's burst spend at which no more wake, in dollars. */
+  capUsd: number;
+}
+/** One of an organization's machines, the first one first (`Org.machines`). */
+export interface OrgMachine {
+  /** The organization's id for the first machine; `mc_` + 16 for any other (spec 34.1). */
+  id: string;
+  /** Its number as people see it: 1 for the first. */
+  n: number;
+  /** `unused`: an extra the numbers no longer reach, kept with its disk and never woken. */
+  kind: "main" | "alwaysOn" | "burst" | "unused";
+  /** As its Computer last published it (`acceptMachine`); null before it ever did. */
+  state: string | null;
+}
+/** `PATCH /settings`: any field, and any field of `ci`; `machines` as admins set it (org/machines.ts). */
+export type OrgSettingsPatch = {
+  apiAccessDefault?: OrgSettings["apiAccessDefault"];
+  slackFiles?: OrgSettings["slackFiles"];
+  ci?: OrgCiSettings;
+  machines?: Pick<OrgMachinesSettings, "alwaysOn" | "burst" | "capUsd">;
+};
 /** `GET /sessions`'s query, as today, plus `slackThread`. */
 export interface ListQuery {
   owner?: string;
@@ -589,6 +616,8 @@ export interface OrgRpc {
   recordUses(sessionId: string, uses: UsedEntry[]): Promise<void>;
   /** The CI queue (work 168) only: the organization's CI settings. */
   ciSettings(): Promise<OrgCiSettings>;
+  /** Work 224: every machine of the organization, the first one first. */
+  machines(): Promise<OrgMachine[]>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */
   isAdmin(member: string): Promise<boolean>;
   repository(p: Principal): Promise<Repository | null>;

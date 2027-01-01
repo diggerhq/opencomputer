@@ -143,7 +143,7 @@ import { memoryRepositoryCredential, threadMirrorCredential } from "../../edge/m
 import { codeStorageConfigurationFromEnv } from "../../edge/template-service.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
-import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
+import { POOL_OBJECT, isExtraMachine, isPoolId } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
@@ -700,7 +700,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.previews = new ComputerPreviews({
       sql,
       env,
-      organizationId: () => this.accountId(),
+      // The machine's: each machine has its own tunnel, and a preview's claim names the Computer that serves it.
+      organizationId: () => this.machineId(),
       seal: (value, context) => seal(value, env.BLUE_CHANNEL_ENCRYPTION_KEY, "tunnel-token", context),
       unseal: (sealed, context) => this.unsealCached(sealed, "tunnel-token", context),
       send: (command) => this.send(command),
@@ -982,6 +983,43 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return accountId;
   }
 
+  /** This object's name when it is an organization's machine after its first (`mc_…`, work 224); else undefined. */
+  private extraMachine(): string | undefined {
+    const named = this.ctx.id.name;
+    return named && isExtraMachine(named) ? named : undefined;
+  }
+
+  /**
+   * The machine this object is, as its host, its VM and Org's machine slot name it: an extra machine's own
+   * `mc_` id, else the organization's (its first machine, spec 34.1). `accountId` stays the organization's.
+   */
+  private machineId(): string {
+    return this.extraMachine() ?? this.accountId();
+  }
+
+  /** Org only (work 224): makes this `mc_` object the organization's machine, before anything else reaches it. */
+  async bindMachine(org: string): Promise<void> {
+    if (!this.extraMachine()) throw new Error("not an extra machine");
+    if (isExtraMachine(org) || isPoolId(org)) throw new Error("an extra machine belongs to an organization");
+    this.bind(org);
+  }
+
+  /** A start names the machine it runs on; the organization it binds is the machine's for the first, else already bound. */
+  private bindStart(machine: string): void {
+    const extra = this.extraMachine();
+    if (extra ? machine !== extra : isExtraMachine(machine)) throw new Error("start sent to another machine's computer");
+    if (extra) this.accountId();
+    else this.bind(machine);
+  }
+
+  /** A host connects under its machine's id: the organization's for the first machine, its own `mc_` id for another. */
+  private bindHost(hostId: string): void {
+    const extra = this.extraMachine();
+    if (!extra) return this.bind(hostId);
+    if (hostId !== extra) throw new Error("host of another machine");
+    this.accountId();
+  }
+
   /** Warm pool computers to keep; none when the operator runs the VMs (work 105). */
   private poolTarget(): number {
     return selfManagedVms(this.env) ? 0 : poolSize(this.env.COMPUTER_POOL_SIZE);
@@ -996,7 +1034,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   // ------------------------------------------------------------------ tracks and threads (spec 36.3)
 
   async start(spec: StartSpec): Promise<void> {
-    this.bind(spec.session.machine);
+    this.bindStart(spec.session.machine);
     if (spec.bot) this.publishedBots.named(spec.bot.id, spec.bot.name);
     await this.api.start(spec);
     this.ctx.waitUntil(this.publishMachine());
@@ -1048,7 +1086,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   async changed(source: "org" | "slack"): Promise<void> {
     // An organization whose first act is the Slack install: this object is named by its id and not bound yet.
     const named = this.ctx.id.name;
-    if (!this.setting("accountId") && named && !named.startsWith("computer-")) this.bind(named);
+    if (!this.setting("accountId") && named && !named.startsWith("computer-") && !isExtraMachine(named)) this.bind(named);
     if (!this.setting("accountId")) return;
     await (source === "org" ? this.readOrg(true) : this.readSlack(true));
   }
@@ -1059,7 +1097,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   private async readOrg(owed = false): Promise<void> {
     try {
-      const got = await this.actors.org().forHost(this.accountId());
+      const got = await this.actors.org().forHost(this.machineId());
       const before = this.setting("knowledge") ?? "";
       this.put("knowledge", got.knowledge ?? "");
       for (const session of got.sessions) {
@@ -1136,9 +1174,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   private async publishMachine(): Promise<void> {
     try {
-      const machine = this.setting("accountId");
+      const bound = this.setting("accountId");
       const view = this.lifecycle.view();
-      if (!machine || isPoolId(machine) || !view) return;
+      if (!bound || isPoolId(bound) || !view) return;
+      const machine = this.machineId();
       const domain = this.previews.config()?.domain;
       const previews = domain
         ? [...this.ctx.storage.sql.exec<{ name: string; sessionId: string }>(
@@ -2053,9 +2092,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       this.noteActivity();
       return { status: 202 };
     }
+    // An extra machine (work 224) is made for itself, under its own id: a pool computer is always a first machine.
+    const machine = this.machineId();
     const reply =
-      (await this.claimFromPool(accountId)) ??
-      (await this.lifecycle.create(accountId, { size, diskGiB: defaultDiskGiB(this.env) }));
+      (machine === accountId ? await this.claimFromPool(accountId) : null) ??
+      (await this.lifecycle.create(machine, { size, diskGiB: defaultDiskGiB(this.env) }));
     if (reply.status === 202) this.noteActivity();
     return reply;
   }
@@ -2775,7 +2816,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The Slack actor only: a person left the workspace, was deactivated or became a guest; their subscriptions go. */
   async memberLeft(slackUserId: string): Promise<void> {
     const named = this.ctx.id.name;
-    if (!this.setting("accountId") && named && !named.startsWith("computer-")) this.bind(named);
+    if (!this.setting("accountId") && named && !named.startsWith("computer-") && !isExtraMachine(named)) this.bind(named);
     if (!this.setting("accountId")) return;
     await this.withSeats(this.access.models.memberRemoved(slackUserId));
   }
@@ -2913,6 +2954,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       ...(await this.hostCredentials()),
       people: this.people(),
       definition,
+      ...(this.extraMachine() ? { org: this.accountId() } : {}),
       ...preview,
       // The relay is keyed from every welcome, this one too; without it the relay refuses every client.
       ...this.wireWelcome(preview),
@@ -2936,7 +2978,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const organizationId = new URL(request.url).searchParams.get("organizationId");
     if (!organizationId) return new Response("organizationId required", { status: 400 });
     try {
-      this.bind(organizationId);
+      this.bindHost(organizationId);
     } catch {
       return new Response("Forbidden", { status: 403 });
     }
@@ -3159,6 +3201,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       ...(await this.hostCredentials()),
       people: this.people(),
       ...(definition ? { definition } : {}),
+      ...(this.extraMachine() ? { org: this.accountId() } : {}),
       ...(await this.telemetry.credential(event.hostId)),
       ...preview,
       // The relay verifies X-Wire-Auth with the previews key.

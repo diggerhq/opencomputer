@@ -18,7 +18,7 @@ import { unavailable } from "../../durable/unavailable.js";
 import { type GrantsAfter, type RepositoryRights, type StartSpec } from "../computer/contract.js";
 import type { BotAudience, BotCard } from "../../api-objects/bot.js";
 import type { SlackRpc } from "../slack/contract.js";
-import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type GrantWrite, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
+import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type GrantWrite, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgMachine, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Refusal, type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
@@ -45,6 +45,7 @@ import * as sessions from "./sessions.js";
 import * as surfaces from "./surfaces.js";
 import { slackSurface, surfaceIdForNow, type SurfaceSpec } from "../../ids/surface-ids.js";
 import { ciSettings } from "./ci-settings.js";
+import { boundExtras, extraBound, machines } from "./machines.js";
 import { accessOf } from "./access.js";
 import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
@@ -183,9 +184,19 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       case "Computer.stop":
         if (body.machine === "") return;
         return this.out.computer((body.machine as string | undefined) ?? this.org).stop(sessionId);
-      case "Computer.changed":
+      case "Computer.changed": {
         if (body.machine === "") return;
-        return this.out.computer((body.machine as string | undefined) ?? this.org).changed("org");
+        if (body.machine !== undefined) return this.out.computer(body.machine as string).changed("org");
+        // A change to the organization's state reaches every machine: the first, then each extra bound to it (work 224).
+        await this.out.computer(this.org).changed("org");
+        for (const extra of boundExtras(sql)) await this.out.computer(extra).changed("org");
+        return;
+      }
+      case "Computer.bindMachine": {
+        const machine = body.machine as string;
+        await this.out.computer(machine).bindMachine(this.org);
+        return extraBound(sql, machine);
+      }
       case "SessionLog.setAccess": {
         const access = accessOf(sql, sessionId);
         if (!access) return;
@@ -567,6 +578,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async ciSettings(): Promise<OrgCiSettings> {
     return ciSettings(this.sql);
+  }
+
+  async machines(): Promise<OrgMachine[]> {
+    return machines(this.sql, this.org);
   }
 
   /** The Slack actor only: `!access default open|owner`. Admins only (`admin_required`). */

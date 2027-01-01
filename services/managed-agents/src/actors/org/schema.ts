@@ -11,6 +11,7 @@ import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
 import { scheduleTables } from "./schedule-rows.js";
 import { surfaceTable } from "./surfaces.js";
+import { addMachines } from "./machines.js";
 import { PRIVATE_DUE } from "./bot-state.js";
 import { HELD_DUE } from "./unattended.js";
 import { refusedInput, type ThreadIn } from "./derive.js";
@@ -161,6 +162,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   goneEvents,
   // Design 031 4: what a published bot was asked to be, by which publishing it again finds it.
   addPublishedWith,
+  // Work 224: an organization's extra machines (org/machines.ts): `meta.machines`, its settings; `machine_extra`, the list.
+  addMachines,
 ];
 
 /**
@@ -466,6 +469,7 @@ export function completeFolded(sql: Sql): void {
   else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
   addAgentFiles(sql);
   addCiSettings(sql);
+  addMachines(sql);
   addAnchors(sql);
   addNeeds(sql);
   addThings(sql);
