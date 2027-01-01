@@ -141,7 +141,7 @@ const org = gatewayUpdates({ runners: () => runners.values(), spares: () => pool
   fillPool: () => fillPool(), prepare: (p) => workspacesEnabled() && prepareInBackground(p) });
 const subs = hostModelAccess({ controlSocket: config.modelProxy, modelSocket: config.modelSocket, single: LAUNCH !== 'systemd' && LAUNCH !== 'podman',
   toGateway, tm, runner: (s) => runners.find(s), creds: () => org.creds, exit: switchRunner, unitExists: (id) => unitExists(id, LAUNCH, env),
-  rehello: () => link.redial(), codexBin: codexBin(env) });
+  rehello: () => link.redial('rehello'), codexBin: codexBin(env) });
 
 // ---------------------------------------------------------------- runners
 
@@ -438,7 +438,7 @@ async function onGateway(m: GatewayToHost) {
       log.info(`assigned to ${next.hostId}; reconnecting as it`);
       identity = next;
       telemetryBase.host_id = next.hostId;
-      return link.redial(); // the next dial is as the new identity
+      return link.redial('assign'); // the next dial is as the new identity
     }
     case 'people': return org.peopleChanged(m);
     case 'secrets': {

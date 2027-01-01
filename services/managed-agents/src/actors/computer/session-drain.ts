@@ -800,6 +800,20 @@ export class ComputerSessionsApi {
     await this.runOwed(sessionId);
   }
 
+  /**
+   * What this object holds in memory for the host now, for `computer.owed_alarm` (diagnosis of the 2026-12-31 restart
+   * loop): host calls waiting on an answer, and journal batches out to the SessionLog or held behind them.
+   */
+  inFlight(): { pending_calls: number; journal_chains: number; journal_out: number; journal_held: number } {
+    let out = 0;
+    let held = 0;
+    for (const chain of this.chains.values()) {
+      out += chain.out;
+      held += chain.held;
+    }
+    return { pending_calls: this.pending.size, journal_chains: this.chains.size, journal_out: out, journal_held: held };
+  }
+
   /** The calls owed here: one group's (a session's drain, or the Computer's own `group`), or all that are due (the alarm). */
   runOwed(group?: string): Promise<void> {
     return owed.run(this.deps.store, this.sendOwed, Date.now(), this.emit, group);
