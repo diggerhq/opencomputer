@@ -11,6 +11,9 @@ import { botPermissions } from "../src/actors/computer/held-for-org/bot-tokens.j
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 
+/** A token expiry an hour from now: a fixed date passes, and every token is then minted anew. */
+const inAnHour = () => new Date(Date.now() + 60 * 60_000).toISOString();
+
 /**
  * Tracks and threads, the Computer actor (spec 36.3, 40.2, 40.5): `start` and `drain` against a fake
  * SessionLog and a fake host on protocol 6, deltas to a fake Live.
@@ -1422,7 +1425,7 @@ describe("what a session does with repositories", () => {
       instance.actors.org = () => ({ ...had, recordUses });
       instance.account = () => ({
         listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
-        mintGitHubInstallationToken: async () => ({ outcome: "minted", token: "ghs_x", expiresAt: "2027-01-01T00:00:00Z", repositories: [{ id: 101, fullName: "acme/api" }] }),
+        mintGitHubInstallationToken: async () => ({ outcome: "minted", token: "ghs_x", expiresAt: inAnHour(), repositories: [{ id: 101, fullName: "acme/api" }] }),
       });
     });
     const h = await host(org, 9);
@@ -1477,10 +1480,10 @@ describe("what a published bot's session is handed", () => {
       instance.account = () => ({
         connectionsOfBots: async () => ({}),
         listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
-        mintGitHubInstallationToken: async (input: unknown) => (mints.push(input), { outcome: "minted", token: "ghs_x", expiresAt: "2027-01-01T00:00:00Z" }),
+        mintGitHubInstallationToken: async (input: unknown) => (mints.push(input), { outcome: "minted", token: "ghs_x", expiresAt: inAnHour() }),
       });
       instance.botTokens.deps.revoke = async (value: string) => revoked.push(value) > 0;
-      for (const method of ["repositoryPushCredential", "threadMirrorPushCredential", "threadHistoryCredential"]) instance[method] = async () => ({ token: method, expiresAt: "2027-01-01T00:00:00Z" });
+      for (const method of ["repositoryPushCredential", "threadMirrorPushCredential", "threadHistoryCredential"]) instance[method] = async () => ({ token: method, expiresAt: inAnHour() });
       instance.reach.refresh = async () => {
         instance.put("repositories", JSON.stringify(listed));
         return listed;
@@ -1581,7 +1584,7 @@ describe("what a published bot's session is handed", () => {
         const value = `ghs_${(made += 1)}`;
         mints.push(input.permissionsUpTo);
         meanwhile(instance);
-        return { outcome: "minted", token: value, expiresAt: "2027-01-01T00:00:00Z" };
+        return { outcome: "minted", token: value, expiresAt: inAnHour() };
       } });
     });
     const api = { repos: ["acme/api"] };
@@ -1872,7 +1875,7 @@ describe("what a published bot's session is handed", () => {
       const request = new Request(input, init);
       if (new URL(request.url).pathname !== "/internal/computer-keys") return new Response(null, { status: 404 });
       asked.push(await request.json());
-      return Response.json({ key: "osb_s1_x", expiresAt: "2027-01-01T00:00:00Z" });
+      return Response.json({ key: "osb_s1_x", expiresAt: inAnHour() });
     });
     try {
       await inside(stub, (instance) => (instance.env = { ...instance.env, OPENCOMPUTER_APP_URL: "https://app.test", OC_MANAGED_CRED_HMAC_SECRET: "s" }));
