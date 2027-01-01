@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 /** `before`: what the journal holds when the runner attaches (it then resumes, as attachApi does). */
-async function world(before?: (log: Awaited<ReturnType<typeof openLog>>) => void, o: { scopes?: string[]; connected?: boolean } = {}) {
+async function world(before?: (log: Awaited<ReturnType<typeof openLog>>) => void, o: { scopes?: string[]; connected?: boolean; harness?: 'claude' | 'codex' } = {}) {
   vi.resetModules();
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'], now: new Date('2026-10-26T00:00:00Z') });
   const T = await import('./testing.js');
@@ -68,6 +68,20 @@ const result = (o: { result?: unknown; error?: unknown }) => {
 };
 
 describe('SessionApi', () => {
+  it.each(['claude', 'codex'] as const)('keeps a switch away from %s through a running turn and lets the owner undo it', async (harness) => {
+    const w = await world(undefined, { harness });
+    await w.call('turns.send', { input: 'keep working' });
+    const original = w.t.sess.model;
+    const model = harness === 'claude' ? 'gpt-6.3-astra' : 'claude-opus-5-5';
+    expect(result(await w.call('sessions.update', { model })).session.settings.model).toBe(model);
+    expect(w.t.sess.model).toBe(original);
+    await w.t.feed({ t: 'session', ref: { harness, id: 'active' }, model: original }, w.T.done());
+    expect(w.of('usage.recorded')[0]?.data).toMatchObject({ model: original });
+    expect(w.log.fold.session().settings.model).toBe(model);
+    expect(result(await w.call('sessions.update', { model: original })).session.settings.model).toBe(original);
+    expect(w.rec).not.toContainEqual(expect.objectContaining({ harness: 'setModel' }));
+  });
+
   it('a block reusing an earlier message\'s index (Claude restarts them per message) gets a fresh blockId, so its deltas still stream', async () => {
     const w = await world();
     const got: { type: string; data: unknown }[] = [];

@@ -285,6 +285,8 @@ export interface StartSpec {
   cwd: string;
   /** The harness's own conversation to continue; a new one without. */
   resume?: string;
+  /** Quoted journal history if a requested resume turns into a fresh conversation after send. */
+  recovery?: () => string;
   mode: Mode;
   model: string;
   effort: Effort;

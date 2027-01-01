@@ -47,7 +47,7 @@ function launcher(vars: Record<string, string>) {
 }
 
 function start(name: string, spec: Partial<StartSpec> = {}, env: Record<string, string> = {}, gate?: StartSpec['gate']): Started {
-  const logFile = path.join(dir, 'fake.log');
+  const logFile = env.FAKE_CODEX_LOG ?? path.join(dir, 'fake.log');
   const kind = codexKind(
     {
       bin: launcher({ FAKE_CODEX_TRANSCRIPT: transcript(name), FAKE_CODEX_LOG: logFile, ...env }),
@@ -241,17 +241,23 @@ describe('CodexHarness', () => {
   });
 
   it('resumes its thread when Codex has it, and starts a new one when not', async () => {
-    const lost = start('ok', { resume: 'gone' });
+    const lost = start('ok', { resume: 'gone', recovery: () => '> Previous decision' });
+    send(lost, 'Continue');
+    await lost.until(ended);
+    expect(lost.received().find((m) => m.method === 'turn/start').params.input[0].text).toBe('> Previous decision\n\nContinue');
     await ready(lost);
     expect(lost.run.harness.startup?.resumed).toBe(false);
     expect(lost.received().some((m) => m.method === 'thread/start')).toBe(true);
 
     const kept = start(
       'ok',
-      { resume: '01a16683-9372-75f1-ad73-0677a286fae0' },
+      { resume: '01a16683-9372-75f1-ad73-0677a286fae0', recovery: () => '> Duplicate' },
       { FAKE_CODEX_RESUME: '1', FAKE_CODEX_LOG: path.join(dir, 'kept.log') },
     );
     await ready(kept);
+    send(kept, 'Continue');
+    await kept.until(ended);
+    expect(kept.received().find((m) => m.method === 'turn/start').params.input[0].text).toBe('Continue');
     expect(kept.run.harness.startup?.resumed).toBe(true);
   });
 });

@@ -308,7 +308,7 @@ export class Session {
   /** What a harness for this session starts with, now. */
   spec(): StartSpec {
     const { cwd, sdkSessionId, mode } = this.info;
-    return { cwd, resume: this.blank ? undefined : sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, connectors: this.hooks.connectors, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard, remind: this.remind } };
+    return { cwd, recovery: () => this.hooks.api?.earlier() ?? '', resume: this.blank ? undefined : sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, connectors: this.hooks.connectors, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard, remind: this.remind } };
   }
 
   /** What a turn about to end with `last` is asked first (page.ts). */

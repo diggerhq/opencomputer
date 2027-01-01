@@ -66,7 +66,8 @@ export interface TapHost {
   cwd(): string;
   /** `s` as it may be shown (display.ts): the records arrive so, a call's input does not. */
   shown(s: string): string;
-  settings(): Settings;
+  /** A turn records the running model even with a change waiting for the next runner. */
+  settings(which?: 'selected'): Settings;
   /** A Slack user as the API names people. */
   actorOf(slackUserId: string | undefined): Actor;
   /** A turn ended (called off Session.endTurn): the api delivers what waits. */
@@ -172,7 +173,7 @@ export class Tap implements SessionTap {
   ) {
     this.status = log.fold.status;
     this.anchors = new Anchors(() => this.cur?.id);
-    this.settings = new SettingsLog(log.fold.session().settings, () => h.settings(), (changes, actor) => {
+    this.settings = new SettingsLog(log.fold.session().settings, () => h.settings('selected'), (changes, actor) => {
       // Journal redaction covers data only. Keep identity intact and filter the actor's display strings.
       const by = actor && { ...actor, name: h.shown(actor.name), client: actor.client && h.shown(actor.client) };
       // A subscriber can throw after the journal has committed the change.

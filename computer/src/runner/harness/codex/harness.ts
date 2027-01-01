@@ -156,6 +156,7 @@ export class CodexHarness implements Harness {
   private current?: Current;
   private closed = false;
   private catalog: CodexModel[] = [];
+  private recovery?: () => string;
   private model: string;
   private effort: Effort;
   private speed: Speed;
@@ -246,6 +247,9 @@ export class CodexHarness implements Harness {
         .then((r) => r.thread.id)
         .catch((e) => void log.warn(`codex: thread ${spec.resume} not resumed (${e.message}); starting a new one`));
       resumed = !!thread;
+      // The first input may already be queued. A rejected resume (including a
+      // Claude transcript) wasn't known when StartBlock prepared that input.
+      if (!resumed) this.recovery = spec.recovery;
     }
     thread ??= (await srv.request<{ thread: { id: string } }>('thread/start', common)).thread.id;
     this.thread = thread;
@@ -368,7 +372,10 @@ export class CodexHarness implements Harness {
   /** Start the next queued input's turn, when nothing is running. */
   private next() {
     if (this.closed || !this.thread || this.current || !this.queue.length) return;
-    const input = this.queue.shift()!;
+    const queued = this.queue.shift()!;
+    const before = this.recovery?.();
+    this.recovery = undefined;
+    const input = before ? { ...queued, text: before + '\n\n' + queued.text } : queued;
     const cur: Current = (this.current = {});
     this.srv!.request<{ turn: { id: string } }>('turn/start', {
       threadId: this.thread,
