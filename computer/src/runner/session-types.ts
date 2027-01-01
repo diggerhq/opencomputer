@@ -29,6 +29,7 @@ export interface SessionInfo {
   /** While `mode` is `plan`: the mode it was before, which approving the plan goes back to. Not kept across a restart: then the plan's approval asks. */
   modeBeforePlan?: PermissionMode;
   model?: string;
+  nextModel?: string; // A change of provider waiting for the gateway to route the next turn.
   effort?: EffortLevel; // `!effort` (model-switch.ts); DEFAULT_EFFORT without
   speed?: Speed; // `!speed` (model-switch.ts); fast without
   sdkSessionId?: string;

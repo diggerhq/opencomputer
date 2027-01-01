@@ -16,6 +16,7 @@ export type Rec = unknown[];
 
 export interface SetupOptions {
   kind?: 'thread' | 'channel';
+  harness?: HarnessKind['id'];
   fresh?: boolean;
   /** The bot token's scopes, as `auth.test` reports them. */
   scopes?: string[];
@@ -74,7 +75,7 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
   mkdirSync(CWD, { recursive: true });
   const st: { h?: FakeHarness; gate?: (name: string, input: Record<string, unknown>, ask: GateAsk) => Promise<unknown> } = {};
   const kind: HarnessKind = {
-    id: 'claude',
+    id: o.harness ?? 'claude',
     caps: claude.caps,
     start(spec): Running {
       const h = (st.h = new FakeHarness());
@@ -84,7 +85,7 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
       return {
         scope: Effect.runSync(Scope.make()),
         harness: {
-          id: 'claude',
+          id: o.harness ?? 'claude',
           caps: claude.caps,
           events: Stream.fromAsyncIterable(h, (e) => new HarnessFailed({ reason: 'exit', message: (e as Error).message })),
           ready: Effect.void,

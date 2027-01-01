@@ -45,6 +45,7 @@ import type { SessionLog } from '../../api/session-log.js';
 import { dispatch, type WriteHandlers } from '../../api/read-methods.js';
 import { apiError, type CallOutcome, type SubscribeOptions, type Subscription, type Writer } from '../../api/writer.js';
 import type { EffortLevel, PermissionMode } from '../../protocol.js';
+import { capabilities } from '../../api/capabilities.js';
 import { switchEffort, switchModel, switchSpeed } from '../model-switch.js';
 import type { Session } from '../session.js';
 import type { Attachment } from '../attachments.js';
@@ -146,7 +147,7 @@ export class SessionApi implements Writer {
     this.tap = new Tap(log, {
       cwd: () => session.info.cwd,
       shown: (s) => session.display.whole(s),
-      settings: () => ({ model: session.model ? session.display.whole(session.model) : null, effort: session.info.effort ?? null, mode: session.info.mode, speed: session.info.speed ?? null }),
+      settings: (which) => ({ model: session.display.whole(which === 'selected' ? session.info.nextModel ?? session.model : session.model), effort: session.info.effort ?? null, mode: session.info.mode, speed: session.info.speed ?? null }),
       actorOf: (u) => this.slackActor(u),
       idle: () => this.idle(),
       now: o.now,
@@ -452,7 +453,21 @@ export class SessionApi implements Writer {
       'sessions.update': async (p, ctx) => {
         const actor = actorOf(ctx.actor);
         if (p.mode !== undefined && p.mode !== s.info.mode) await s.setMode(p.mode as PermissionMode, actor);
-        if (p.model !== undefined && p.model !== s.model) await switchModel(s, p.model, actor);
+        if (p.model !== undefined && p.model !== (s.info.nextModel ?? s.model)) {
+          // A live runner can only set its own models. Persist the selection for the next
+          // routed turn without disturbing this turn, even if it reports its model again.
+          const other = s.kind.id === 'claude' ? 'gpt-' : 'claude-';
+          if (p.model.startsWith(other) && capabilities().models.some((m) => m.id === p.model)) {
+            s.info.nextModel = p.model;
+            s.persist(actor);
+          } else {
+            if (p.model !== s.model) await switchModel(s, p.model, actor);
+            if (s.info.nextModel && p.model === s.model) {
+              s.info.nextModel = undefined;
+              s.persist(actor);
+            }
+          }
+        }
         if (p.effort !== undefined && p.effort !== s.info.effort) await switchEffort(s, p.effort as EffortLevel, actor);
         if (p.speed !== undefined && p.speed !== s.info.speed) await switchSpeed(s, p.speed, actor);
         const changes: Record<string, { from: unknown; to: unknown }> = {};
@@ -461,7 +476,7 @@ export class SessionApi implements Writer {
         if (p.archived !== undefined && p.archived !== cur.archived) changes.archived = { from: cur.archived, to: p.archived };
         for (const [k, v] of Object.entries(p.metadata ?? {})) if ((cur.metadata[k] ?? null) !== v) changes[`metadata.${k}`] = { from: cur.metadata[k] ?? null, to: v };
         if (Object.keys(changes).length) this.log.append('session.updated', { changes }, { actor });
-        if (p.model !== undefined && p.model !== s.model && s.info.model !== p.model)
+        if (p.model !== undefined && p.model !== (s.info.nextModel ?? s.model))
           return fail('invalid_request', `the model ${p.model} was not accepted; still on ${s.model}`, 400, { field: 'model' });
         return this.sessionResult();
       },
