@@ -127,6 +127,8 @@ export interface ComputerRpc {
    * whose awake minutes it reports to billing (step 6); false for an always-on one, paid flat.
    */
   wakeMachine(billed?: boolean): Promise<boolean>;
+  /** The first machine's Computer only: each machine by number, its host here or not, and its busy threads (Machines tab). */
+  machinesView(): Promise<Array<{ n: number; awake: boolean; busy: number }>>;
   /** An extra machine whose host has captured every thread sleeps: its VM goes, its disks stay a day. False when it was not ready. */
   sleepMachine(): Promise<boolean>;
   start(spec: StartSpec): Promise<void>;

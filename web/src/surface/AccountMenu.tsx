@@ -8,6 +8,7 @@ import {
   KeyRound,
   LockKeyhole,
   LogOut,
+  Server,
   Moon,
   Plug,
   Settings,
@@ -140,6 +141,12 @@ export function AccountMenu({
           <DropdownMenuItem className="min-h-11" onClick={go('/ci')}>
             <Workflow className="size-4 opacity-60" aria-hidden />
             CI
+          </DropdownMenuItem>
+        )}
+        {!SELFHOST && (
+          <DropdownMenuItem className="min-h-11" onClick={go('/machines')}>
+            <Server className="size-4 opacity-60" aria-hidden />
+            Machines
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />

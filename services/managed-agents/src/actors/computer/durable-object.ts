@@ -3730,6 +3730,18 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     });
   }
 
+  /**
+   * The Machines tab (work 224 step 7): each of the organization's machines as the first machine's Computer sees it
+   * now, whether its host is here and its busy threads. Org's list as last read; the first machine alone before any extra.
+   */
+  async machinesView(): Promise<Array<{ n: number; awake: boolean; busy: number }>> {
+    if (this.extraMachine()) throw new Error("not the organization's first machine");
+    const now = this.machinesNow();
+    if (now) return now.map(({ n, awake, busy }) => ({ n, awake, busy }));
+    const busy = [...this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0")][0]?.n ?? 0;
+    return [{ n: 1, awake: this.hostOf(null) !== undefined, busy }];
+  }
+
   /** The extra machine a host socket is (work 224), or null for the organization's first machine. */
   private machineOf(ws: WebSocket): string | null {
     let tags: string[];

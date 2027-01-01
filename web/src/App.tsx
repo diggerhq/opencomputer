@@ -23,6 +23,7 @@ const APIKeys = lazy(() => import('./pages/APIKeys'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Billing = lazy(() => import('./pages/Billing'))
 const CI = lazy(() => import('./pages/CI'))
+const Machines = lazy(() => import('./pages/Machines'))
 const DeferredAction = lazy(() => import('./pages/DeferredAction'))
 const Home = lazy(() => import('./managed-agents/Home'))
 const ManagedComputerSecrets = lazy(
@@ -135,6 +136,10 @@ export default function App() {
               <Route
                 path="ci"
                 element={SELFHOST ? <Navigate to="/" replace /> : <CI />}
+              />
+              <Route
+                path="machines"
+                element={SELFHOST ? <Navigate to="/" replace /> : <Machines />}
               />
               <Route path="settings" element={<Settings />} />
             </Route>
