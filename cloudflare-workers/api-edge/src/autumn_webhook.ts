@@ -53,8 +53,7 @@ const BYO_MODEL_SUBSCRIPTIONS_FEATURE_ID = "byo_model_subscriptions";
 const AGENT_RUNTIME_FEATURE_ID = "agent_runtime_2gb_1vcpu";
 // blue sends two overlapping measures of a managed session: one segment per
 // settled turn (any runtime), and the microVM's lease, which also counts idle
-// time. Work-minute plans pay for turns, credit plans for the lease. Computer
-// segments use other close reasons and are billed on either plan.
+// time. Trials meter turns, credit plans meter leases and paid VM plans include runtime.
 const TURN_CLOSE_REASON = "turn_settled";
 const LEASE_CLOSE_REASONS = new Set(["suspended", "terminated", "session_ended", "heartbeat_expired"]);
 const SVIX_TOLERANCE_SEC = 300;
@@ -527,16 +526,23 @@ export async function agentRuntimeUsageInternal(
       return json({ ok: true, billed: false, org_id: p.org_id, session_id: p.session_id });
     }
 
-    // An org on a work-minute plan pays for this time in work minutes, and
-    // past its pool $0.01 a minute from credits; anyone else keeps paying
-    // agent runtime in credits. Either way one segment is one track under its
-    // own key, so a retry that lands after a plan change is still dropped.
+    // Paid VM plans still have a work_minutes balance in Autumn. Tracking
+    // against it would automatically spend prepaid credits past the old cap.
     const workMinutes = customer.balances?.[WORK_MINUTES_FEATURE_ID] !== undefined;
     const skip = workMinutes
       ? LEASE_CLOSE_REASONS.has(p.close_reason ?? "")
       : p.close_reason === TURN_CLOSE_REASON;
     if (skip) {
       return json({ ok: true, billed: false, org_id: p.org_id, session_id: p.session_id });
+    }
+    if (workMinutes) {
+      await recordWorkMinutes(env, p.org_id, customer, {
+        minutes: Number(p.quantity_seconds) / 60,
+        surface: p.deployment_id === "computer" ? "computer" : "automation",
+      });
+      if (isPaidUsagePlan(activeUsagePlan(customer))) {
+        return json({ ok: true, billed: false, org_id: p.org_id, session_id: p.session_id });
+      }
     }
     const featureID = workMinutes ? WORK_MINUTES_FEATURE_ID : AGENT_RUNTIME_FEATURE_ID;
     const remaining = await trackAutumnUsage(env, {
@@ -546,16 +552,10 @@ export async function agentRuntimeUsageInternal(
       idempotencyKey: p.idempotency_key,
     });
     if (remaining !== null && remaining <= 0) await projectOrg(env, p.org_id);
-    else if (workMinutes && remaining !== null && minutesInWarningBand(customer, remaining)) {
+    else if (workMinutes && remaining !== null && remaining <= TRIAL_WARN_MINUTES_LEFT) {
       const minutes = { ...customer.balances?.[WORK_MINUTES_FEATURE_ID], remaining };
       const after = { ...customer, balances: { ...customer.balances, [WORK_MINUTES_FEATURE_ID]: minutes } };
       await refreshWarning(env, p.org_id, after as AutumnCustomer);
-    }
-    if (workMinutes) {
-      await recordWorkMinutes(env, p.org_id, customer, {
-        minutes: Number(p.quantity_seconds) / 60,
-        surface: p.deployment_id === "computer" ? "computer" : "automation",
-      });
     }
     return json({
       ok: true,
@@ -642,7 +642,7 @@ export type HaltReason =
   | "trial_minutes"
   | "trial_days"
   | "trial_tokens"
-  | "credits_empty"
+  | "credits_empty" // Legacy paid minute halt until the next sync.
   | "payment"
   // No paid plan and no trial (169): a signup that hasn't subscribed, or a plan
   // that ended. Replaces "lapsed", which haltReason no longer returns; rows
@@ -693,7 +693,7 @@ export function haltReason(
     if (org.paymentPastDueAt != null && nowSec - org.paymentPastDueAt >= PAYMENT_GRACE_DAYS * DAY_SEC) {
       return "payment";
     }
-    return minutes <= 0 && credits <= 0 ? "credits_empty" : null;
+    return null;
   }
   if (hasActiveSubscription(customer, "trial")) {
     // Until 169 Autumn re-enabled the trial when a paid plan ended; the
@@ -714,8 +714,6 @@ export type BillingWarning =
   | "trial_minutes"
   | "trial_days"
   | "trial_tokens"
-  | "allowance_80"
-  | "credits_low"
   | "payment_failed";
 
 const TRIAL_MINUTES = 600;
@@ -724,21 +722,8 @@ const TRIAL_CREDITS = 10;
 const TRIAL_WARN_MINUTES_LEFT = 120;
 const TRIAL_WARN_DAYS_LEFT = 1;
 const TRIAL_WARN_CREDITS_LEFT = 2;
-// Paid: warn at 80% of the month's minutes, and when the credits that pay past
-// them run under $5 with no auto top-up to refill them.
-const PLAN_WORK_MINUTES: Record<string, number> = { pro: 2_000, max: 25_000 };
-const ALLOWANCE_WARN_FRACTION = 0.2;
-const CREDITS_LOW = 5;
 
-function hasAutoTopup(customer: AutumnCustomer): boolean {
-  return (customer.billing_controls?.auto_topups ?? []).some((a) => a.feature_id === CREDITS_FEATURE_ID && a.enabled);
-}
-
-// billingWarning says which limit an org is about to hit, or null when none is
-// near or it is already halted. A failing payment comes first, since it stops
-// the org whatever its usage; otherwise the trial warns about the limit with
-// the smallest share left, and a paid org about low credits before 80% of its
-// minutes, since credits are the last thing between it and the stop.
+// A failed payment takes priority. Trials warn about the limit with the smallest share left.
 export function billingWarning(
   customer: AutumnCustomer,
   org: { trialStartedAt: number | null; paymentPastDueAt: number | null },
@@ -747,21 +732,13 @@ export function billingWarning(
   if (haltReason(customer, org, nowSec) !== null) return null;
   const plan = activeUsagePlan(customer);
   // Any paid org, credit plans included, is told its payment failed.
-  if (plan !== "base" && org.paymentPastDueAt != null) return "payment_failed";
+  if (plan !== "base") return org.paymentPastDueAt != null ? "payment_failed" : null;
   const credits = customer.balances?.[CREDITS_FEATURE_ID]?.remaining ?? 0;
   const minutesBalance = customer.balances?.[WORK_MINUTES_FEATURE_ID];
   // No minutes balance means Autumn has no trial plan for the org yet, so it is
   // on the credit rule like haltReason says, whatever trial_started_at holds.
   if (minutesBalance === undefined) return null;
   const minutes = minutesBalance.remaining ?? 0;
-
-  if (plan !== "base") {
-    const allowance = PLAN_WORK_MINUTES[plan];
-    if (minutesBalance === undefined || allowance === undefined) return null;
-    const allowanceNear = minutes <= allowance * ALLOWANCE_WARN_FRACTION;
-    if (allowanceNear && credits < CREDITS_LOW && !hasAutoTopup(customer)) return "credits_low";
-    return allowanceNear ? "allowance_80" : null;
-  }
 
   // haltReason returned null, so this is a running trial.
   const near: Array<[BillingWarning, number]> = [];
@@ -775,18 +752,8 @@ export function billingWarning(
   return near[0]?.[0] ?? null;
 }
 
-// Usage only moves a warning once the balance it spends is inside a warning
-// line: the trial's last 120 minutes or the last 20% of the month's, and
-// credits under $5 (the trial's $2 line is inside it). Above the lines the
-// usage paths skip the check, so a usage event costs no extra reads.
-function minutesInWarningBand(customer: AutumnCustomer, minutesRemaining: number): boolean {
-  const plan = activeUsagePlan(customer);
-  const line = plan === "base" ? TRIAL_WARN_MINUTES_LEFT : (PLAN_WORK_MINUTES[plan] ?? 0) * ALLOWANCE_WARN_FRACTION;
-  return minutesRemaining <= line;
-}
-
 export function creditsInWarningBand(creditsRemaining: number): boolean {
-  return creditsRemaining > 0 && creditsRemaining <= CREDITS_LOW;
+  return creditsRemaining > 0 && creditsRemaining <= TRIAL_WARN_CREDITS_LEFT;
 }
 
 // refreshWarning re-projects an org whose stored warning is no longer the one

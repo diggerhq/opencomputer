@@ -19,9 +19,7 @@ export const BFCM_PROMO_ID = 'bfcm2026'
 // is the first month only, then `normalPriceUsd` a month.
 export interface PlanPricing {
   priceUsd: number
-  minutes: number
   normalPriceUsd: number | null
-  normalMinutes: number | null
   firstMonth: boolean
 }
 
@@ -55,17 +53,12 @@ export function planPricing(
   if (!deal || !discounted)
     return {
       priceUsd: normal.priceUsd,
-      minutes: normal.minutes,
       normalPriceUsd: null,
-      normalMinutes: null,
       firstMonth: false,
     }
   return {
     priceUsd: deal.price,
-    minutes: deal.minutes,
     normalPriceUsd: deal.normalPrice,
-    normalMinutes:
-      deal.minutes === deal.normalMinutes ? null : deal.normalMinutes,
     firstMonth: promo?.id === MAX_FIRST_MONTH_PROMO_ID,
   }
 }

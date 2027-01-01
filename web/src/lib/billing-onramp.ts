@@ -11,12 +11,7 @@ export const billingOnrampV2Enabled =
 export type UsagePlanId = 'trial' | 'base' | 'pro' | 'max'
 export type PaidPlanId = 'pro' | 'max'
 
-// Work-minute plans (serverless-agents-ws 086, 169): a 3-day trial with 600
-// work minutes and $10 of model credits for orgs that started one, then Max
-// ($200/mo, 25,000 min), $20 the first month for a workspace that has never
-// paid. Pro ($20/mo, 2,000 min) is no longer sold; its existing subscribers
-// keep it. Past the allowance, work draws prepaid credits at $0.01/min, bought
-// in packs.
+// Only trials have a work-minute limit.
 export const TRIAL_DAYS = 3
 export const TRIAL_MINUTES = 600
 export const TRIAL_CREDITS_USD = 10
@@ -26,19 +21,15 @@ export const TRIAL_CREDITS_USD = 10
  * Claude or ChatGPT plan. Turn back on to restore the credits cards.
  */
 export const OFFER_CREDITS = false
-export const OVERAGE_USD_PER_MINUTE = 0.01
 export const CREDIT_PACKS_USD = [10, 50, 200] as const
 export type CreditPackUsd = (typeof CREDIT_PACKS_USD)[number]
 
 // The plans on sale: Max only. Pro appears only to orgs on it (169).
 export const PAID_PLANS: PaidPlanId[] = ['max']
 
-export const PLAN_OFFERS: Record<
-  PaidPlanId,
-  { priceUsd: number; minutes: number }
-> = {
-  pro: { priceUsd: 20, minutes: 2_000 },
-  max: { priceUsd: 200, minutes: 25_000 },
+export const PLAN_OFFERS: Record<PaidPlanId, { priceUsd: number }> = {
+  pro: { priceUsd: 20 },
+  max: { priceUsd: 200 },
 }
 
 // Max's first month for a workspace that has never paid (the edge's
@@ -186,8 +177,6 @@ interface PillSource {
   trialEndsAt?: string | null
 }
 
-// The header pill: "Trial · 412 min · 2 days left" or
-// "1,240 / 2,000 min · $12 credits" (minutes left of the month's allowance).
 export function billingPillText(
   b: PillSource,
   now = Date.now(),
@@ -202,8 +191,7 @@ export function billingPillText(
     }
     return parts.join(' · ')
   }
-  if (b.usagePlan === 'base' || !minutes) return null
-  return `${minuteNumber.format(minutes.remaining)} / ${formatMinutes(minutes.granted)} · ${formatUsd(b.creditsRemainingCents)} credits`
+  return null
 }
 
 export type BillingAction = 'plans' | 'credits' | 'card'
@@ -237,7 +225,7 @@ export function haltNotice(
   if (reason === 'credits_empty' || reason === 'credits_exhausted') {
     return {
       title: "You're out of credits",
-      body: "You've used this month's work minutes and your prepaid credits. Buy credits or upgrade to keep going.",
+      body: "You've used your prepaid credits. Buy credits or upgrade to keep going.",
       actions: ['credits', 'plans'],
     }
   }
@@ -294,16 +282,6 @@ export function warningNotice(
       return {
         text: "Your trial's model credits are almost used up.",
         action: 'plans',
-      }
-    case 'allowance_80':
-      return {
-        text: "You've used 80% of this month's work minutes. After that, work draws credits at $0.01/min.",
-        action: 'credits',
-      }
-    case 'credits_low':
-      return {
-        text: `Your credits are running low (${formatUsd(b.creditsRemainingCents)} left).`,
-        action: 'credits',
       }
     case 'payment_failed':
       return {

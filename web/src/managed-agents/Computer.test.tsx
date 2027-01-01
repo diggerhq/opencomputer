@@ -372,7 +372,7 @@ describe('Computer page', () => {
       expect(container.textContent).toContain(
         '$20the first month, then $200/mo',
       )
-      expect(container.textContent).toContain('25,000 min of work a month')
+      expect(container.textContent).toContain('Unlimited computer runtime')
       // No skipping it, and no first session before it.
       expect(button('Skip')).toBeUndefined()
       expect(container.textContent).not.toContain('Start your first session')
@@ -416,7 +416,9 @@ describe('Computer page', () => {
       )
       expect(location()).toBe('/')
       expect(container.textContent).toContain('Step 3 of 3')
-      expect(container.textContent).toContain('Max · 25,000 min a month')
+      expect(container.textContent).toContain(
+        'Max · Unlimited computer runtime',
+      )
       expect(capture).toHaveBeenCalledWith(
         'plan_activated',
         expect.objectContaining({ plan: 'max' }),

@@ -4,6 +4,7 @@ import {
   autumnSetAutoTopup,
   autumnRevertUsagePlan,
   autumnUsagePlanPurchase,
+  billingWarning,
   haltReason,
   syncAutumnToD1,
   type AutumnApiEnv,
@@ -270,10 +271,13 @@ describe("halt rules", () => {
     expect(haltReason(customer(["trial"], { minutes: 100, credits: 0 }), fresh, now)).toBe("trial_tokens");
   });
 
-  it("halts a paid org only when minutes and credits are both used", () => {
-    expect(haltReason(customer(["pro"], { minutes: 0, credits: 4 }), fresh, now)).toBeNull();
-    expect(haltReason(customer(["pro"], { minutes: 12, credits: 0 }), fresh, now)).toBeNull();
-    expect(haltReason(customer(["max"], { minutes: 0, credits: 0 }), fresh, now)).toBe("credits_empty");
+  it.each(["pro", "max"])("includes runtime on %s even with no minutes or credits left", (plan) => {
+    for (const credits of [0, 10]) {
+      const paid = customer([plan], { minutes: 0, credits });
+      expect(haltReason(paid, fresh, now)).toBeNull();
+      expect(billingWarning(paid, fresh, now)).toBeNull();
+      expect(billingWarning(paid, { ...fresh, paymentPastDueAt: now }, now)).toBe("payment_failed");
+    }
   });
 
   it("halts a paid org once its payment is 3 days past due", () => {

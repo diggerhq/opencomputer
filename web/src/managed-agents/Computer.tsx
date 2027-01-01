@@ -1,9 +1,4 @@
-import {
-  OFFER_CREDITS,
-  PLAN_NAMES,
-  PLAN_OFFERS,
-  formatMinutes,
-} from '@/lib/billing-onramp'
+import { OFFER_CREDITS, PLAN_NAMES } from '@/lib/billing-onramp'
 import { useCreditState } from '@/hooks/useCreditState'
 import { useBillingActions } from '@/hooks/useBillingActions'
 import { useBillingPromo } from '@/hooks/useBillingPromo'
@@ -986,7 +981,7 @@ function Setup({
                 state={progress('pay')}
                 summary={
                   plan
-                    ? `${PLAN_NAMES[plan]} · ${formatMinutes(PLAN_OFFERS[plan].minutes)} a month`
+                    ? `${PLAN_NAMES[plan]} · Unlimited computer runtime`
                     : undefined
                 }
               >
@@ -1157,11 +1152,7 @@ function PayStep() {
   const pricing = promo.pricing('max')
   return (
     <>
-      <p>
-        Max runs your computer, with{' '}
-        {formatMinutes(PLAN_OFFERS.max.minutes)} of work a month. Your computer
-        starts once it is on.
-      </p>
+      <p>Max includes your own computer with no minute limit.</p>
       <div className="bg-card rounded-lg border px-4 py-3">
         <p className="flex items-baseline gap-2">
           <span className="text-2xl font-semibold tracking-tight">
@@ -1173,9 +1164,7 @@ function PayStep() {
               : 'a month'}
           </span>
         </p>
-        <p className="text-muted-foreground mt-0.5">
-          {formatMinutes(pricing.minutes)} of work a month · cancel anytime
-        </p>
+        <p className="text-muted-foreground mt-0.5">Cancel anytime</p>
       </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <Button
@@ -1312,14 +1301,11 @@ function SetupContext({
           </p>
         </div>
       ) : step === 'pay' ? (
-        <div className="bg-panel rounded-xl border p-5 shadow-raised">
+        <div className="bg-panel shadow-raised rounded-xl border p-5">
           <h2 className="font-semibold">What Max includes</h2>
           <ContextPoints
             points={[
-              [
-                ComputerIcon,
-                `${formatMinutes(PLAN_OFFERS.max.minutes)} of work a month`,
-              ],
+              [ComputerIcon, 'Unlimited computer runtime'],
               [MessagesSquare, 'Tasks from the web, Slack and the CLI'],
               [RotateCcw, 'Work that runs on a schedule'],
             ]}

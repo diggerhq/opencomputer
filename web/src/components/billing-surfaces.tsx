@@ -21,7 +21,6 @@ import {
   PLAN_NAMES,
   billingActionHref,
   billingOnrampV2Enabled,
-  formatMinutes,
   haltNotice,
   maxPriceText,
   trackPaywallShown,
@@ -167,7 +166,7 @@ export function HaltNoticeBody({
                       {price.firstMonth
                         ? `Then $${price.normalPriceUsd}/mo · `
                         : null}
-                      {formatMinutes(price.minutes)} a month
+                      Unlimited computer runtime
                     </span>
                   </Button>
                 )

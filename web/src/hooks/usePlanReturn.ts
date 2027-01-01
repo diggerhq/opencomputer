@@ -38,7 +38,7 @@ export function usePlanReturn(): {
     if (!toasted.current) {
       toasted.current = true
       toast.success(`${PLAN_NAMES[plan]} plan activated`, {
-        description: 'Your work minutes are ready to use.',
+        description: 'Your subscription is active.',
       })
       trackPlanActivated({ plan })
     }

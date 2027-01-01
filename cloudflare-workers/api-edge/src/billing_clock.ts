@@ -5,7 +5,9 @@
 // It also re-projects a trial reaching 1 day left that is not yet warned, so
 // the trial_days warning goes out on time rather than on the next activity,
 // and hourly one warned about minutes or credits, which the days can outrank.
-// A halted, warned or paid-up org no longer matches. One that matches but stays
+// Recheck old minute halts and warnings against the live subscription so
+// previously capped VMs recover even without a dashboard visit.
+// An org that matches but stays
 // unhalted (a credit-only signup before the Autumn trial plan exists) is
 // re-projected every tick, so the batch takes the least recently updated rows
 // first: projectOrg stamps updated_at, and such rows cannot starve the rest.
@@ -24,10 +26,12 @@ export async function runBillingClock(env: AutumnEnv, nowMs: number): Promise<nu
   const nowSec = Math.floor(nowMs / 1000);
   const due = await env.OPENCOMPUTER_DB.prepare(
     `SELECT id FROM orgs
-      WHERE billing_provider = 'autumn' AND is_halted = 0
-        AND ((usage_plan = 'base' AND trial_started_at <= ?1) OR payment_past_due_at <= ?2
+      WHERE billing_provider = 'autumn' AND (
+        (usage_plan IN ('pro', 'max') AND
+          (halt_reason = 'credits_empty' OR billing_warning IN ('allowance_80', 'credits_low')))
+        OR (is_halted = 0 AND ((usage_plan = 'base' AND trial_started_at <= ?1) OR payment_past_due_at <= ?2
           OR (usage_plan = 'base' AND trial_started_at <= ?4
-            AND (billing_warning IS NULL OR (billing_warning <> 'trial_days' AND updated_at <= ?5))))
+            AND (billing_warning IS NULL OR (billing_warning <> 'trial_days' AND updated_at <= ?5))))))
       ORDER BY updated_at
       LIMIT ?3`,
   )

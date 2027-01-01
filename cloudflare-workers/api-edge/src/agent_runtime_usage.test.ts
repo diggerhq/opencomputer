@@ -67,11 +67,23 @@ async function post(fields: Record<string, unknown>, envOverrides: Partial<Autum
 describe("managed-agent runtime usage billing", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("bills an org on a work-minute plan in work minutes", async () => {
+  it.each(["pro", "max"])("does not submit paid %s runtime to Autumn for overage", async (plan_id) => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+      id: "org_1",
+      subscriptions: [{ plan_id, status: "active" }],
+      balances: { work_minutes: { remaining: 0 }, credits: { remaining: 10 } },
+    }));
+
+    const response = await post({ deployment_id: "computer", close_reason: "idle" });
+    expect(await response.json()).toMatchObject({ ok: true, billed: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("bills trial turns in work minutes", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
-        Response.json({ id: "org_1", balances: { work_minutes: { remaining: 600 }, credits: { remaining: 10 } } }),
+        Response.json({ id: "org_1", subscriptions: [{ plan_id: "trial" }], balances: { work_minutes: { remaining: 600 }, credits: { remaining: 10 } } }),
       )
       .mockResolvedValueOnce(Response.json({ balance: { remaining: 595.5 } }));
 

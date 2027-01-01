@@ -75,8 +75,7 @@ export const agentRuntime = feature({
 });
 
 // Work minutes (serverless-agents-ws 086): turn time across @computer and
-// automations, never idle VM time. Each plan includes a pool; past it, a
-// minute draws $0.01 from prepaid credits.
+// automations. Only trials submit usage. Paid balances identify the plan version.
 export const workMinutes = feature({
   id: "work_minutes",
   name: "Work minutes",
@@ -196,12 +195,12 @@ export const concurrencyPlusPlus = plan({
 
 // pro and max are versioned, not replaced (serverless-agents-ws 086): v1
 // granted credits and stays on its existing subscribers until they are
-// migrated; this version grants work minutes, and a minute past the pool
-// draws $0.01 from credits. Push with --plan-intents create_version.
+// migrated. Keep the work_minutes item to distinguish v2 from credit plans.
+// Push with --plan-intents create_version.
 export const pro = plan({
   id: "pro",
   name: "Pro",
-  description: "$20 per month with 2,000 work minutes.",
+  description: "$20 per month with unlimited computer runtime.",
   group: "usage_plan",
   price: { amount: 20, interval: "month" },
   items: [
@@ -219,7 +218,7 @@ export const pro = plan({
 export const max = plan({
   id: "max",
   name: "Max",
-  description: "$200 per month with 25,000 work minutes.",
+  description: "$200 per month with unlimited computer runtime.",
   group: "usage_plan",
   price: { amount: 200, interval: "month" },
   items: [

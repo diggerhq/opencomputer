@@ -33,7 +33,6 @@ import { ResourceTable, type Column } from '@/components/resource-table'
 import { cn } from '@/lib/utils'
 import {
   CREDIT_PACKS_USD,
-  OVERAGE_USD_PER_MINUTE,
   PAID_PLANS,
   PLAN_NAMES,
   PLAN_OFFERS,
@@ -252,10 +251,6 @@ function PlanTab() {
 
 /* ── Prepaid (Autumn) ─────────────────────────────────────────────────────── */
 
-// The plan picker of serverless-agents-ws 086: the trial, Pro ($20/mo, 2,000
-// work minutes) and Max ($200/mo, 25,000). Upgrades apply now; Max → Pro and
-// cancelling take effect at the end of the paid period. Paid plans describe
-// their minutes from the org's pricing, which a deal can change.
 const FREE_PLAN_DESCRIPTIONS: Record<'trial' | 'base', string> = {
   trial: `${formatMinutes(TRIAL_MINUTES)} of work and $${TRIAL_CREDITS_USD} of model credits for ${TRIAL_DAYS} days. No card needed.`,
   base: 'Free credits to get started.',
@@ -356,7 +351,7 @@ function PrepaidPlan() {
     if (!activationToastShown.current) {
       const label = PLAN_NAMES[pendingUsagePlan]
       toast.success(`${label} plan activated`, {
-        description: 'Your work minutes are ready to use.',
+        description: 'Your subscription is active.',
       })
       trackPlanActivated({ plan: pendingUsagePlan })
       activationToastShown.current = true
@@ -490,10 +485,10 @@ function PrepaidPlan() {
         description={
           dialogPlan && dialogPricing
             ? dialogTiming === 'period_end'
-              ? `You keep Max until ${periodEnd}. Then Pro starts at $${PLAN_OFFERS.pro.priceUsd}/month with ${formatMinutes(PLAN_OFFERS.pro.minutes)} a month.`
+              ? `You keep Max until ${periodEnd}. Then Pro starts at $${PLAN_OFFERS.pro.priceUsd}/month.`
               : dialogPricing.firstMonth
-                ? `${PLAN_NAMES[dialogPlan]} starts now with ${formatMinutes(dialogPricing.minutes)} a month. You pay $${dialogPricing.priceUsd} today for the first month, then $${dialogPricing.normalPriceUsd}/mo.`
-                : `${PLAN_NAMES[dialogPlan]} ($${dialogPricing.priceUsd}/mo) starts now with ${formatMinutes(dialogPricing.minutes)} a month. Stripe prorates any change from your current plan.`
+                ? `${PLAN_NAMES[dialogPlan]} starts now. You pay $${dialogPricing.priceUsd} today for the first month, then $${dialogPricing.normalPriceUsd}/mo.`
+                : `${PLAN_NAMES[dialogPlan]} ($${dialogPricing.priceUsd}/mo) starts now. Stripe prorates any change from your current plan.`
             : ''
         }
         confirmLabel={
@@ -525,10 +520,9 @@ function PrepaidPlan() {
   )
 }
 
-// Work minutes left this period (or in the trial) and the credit balance
-// overage draws from.
 function UsageSummary({ autumn }: { autumn: AutumnBilling }) {
-  const minutes = autumn.workMinutes
+  const paid = autumn.usagePlan === 'pro' || autumn.usagePlan === 'max'
+  const minutes = autumn.usagePlan === 'trial' ? autumn.workMinutes : null
   const halted = autumn.isHalted
   const pct = minutes
     ? Math.max(
@@ -537,19 +531,20 @@ function UsageSummary({ autumn }: { autumn: AutumnBilling }) {
       )
     : 0
   const low = pct <= 20
-  const resetLine =
-    autumn.usagePlan === 'trial'
-      ? autumn.trialEndsAt
-        ? `Trial ends ${formatDate(autumn.trialEndsAt)}`
-        : null
-      : minutes?.resetsAt
-        ? `Resets ${formatDate(minutes.resetsAt)}`
-        : null
+  const resetLine = autumn.trialEndsAt
+    ? `Trial ends ${formatDate(autumn.trialEndsAt)}`
+    : null
   return (
     <Panel className="grid gap-6 p-6 md:grid-cols-2">
       <div>
-        <h2 className="text-sm font-semibold">Work minutes</h2>
-        {minutes ? (
+        <h2 className="text-sm font-semibold">
+          {paid ? 'Computer runtime' : 'Work minutes'}
+        </h2>
+        {paid ? (
+          <p className="mt-3 text-sm">
+            Included in your plan with no minute limit.
+          </p>
+        ) : minutes ? (
           <>
             <div className="mt-3 flex items-baseline gap-2">
               <span
@@ -585,7 +580,7 @@ function UsageSummary({ autumn }: { autumn: AutumnBilling }) {
           </>
         ) : (
           <p className="text-muted-foreground mt-3 text-sm">
-            Choose a plan to get work minutes.
+            Choose a plan to run your computer.
           </p>
         )}
       </div>
@@ -600,7 +595,7 @@ function UsageSummary({ autumn }: { autumn: AutumnBilling }) {
         <p className="text-muted-foreground mt-3 text-sm">
           {autumn.usagePlan === 'trial'
             ? 'Model credits included with your trial.'
-            : `Used past your monthly minutes, at $${OVERAGE_USD_PER_MINUTE}/min, and for models.`}
+            : 'Credits pay for model usage and CI overflow.'}
         </p>
       </div>
     </Panel>
@@ -647,8 +642,7 @@ function PlanPicker({
       <div className="mb-4">
         <h2 className="text-sm font-semibold">Plan</h2>
         <p className="text-muted-foreground mt-1 text-sm">
-          Work minutes cover your computer. Past them, work
-          draws prepaid credits at ${OVERAGE_USD_PER_MINUTE}/min.
+          Paid plans include your computer with no minute limit.
         </p>
       </div>
       <div
@@ -710,17 +704,7 @@ function PlanPicker({
               <p className="text-muted-foreground mt-3 min-h-10 text-sm">
                 {price ? (
                   <>
-                    {price.normalMinutes != null ? (
-                      <>
-                        <s>{formatMinutes(price.normalMinutes)}</s>{' '}
-                        <span className="text-foreground font-medium">
-                          {formatMinutes(price.minutes)}
-                        </span>
-                      </>
-                    ) : (
-                      formatMinutes(price.minutes)
-                    )}{' '}
-                    of work a month.
+                    Unlimited computer runtime.
                     {price.firstMonth ? (
                       <>
                         {' '}
@@ -831,8 +815,8 @@ function ClaimPanel({ promo }: { promo: BillingPromo | undefined }) {
           </h2>
           <p className="text-muted-foreground mt-1 text-sm">
             {firstMonth
-              ? `${PLAN_NAMES[claim.plan]} renews at $${deal.normalPrice}/mo on ${formatDate(claim.endsAt)}, with ${formatMinutes(deal.normalMinutes)} a month.`
-              : `${PLAN_NAMES[claim.plan]} at $${deal.price}/mo with ${formatMinutes(deal.minutes)} a month, locked for ${claim.months} months until ${formatDate(claim.endsAt)}. After that it returns to $${deal.normalPrice}/mo with ${formatMinutes(deal.normalMinutes)} a month at the end of the billing cycle.`}
+              ? `${PLAN_NAMES[claim.plan]} renews at $${deal.normalPrice}/mo on ${formatDate(claim.endsAt)}.`
+              : `${PLAN_NAMES[claim.plan]} at $${deal.price}/mo, locked for ${claim.months} months until ${formatDate(claim.endsAt)}. After that it returns to $${deal.normalPrice}/mo at the end of the billing cycle.`}
           </p>
         </div>
       </div>
@@ -854,8 +838,8 @@ function CreditPacksCard({
     <Panel id="credits" className="scroll-mt-24 p-6">
       <h2 className="mb-2 text-sm font-semibold">Buy credits</h2>
       <p className="text-muted-foreground mb-4 text-sm">
-        {formatUsd(creditsRemainingCents)} available. Credits cover work past
-        your monthly minutes (${OVERAGE_USD_PER_MINUTE}/min) and models.
+        {formatUsd(creditsRemainingCents)} available. Credits pay for model
+        usage and CI overflow.
       </p>
       <div className="grid grid-cols-3 gap-2">
         {CREDIT_PACKS_USD.map((usd) => (
