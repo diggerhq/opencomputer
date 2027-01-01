@@ -10,6 +10,7 @@ import { cursor } from "../../durable/cursor.js";
 import { firstTurnId, isId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackChannelPost, slackPost, tellTrack } from "./agent-posts.js";
 import { ciStatus } from "./ci-status.js";
+import { patchSettings } from "./settings-patch.js";
 import { voiceEnd, voiceToken, type VoiceEnv } from "./voice.js";
 import { endSessionDevices, startDevice, stopDevice, stopDeviceResult, stopSessionDevices, type DevicesEnv } from "./devices.js";
 import { resultMerge, resultRevert, seedPull } from "./result-merge.js";
@@ -164,8 +165,7 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
     case "settings.patch": {
       const parsed = await bodyOf(request);
       if ("error" in parsed) return out.error(...parsed.error);
-      const r = await org().setSettings(p, parsed.value as OrgSettingsPatch);
-      return r.ok ? out.send(200, { settings: r.settings }) : refusalOf(out, r);
+      return patchSettings(env, p, parsed.value as OrgSettingsPatch, out);
     }
   }
   if (!route.sessionId) {

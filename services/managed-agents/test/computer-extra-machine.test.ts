@@ -268,6 +268,42 @@ describe("an extra machine's Computer (work 224)", () => {
     other.socket.close();
   });
 
+  it("keeps an always-on machine awake without asking billing for credits, and never asks its host to capture", async () => {
+    const org = "org-extra-9";
+    const { machine } = await extra(org);
+    const main = await mainOf(org);
+    const first = await connect(org);
+    await first.next("welcome");
+    const woke: string[] = [];
+    let asked = 0;
+    await inside(main, (instance) => {
+      instance.put("machines", JSON.stringify([
+        { id: org, n: 1, kind: "main", state: null },
+        { id: machine, n: 2, kind: "alwaysOn", state: null },
+      ]));
+      instance.env = { ...instance.env, OPENCOMPUTER_BILLING: { checkAdmission: async () => ({}), machinesAdmission: async () => (asked++, { allowed: false, reason: "insufficient_credits", spentUsd: 0 }) } };
+      instance.actors.org = () => ({ forHost: async () => ({ sessions: [], admins: [], knowledge: null }), machinesSettings: async () => ({ alwaysOn: 1, burst: 0, capUsd: 0 }) });
+      instance.actors.computer = (m: string) => ({ wakeMachine: async () => (woke.push(m), true), sleepMachine: async () => true });
+    });
+    // No host: it is woken, with no credits asked; and looked at again.
+    await inside(main, (instance) => instance.machinesCheck());
+    await until(() => woke, (w) => w.length > 0, "woke");
+    expect(woke).toEqual([machine]);
+    expect(asked).toBe(0);
+    const due = await inside(main, (instance) => [...instance.ctx.storage.sql.exec("SELECT at FROM alarms WHERE purpose = 'machines'")].length);
+    expect(due).toBe(1);
+    // Up and idle for hours: never asked to capture.
+    const other = await connect(machine, {}, ["capture"]);
+    await other.next("welcome");
+    await inside(main, (instance) => instance.ctx.storage.sql.exec("UPDATE sessions SET updated_at = 0"));
+    await inside(main, (instance) => instance.machinesCheck());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(other.frames.some((f) => f.t === "capture")).toBe(false);
+    expect(woke).toEqual([machine]);
+    first.socket.close();
+    other.socket.close();
+  });
+
   it("never puts to sleep a machine whose host cannot capture", async () => {
     const org = "org-extra-8";
     const { machine } = await extra(org);
