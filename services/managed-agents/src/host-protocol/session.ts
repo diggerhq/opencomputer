@@ -38,6 +38,8 @@ export interface CalvinSessionSpec {
   harness?: CalvinHarness;
   /** Protocol 6: a track's own session, or the one a person's start box opened. */
   role?: CalvinRoleSpec | null;
+  /** Work 224: which of the organization's machines the runner is on, 1 the first (`runtime.connected.machine`). Absent: it has one machine. */
+  machine?: number;
 }
 
 export type CalvinRoleSpec = { name: "track"; trackId: string } | { name: "start" } | { name: "actor" };

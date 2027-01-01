@@ -155,6 +155,8 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
   type Agent = Extract<Item, { kind: 'agent' }>
   // When each turn ended.
   const ended = new Map<string, string>()
+  // The machine the agent last came up on (work 224): a resume on another one is said.
+  let machine: number | undefined
   const asks = new Map<string, Extract<Item, { kind: 'ask' }>>()
   type Sub = Lone
   const subs = new Map<string, Sub>()
@@ -362,6 +364,12 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'track.note': {
         const text = str(d.text)
         if (text) items.push({ kind: 'line', key: e.id, text, tone: 'muted', at: e.createdAt })
+        break
+      }
+      case 'runtime.connected': {
+        const on = typeof d.machine === 'number' ? d.machine : undefined
+        if (on !== undefined && d.resumed === true && on !== machine) items.push({ kind: 'line', key: e.id, text: `Resumed on machine ${on}`, tone: 'muted', at: e.createdAt })
+        if (on !== undefined) machine = on
         break
       }
       case 'turn.failed': {

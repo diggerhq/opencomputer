@@ -217,13 +217,14 @@ export class SessionApi implements Writer {
 
   /**
    * The runner serves the session: a journal that left it `suspended` or `starting` (a resume, a send, a wake)
-   * says the agent is up (`runtime.connected`) and idle until a turn runs.
+   * says the agent is up (`runtime.connected`) and idle until a turn runs. `machine`: the organization's machine it
+   * is on (work 224), when it has more than one; the turns from here run there.
    */
-  connected() {
+  connected(machine?: number) {
     const was = this.log.fold.status;
     if (was !== 'suspended' && was !== 'starting') return;
     const resumed = was === 'suspended' || this.log.fold.turns().some((t) => t.status !== 'queued');
-    this.log.append('runtime.connected', { warm: false, resumed, durationMs: null }, { actor: null });
+    this.log.append('runtime.connected', { warm: false, resumed, durationMs: null, ...(machine ? { machine } : {}) }, { actor: null });
     this.tap.setStatus('idle');
   }
 

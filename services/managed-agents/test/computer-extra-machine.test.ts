@@ -189,6 +189,10 @@ describe("an extra machine's Computer (work 224)", () => {
     // The first machine is full: the burst machine takes new work; a runner that is up is not moved.
     expect(await placed("cs_000000000000u001")).toBeNull();
     expect(await placed("cs_000000000000n002")).toBe(machine);
+    // Its runner's spec names the machine, which its `runtime.connected` records (step 3b).
+    const numbered = (id: string) => inside(main, (instance) => (instance.api as unknown as { machineNumber(id: string): number | undefined }).machineNumber(id));
+    expect(await numbered("cs_000000000000n002")).toBe(2);
+    expect(await numbered("cs_000000000000u001")).toBe(1);
     // Its frames go there.
     other.frames.length = 0;
     await inside(main, (instance) => instance.send({ t: "connection-granted", sessionKey: "key-next", service: "linear" }));

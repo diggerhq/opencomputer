@@ -68,6 +68,15 @@ const result = (o: { result?: unknown; error?: unknown }) => {
 };
 
 describe('SessionApi', () => {
+  it('a runner that comes up on one of several machines says which (work 224); with one machine, nothing', async () => {
+    for (const machine of [2, undefined]) {
+      const w = await world((log) => void log.append('session.status_changed', { from: 'idle', to: 'suspended' }, { actor: null }));
+      w.api.connected(machine);
+      const [up] = w.of('runtime.connected');
+      expect(up?.data).toEqual({ warm: false, resumed: true, durationMs: null, ...(machine ? { machine } : {}) });
+    }
+  });
+
   it('a block reusing an earlier message\'s index (Claude restarts them per message) gets a fresh blockId, so its deltas still stream', async () => {
     const w = await world();
     const got: { type: string; data: unknown }[] = [];
