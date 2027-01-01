@@ -66,6 +66,14 @@ export function newPoolId(): string {
   return `pool-${[...bytes].map((byte) => (byte % 36).toString(36)).join("")}`;
 }
 
+/**
+ * An organization's machine after its first (`mc_` + 16, spec 34.1, work 224): its own Computer object and VM,
+ * named by this id; the organization's first machine keeps the organization's id. Never a pool slot.
+ */
+export function isExtraMachine(id: string): boolean {
+  return /^mc_[0-9a-hjkmnp-tv-z]{16}$/.test(id);
+}
+
 /** What the `organization` tag of a computer's resources says for this id. */
 export function ownerTag(organizationId: string): string {
   return isPoolId(organizationId) ? POOL_TAG : organizationId;

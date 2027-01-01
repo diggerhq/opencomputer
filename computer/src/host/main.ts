@@ -181,11 +181,13 @@ const starting = sessionIndex<SessionNames & { runner: Promise<Runner> }>();
 /** What a start waits for (start-gate.ts). */
 const gate = startGate({ runners: () => runners.values(), exit: (r) => switchRunner(r, r) });
 let fenced = 0;
+/** Work 224: the organization, as the welcome names it on an extra machine (`mc_…`), whose host id is its own. */
+let welcomedOrg: string | undefined;
 /** Set on SIGTERM: runner sockets closing then are the host leaving, not the runners. */
 let stopping = false;
 
 /** Build offload (work 136, offload-relay.ts): a `podman` host with SP_OFFLOAD_CONTROL serves each runner an offload socket while the service is ready. */
-const offload = LAUNCH === 'podman' && config.offloadSocket ? offloadRelay({ control: config.offloadSocket, org: () => identity.hostId }) : undefined;
+const offload = LAUNCH === 'podman' && config.offloadSocket ? offloadRelay({ control: config.offloadSocket, org: () => welcomedOrg ?? identity.hostId }) : undefined;
 if (offload) void offload.refresh(), setInterval(() => void offload.refresh(), 30_000).unref();
 /** A runner's token socket, and its offload socket when served; one handle closes both (the runner gone, retired, its sandbox removed: cancelFence). */
 function runnerSockets(run: string, id: string, session: () => string | undefined): { close(): void; offload?: string } {
@@ -416,6 +418,7 @@ async function onGateway(m: GatewayToHost) {
   if (await api.onGateway(m)) return; // `start`, `api`, `open-blocks`, `journal-ack`, `access`, `revoked` (work 084, api-host.ts)
   switch (m.t) {
     case 'welcome':
+      welcomedOrg = m.org;
       org.welcome(m);
       if (m.definition !== undefined && applyGatewayDefinition(m.definition)) (sandbox?.definitionChanged([...runners.values()].flatMap((r) => (r.sandbox ? r.id : []))), housekeeper?.now());
       if (m.telemetryCredential) telemetry.renew(m.telemetryCredential, m.telemetryUrl);

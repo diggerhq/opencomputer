@@ -119,6 +119,8 @@ export type AskableConnection = { id: string; label: string; displayName?: strin
 /** Every RPC method of Computer, grouped by its caller. */
 export interface ComputerRpc {
   // ---------------------------------------------------------------- Org
+  /** Work 224: makes an `mc_` Computer the organization's extra machine; once, before anything else reaches it. */
+  bindMachine(org: string): Promise<void>;
   start(spec: StartSpec): Promise<void>;
   stop(sessionId: string): Promise<void>;
   /** Relayed as the host's `access` frame. */

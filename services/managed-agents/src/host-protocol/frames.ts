@@ -53,6 +53,8 @@ export type CalvinGatewayToHost =
       credentials: CalvinHostCredentials;
       people: CalvinPerson[];
       definition?: WorkspaceDefinition;
+      /** Work 224: the organization this host's machine belongs to, when its host id is not the organization's (an extra machine, `mc_…`). Absent: the host id is the organization. */
+      org?: string;
       /** Work 054: a signed credential for the telemetry collector, renewed on every hello. Absent: keep the current one. */
       telemetryCredential?: string;
       /** The collector base URL, with the credential; for hosts whose host.env has none. */
