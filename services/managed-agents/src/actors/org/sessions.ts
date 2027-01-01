@@ -187,7 +187,7 @@ export function setSettings(sql: Sql, p: Principal, patch: OrgSettingsPatch): Re
   }
   let machines: Pick<OrgMachinesSettings, "alwaysOn" | "burst" | "capUsd"> | null = null;
   if (patch.machines !== undefined) {
-    const checked = checkMachinesPatch(sql, patch.machines);
+    const checked = checkMachinesPatch(patch.machines);
     if (!checked.ok) return checked;
     machines = checked.patch;
   }

@@ -161,19 +161,3 @@ describe("operator org export", () => {
   });
 
 });
-
-describe("operator org machines (work 224)", () => {
-  const call = (query: string, init: { method?: string; secret?: string } = {}) =>
-    SELF.fetch(`${ORIGIN}/internal/org/machines?${query}`, { method: init.method ?? "GET", headers: { authorization: `Bearer ${init.secret ?? SECRET}` } });
-
-  it("is behind the operator secret, and turns the per-organization flag on and off", async () => {
-    const name = `org_machines_${Date.now()}`;
-    expect((await call(`account_id=${name}`, { secret: "wrong" })).status).toBe(401);
-    expect((await call(`account_id=${name}`, { method: "DELETE" })).status).toBe(405);
-    expect((await call("account_id=no/such")).status).toBe(400);
-    expect((await call(`account_id=${name}&allowed=yes`, { method: "POST" })).status).toBe(400);
-    expect(await (await call(`account_id=${name}`)).json()).toEqual({ machines: [{ id: name, n: 1, kind: "main", state: null }] });
-    expect(await (await call(`account_id=${name}&allowed=1`, { method: "POST" })).json()).toMatchObject({ settings: { allowed: true, alwaysOn: 0, burst: 0 } });
-    expect(await (await call(`account_id=${name}&allowed=0`, { method: "POST" })).json()).toMatchObject({ settings: { allowed: false } });
-  });
-});

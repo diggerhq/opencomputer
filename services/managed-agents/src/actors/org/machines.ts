@@ -7,9 +7,9 @@
 // minutes, billed by the minute up to `capUsd`. The first `alwaysOn` extras (by number) are always on, the next `burst`
 // are burst; any after those is kept but never woken.
 //
-// Behind a per-organization flag, `allowed`, which only an operator sets and which is off by default: an organization
-// without it has its first machine alone, exactly as before. Admins set the numbers and the cap once it is on.
-// Lowering a number deletes nothing: an extra keeps its id and its disk, and is only not woken (placement, work 224
+// On for every organization (Mohamed, 2027-01-01: no flag), burst limit 2 by default. Burst machines spend only
+// prepaid credits, up to the cap: an organization without credits never wakes one (steps 4 and 6). Admins set the
+// numbers and the cap. Extras are minted when the numbers first reach them, not before. Lowering a number deletes nothing: an extra keeps its id and its disk, and is only not woken (placement, work 224
 // step 3). Held as JSON in `meta.machines`; NULL is the defaults.
 
 import type { Sql } from "../../durable/sql.js";
@@ -22,7 +22,7 @@ import type { OrgMachine, OrgMachinesSettings } from "./contract.js";
 export const BURST_CHOICES = [0, 1, 2, 4, 8] as const;
 /** The most always-on machines beyond the first an admin may set. */
 export const MAX_ALWAYS_ON = 16;
-export const MACHINES_DEFAULTS: OrgMachinesSettings = { allowed: false, alwaysOn: 0, burst: 0, capUsd: 50 };
+export const MACHINES_DEFAULTS: OrgMachinesSettings = { alwaysOn: 0, burst: 2, capUsd: 50 };
 /** The highest monthly cap an admin may set, in dollars. */
 export const MAX_MACHINES_CAP_USD = 100_000;
 
@@ -54,12 +54,9 @@ function stored(sql: Sql): Record<string, unknown> {
 /** The settings, each field its default where the row has none or holds something else. */
 export function machinesSettings(sql: Sql): OrgMachinesSettings {
   const raw = stored(sql);
-  const allowed = raw.allowed === true;
   return {
-    allowed,
-    // Without the flag, none: what an admin chose before it was turned off does not wake anything.
-    alwaysOn: allowed && validAlwaysOn(raw.alwaysOn) ? raw.alwaysOn : MACHINES_DEFAULTS.alwaysOn,
-    burst: allowed && validBurst(raw.burst) ? raw.burst : MACHINES_DEFAULTS.burst,
+    alwaysOn: validAlwaysOn(raw.alwaysOn) ? raw.alwaysOn : MACHINES_DEFAULTS.alwaysOn,
+    burst: validBurst(raw.burst) ? raw.burst : MACHINES_DEFAULTS.burst,
     capUsd: validCap(raw.capUsd) ? raw.capUsd : MACHINES_DEFAULTS.capUsd,
   };
 }
@@ -72,13 +69,12 @@ type AdminPart = Pick<OrgMachinesSettings, "alwaysOn" | "burst" | "capUsd">;
 const ADMIN_FIELDS = ["alwaysOn", "burst", "capUsd"];
 
 /** Checks an admin's `machines` value: the whole object, `alwaysOn`, `burst` and `capUsd`; the refusal names the field. */
-export function checkMachinesPatch(sql: Sql, value: unknown): Reply<{ patch: AdminPart }> {
+export function checkMachinesPatch(value: unknown): Reply<{ patch: AdminPart }> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return refusal("invalid_request", 400, "machines is an object.", { field: "machines" });
   const p = value as Record<string, unknown>;
   for (const field of Object.keys(p)) {
     if (!ADMIN_FIELDS.includes(field)) return refusal("invalid_request", 400, `Unknown field machines.${field}.`, { field: `machines.${field}` });
   }
-  if (!machinesSettings(sql).allowed) return refusal("machines_not_enabled", 403, "Extra machines are not enabled for this organization.", { field: "machines" });
   if (!validAlwaysOn(p.alwaysOn)) return refusal("invalid_request", 400, `machines.alwaysOn is a whole number from 0 to ${MAX_ALWAYS_ON}.`, { field: "machines.alwaysOn" });
   if (!validBurst(p.burst)) return refusal("invalid_request", 400, `machines.burst is one of ${BURST_CHOICES.join(", ")}.`, { field: "machines.burst" });
   if (!validCap(p.capUsd)) return refusal("invalid_request", 400, `machines.capUsd is a number from 0 to ${MAX_MACHINES_CAP_USD}.`, { field: "machines.capUsd" });
@@ -91,13 +87,6 @@ export function applyMachinesPatch(sql: Sql, now: number, patch: AdminPart): Org
   store(sql, next);
   ensureExtras(sql, now, next.alwaysOn + next.burst);
   return next;
-}
-
-/** An operator's switch (the per-organization flag). Turned off, no extra wakes; the list and the disks stay. */
-export function setMachinesAllowed(sql: Sql, allowed: boolean): OrgMachinesSettings {
-  // The numbers stay stored: turned on again, they count again (`machinesSettings` reads none while it is off).
-  sql.exec("UPDATE meta SET machines = ? WHERE k = 1", JSON.stringify({ ...stored(sql), allowed }));
-  return machinesSettings(sql);
 }
 
 /** Mints extras up to `count` and owes each one's binding to this organization (`Computer.bindMachine`). */

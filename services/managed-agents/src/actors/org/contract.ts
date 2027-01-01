@@ -223,10 +223,8 @@ export interface OrgCiSettings {
   /** The month's overflow spend at which overflow stops, in dollars. */
   overflowCapUsd: number;
 }
-/** An organization's extra machines (work 224, org/machines.ts): the operator's flag, and what admins set once it is on. */
+/** An organization's extra machines (work 224, org/machines.ts): what its admins set. On for every organization. */
 export interface OrgMachinesSettings {
-  /** The per-organization flag, off by default; only an operator sets it. Off: the first machine alone, and both numbers read 0. */
-  allowed: boolean;
   /** Always-on machines beyond the first: never sleep, get work before burst ones, billed flat monthly. */
   alwaysOn: number;
   /** Burst machines that may wake when every awake machine is full (Off, 1, 2, 4, 8). */
@@ -620,8 +618,6 @@ export interface OrgRpc {
   ciSettings(): Promise<OrgCiSettings>;
   /** Work 224: every machine of the organization, the first one first. */
   machines(): Promise<OrgMachine[]>;
-  /** Work 224: the operator's per-organization flag for extra machines. */
-  setMachinesAllowed(allowed: boolean): Promise<OrgMachinesSettings>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */
   isAdmin(member: string): Promise<boolean>;
   repository(p: Principal): Promise<Repository | null>;

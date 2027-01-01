@@ -239,7 +239,7 @@ describe("Org: session access (spec 36.2)", () => {
         expect((await org.access("cs_0000000000000040"))?.writers).toBe("members");
         await org.alarm();
         expect(sql.exec("SELECT purpose FROM _alarm WHERE purpose = 'accessCarry'")).toEqual([]);
-        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, machines: { allowed: false, alwaysOn: 0, burst: 0, capUsd: 50 }, slackFiles: "copy" });
+        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, machines: { alwaysOn: 0, burst: 2, capUsd: 50 }, slackFiles: "copy" });
         await org.createSession(a, { id: "cs_0000000000000041", origin: slackOrigin });
         expect((await org.access("cs_0000000000000041"))?.writers).toEqual(["user:usr_a"]);
         // An explicit list is kept; an API session is unaffected.
@@ -249,7 +249,7 @@ describe("Org: session access (spec 36.2)", () => {
         fakes.accessCarry = { accessDefault: "open", apiAccessDefault: "owner" };
         sql.exec("INSERT INTO _alarm (purpose, at) VALUES ('accessCarry', 0)");
         await org.alarm();
-        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, machines: { allowed: false, alwaysOn: 0, burst: 0, capUsd: 50 }, slackFiles: "copy" });
+        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, machines: { alwaysOn: 0, burst: 2, capUsd: 50 }, slackFiles: "copy" });
         expect(sql.exec("SELECT slack_access_default AS v FROM meta")).toEqual([{ v: "owner" }]);
       },
       fakes,
@@ -309,7 +309,7 @@ describe("Org: session access (spec 36.2)", () => {
       expect(fakes.calls.filter((c) => c[0] === "Computer.changed")).toEqual([]);
       expect(await org.setSettings(admin, { ci: whole })).toEqual({
         ok: true,
-        settings: { apiAccessDefault: "owner", ci: { enabled: true, overflow: false, overflowCapUsd: 120 }, machines: { allowed: false, alwaysOn: 0, burst: 0, capUsd: 50 }, slackFiles: "copy" },
+        settings: { apiAccessDefault: "owner", ci: { enabled: true, overflow: false, overflowCapUsd: 120 }, machines: { alwaysOn: 0, burst: 2, capUsd: 50 }, slackFiles: "copy" },
       });
       expect(await org.ciSettings()).toEqual({ enabled: true, overflow: false, overflowCapUsd: 120 });
       expect((await org.forHost("ci-settings")).ci).toEqual({ enabled: true, overflow: false, overflowCapUsd: 120 });
@@ -322,20 +322,19 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
-  it("holds extra machines (work 224) behind a flag only an operator sets, and binds each extra to the organization", async () => {
+  it("holds extra machines (work 224): on for every organization, burst 2 by default, and binds each extra to it", async () => {
     await withActor("machines", async (org, fakes) => {
       const admin = { ...member("usr_boss", "machines"), admin: true };
       const a = member("usr_a", "machines");
-      // Off by default: one machine, and an admin's numbers are refused.
+      // No extra is minted until the numbers first reach one: the defaults name burst machines, but none woke yet.
+      expect((await org.settings(a)).machines).toEqual({ alwaysOn: 0, burst: 2, capUsd: 50 });
       expect(await org.machines()).toEqual([{ id: "machines", n: 1, kind: "main", state: null }]);
-      expect(await org.setSettings(admin, { machines: { alwaysOn: 1, burst: 2, capUsd: 80 } })).toMatchObject({ ok: false, code: "machines_not_enabled", status: 403 });
-      await org.setMachinesAllowed(true);
       expect(await org.setSettings(a, { machines: { alwaysOn: 1, burst: 2, capUsd: 80 } })).toMatchObject({ ok: false, code: "admin_required" });
       expect(await org.setSettings(admin, { machines: { alwaysOn: 1, burst: 3 as never, capUsd: 80 } })).toMatchObject({ ok: false, field: "machines.burst" });
       expect(await org.setSettings(admin, { machines: { alwaysOn: -1, burst: 2, capUsd: 80 } })).toMatchObject({ ok: false, field: "machines.alwaysOn" });
       expect(await org.setSettings(admin, { machines: { alwaysOn: 1, burst: 2, capUsd: -5 } })).toMatchObject({ ok: false, field: "machines.capUsd" });
       expect(await org.setSettings(admin, { machines: { racks: 1 } as never })).toMatchObject({ ok: false, field: "machines.racks" });
-      expect(await org.setSettings(admin, { machines: { alwaysOn: 1, burst: 2, capUsd: 80 } })).toMatchObject({ ok: true, settings: { machines: { allowed: true, alwaysOn: 1, burst: 2, capUsd: 80 } } });
+      expect(await org.setSettings(admin, { machines: { alwaysOn: 1, burst: 2, capUsd: 80 } })).toMatchObject({ ok: true, settings: { machines: { alwaysOn: 1, burst: 2, capUsd: 80 } } });
       await org.drain();
       const listed = await org.machines();
       expect(listed.map((m) => [m.n, m.kind])).toEqual([[1, "main"], [2, "alwaysOn"], [3, "burst"], [4, "burst"]]);
@@ -347,13 +346,9 @@ describe("Org: session access (spec 36.2)", () => {
       await org.setSettings(admin, { ci: { enabled: true, overflow: true, overflowCapUsd: 50 } });
       await org.drain();
       expect(fakes.calls.filter((c) => c[0] === "Computer.changedOn").map((c) => c[1]).sort()).toEqual(["machines", ...extras].sort());
-      // Lowering a number keeps the extras, unused; turning the flag off keeps the numbers for later but wakes none.
+      // Lowering a number keeps the extras, unused.
       await org.setSettings(admin, { machines: { alwaysOn: 1, burst: 0, capUsd: 80 } });
       expect((await org.machines()).map((m) => m.kind)).toEqual(["main", "alwaysOn", "unused", "unused"]);
-      await org.setMachinesAllowed(false);
-      expect((await org.settings(a)).machines).toEqual({ allowed: false, alwaysOn: 0, burst: 0, capUsd: 80 });
-      await org.setMachinesAllowed(true);
-      expect((await org.settings(a)).machines).toEqual({ allowed: true, alwaysOn: 1, burst: 0, capUsd: 80 });
     });
   });
 
@@ -361,10 +356,10 @@ describe("Org: session access (spec 36.2)", () => {
     await withActor("access-default", async (org) => {
       const a = member("usr_a", "access-default");
       const admin = { ...member("usr_boss", "access-default"), admin: true };
-      expect(await org.settings(a)).toEqual({ apiAccessDefault: "owner", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, machines: { allowed: false, alwaysOn: 0, burst: 0, capUsd: 50 }, slackFiles: "copy" });
+      expect(await org.settings(a)).toEqual({ apiAccessDefault: "owner", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, machines: { alwaysOn: 0, burst: 2, capUsd: 50 }, slackFiles: "copy" });
       expect(await org.setSettings(a, { apiAccessDefault: "org" })).toMatchObject({ ok: false, code: "admin_required", status: 403 });
       expect(await org.setSettings(admin, { apiAccessDefault: "everyone" as never })).toMatchObject({ ok: false, code: "invalid_request", field: "apiAccessDefault" });
-      expect(await org.setSettings(admin, { apiAccessDefault: "org" })).toEqual({ ok: true, settings: { apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, machines: { allowed: false, alwaysOn: 0, burst: 0, capUsd: 50 }, slackFiles: "copy" } });
+      expect(await org.setSettings(admin, { apiAccessDefault: "org" })).toEqual({ ok: true, settings: { apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, machines: { alwaysOn: 0, burst: 2, capUsd: 50 }, slackFiles: "copy" } });
       expect(await org.createSession(a, { id: SID })).toMatchObject({ ok: true, session: { access: { mode: "org", people: [] } } });
       expect(await org.getSession(member("usr_b", "access-default"), SID)).toMatchObject({ ok: true, session: { canManageAccess: false } });
       // A Slack session is its owner's whatever the default, and takes no `access`.

@@ -937,37 +937,6 @@ async function operatorOrgExport(
   return json(dump, { headers: { "cache-control": "no-store" } });
 }
 
-/**
- * An operator reads or sets an organization's extra machines flag (work 224): GET lists its machines
- * and settings; POST ?allowed=1 or ?allowed=0 turns the per-organization flag on or off (off by
- * default). Turning it off deletes nothing: the extras stay, and none wakes.
- */
-async function operatorOrgMachines(
-  request: Request,
-  env: Env & PlatformEnv,
-): Promise<Response> {
-  if (request.method !== "GET" && request.method !== "POST") {
-    return problem(405, "method_not_allowed", "Method not allowed");
-  }
-  const refused = await operatorRefusal(request, env);
-  if (refused) return refused;
-  const params = new URL(request.url).searchParams;
-  const accountId = params.get("account_id");
-  if (!accountId || accountId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(accountId)) {
-    return problem(400, "invalid_account_id", "A valid account_id is required");
-  }
-  const orgs = (env as unknown as Partial<ActorEnv>).ORGS;
-  if (!orgs) return problem(503, "not_configured", "Organizations are not configured");
-  const org = orgs.getByName(accountId) as unknown as OrgRpc;
-  let settings;
-  if (request.method === "POST") {
-    const allowed = params.get("allowed");
-    if (allowed !== "1" && allowed !== "0") return problem(400, "invalid_request", "allowed is 1 or 0");
-    settings = await org.setMachinesAllowed(allowed === "1");
-  }
-  return json({ ...(settings ? { settings } : {}), machines: await org.machines() }, { headers: { "cache-control": "no-store" } });
-}
-
 async function backfillSessionIndex(
   request: Request,
   env: Env & PlatformEnv,
@@ -10956,9 +10925,6 @@ export default {
           env as Env & PlatformEnv & ComputerEdgeEnv,
           url.pathname.endsWith("/wake") ? "wake" : "status",
         );
-      }
-      if (url.pathname === "/internal/org/machines") {
-        return await operatorOrgMachines(request, env as Env & PlatformEnv);
       }
       if (url.pathname === "/internal/org/export") {
         return await operatorOrgExport(request, env as Env & PlatformEnv);
