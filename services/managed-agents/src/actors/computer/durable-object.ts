@@ -141,6 +141,7 @@ import {
 } from "../../edge/automation-repository.js";
 import { memoryRepositoryCredential, threadMirrorCredential } from "../../edge/memory-repository.js";
 import { codeStorageConfigurationFromEnv } from "../../edge/template-service.js";
+import { asleep, MACHINE_MINUTES_EVERY_MS, minutesDue, type AwakePeriod } from "./machine/minutes.js";
 import { CAPTURE_RETRY_MS, daysUnpaid, extraParking, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { EXTRA_MACHINE_HEADER, POOL_OBJECT, isExtraMachine, isPoolId } from "../../ids/computer-names.js";
@@ -355,7 +356,7 @@ const DEFINITION_RECHECK_MS = 60_000;
 /** What an agent may do, reading only: `workflows` has no such level. */
 const READ_GITHUB_PERMISSIONS: typeof AGENT_GITHUB_PERMISSIONS = Object.fromEntries(Object.keys(AGENT_GITHUB_PERMISSIONS).filter((name) => name !== "workflows").map((name) => [name, "read" as const]));
 
-type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback" | "org-codex" | "machines";
+type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback" | "org-codex" | "machines" | "machine-minutes";
 
 /** How soon a refused `Org.acceptMachine` is tried again. */
 const MACHINE_RETRY_MS = 30_000;
@@ -1384,6 +1385,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         const before = this.lifecycle.row()?.state;
         await this.lifecycle.tick();
         this.noteUnpaidPark(before);
+        // A burst machine's VM just gone: its last minutes are reported now, not at the next report.
+        if (this.setting("machineAwake") && asleep(this.lifecycle.row()?.state as ComputerState | undefined)) await this.schedule("machine-minutes", Date.now());
         // A wake that failed for good (spec 36.3): the waiting entries are reported, not kept.
         if (this.lifecycle.row()?.state === "failed" && this.api.owes()) await this.api.wakeFailed();
         this.api.lostWithMachine();
@@ -1401,6 +1404,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       fallback: () => this.fallbackRecovered(),
       "org-codex": () => this.access.orgCodex?.expire(),
       machines: () => this.machinesCheck(),
+      "machine-minutes": () => this.machineMinutes(),
     };
     // Periodic, idempotent and unordered against the queue: run after it, off the alarm's path.
     const apart: Partial<Record<AlarmPurpose, () => unknown>> = { billing: () => this.billingTick(), size: () => this.reconcileSize() };
@@ -3226,7 +3230,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         console.log(JSON.stringify({ level: "info", event: "computer.machine_refused", org, machine, reason: refused }));
         return;
       }
-      const woke = await this.actors.computer(machine).wakeMachine();
+      const woke = await this.actors.computer(machine).wakeMachine(true);
       console.log(JSON.stringify({ level: "info", event: "computer.machine_waking", org, machine, woke }));
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.machine_wake_failed", org, machine, message: errorText(error) }));
@@ -3245,7 +3249,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (Date.now() - Number(this.setting(key) ?? 0) < MACHINE_WAKE_DEBOUNCE_MS) return;
     this.put(key, String(Date.now()));
     try {
-      const woke = await this.actors.computer(machine).wakeMachine();
+      const woke = await this.actors.computer(machine).wakeMachine(false);
       console.log(JSON.stringify({ level: "info", event: "computer.machine_waking", org: this.accountId(), machine, kind: "alwaysOn", woke }));
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.machine_wake_failed", org: this.accountId(), machine, message: errorText(error) }));
@@ -3266,13 +3270,64 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   /** Extra machine only: its VM is made, or woken from its disks. */
-  async wakeMachine(): Promise<boolean> {
+  async wakeMachine(billed = true): Promise<boolean> {
     if (!this.extraMachine()) throw new Error("not an extra machine");
     const state = this.lifecycle.row()?.state;
     if (state && state !== "parked" && state !== "parking" && state !== "deleted" && state !== "failed") return true;
+    // A burst machine's minutes count from here, waking included (machine/minutes.ts). A period still open (a wake
+    // while parking) goes on; reported minutes are never counted twice.
+    // A period that ended and still owes its last report is sent first; if billing cannot take it yet, this wake
+    // is not counted (under, never over: minutes are never billed for a machine that was asleep).
+    if (billed && this.setting("machineAwake") && (JSON.parse(this.setting("machineAwake")!) as AwakePeriod).endedAt !== undefined) await this.machineMinutes();
+    if (billed && !this.setting("machineAwake")) {
+      this.put("machineAwake", JSON.stringify({ wokeAt: Date.now(), reported: 0 } satisfies AwakePeriod));
+      await this.schedule("machine-minutes", Date.now() + MACHINE_MINUTES_EVERY_MS);
+    }
     const reply = await this.ensureComputer(this.accountId());
     return reply.status < 400;
   }
+
+  /**
+   * Extra machine only: reports the awake period's whole minutes to billing (step 6), every MACHINE_MINUTES_EVERY_MS
+   * while awake and once more when the VM is gone. A report billing does not take is tried at the next one: the
+   * minutes stay owed, never dropped.
+   */
+  private async machineMinutes(): Promise<void> {
+    const raw = this.setting("machineAwake");
+    if (!this.extraMachine() || !raw) return;
+    const now = Date.now();
+    const gone = asleep(this.lifecycle.row()?.state as ComputerState | undefined);
+    // The period ends when the VM is first seen gone (the lifecycle alarm looks at once), and stays ended.
+    const period: AwakePeriod = { ...(JSON.parse(raw) as AwakePeriod) };
+    if (gone && period.endedAt === undefined) period.endedAt = now;
+    const at = period.endedAt ?? now;
+    // A report not taken is sent again as it was, so billing's ledger and Autumn hold the same minutes.
+    const toMinute = period.pending ?? minutesDue(period, at, gone).toMinute;
+    const org = this.accountId();
+    const machine = this.machineId();
+    let next = period;
+    if (toMinute !== null) {
+      this.put("machineAwake", JSON.stringify({ ...period, pending: toMinute } satisfies AwakePeriod));
+      const usage = { machine, wokeAt: period.wokeAt, fromMinute: period.reported, toMinute };
+      try {
+        const billing = this.env.OPENCOMPUTER_BILLING;
+        if (!billing?.machineUsage) throw new Error("billing cannot take machine minutes");
+        const reply = await billing.machineUsage(org, usage);
+        next = { wokeAt: period.wokeAt, reported: toMinute, ...(period.endedAt !== undefined ? { endedAt: period.endedAt } : {}) };
+        this.put("machineAwake", JSON.stringify(next));
+        console.log(JSON.stringify({ level: "info", event: "computer.machine_minutes", org, ...usage, costUsd: reply.costUsd }));
+      } catch (error) {
+        console.error(JSON.stringify({ level: "error", event: "computer.machine_minutes_failed", org, ...usage, message: errorText(error) }));
+        await this.schedule("machine-minutes", now + 60_000);
+        return;
+      }
+    }
+    // Gone, with every minute reported: the period is over. Gone with more owed: reported at once.
+    if (gone && minutesDue(next, at, true).toMinute === null) this.remove("machineAwake");
+    else if (next === period && period.endedAt !== undefined) this.put("machineAwake", JSON.stringify(period));
+    else await this.schedule("machine-minutes", gone ? now : now + MACHINE_MINUTES_EVERY_MS);
+  }
+
 
   /** Extra machine only: parks a ready VM (the first machine's Computer asks once its host captured every thread). */
   async sleepMachine(): Promise<boolean> {

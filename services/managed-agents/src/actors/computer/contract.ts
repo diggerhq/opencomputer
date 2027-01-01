@@ -122,8 +122,11 @@ export interface ComputerRpc {
   /** Work 224: makes an `mc_` Computer the organization's extra machine; once, before anything else reaches it. */
   bindMachine(org: string): Promise<void>;
   // ---------------------------------------------------------------- the organization's first machine's Computer (work 224)
-  /** An extra machine's VM is made or woken; true when it is, or already was, on its way up. */
-  wakeMachine(): Promise<boolean>;
+  /**
+   * An extra machine's VM is made or woken; true when it is, or already was, on its way up. `billed`: a burst machine,
+   * whose awake minutes it reports to billing (step 6); false for an always-on one, paid flat.
+   */
+  wakeMachine(billed?: boolean): Promise<boolean>;
   /** An extra machine whose host has captured every thread sleeps: its VM goes, its disks stay a day. False when it was not ready. */
   sleepMachine(): Promise<boolean>;
   start(spec: StartSpec): Promise<void>;

@@ -304,6 +304,42 @@ describe("an extra machine's Computer (work 224)", () => {
     other.socket.close();
   });
 
+  it("reports a burst machine's awake minutes to billing, from the wake to the VM gone, each minute once", async () => {
+    const { stub } = await extra("org-extra-10");
+    const reports: any[] = [];
+    let fail = false;
+    let state = "ready";
+    await inside(stub, (instance) => {
+      instance.ensureComputer = async () => ({ status: 202 });
+      instance.lifecycle.row = () => ({ state });
+      instance.env = { ...instance.env, OPENCOMPUTER_BILLING: { checkAdmission: async () => ({}), machineUsage: async (_org: string, u: any) => { if (fail) throw new Error("autumn down"); reports.push(u); return { ok: true, minutes: u.toMinute - u.fromMinute, costUsd: 0, remaining: 1 }; } } };
+    });
+    // An always-on wake counts nothing.
+    state = "parked";
+    await inside(stub, (instance) => instance.wakeMachine(false));
+    expect(await inside(stub, (instance) => instance.setting("machineAwake"))).toBeUndefined();
+    // A burst wake opens the period, with a report due in five minutes.
+    await inside(stub, (instance) => instance.wakeMachine(true));
+    state = "ready";
+    const period = JSON.parse((await inside(stub, (instance) => instance.setting("machineAwake"))) as string);
+    expect(period.reported).toBe(0);
+    const due = await inside(stub, (instance) => [...instance.ctx.storage.sql.exec("SELECT at FROM alarms WHERE purpose = 'machine-minutes'")].length);
+    expect(due).toBe(1);
+    // 12.5 minutes on: 12 whole minutes.
+    const wokeAt = Date.now() - 12.5 * 60_000;
+    await inside(stub, (instance) => instance.put("machineAwake", JSON.stringify({ wokeAt, reported: 0 })));
+    await inside(stub, (instance) => instance.machineMinutes());
+    expect(reports).toEqual([{ machine: expect.stringMatching(/^mc_/), wokeAt, fromMinute: 0, toMinute: 12 }]);
+    // Billing down when the VM is gone: the same last report is sent again, and the period ends once it is taken.
+    state = "parked";
+    fail = true;
+    await inside(stub, (instance) => instance.machineMinutes());
+    fail = false;
+    await inside(stub, (instance) => instance.machineMinutes());
+    expect(reports.slice(1)).toEqual([{ machine: expect.stringMatching(/^mc_/), wokeAt, fromMinute: 12, toMinute: 13 }]);
+    expect(await inside(stub, (instance) => instance.setting("machineAwake"))).toBeUndefined();
+  });
+
   it("never puts to sleep a machine whose host cannot capture", async () => {
     const org = "org-extra-8";
     const { machine } = await extra(org);

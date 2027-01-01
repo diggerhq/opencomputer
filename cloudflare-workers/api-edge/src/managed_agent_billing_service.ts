@@ -1,6 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { selfHealHalt, type AutumnEnv } from "./autumn_webhook";
+import { machineMonthUsage, machinesAdmission, machineUsage, type MachineUsage, type MachineUsageReply } from "./machine_usage";
 import { setAlwaysOnMachines, type AlwaysOnReply } from "./always_on";
 import { ciOverflowAdmission, ciOverflowMonthUsage, type CiOverflowAdmission } from "./ci_usage";
 import {
@@ -29,5 +30,20 @@ export class ManagedAgentBillingService extends WorkerEntrypoint<AutumnEnv> {
   /** Work 224: sets the always-on machines paid for (the `always_on_machine` add-on's quantity) to `count`. */
   async alwaysOnMachines(orgID: string, count: number): Promise<AlwaysOnReply> {
     return setAlwaysOnMachines(this.env, orgID, count);
+  }
+
+  /** Work 224 step 6: whether a burst machine may be awake: not halted, prepaid credits, this month's machine spend under `capUsd`. */
+  async machinesAdmission(orgID: string, capUsd: number): Promise<CiOverflowAdmission> {
+    return machinesAdmission(this.env, orgID, capUsd);
+  }
+
+  /** Work 224 step 6: whole minutes a burst machine was awake, billed at $0.03 each from prepaid credits. */
+  async machineUsage(orgID: string, usage: MachineUsage): Promise<MachineUsageReply> {
+    return machineUsage(this.env, orgID, usage);
+  }
+
+  /** This month's burst machine minutes and cost, for the Machines tab. */
+  async machinesMonthUsage(orgID: string): Promise<{ since: string; minutes: number; cents: number }> {
+    return machineMonthUsage(this.env.OPENCOMPUTER_DB, orgID);
   }
 }

@@ -66,6 +66,11 @@ export interface ManagedAgentBillingService {
    * Work 224 step 5: sets the always-on machines the organization pays for ($600 each a month) to `count`, charging
    * the card on file for more. `paid` is the count paid for after the call. Absent: none can be bought.
    */
+  /**
+   * Work 224 step 6: whole minutes `fromMinute`..`toMinute` of a burst machine's awake period begun at `wokeAt`,
+   * billed per minute from prepaid credits. The same minutes again are billed once.
+   */
+  machineUsage?(orgID: string, usage: { machine: string; wokeAt: number; fromMinute: number; toMinute: number }): Promise<{ ok: boolean; minutes: number; costUsd: number; remaining: number | null }>;
   alwaysOnMachines?(orgID: string, count: number): Promise<{ ok: boolean; paid: number; reason?: string }>;
 }
 

@@ -611,6 +611,7 @@ export default defineConfig({
             "test/computer-placement.test.ts",
             "test/computer-spread.test.ts",
             "test/computer-extra-parking.test.ts",
+            "test/computer-machine-minutes.test.ts",
             "test/computer-pool.test.ts",
             "test/computer-pool-probe.test.ts",
             "test/computer-token-check.test.ts",
