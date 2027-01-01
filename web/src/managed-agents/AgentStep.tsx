@@ -96,7 +96,7 @@ import {
 } from './computer-api'
 import { agentSummary, linkedSlackUserLine } from './computer-state'
 import { isHandheld } from './handheld'
-import { ClaudePlans } from './ClaudePlans'
+import { PersonalPlans } from './PersonalPlans'
 import { OrgCoversYou } from './OrgFallbacks'
 
 /**
@@ -808,6 +808,57 @@ function openChatGPT() {
   )
 }
 
+function ChatGPTPlan({
+  names,
+  replace,
+  onDone,
+  onPending,
+}: {
+  names: string[]
+  replace?: { id: string; label: string }
+  onDone: () => void
+  onPending: (pending: boolean) => void
+}) {
+  const [label, setLabel] = useState('')
+  const [confirmed, setConfirmed] = useState(false)
+  const duplicate = names.includes(label.trim())
+  if (!replace && !confirmed)
+    return (
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (label.trim() && !duplicate) setConfirmed(true)
+        }}
+      >
+        <label className="block space-y-2">
+          Plan name
+          <Input
+            required
+            maxLength={48}
+            value={label}
+            placeholder="Work, Personal, Side projects…"
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </label>
+        {duplicate && (
+          <p role="alert" className="text-destructive text-xs">
+            That name is already in use.
+          </p>
+        )}
+        <Button disabled={!label.trim() || duplicate}>Continue</Button>
+      </form>
+    )
+  return (
+    <ChatGPTConnect
+      replacing={!!replace}
+      plan={{ label: replace?.label ?? label.trim(), replaceId: replace?.id }}
+      onDone={onDone}
+      onPending={onPending}
+    />
+  )
+}
+
 /**
  * Connecting a ChatGPT plan without a terminal: a one-time code from
  * ChatGPT, one click that copies it and opens ChatGPT's code page, and a
@@ -816,10 +867,14 @@ function openChatGPT() {
  * opened ChatGPT is replaced quietly; after, they ask for a new one.
  */
 function ChatGPTConnect({
+  plan,
+  onPending,
   replacing,
   onDone,
 }: {
   replacing: boolean
+  plan?: { label: string; replaceId?: string }
+  onPending?: (pending: boolean) => void
   onDone?: () => void
 }) {
   const { setAgent, reread } = useAgentCache()
@@ -833,9 +888,16 @@ function ChatGPTConnect({
   const [stuck, setStuck] = useState(false)
   const [copied, copy] = useCopy(code?.userCode ?? '')
   // The poll reads these when the person approves, without restarting.
-  const latest = useRef({ setAgent, reread, replacing, onDone })
+  const latest = useRef({
+    setAgent,
+    reread,
+    replacing,
+    onDone,
+    plan,
+    onPending,
+  })
   useEffect(() => {
-    latest.current = { setAgent, reread, replacing, onDone }
+    latest.current = { setAgent, reread, replacing, onDone, plan, onPending }
   })
 
   const restart = () => {
@@ -891,14 +953,16 @@ function ChatGPTConnect({
     let inFlight = false
     let finished = false
     const save = async (authJson: CodexAuthJson) => {
-      const { setAgent, reread, replacing, onDone } = latest.current
+      const { setAgent, reread, replacing, onDone, plan, onPending } =
+        latest.current
       setSaving(true)
+      onPending?.(true)
       try {
         // Not aborted: the server may already be saving it.
-        const agent = await connectCodexSubscription(authJson)
+        const agent = await connectCodexSubscription(authJson, plan)
         await setAgent(agent)
         setConnected(true)
-        trackAgentChosen('codex')
+        if (!plan) trackAgentChosen('codex')
         trackAgentConnected({
           provider: 'codex',
           verified: agent.subscription?.health === 'ok',
@@ -915,6 +979,7 @@ function ChatGPTConnect({
         setFailure(connectErrorCopy(error))
       } finally {
         setSaving(false)
+        onPending?.(false)
       }
     }
     const poll = async () => {
@@ -1561,7 +1626,10 @@ const HEALTH: Record<
 function healthLine(
   subscription: NonNullable<ComputerAgent['subscription']>,
 ): string {
-  if (subscription.provider === 'claude') {
+  if (
+    subscription.provider === 'claude' ||
+    (subscription.plans?.length ?? 0) > 1
+  ) {
     if (subscription.health === 'paused') return 'All plans paused'
     const count = subscription.plans?.length ?? 1
     return count === 1 ? '1 connected plan' : `${count} connected plans`
@@ -1753,11 +1821,12 @@ function ProviderRow({
               className={cn(
                 'block text-xs',
                 provider === 'codex' &&
+                  !subscription?.plans?.some((p) => p.active) &&
                   subscription?.health === 'invalid' &&
                   'text-destructive',
               )}
             >
-              {subscription?.plan
+              {subscription?.plan && (subscription.plans?.length ?? 0) < 2
                 ? `ChatGPT ${subscription.plan.charAt(0).toUpperCase()}${subscription.plan.slice(1)} · ${status}`
                 : subscription
                   ? status
@@ -1812,8 +1881,7 @@ function ProviderRow({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-40">
-                  {available &&
-                  (provider === 'codex' || !subscription.plans?.length) ? (
+                  {available && !subscription.plans?.length ? (
                     <DropdownMenuItem onSelect={() => setConnecting(true)}>
                       {provider === 'codex' ? 'Reconnect' : 'Replace account'}
                     </DropdownMenuItem>
@@ -1832,23 +1900,35 @@ function ProviderRow({
           </div>
         )}
       </div>
-      {provider === 'claude' && subscription && !locked && !connecting && (
-        <ClaudePlans
-          subscription={subscription}
-          available={available}
-          runs={runs}
-          save={setAgent}
-          connect={(plans, replace, close, onPending) => (
-            <ClaudeConnect
-              adding
-              names={plans.map((p) => p.label)}
-              replace={replace}
-              onPending={onPending}
-              onDone={close}
-            />
-          )}
-        />
-      )}
+      {subscription &&
+        (provider === 'claude' || !!subscription.plans?.length) &&
+        !locked &&
+        !connecting && (
+          <PersonalPlans
+            subscription={subscription}
+            available={available}
+            runs={runs}
+            save={setAgent}
+            connect={(plans, replace, close, onPending) =>
+              provider === 'codex' ? (
+                <ChatGPTPlan
+                  names={plans.map((p) => p.label)}
+                  replace={replace}
+                  onPending={onPending}
+                  onDone={close}
+                />
+              ) : (
+                <ClaudeConnect
+                  adding
+                  names={plans.map((p) => p.label)}
+                  replace={replace}
+                  onPending={onPending}
+                  onDone={close}
+                />
+              )
+            }
+          />
+        )}
       {connecting ? (
         <SubscriptionConnect
           provider={provider}
@@ -1862,13 +1942,15 @@ function ProviderRow({
         onOpenChange={setConfirmDisconnect}
         title={
           (subscription?.plans?.length ?? 0) > 1
-            ? 'Disconnect all Claude plans?'
+            ? `Disconnect all ${SIGN_IN_AT[provider]} plans?`
             : `Disconnect ${name}?`
         }
         description={
-          runs
-            ? `Threads run on OpenComputer credits (${agent.managedModel}) until you connect one again.`
-            : `${name} stays off until you connect it again.`
+          runs && provider === 'codex'
+            ? 'This signs you out of all personal ChatGPT plans on this computer. Codex threads will need workspace access to continue.'
+            : runs
+              ? `Threads run on OpenComputer credits (${agent.managedModel}) until you connect one again.`
+              : `${name} stays off until you connect it again.`
         }
         destructive
         confirmLabel="Disconnect"

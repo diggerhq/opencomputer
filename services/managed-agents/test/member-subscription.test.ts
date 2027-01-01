@@ -23,6 +23,13 @@ describe("memberSubscription", () => {
     expect(await fallbackOf(access("claude", "limited", { nextAvailable: false }), "anthropic")).toBe("organization");
   });
 
+  it("uses a personal Codex backup before workspace access", async () => {
+    for (const health of ["limited", "invalid"] as const) {
+      expect(await fallbackOf(access("codex", health, { nextAvailable: true }), "openai")).toBe("personal");
+      expect(await fallbackOf(access("codex", health), "openai")).toBe("organization");
+    }
+  });
+
   it("a ChatGPT seat reaches credits only at its limit", async () => {
     expect(await fallbackOf(access("codex", "limited"))).toBe("credits");
     expect(await fallbackOf(access("codex", "invalid"))).toBe("none");

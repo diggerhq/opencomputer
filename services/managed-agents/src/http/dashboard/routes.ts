@@ -191,6 +191,8 @@ export async function routeComputerDashboard(
     "DELETE /v1/computer/agent/claude",
     "POST /v1/computer/agent/claude/resume",
     "PUT /v1/computer/agent/codex",
+    "PUT /v1/computer/agent/codex/plans",
+    "POST /v1/computer/agent/codex/plans",
     "DELETE /v1/computer/agent/codex",
     "PUT /v1/computer/agent/choice",
     "POST /v1/computer/agent/connect-code",
@@ -230,11 +232,13 @@ export async function routeComputerDashboard(
   }
   if (route === "POST /v1/computer/agent/claude/resume") return json({ agent: await computer.agentResume(accountId, identity.userId) });
   // Work 082: the Codex CLI's auth.json, as a string or as the object itself. Never logged, never echoed.
-  if (route === "PUT /v1/computer/agent/codex") {
+  if (route === "PUT /v1/computer/agent/codex" || route.endsWith("/codex/plans")) {
     const input = await agentBody(request, CODEX_BODY_MAX_BYTES);
     if (input instanceof Response) return input;
     const authJson = input.authJson && typeof input.authJson === "object" ? JSON.stringify(input.authJson) : input.authJson;
-    const result = await computer.agentConnectCodex(accountId, identity.userId, authJson);
+    const result = route.endsWith("/plans")
+      ? await computer.agentCodexPlans(accountId, identity.userId, request.method === "PUT", { ...input, authJson })
+      : await computer.agentConnectCodex(accountId, identity.userId, authJson);
     if (!result.ok) return problem(result.status, result.code, result.message);
     return json({ agent: result.agent });
   }

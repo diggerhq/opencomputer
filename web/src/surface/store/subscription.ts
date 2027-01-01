@@ -18,7 +18,7 @@ export type SubscriptionNotice = {
 
 const NAME = { claude: 'Claude', codex: 'ChatGPT' }
 const MEANWHILE = {
-  personal: 'Your threads run on another Claude plan',
+  personal: 'Your threads run on another personal plan',
   organization: 'Your threads run on your workspace’s own model access',
   credits: 'Your threads run on OpenComputer credits',
   none: 'Your threads can’t run',
@@ -44,7 +44,7 @@ export function subscriptionNotice(s: Subscription | null | undefined, now: Date
   return {
     key: `${s.provider}:limited:${s.fallback}:${s.activePlan ?? ""}:${s.limitedUntil ?? ''}`,
     text: s.activePlan
-      ? `Claude switched to “${s.activePlan}”.${known ? ` Next reset at ${clock(until, now)}.` : ''}`
+      ? `${s.provider === "codex" ? "Codex" : "Claude"} switched to “${s.activePlan}”.${known ? ` Next reset at ${clock(until, now)}.` : ''}`
       : known ? `Your ${name} plan is at its limit. ${meanwhile} until ${clock(until, now)}.` : `Your ${name} plan is at its limit. ${meanwhile} until it resets.`,
     action: s.activePlan ? 'Manage plans' : 'Change subscription',
   }
