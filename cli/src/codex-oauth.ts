@@ -45,7 +45,10 @@ function base64url(bytes: Uint8Array): string {
  * computer's Codex harness sends `codex_cli_rs`, the serverless-agents proxy
  * `opencode`).
  */
-export async function codexLogin(originator = "opencode"): Promise<{
+export async function codexLogin(
+  originator = "opencode",
+  onAuthorize?: (url: string) => void,
+): Promise<{
   credential: RelayedCodexCredential;
   accountHint: string;
   /** The OpenID id_token; a computer's Codex auth.json needs it (work 082). */
@@ -77,6 +80,7 @@ export async function codexLogin(originator = "opencode"): Promise<{
     authorizeUrl.toString(),
     state,
     CALLBACK_PORT,
+    onAuthorize,
   );
 
   const token = await exchangeToken({

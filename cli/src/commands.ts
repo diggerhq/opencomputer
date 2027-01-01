@@ -17,6 +17,7 @@ import { cloneMemoryRepository, gitCredentialResponse } from "./computer-memory.
 import {
   codexAuthJson,
   type ComputerConnectProvider,
+  type ModelConnectArgs,
   connectSuccessMessage,
   isClaudeSetupToken,
   runClaudeSetupToken,
@@ -97,8 +98,7 @@ function options(args: string[], name: string): string[] {
  */
 async function connectComputerSubscription(
   provider: ComputerConnectProvider,
-  code: string,
-  tokenStdin: boolean,
+  { code, tokenStdin, noBrowser }: ModelConnectArgs,
   client: OpenComputerClient,
   globals: GlobalOptions,
 ): Promise<void> {
@@ -108,11 +108,18 @@ async function connectComputerSubscription(
     globals.json || !process.stdout.isTTY ? process.stderr : process.stdout;
   let body: ComputerConnectRequest;
   if (provider === "codex") {
-    display.write(
-      "Opening your browser to sign in to ChatGPT. Use the account that has your plan.\n",
-    );
+    if (!noBrowser) {
+      display.write(
+        "Opening your browser to sign in to ChatGPT. Use the account that has your plan.\n",
+      );
+    }
     // The computer's Codex harness uses the token as codex_cli_rs.
-    const { credential, idToken } = await codexLogin("codex_cli_rs");
+    const { credential, idToken } = await codexLogin(
+      "codex_cli_rs",
+      noBrowser
+        ? (url) => display.write(`Open this URL in a browser on this computer to sign in to ChatGPT:\n\n${url}\n\n`)
+        : undefined,
+    );
     body = {
       code,
       provider,
@@ -936,13 +943,7 @@ export async function runCommand(
       option: (name) => option(args, name),
       flag: (name) => flag(args, name),
     });
-    await connectComputerSubscription(
-      provider,
-      connect.code,
-      connect.tokenStdin,
-      client,
-      globals,
-    );
+    await connectComputerSubscription(provider, connect, client, globals);
     return;
   }
 

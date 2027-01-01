@@ -46,26 +46,36 @@ function parse(provider: "claude" | "codex", args: string[]) {
 }
 
 test("model connect parses --code and --token-stdin", () => {
-  assert.deepEqual(parse("claude", ["--code", CODE]), { code: CODE, tokenStdin: false });
+  assert.deepEqual(parse("claude", ["--code", CODE]), { code: CODE, tokenStdin: false, noBrowser: false });
   assert.deepEqual(parse("claude", ["--token-stdin", "--code", CODE]), {
     code: CODE,
     tokenStdin: true,
+    noBrowser: false,
   });
-  assert.deepEqual(parse("codex", ["--code", CODE]), { code: CODE, tokenStdin: false });
+  assert.deepEqual(parse("codex", ["--code", CODE]), { code: CODE, tokenStdin: false, noBrowser: false });
   assert.throws(
     () => parse("codex", []),
     (error: unknown) => error instanceof CLIError && error.code === "connect_code_required",
   );
 });
 
+test("only Codex accepts --no-browser", () => {
+  assert.deepEqual(parse("codex", ["--code", CODE, "--no-browser"]), {
+    code: CODE,
+    tokenStdin: false,
+    noBrowser: true,
+  });
+  assert.throws(() => parse("claude", ["--no-browser", "--code", CODE]), /only for/);
+});
+
 test("connect codes are trimmed, accepted in any case, and read I/L as 1 and O as 0", () => {
   assert.equal(normalizeConnectCode("  oc_7kqm2xp94htrwn3f\n"), CODE);
   assert.equal(normalizeConnectCode("OC_7KQM2XP94HTRWN3F"), CODE);
-  assert.deepEqual(parse("codex", ["--code", " Oc_7kQm2Xp94hTrWn3F "]), { code: CODE, tokenStdin: false });
+  assert.deepEqual(parse("codex", ["--code", " Oc_7kQm2Xp94hTrWn3F "]), { code: CODE, tokenStdin: false, noBrowser: false });
   // The same reading as the server's, so a retyped code is sent as it means.
   assert.equal(normalizeConnectCode("oc_1O0IL2XP94HTRWN3"), "oc_100112XP94HTRWN3");
   assert.equal(normalizeConnectCode(" oc_iLoO2xp94htrwn3f "), "oc_11002XP94HTRWN3F");
-  assert.deepEqual(parse("claude", ["--code", "oc_7KQM2XP94HTRWN3F\t"]), { code: CODE, tokenStdin: false });
+  assert.deepEqual(parse("claude", ["--code", "oc_7KQM2XP94HTRWN3F\t"]), { code: CODE, tokenStdin: false, noBrowser: false });
   for (const bad of [
     "oc_7KQM2XP94HTRWN3",
     "oc_7KQM2XP94HTRWN3FF",
