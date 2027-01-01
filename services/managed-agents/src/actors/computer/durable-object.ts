@@ -445,6 +445,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** When this instance started, and when it last accepted a host socket: the restart-loop diagnosis (`diagnose`). */
   private readonly bootedAt = Date.now();
   private lastAcceptAt = 0;
+  private bootSaid = false;
   private readonly slackToken = new SlackToken(() => this.actors.slack().forHost());
   /** The size reconciliation and the billing tick in flight: run off the alarm's path, never twice at once. */
   private reconciling?: Promise<void>;
@@ -822,9 +823,6 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     `);
     // A deploy that raises the minimum reaches the sockets that hibernated through it: they are closed here.
     closeOldHosts(ctx.getWebSockets());
-    // A new instance: after a deploy, an eviction, a hibernated socket's message, or a reset. `sockets`: the host
-    // sockets that outlived the last instance (hibernation); none after a reset, which ends them.
-    this.diagnose("computer.boot", { sockets: ctx.getWebSockets().length });
   }
 
   /**
@@ -835,6 +833,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private diagnose(event: string, fields: Record<string, unknown> = {}): void {
     try {
       const now = Date.now();
+      // The instance's first host event says it is new (after a deploy, an eviction, a hibernated socket's message, or a
+      // reset): said here, not in the constructor, so an instance that never meets a host logs nothing (a test's
+      // background instance logging as its environment closes fails the run). `sockets`: the host sockets that
+      // outlived the last instance (hibernation); none after a reset, which ends them.
+      if (!this.bootSaid) {
+        this.bootSaid = true;
+        console.log(JSON.stringify({ level: "info", event: "computer.boot", org: this.setting("accountId") ?? null, up_ms: now - this.bootedAt, sockets: this.ctx.getWebSockets().length }));
+      }
       const main = this.ctx.getWebSockets().filter((socket) => this.machineOf(socket) === null);
       console.log(JSON.stringify({
         level: "info", event, org: this.setting("accountId") ?? null, up_ms: now - this.bootedAt,
