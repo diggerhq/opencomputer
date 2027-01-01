@@ -92,7 +92,9 @@ function limrun(key: string) {
     });
     if (r.status === 404 && method !== "POST") return null;
     if (!r.ok) throw new LimrunError(r.status, `Limrun answered ${r.status}: ${(await r.text()).slice(0, 300)}`);
-    return r.status === 204 ? null : ((await r.json()) as T);
+    // Limrun answers a DELETE with 200 and no body: parsing it as JSON threw after the delete had happened.
+    const text = await r.text();
+    return text.trim() ? (JSON.parse(text) as T) : null;
   };
 }
 

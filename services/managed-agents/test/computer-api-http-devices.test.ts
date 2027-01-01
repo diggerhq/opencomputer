@@ -44,7 +44,7 @@ function limrun(running: Inst[] = [], builds: Inst[] = []) {
     if (method === "DELETE") {
       const at = running.findIndex((i) => i.metadata.id === u.pathname.split("/")[3]);
       if (at >= 0) running.splice(at, 1);
-      return new Response(null, { status: 204 });
+      return new Response(null, { status: 200 }); // what Limrun answers: 200, no body
     }
     const body = JSON.parse(String(init.body));
     const own = running.find((i) => kind.startsWith(i.metadata.id.split("_")[0]!) && i.metadata.labels?.["opencomputer-session"] === SID);
