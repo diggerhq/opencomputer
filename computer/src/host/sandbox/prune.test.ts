@@ -106,7 +106,7 @@ describe('pruning a sandboxed thread (work 103, Prune)', () => {
   });
 
   it('leaves a thread used within the retention, one with a runner, and another person\'s', async () => {
-    for (const t of [rig({ usedDaysAgo: 13 }), rig({ running: () => true })]) {
+    for (const t of [rig({ usedDaysAgo: 0.5 }), rig({ running: () => true })]) {
       expect(await t.p.pruneIdle('pat')).toEqual([]);
       expect(t.log).toEqual([]);
     }

@@ -41,7 +41,7 @@ export const forkFetchTimeout = () => duration(process.env.SP_FORK_FETCH_TIMEOUT
 /** A fork skips its fetch of a clone fetched this recently and not pushed to since (fetch-schedule.ts). */
 export const forkFetchFresh = () => duration(process.env.SP_FORK_FETCH_FRESH, '60s');
 export const HOUSEKEEPING_FETCHES = 4;
-export const retention = () => duration(process.env.SP_FORK_RETENTION_DAYS ? `${process.env.SP_FORK_RETENTION_DAYS}d` : undefined, '14d');
+export const retention = () => duration(process.env.SP_FORK_RETENTION_DAYS ? `${process.env.SP_FORK_RETENTION_DAYS}d` : undefined, '1d');
 const CLONE_TIMEOUT = 30 * 60e3;
 
 // ---------------------------------------------------------------- layout

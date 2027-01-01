@@ -21,7 +21,7 @@
 // - An idle thread's stopped container is removed too, its home volume and
 //   workspace kept: what the session wrote anywhere else (`/tmp` above all,
 //   scratch worktrees and their builds) lives in the container's writable
-//   layer, which nothing else empties before the 14-day prune. The next start
+//   layer, which nothing else empties before the prune (SP_FORK_RETENTION_DAYS, 1 day). The next start
 //   finds no container and creates it again (start.ts), as for a thread
 //   prune.ts kept.
 
