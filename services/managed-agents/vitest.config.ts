@@ -609,6 +609,7 @@ export default defineConfig({
             "test/computer-billing.test.ts",
             "test/computer-lifecycle.test.ts",
             "test/computer-placement.test.ts",
+            "test/computer-spread.test.ts",
             "test/computer-pool.test.ts",
             "test/computer-pool-probe.test.ts",
             "test/computer-token-check.test.ts",

@@ -158,6 +158,46 @@ describe("an extra machine's Computer (work 224)", () => {
     first.socket.close();
   });
 
+  it("places a session on the least-loaded awake machine, the first one until it is full, and keeps a runner that is up", async () => {
+    const org = "org-extra-6";
+    const { machine } = await extra(org);
+    const main = await mainOf(org);
+    const first = await connect(org);
+    await first.next("welcome");
+    const other = await connect(machine);
+    await other.next("welcome");
+    const placed = (id: string) => inside(main, (instance) => [...instance.ctx.storage.sql.exec("SELECT host_machine AS m FROM sessions WHERE session_id = ?", id)][0]?.m ?? null);
+    await inside(main, (instance) => {
+      instance.put("machines", JSON.stringify([
+        { id: org, n: 1, kind: "main", state: null },
+        { id: machine, n: 2, kind: "burst", state: null },
+      ]));
+      const row = "INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, created_at, updated_at, status) VALUES (?, ?, 't', 'c', 'ts', 't', 0, 0, ?)";
+      instance.ctx.storage.sql.exec(row, "key-new", "cs_000000000000n001", null);
+      instance.api.place("cs_000000000000n001");
+    });
+    // Room on the first machine: it stays there.
+    expect(await placed("cs_000000000000n001")).toBeNull();
+    await inside(main, (instance) => {
+      const row = "INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, created_at, updated_at, status) VALUES (?, ?, 't', 'c', 'ts', 't', 0, 0, ?)";
+      for (let i = 0; i < 6; i += 1) instance.ctx.storage.sql.exec(row, `key-busy-${i}`, `cs_000000000000b00${i}`, "busy");
+      instance.ctx.storage.sql.exec(row, "key-up", "cs_000000000000u001", "idle");
+      instance.ctx.storage.sql.exec(row, "key-next", "cs_000000000000n002", null);
+      instance.api.place("cs_000000000000u001");
+      instance.api.place("cs_000000000000n002");
+    });
+    // The first machine is full: the burst machine takes new work; a runner that is up is not moved.
+    expect(await placed("cs_000000000000u001")).toBeNull();
+    expect(await placed("cs_000000000000n002")).toBe(machine);
+    // Its frames go there.
+    other.frames.length = 0;
+    await inside(main, (instance) => instance.send({ t: "connection-granted", sessionKey: "key-next", service: "linear" }));
+    await until(() => other.frames, (f) => f.length > 0, "frame");
+    expect(other.frames[0]).toMatchObject({ t: "connection-granted", sessionId: "cs_000000000000n002" });
+    first.socket.close();
+    other.socket.close();
+  });
+
   it("refuses a start for another machine", async () => {
     const { stub } = await extra("org-extra-3");
     const now = new Date().toISOString();

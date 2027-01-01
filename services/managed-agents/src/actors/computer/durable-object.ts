@@ -67,7 +67,7 @@ import type { AccessCarry, AccountStub, BotRepository, CiAnswer, CiAsk, CiReadin
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
 import { SlackToken } from "./slack-token.js";
 import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode, subjectBlocked } from "./host-bridge.js";
-import type { OrgCiSettings } from "../org/contract.js";
+import type { OrgCiSettings, OrgMachine } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
 import { type Access, type Principal, byOf } from "../../auth/principal.js";
@@ -147,6 +147,7 @@ import { EXTRA_MACHINE_HEADER, POOL_OBJECT, isExtraMachine, isPoolId } from "../
 import { besideHosts } from "../../deployment-region.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
+import { type MachineNow } from "./machine/spread.js";
 import { workspaceFile } from "./workspace-file.js";
 import { ComputerKeys, type SyncedKey } from "./held-for-org/keys/keys.js";
 import { type Ahead, type ApiRow, ComputerSessionsApi, START_LASTS_MS } from "./session-drain.js";
@@ -770,6 +771,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       },
       closeHost: (code, reason) => this.socket()?.close(code, reason),
       wake: () => this.wakeForApi(),
+      machines: () => this.machinesNow(),
+      wantMachine: (machine) => console.log(JSON.stringify({ level: "info", event: "computer.machine_wanted", org: this.accountId(), machine })),
       computerStatus: () => this.apiComputerStatus(),
       subscriptionOf: async (member) => {
         const user = this.userOf(member);
@@ -1093,6 +1096,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     await (source === "org" ? this.readOrg(true) : this.readSlack(true));
   }
 
+  /** Org's list of the organization's machines (work 224), for `machinesNow`. An Org that cannot say keeps the last list. */
+  private async readMachines(): Promise<void> {
+    try {
+      this.put("machines", JSON.stringify(await this.actors.org().machines()));
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.machines_read_failed", org: this.accountId(), message: errorText(error) }));
+    }
+  }
+
   /**
    * Org's part of what the host holds: each session's access and surfaces, the admins, the knowledge repository.
    * Never throws, but for Org's own `changed` (`owed`), which a failed read leaves owed, so Org tries it again.
@@ -1100,6 +1112,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private async readOrg(owed = false): Promise<void> {
     try {
       const got = await this.actors.org().forHost(this.machineId());
+      // The first machine places the organization's sessions on its machines (work 224): Org's list, kept here.
+      if (!this.extraMachine()) await this.readMachines();
       const before = this.setting("knowledge") ?? "";
       this.put("knowledge", got.knowledge ?? "");
       for (const session of got.sessions) {
@@ -3426,6 +3440,26 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The connected host's socket: one whose hello was taken, at the minimum or above. The first machine's: an extra's is `hostOf`'s. */
   private socket(): WebSocket | undefined {
     return this.hostOf(null);
+  }
+
+  /**
+   * The organization's machines as placement sees them (work 224, machine/spread.ts): Org's list as last read, which
+   * of them have a host here now, and each one's busy threads. Undefined on an extra machine's own Computer, or
+   * before the organization has any extra: nothing to place.
+   */
+  private machinesNow(): MachineNow[] | undefined {
+    if (this.extraMachine()) return undefined;
+    const stored = this.setting("machines");
+    const listed = stored ? (JSON.parse(stored) as OrgMachine[]) : [];
+    if (listed.length < 2) return undefined;
+    const busy = new Map<string | null, number>();
+    for (const { m, n } of this.ctx.storage.sql.exec<{ m: string | null; n: number }>(
+      "SELECT host_machine AS m, COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0 GROUP BY host_machine",
+    )) busy.set(m, n);
+    return listed.map((machine) => {
+      const id = machine.n === 1 ? null : machine.id;
+      return { id, n: machine.n, kind: machine.kind, awake: this.hostOf(id) !== undefined, busy: busy.get(id) ?? 0 };
+    });
   }
 
   /** The extra machine a host socket is (work 224), or null for the organization's first machine. */

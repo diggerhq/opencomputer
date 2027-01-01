@@ -55,6 +55,7 @@ import { filesOf } from "../../slack-api/file-pass.js";
 import { slackTurnOf } from "../../slack-api/turn-input.js";
 import { isSlackThread, surfaceOfSession, surfaceOfSpec } from "./telemetry/api.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
+import { type MachineNow, spread } from "./machine/spread.js";
 
 /** A `start` frame's answer from the host: 15 s, then it is let go. */
 export const HOST_CALL_TIMEOUT_MS = 15_000;
@@ -247,6 +248,10 @@ export interface SessionsApiDeps {
   closeHost: (code: number, reason: string) => void;
   /** Starts or wakes the computer (no Slack notice). */
   wake: () => Promise<void>;
+  /** The organization's machines as they are now (work 224): absent, the first machine alone, and nothing is placed. */
+  machines?: () => MachineNow[] | undefined;
+  /** A sleeping burst machine is wanted: every awake one is full (work 224, step 4 wakes it). */
+  wantMachine?: (machine: string) => void;
   computerStatus: () => "ready" | "asleep" | "not_set_up";
   /** The subscription this member's threads run on; null when they have none. */
   subscriptionOf?: (member: string) => Promise<MemberSubscription | null>;
@@ -880,6 +885,7 @@ export class ComputerSessionsApi {
   /** The `start` frame: the runner up before its first entry. A refused route starts nothing: the first turn reports it. */
   private async sendStart(sessionId: string, inbox: Inbox, token?: string): Promise<void> {
     // The same Slack row can have been adopted by a new session while inbox was pending.
+    this.place(sessionId);
     const row = this.row(sessionId);
     if (!row) return;
     const routed = await this.deps.routeSession?.(this.spec(row), row.ownerUserId ?? undefined);
@@ -937,6 +943,26 @@ export class ComputerSessionsApi {
     return secretsRev ? inOrder(() => secretsFor(row), secretsRev, send) : send({ secrets: await secretsFor(row) });
   }
 
+  /**
+   * Which machine the session's runner is on (work 224, machine/spread.ts), as `host_machine`: a runner that is up, or
+   * whose start was sent within START_LASTS_MS, stays; otherwise the least-loaded awake machine, steady ones first.
+   * Nothing awake: left as it is, for the first machine's wake.
+   */
+  place(sessionId: string): void {
+    const machines = this.deps.machines?.();
+    if (!machines) return;
+    const row = [...this.deps.sql.exec<{ machine: string | null; status: string | null; at: number | null }>(
+      "SELECT host_machine AS machine, status, start_sent_at AS at FROM sessions WHERE session_id = ?", sessionId,
+    )][0];
+    if (!row) return;
+    const up = row.status === "starting" || row.status === "idle" || row.status === "busy" || (row.at !== null && row.at > this.now() - START_LASTS_MS && !isGone(row.status));
+    const { machine, wake } = spread(machines, up ? row.machine : undefined);
+    if (wake) this.deps.wantMachine?.(wake);
+    if (machine === undefined || machine === row.machine) return;
+    this.deps.sql.exec("UPDATE sessions SET host_machine = ? WHERE session_id = ?", machine, sessionId);
+    console.log(JSON.stringify({ level: "info", event: "computer.session_placed", org: this.deps.organizationId(), sessionId, machine: machine ?? "main", from: row.machine ?? "main" }));
+  }
+
   /** Before a frame with a spec: what the host asks for the session from here on may be for its start (`ended`), and a change of its secrets is for it too. */
   private startSent(row: ApiRow): void {
     this.deps.sql.exec("UPDATE sessions SET start_sent_at = ? WHERE session_id = ?", this.now(), row.sessionId);
@@ -969,6 +995,8 @@ export class ComputerSessionsApi {
 
   /** One entry to the host: the model route first (a turn's; admitted already, `admit`), then the `api` frame. */
   private async deliver(row: ApiRow, entry: InboxEntry, inbox: Inbox): Promise<DeliveredOutcome | "lost"> {
+    // Before the route: its frames (the model's, the secrets') go to the machine the runner will be on.
+    this.place(row.sessionId);
     let session = this.spec(row);
     this.requireSayable(session, this.runsAs(row).bot, entry);
     // Asked for beside the route, so a message with files waits for the longer of them, and one without for nothing.
