@@ -442,6 +442,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private reconcileAgain = false;
   /** Unsealed values by purpose, context and ciphertext (work 068 §3d); a changed ciphertext is a new entry. Memory only. */
   private readonly unsealed = new Map<string, string>();
+  /** When this instance started, and when it last accepted a host socket: the restart-loop diagnosis (`diagnose`). */
+  private readonly bootedAt = Date.now();
+  private lastAcceptAt = 0;
   private readonly slackToken = new SlackToken(() => this.actors.slack().forHost());
   /** The size reconciliation and the billing tick in flight: run off the alarm's path, never twice at once. */
   private reconciling?: Promise<void>;
@@ -819,6 +822,28 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     `);
     // A deploy that raises the minimum reaches the sockets that hibernated through it: they are closed here.
     closeOldHosts(ctx.getWebSockets());
+    // A new instance: after a deploy, an eviction, a hibernated socket's message, or a reset. `sockets`: the host
+    // sockets that outlived the last instance (hibernation); none after a reset, which ends them.
+    this.diagnose("computer.boot", { sockets: ctx.getWebSockets().length });
+  }
+
+  /**
+   * One line of the restart-loop diagnosis (2026-12-31: a Computer restarted every ~3.7 s for 23 minutes, each time
+   * about a second into its owed alarm, with its host dialing again): the instance's age and its host sockets beside
+   * what is asked. Info level; never throws.
+   */
+  private diagnose(event: string, fields: Record<string, unknown> = {}): void {
+    try {
+      const now = Date.now();
+      const main = this.ctx.getWebSockets().filter((socket) => this.machineOf(socket) === null);
+      console.log(JSON.stringify({
+        level: "info", event, org: this.setting("accountId") ?? null, up_ms: now - this.bootedAt,
+        host_sockets: main.length, host_open: main.filter((socket) => socket.readyState === WebSocket.OPEN).length,
+        since_accept_ms: this.lastAcceptAt ? now - this.lastAcceptAt : null, ...fields,
+      }));
+    } catch {
+      // A diagnosis line is never worth a failure.
+    }
   }
 
   // ------------------------------------------------------------------ settings
@@ -1372,6 +1397,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       console.error(JSON.stringify({ level: "error", event: "computer.alarm_failed", purpose, message: errorText(error), ...(retry ? { attempt: retry.attempt, retry_in_ms: retry.retryInMs } : {}) }));
     // The owed drains and billing notices: one session's held delivery holds no other purpose. Claimed here, before
     // anything below is waited for, so an instance lost during another purpose leaves `owed` armed.
+    // Whether a host is usable as the drains start, and what is held in memory (restart-loop diagnosis).
+    if (owedDue) this.diagnose("computer.owed_alarm", { host_usable: this.socket() !== undefined, owed_groups: owed.groups(this.store).length, owed_rows: this.store.exec<{ n: number }>("SELECT COUNT(*) AS n FROM _owed")[0]?.n ?? 0, ...this.api.inFlight() });
     if (owedDue) this.ctx.waitUntil(alarms.run(this.store, now, { [OWED_PURPOSE]: () => this.api.runOwed() }, (_purpose, error) => log(OWED_PURPOSE, error)));
     // The alarm that brought us here is spent. The claims' recovery deadline and what is not due yet are armed now,
     // in the step that claimed, not after the purposes below: an instance lost in one of them leaves an alarm set.
@@ -3019,6 +3046,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // The city the host's connection entered Cloudflare at rides the socket as a tag, for `host.connected`; an
     // extra machine's host, the machine too.
     this.ctx.acceptWebSocket(pair[1], [...entryTag(request), ...(machine ? [`${MACHINE_TAG}${machine}`] : [])]);
+    if (machine === null) {
+      this.diagnose("computer.host_accepted");
+      this.lastAcceptAt = Date.now();
+    }
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -3122,9 +3153,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
   }
 
-  override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+  override async webSocketClose(ws: WebSocket, code: number, reason?: string): Promise<void> {
     const machine = this.machineOf(ws);
     if (machine !== null) return this.extraHostLeft(ws, machine);
+    // Read as a diagnosis: never what fails the close.
+    const host = (ws as Partial<WebSocket> | undefined)?.deserializeAttachment?.() as HostAttachment | null | undefined;
+    this.diagnose("computer.host_closed", { code, reason: reason ?? null, helloed: !!host?.hostId, connected_ms: host?.connectedAt ? Date.now() - host.connectedAt : null });
     this.telemetry.disconnected(ws, code);
     // A replaced socket closing after its successor said hello must not touch
     // what the successor now owns. Only the first machine's: an extra's host is another host (work 224).
@@ -3216,7 +3250,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.hostDialed(true);
     // A reconnect replaces the host's old socket, which may be half-open.
     const previous = this.telemetry.previousConnection(ws, this.ctx.getWebSockets());
-    for (const socket of this.ctx.getWebSockets()) if (socket !== ws && this.machineOf(socket) === null) socket.close(4001, "replaced");
+    const replaced = this.ctx.getWebSockets().filter((socket) => socket !== ws && this.machineOf(socket) === null);
+    this.diagnose("computer.host_hello", { replaced: replaced.length, host_version: head.version ?? null });
+    for (const socket of replaced) socket.close(4001, "replaced");
     const features = Array.isArray(event.features) ? event.features.filter((f): f is string => typeof f === "string").slice(0, 32) : undefined;
     ws.serializeAttachment({
       hostId: event.hostId,
