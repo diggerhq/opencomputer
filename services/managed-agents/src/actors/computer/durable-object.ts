@@ -104,6 +104,7 @@ import {
   sizes,
   zones,
 } from "./config.js";
+import { admitting, owned } from "./owned-storage.js";
 import { sizeShape } from "./machine/placement.js";
 import { DEFAULT_HARNESS, computerHarnesses, helloProfiles, profileHarnesses } from "./held-for-org/model-access/harnesses.js";
 import { type SealPurpose, seal, unseal } from "../../crypto/seal.js";
@@ -446,8 +447,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The alarm purposes whose handlers are running in this instance: a claim of one of these is never run again beside it. */
   private readonly alarmRunning = new Set<string>();
 
-  constructor(ctx: DurableObjectState, env: ComputerEdgeEnv) {
-    super(ctx, env);
+  constructor(unowned: DurableObjectState, env: ComputerEdgeEnv) {
+    super(unowned, env);
+    // The one path to storage (owned-storage.ts): the class holds this state, never the raw one.
+    const ctx = owned(unowned, unadmitted);
+    Object.defineProperty(this, "ctx", { value: ctx, enumerable: true });
     const sql = ctx.storage.sql;
     sql.exec(`
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -4210,6 +4214,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       console.warn(JSON.stringify({ level: "warn", event: "bot.use_record_failed", kind: "repository", operation, message: errorText(error) }));
     }
   }
+}
+
+// Every call into the Computer captures the owner generation its storage calls are checked against (owned-storage.ts).
+admitting(ComputerDurableObject);
+
+/** A storage call that no admitted call of the object led to: said once per instance, with what was called and from where. */
+function unadmitted(call: string, from: string): void {
+  console.log(JSON.stringify({ level: "warn", event: "computer.write_unadmitted", call, from }));
 }
 
 function mintRefusal(minted: Exclude<GitHubTokenMint, { outcome: "minted" }>): string {
