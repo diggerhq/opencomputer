@@ -1,6 +1,6 @@
 import { haltKeepsFallback, isPaidUsagePlan, TRIAL_DAYS } from "./autumn_webhook";
 import type { BillingEventsEnv } from "./billing_events";
-import { emitPaywallShown, insufficientCreditsResponse, type PaywallContext } from "./billing_onramp";
+import { billingWarningOf, emitPaywallShown, insufficientCreditsResponse, type PaywallContext } from "./billing_onramp";
 
 export interface ManagedAgentCreditGateEnv extends BillingEventsEnv {
   OPENCOMPUTER_DB: D1Database;
@@ -48,8 +48,7 @@ export interface ManagedAgentBillingAdmission {
   haltReason: string | null;
   /**
    * Additive (086): the limit the org is about to hit (orgs.billing_warning:
-   * "trial_minutes", "trial_days", "trial_tokens", "allowance_80",
-   * "credits_low", "payment_failed"), so a surface can warn before the stop.
+   * "trial_minutes", "trial_days", "trial_tokens", "payment_failed"), so a surface can warn before the stop.
    * null when nothing is near or the org is halted.
    */
   warning: string | null;
@@ -134,6 +133,8 @@ export async function getManagedAgentBillingAdmission(
   // stops it like any other org.
   const fallback = paid && haltKeepsFallback(row?.halt_reason);
   const allowed = !isHalted || fallback;
+  // Ignore retired minute warnings until the next Autumn sync clears them.
+  const warning = isHalted ? null : billingWarningOf(row?.billing_warning);
   return {
     allowed,
     isHalted,
@@ -143,8 +144,8 @@ export async function getManagedAgentBillingAdmission(
     modelAccess: !isHalted ? "full" : fallback ? "fallback" : null,
     usagePlan: normalizedUsagePlan(row),
     haltReason: isHalted ? row?.halt_reason ?? "credits_exhausted" : null,
-    warning: isHalted ? null : row?.billing_warning ?? null,
-    warningSince: isHalted || !row?.billing_warning ? null : row.billing_warning_at ?? null,
+    warning,
+    warningSince: warning ? row?.billing_warning_at ?? null : null,
     trialEndsAt: !paid && row?.trial_started_at != null ? row.trial_started_at + TRIAL_DAYS * 86_400 : null,
   };
 }

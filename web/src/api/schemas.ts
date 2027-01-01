@@ -120,7 +120,7 @@ export const AutumnBillingSchema = z.object({
   isHalted: z.boolean(),
   haltReason: z.string().nullable().optional(),
   // orgs.billing_warning: trial_minutes | trial_days | trial_tokens |
-  // allowance_80 | credits_low | payment_failed.
+  // payment_failed.
   warning: z.string().nullable().optional(),
   paymentPastDueAt: z.string().nullable().optional(),
   trialStartedAt: z.string().nullable().optional(),

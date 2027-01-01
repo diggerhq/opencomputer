@@ -241,7 +241,7 @@ export interface CreditsStatus {
   haltReason: string | null;
   // The pre-halt warning to show (orgs.billing_warning), null when none.
   billingWarning: BillingWarning | null;
-  // On work-minute pricing (trial, or the v2 plans); false: the credit rule.
+  // Legacy CLI flag: suppress credit-rule prompts for trials and v2 VM plans.
   workMinutes: boolean;
   billingUrl: string;
   upgradeUrl: string;
@@ -263,8 +263,6 @@ export const BILLING_WARNINGS = [
   "trial_minutes",
   "trial_days",
   "trial_tokens",
-  "allowance_80",
-  "credits_low",
   "payment_failed",
 ] as const;
 export type BillingWarning = (typeof BILLING_WARNINGS)[number];

@@ -1037,7 +1037,7 @@ async function handleAutumnBilling(_req: Request, env: DashboardEnv, caller: { o
     payment_past_due_at: number | null;
     trial_started_at: number | null;
   }>();
-  const warning = await billingWarning(env, caller.orgID);
+  const warning = r.warning;
 
   const model = await env.OPENCOMPUTER_DB.prepare(
     `SELECT
@@ -1127,19 +1127,6 @@ async function handleAutumnBilling(_req: Request, env: DashboardEnv, caller: { o
 
 function secondsToIso(value: number | null | undefined): string | null {
   return value == null ? null : new Date(value * 1_000).toISOString();
-}
-
-// orgs.billing_warning (migration 0015) is written by the billing clock; read
-// apart so the page still loads on a database that does not have it yet.
-async function billingWarning(env: DashboardEnv, orgID: string): Promise<string | null> {
-  try {
-    const row = await env.OPENCOMPUTER_DB.prepare("SELECT billing_warning FROM orgs WHERE id = ?1")
-      .bind(orgID)
-      .first<{ billing_warning: string | null }>();
-    return row?.billing_warning ?? null;
-  } catch {
-    return null;
-  }
 }
 
 // Where a checkout was opened from (086 funnel); anything else is the Billing page.

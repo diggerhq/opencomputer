@@ -100,6 +100,13 @@ describe("managed-agent credit admission", () => {
     },
   );
 
+  it.each(["allowance_80", "credits_low"])("suppresses a stored %s warning before the next sync", async (reason) => {
+    const billing = env(0, null, "max", "pro", "autumn", null, [reason, 123]);
+    expect(await getManagedAgentBillingAdmission(billing, "org_test")).toMatchObject({
+      allowed: true, warning: null, warningSince: null,
+    });
+  });
+
   it.each(["credits_empty", "payment", "trial_days", "no_plan"])(
     "stops a paid org halted on the work-minute rule (%s)",
     async (reason) => {

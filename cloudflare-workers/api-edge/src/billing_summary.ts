@@ -48,10 +48,10 @@ export function summarizeWorkMinutePlan(customer: AutumnCustomer): WorkMinutePla
   const usagePlan: DashboardUsagePlan = paid === "base" && onTrial ? "trial" : paid;
 
   const balance = customer.balances?.[WORK_MINUTES_FEATURE_ID];
-  const workMinutes = balance
+  const workMinutes = usagePlan === "trial" && balance
     ? {
         granted: Math.max(0, Math.round(balance.granted ?? 0)),
-        // Shown as whole minutes; overage draws credits, so never below zero.
+        // Show whole trial minutes, never below zero.
         remaining: Math.max(0, Math.floor(balance.remaining ?? 0)),
         resetsAt: iso(balance.next_reset_at),
       }
