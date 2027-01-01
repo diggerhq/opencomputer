@@ -143,7 +143,7 @@ import { memoryRepositoryCredential, threadMirrorCredential } from "../../edge/m
 import { codeStorageConfigurationFromEnv } from "../../edge/template-service.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
-import { POOL_OBJECT, isExtraMachine, isPoolId } from "../../ids/computer-names.js";
+import { EXTRA_MACHINE_HEADER, POOL_OBJECT, isExtraMachine, isPoolId } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
@@ -299,6 +299,8 @@ const SESSION_SELECT = `SELECT runner_key AS key, team_id AS teamId, channel_id 
   owner_id AS ownerId, title, mode, model, speed, status,
   updated_at AS updatedAt FROM sessions`;
 const PLAN_TTL_MS = 10 * 60_000;
+/** Work 224: the tag an extra machine's host socket carries here, with its `mc_` id; a socket without one is the first machine's. */
+const MACHINE_TAG = "machine:";
 /**
  * Billing's admission, stale-while-revalidate (the RPC to the public edge and
  * its D1 was on every message's path). An "allowed" answer is served from
@@ -2103,6 +2105,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   // ------------------------------------------------------------------ warm pool: the organization's side
 
+  /** The organization's main Computer, from an extra machine's (work 224). */
+  private mainComputer(): DurableObjectStub<ComputerDurableObject> {
+    return besideHosts(this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>, this.accountId(), this.env);
+  }
+
   private poolObject(): DurableObjectStub<ComputerDurableObject> {
     return besideHosts(this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>, POOL_OBJECT, this.env);
   }
@@ -2982,9 +2989,22 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     } catch {
       return new Response("Forbidden", { status: 403 });
     }
+    // Work 224: an extra machine's host is held by the organization's main Computer, which has its sessions and
+    // everything they read; this object checked that the host is this machine's, and hands the socket on, naming it.
+    const extra = this.extraMachine();
+    if (extra) {
+      const headers = new Headers(request.headers);
+      headers.set(EXTRA_MACHINE_HEADER, extra);
+      const url = new URL(request.url);
+      url.searchParams.set("organizationId", this.accountId());
+      return this.mainComputer().fetch(new Request(url, { method: request.method, headers }));
+    }
+    const machine = request.headers.get(EXTRA_MACHINE_HEADER);
+    if (machine !== null && !isExtraMachine(machine)) return new Response("Forbidden", { status: 403 });
     const pair = new WebSocketPair();
-    // The city the host's connection entered Cloudflare at rides the socket as a tag, for `host.connected`.
-    this.ctx.acceptWebSocket(pair[1], entryTag(request));
+    // The city the host's connection entered Cloudflare at rides the socket as a tag, for `host.connected`; an
+    // extra machine's host, the machine too.
+    this.ctx.acceptWebSocket(pair[1], [...entryTag(request), ...(machine ? [`${MACHINE_TAG}${machine}`] : [])]);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -3089,10 +3109,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    const machine = this.machineOf(ws);
+    if (machine !== null) return this.extraHostLeft(ws, machine);
     this.telemetry.disconnected(ws, code);
     // A replaced socket closing after its successor said hello must not touch
-    // what the successor now owns.
-    if (this.ctx.getWebSockets().some((socket) => socket !== ws && socket.readyState === WebSocket.OPEN)) return;
+    // what the successor now owns. Only the first machine's: an extra's host is another host (work 224).
+    if (this.ctx.getWebSockets().some((socket) => socket !== ws && socket.readyState === WebSocket.OPEN && this.machineOf(socket) === null)) return;
     // Work 084: API calls waiting on the host fail now; a turn is lost only with its machine, or when the next hello lacks it.
     this.api.onHostClosed();
     await this.hostLeft();
@@ -3101,6 +3123,21 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.billing.closeAll("host_disconnected", Date.now());
     await this.scheduleBilling();
     this.ctx.waitUntil(this.publishMachine());
+  }
+
+  /**
+   * An extra machine's host went (work 224): what ran there is billed no further. Its machine's lifecycle is its own
+   * Computer's (step 4); the first machine's host, the pending API calls and the Computer's state are not touched.
+   */
+  private async extraHostLeft(ws: WebSocket, machine: string): Promise<void> {
+    if (this.ctx.getWebSockets().some((socket) => socket !== ws && socket.readyState === WebSocket.OPEN && this.machineOf(socket) === machine)) return;
+    this.billing.closeAll("host_disconnected", Date.now(), (key) => this.hostMachineOfKey(key) === machine);
+    await this.scheduleBilling();
+  }
+
+  /** The extra machine a session's runner is on (work 224), by its runner key; null: the first machine. */
+  private hostMachineOfKey(key: string): string | null {
+    return [...this.ctx.storage.sql.exec<{ m: string | null }>("SELECT host_machine AS m FROM sessions WHERE runner_key = ?", key)][0]?.m ?? null;
   }
 
   private get bridgeRows(): BridgeRows {
@@ -3151,14 +3188,21 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       ws.close(GATEWAY_TOO_OLD, "gateway too old");
       return;
     }
+    const machine = this.machineOf(ws);
+    // An extra machine's host (work 224) is new: it speaks sessions (9) or it upgrades first.
+    if (machine !== null && protocol < SESSION_PROTOCOL) {
+      ws.close(UPGRADE_REQUIRED, "upgrade required");
+      return;
+    }
     const decoded = protocol >= SESSION_PROTOCOL ? decode(head, this.bridgeRows) : { frame: head as CalvinHostToGateway };
     if (!("frame" in decoded) || decoded.frame.t !== "hello") return;
     const event = decoded.frame;
+    if (machine !== null) return this.extraHello(ws, event, machine, protocol);
     // The host dialed: the start's bound is met.
     this.hostDialed(true);
     // A reconnect replaces the host's old socket, which may be half-open.
     const previous = this.telemetry.previousConnection(ws, this.ctx.getWebSockets());
-    for (const socket of this.ctx.getWebSockets()) if (socket !== ws) socket.close(4001, "replaced");
+    for (const socket of this.ctx.getWebSockets()) if (socket !== ws && this.machineOf(socket) === null) socket.close(4001, "replaced");
     const features = Array.isArray(event.features) ? event.features.filter((f): f is string => typeof f === "string").slice(0, 32) : undefined;
     ws.serializeAttachment({
       hostId: event.hostId,
@@ -3209,7 +3253,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     };
     // Replaced or gone while this was read: what it reported is no longer what runs, and its successor's hello says what is.
     if (ws.readyState !== WebSocket.OPEN) return;
-    this.api.runnersAre(event.sessions ?? []);
+    this.api.runnersAre(event.sessions ?? [], null);
     this.sendOn(ws, welcome);
     // The API sees the host only once it has its welcome (and the wire key in it).
     this.markWelcomed(ws);
@@ -3226,23 +3270,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.ctx.waitUntil(this.publishMachine());
     // The host starts over: what it reports working now is billed from now;
     // whatever the previous socket left open ends here.
-    this.billing.closeAll("host_reconnected", Date.now());
-    // A runner the host no longer reports is not running, whatever its row last said: `stopped`, so the
-    // recovery tick closes a turn it left open (a row left `busy` would never be looked at).
-    const reported = JSON.stringify((event.sessions ?? []).map((report) => report.key));
-    this.ctx.storage.sql.exec(
-      "UPDATE sessions SET status = 'stopped' WHERE status IN ('starting', 'busy') AND runner_key NOT IN (SELECT value FROM json_each(?))",
-      reported,
-    );
-    // Nor are its subagents: a count it never reports again would keep the computer busy forever.
-    this.ctx.storage.sql.exec(
-      "UPDATE sessions SET subagents = 0 WHERE subagents > 0 AND runner_key NOT IN (SELECT value FROM json_each(?))",
-      reported,
-    );
-    for (const report of event.sessions ?? []) {
-      if (ws.readyState !== WebSocket.OPEN) return;
-      await this.report(report);
-    }
+    // Its own sessions only: an extra machine's are its host's (work 224).
+    if (!(await this.hostStartsOver(ws, event.sessions ?? [], null))) return;
     // Work 077: a restarted host and proxy have no tokens; its sessions on a seat (or refused) get their routes again.
     await this.access.models.helloed((event.sessions ?? []).map((report) => report.key)).catch((error) =>
       console.error(JSON.stringify({ level: "error", event: "computer.model_hello_push_failed", message: errorText(error) })),
@@ -3254,6 +3283,75 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (this.lifecycle.row()?.state === "resizing") await this.schedule("lifecycle", Date.now());
     // A claimed or woken computer may want its plan's bigger size.
     await this.schedule("size", Date.now());
+  }
+
+  /**
+   * A host starts over (its hello): what it reports working now is billed from now, and a runner of its machine it no
+   * longer reports is `stopped`, so the recovery tick closes a turn it left open. Only that machine's sessions (work
+   * 224). False: the socket went meanwhile.
+   */
+  private async hostStartsOver(ws: WebSocket, sessions: CalvinSessionReport[], machine: string | null): Promise<boolean> {
+    this.billing.closeAll("host_reconnected", Date.now(), (key) => this.hostMachineOfKey(key) === machine);
+    const reported = JSON.stringify(sessions.map((report) => report.key));
+    this.ctx.storage.sql.exec(
+      "UPDATE sessions SET status = 'stopped' WHERE status IN ('starting', 'busy') AND host_machine IS ? AND runner_key NOT IN (SELECT value FROM json_each(?))",
+      machine,
+      reported,
+    );
+    // Nor are its subagents: a count it never reports again would keep the computer busy forever.
+    this.ctx.storage.sql.exec(
+      "UPDATE sessions SET subagents = 0 WHERE subagents > 0 AND host_machine IS ? AND runner_key NOT IN (SELECT value FROM json_each(?))",
+      machine,
+      reported,
+    );
+    for (const report of sessions) {
+      if (ws.readyState !== WebSocket.OPEN) return false;
+      await this.report(report);
+    }
+    return true;
+  }
+
+  /**
+   * An extra machine's host (work 224): welcomed with the organization's credentials, people and definition, and the
+   * organization's id (`org`), for the sessions placed on it. What is the first machine's stays so: its lifecycle,
+   * previews and tunnel, CI, the host's features and profiles the Computer keeps, and Org's and Slack's reads.
+   */
+  private async extraHello(ws: WebSocket, event: Extract<CalvinHostToGateway, { t: "hello" }>, machine: string, protocol: number): Promise<void> {
+    for (const socket of this.ctx.getWebSockets()) if (socket !== ws && this.machineOf(socket) === machine) socket.close(4001, "replaced");
+    const features = Array.isArray(event.features) ? event.features.filter((f): f is string => typeof f === "string").slice(0, 32) : undefined;
+    ws.serializeAttachment({
+      hostId: event.hostId,
+      version: event.version,
+      connectedAt: Date.now(),
+      hostProtocol: protocol,
+      format: protocol,
+      ...(features ? { features } : {}),
+      welcomed: false,
+    } satisfies HostAttachment);
+    const stored = this.setting("definition");
+    const definition = stored ? (JSON.parse(stored) as WorkspaceDefinition) : undefined;
+    const welcome: CalvinGatewayToHost = {
+      t: "welcome",
+      protocol,
+      ...(await this.hostCredentials()),
+      people: this.people(),
+      ...(definition ? { definition } : {}),
+      org: this.accountId(),
+      ...(await this.telemetry.credential(event.hostId)),
+      // No `preview`: the first machine's tunnel is not this one's (a second connector would take half its traffic).
+      // The relay's key, so it takes what reaches it.
+      ...this.wireWelcome(await this.previewWelcome()),
+    };
+    if (ws.readyState !== WebSocket.OPEN) return;
+    this.api.runnersAre(event.sessions ?? [], machine);
+    this.sendOn(ws, welcome);
+    this.markWelcomed(ws);
+    this.api.onHello(event.journals, hostFeatures(ws).includes("journal-retired") ? (frame) => this.hostOf(machine) === ws && this.sendOn(ws, frame) : undefined);
+    if (!(await this.hostStartsOver(ws, event.sessions ?? [], machine))) return;
+    await this.access.models.helloed((event.sessions ?? []).map((report) => report.key)).catch((error) =>
+      console.error(JSON.stringify({ level: "error", event: "computer.model_hello_push_failed", machine, message: errorText(error) })),
+    );
+    await this.scheduleBilling();
   }
 
   /**
@@ -3325,13 +3423,56 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return row && ownerId ? { key: row.key, ownerId, channelId: row.channelId, threadTs: row.threadTs } : undefined;
   }
 
-  /** The connected host's socket: one whose hello was taken, at the minimum or above. */
+  /** The connected host's socket: one whose hello was taken, at the minimum or above. The first machine's: an extra's is `hostOf`'s. */
   private socket(): WebSocket | undefined {
-    return this.ctx.getWebSockets().find((socket) => socket.readyState === WebSocket.OPEN && standing(socket) === "usable");
+    return this.hostOf(null);
+  }
+
+  /** The extra machine a host socket is (work 224), or null for the organization's first machine. */
+  private machineOf(ws: WebSocket): string | null {
+    let tags: string[];
+    try {
+      tags = this.ctx.getTags(ws);
+    } catch {
+      // Not a socket this object accepted (a stand-in): the first machine's, as every socket was before.
+      return null;
+    }
+    const tag = tags.find((t) => t.startsWith(MACHINE_TAG));
+    return tag ? tag.slice(MACHINE_TAG.length) : null;
+  }
+
+  /** The usable host socket of a machine: null, the first machine; else an extra's `mc_` id. */
+  private hostOf(machine: string | null): WebSocket | undefined {
+    return this.ctx.getWebSockets().find((socket) => socket.readyState === WebSocket.OPEN && standing(socket) === "usable" && this.machineOf(socket) === machine);
+  }
+
+  /** The usable host sockets of the extra machines (work 224). */
+  private extraHosts(): WebSocket[] {
+    return this.ctx.getWebSockets().filter((socket) => socket.readyState === WebSocket.OPEN && standing(socket) === "usable" && this.machineOf(socket) !== null);
+  }
+
+  /** Where a frame goes (work 224): its session's machine; the organization's people and credentials to every machine; else the first. */
+  private frameMachine(command: CalvinGatewayToHost): string | null | "every" {
+    if (command.t === "people" || command.t === "credentials" || command.t === "refresh-clones" || command.t === "revoked") return "every";
+    const c = command as { sessionId?: unknown; sessionKey?: unknown; session?: { key?: unknown }; access?: { sessionId?: unknown } };
+    const id = typeof c.sessionId === "string" ? c.sessionId : typeof c.access?.sessionId === "string" ? c.access.sessionId : undefined;
+    const key = typeof c.sessionKey === "string" ? c.sessionKey : typeof c.session?.key === "string" ? c.session.key : undefined;
+    if (id === undefined && key === undefined) return null;
+    const row = id !== undefined
+      ? [...this.ctx.storage.sql.exec<{ m: string | null }>("SELECT host_machine AS m FROM sessions WHERE session_id = ?", id)][0]
+      : [...this.ctx.storage.sql.exec<{ m: string | null }>("SELECT host_machine AS m FROM sessions WHERE runner_key = ?", key!)][0];
+    return row?.m ?? null;
   }
 
   private send(command: CalvinGatewayToHost): boolean {
-    const socket = this.socket();
+    const machine = this.frameMachine(command);
+    if (machine !== "every") return this.sendTo(this.hostOf(machine), command);
+    const sent = this.sendTo(this.socket(), command);
+    for (const socket of this.extraHosts()) this.sendTo(socket, command);
+    return sent;
+  }
+
+  private sendTo(socket: WebSocket | undefined, command: CalvinGatewayToHost): boolean {
     if (!socket) return false;
     // At 9 the welcome comes first: what is sent before it would be read by a host that does not know yet it is taken.
     if (socketProtocol(socket) >= SESSION_PROTOCOL && !welcomed(socket)) return false;
