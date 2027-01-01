@@ -118,7 +118,7 @@ const failed = (script: string, e: unknown, seconds: number, ranOut = false) => 
 
 export function sandboxScripts(d: ScriptsDeps) {
   const bin = (script: string) => {
-    if (!/^ws-[a-z]+\.sh$/.test(script)) throw new Error(`not a workspace script: ${script}`);
+    if (!/^ws-[a-z-]+\.sh$/.test(script)) throw new Error(`not a workspace script: ${script}`);
     return path.join(d.root, 'bin', script);
   };
 
