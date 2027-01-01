@@ -100,8 +100,8 @@ export class ComputerRuntimeBilling {
   }
 
   /** Every working session stops being billed: the host is gone or starting over. */
-  closeAll(reason: RuntimeCloseReason, at: number): void {
-    for (const row of this.openRows()) this.close(row.key, reason, at);
+  closeAll(reason: RuntimeCloseReason, at: number, only?: (key: string) => boolean): void {
+    for (const row of this.openRows()) if (!only || only(row.key)) this.close(row.key, reason, at);
   }
 
   /** Closes and bills every piece that has run CHECKPOINT_MS, and starts the next one where it ended. */

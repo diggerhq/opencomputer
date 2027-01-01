@@ -74,6 +74,12 @@ export function isExtraMachine(id: string): boolean {
   return /^mc_[0-9a-hjkmnp-tv-z]{16}$/.test(id);
 }
 
+/**
+ * Work 224: the header an extra machine's Computer sets when it hands its host's WebSocket to the organization's
+ * main Computer, naming the machine. Never taken from outside: the host route removes it from every request.
+ */
+export const EXTRA_MACHINE_HEADER = "x-oc-extra-machine";
+
 /** What the `organization` tag of a computer's resources says for this id. */
 export function ownerTag(organizationId: string): string {
   return isPoolId(organizationId) ? POOL_TAG : organizationId;

@@ -43,6 +43,33 @@ async function extra(org: string) {
   return { machine, stub, published, forHost };
 }
 
+/** The organization's main Computer, its other actors stood in for. */
+async function mainOf(org: string): Promise<Stub> {
+  const stub = computers().getByName(org);
+  await stub.changed("org").catch(() => undefined);
+  await inside(stub, (instance) => {
+    instance.actors.org = () => ({
+      forHost: async () => ({ sessions: [], admins: [], knowledge: null }),
+      acceptMachine: async () => ({ accepted: true }),
+    });
+    instance.actors.slack = () => ({ forHost: async () => ({ people: [], slack: null }), import: async () => undefined, billing: async () => "shown" });
+  });
+  return stub;
+}
+
+/** A host dialing as `machine` through the edge, and saying hello. */
+async function connect(machine: string, headers: Record<string, string> = {}) {
+  const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${machine}`, { headers: { ...headers, upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, machine)}` } });
+  const socket = upgraded.webSocket!;
+  socket.accept();
+  const frames: any[] = [];
+  const state = { socket, frames, closed: false, next: (t: string) => until(() => frames.find((f) => f.t === t), (f) => f !== undefined, t) };
+  socket.addEventListener("message", (event) => void frames.push(JSON.parse(String(event.data))));
+  socket.addEventListener("close", () => void (state.closed = true));
+  socket.send(JSON.stringify({ t: "hello", protocol: 9, hostId: machine, version: "test", sessions: [], features: [] }));
+  return state;
+}
+
 describe("an extra machine's Computer (work 224)", () => {
   it("mints `mc_` ids that only extra machines have", () => {
     const id = mintId("mc");
@@ -65,26 +92,70 @@ describe("an extra machine's Computer (work 224)", () => {
     await expect(inside(computers().getByName("org-extra-first"), (instance) => instance.bindMachine("org-extra-first"))).rejects.toThrow();
   });
 
-  it("takes its own host, under its own id, and tells it the organization", async () => {
+  it("checks its own host, and hands it to the organization's main Computer, which welcomes it with the organization", async () => {
     const org = "org-extra-2";
-    const { machine, stub, forHost } = await extra(org);
+    const { machine, stub } = await extra(org);
+    const main = await mainOf(org);
     // The organization's token names another machine's host: this Computer's socket is not its.
     const refused = await stub.fetch(`${ORIGIN}/host?organizationId=${org}`, { headers: { upgrade: "websocket" } });
     expect(refused.status).toBe(403);
 
-    const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${machine}`, { headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, machine)}` } });
-    const socket = upgraded.webSocket!;
-    socket.accept();
-    const frames: any[] = [];
-    socket.addEventListener("message", (event) => void frames.push(JSON.parse(String(event.data))));
-    socket.send(JSON.stringify({ t: "hello", protocol: 9, hostId: machine, version: "test", sessions: [], features: [] }));
-    const [welcome] = await until(() => frames.filter((f) => f.t === "welcome"), (all) => all.length > 0, "welcome");
+    const host = await connect(machine);
+    const welcome = await host.next("welcome");
     expect(welcome.org).toBe(org);
-    expect(await inside(stub, (instance) => instance.accountId())).toBe(org);
-    // What Org holds for a host, it is asked for by machine.
-    await until(() => forHost, (all) => all.length > 0, "forHost");
-    expect(new Set(forHost)).toEqual(new Set([machine]));
-    socket.close();
+    // The first machine's tunnel is not an extra's.
+    expect(welcome.preview).toBeUndefined();
+    // The socket is held by the main Computer, tagged with the machine.
+    expect(await inside(main, (instance) => instance.ctx.getWebSockets().map((ws: WebSocket) => instance.machineOf(ws)))).toEqual([machine]);
+    expect(await inside(stub, (instance) => instance.ctx.getWebSockets().length)).toBe(0);
+    host.socket.close();
+  });
+
+  it("refuses the machine header from outside: the edge strips it, and the main Computer takes only an `mc_` id", async () => {
+    const org = "org-extra-5";
+    const main = await mainOf(org);
+    const forged = await main.fetch(`${ORIGIN}/host?organizationId=${org}`, { headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, org)}`, "x-oc-extra-machine": "org-other" } });
+    expect(forged.status).toBe(403);
+    const host = await connect(org, { "x-oc-extra-machine": mintId("mc") });
+    await host.next("welcome");
+    expect(await inside(main, (instance) => instance.ctx.getWebSockets().map((ws: WebSocket) => instance.machineOf(ws)))).toEqual([null]);
+    host.socket.close();
+  });
+
+  it("sends each session's frames to its machine's host, and the organization's to every host", async () => {
+    const org = "org-extra-4";
+    const { machine } = await extra(org);
+    const main = await mainOf(org);
+    const first = await connect(org);
+    await first.next("welcome");
+    const other = await connect(machine);
+    await other.next("welcome");
+    await inside(main, (instance) => {
+      const row = "INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, created_at, updated_at, host_machine) VALUES (?, ?, 't', 'c', 'ts', 't', 0, 0, ?)";
+      instance.ctx.storage.sql.exec(row, "key-first", "cs_00000000000000f1", null);
+      instance.ctx.storage.sql.exec(row, "key-extra", "cs_00000000000000e1", machine);
+    });
+    first.frames.length = 0;
+    other.frames.length = 0;
+    await inside(main, (instance) => {
+      instance.send({ t: "connection-granted", sessionKey: "key-extra", service: "linear" });
+      instance.send({ t: "connection-granted", sessionKey: "key-first", service: "gmail" });
+      instance.send({ t: "people", people: [] });
+    });
+    await until(() => first.frames.length + other.frames.length, (n) => n >= 4, "frames");
+    expect(first.frames.map((f) => [f.t, f.sessionId])).toEqual([["connection-granted", "cs_00000000000000f1"], ["people", undefined]]);
+    expect(other.frames.map((f) => [f.t, f.sessionId])).toEqual([["connection-granted", "cs_00000000000000e1"], ["people", undefined]]);
+
+    // A second host of the same machine replaces the first; the first machine's host stays.
+    const again = await connect(machine);
+    await again.next("welcome");
+    await until(() => other.closed, (closed) => closed, "replaced");
+    expect(first.closed).toBe(false);
+    // The extra's host going leaves the first machine's standing.
+    again.socket.close();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await inside(main, (instance) => instance.hostOf(null) !== undefined)).toBe(true);
+    first.socket.close();
   });
 
   it("refuses a start for another machine", async () => {

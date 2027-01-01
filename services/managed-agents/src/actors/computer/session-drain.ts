@@ -185,6 +185,8 @@ const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id A
  */
 const COLUMNS: Array<[string, string]> = [
   ["session_id", "TEXT"],
+  // Work 224: the extra machine (`mc_…`) whose host runs the session; null: the organization's first machine.
+  ["host_machine", "TEXT"],
   ["origin_type", "TEXT NOT NULL DEFAULT 'slack'"],
   ["origin_client", "TEXT"],
   ["owner_user_id", "TEXT"],
@@ -1468,13 +1470,15 @@ export class ComputerSessionsApi {
   }
 
   /** The runners a host has as it connects: known before its welcome, as input may follow that at once. Any other session has none. */
-  runnersAre(reports: CalvinSessionReport[]): void {
+  runnersAre(reports: CalvinSessionReport[], machine: string | null = null): void {
     const of = Object.fromEntries(reports.map((report) => [report.key, featuresOf(report)]));
+    // Only the sessions of the machine that said hello (work 224): another machine's runners are not in its list.
     this.deps.sql.exec(
       `WITH said AS (SELECT key, value FROM json_each(?))
        UPDATE sessions SET runner_features = (SELECT value FROM said WHERE key = runner_key)
-       WHERE runner_features IS NOT (SELECT value FROM said WHERE key = runner_key)`,
+       WHERE runner_features IS NOT (SELECT value FROM said WHERE key = runner_key) AND host_machine IS ?`,
       JSON.stringify(of),
+      machine,
     );
   }
 
