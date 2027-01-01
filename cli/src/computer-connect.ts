@@ -42,9 +42,10 @@ export function normalizeConnectCode(value: string): string | undefined {
 export interface ModelConnectArgs {
   code: string;
   tokenStdin: boolean;
+  noBrowser: boolean;
 }
 
-/** Takes `--code` and `--token-stdin` out of `args`; leaves the rest. */
+/** Takes the connect code and provider flags out of `args`; leaves the rest. */
 export function takeModelConnectArgs(
   provider: ComputerConnectProvider,
   args: string[],
@@ -54,6 +55,9 @@ export function takeModelConnectArgs(
   const tokenStdin = take.flag("--token-stdin");
   if (tokenStdin && provider !== "claude")
     throw new Error("--token-stdin is only for `model connect claude`");
+  const noBrowser = take.flag("--no-browser");
+  if (noBrowser && provider !== "codex")
+    throw new Error("--no-browser is only for `model connect codex`");
   const code = rawCode === undefined ? undefined : normalizeConnectCode(rawCode);
   if (rawCode !== undefined && code === undefined)
     throw new CLIError(
@@ -69,7 +73,7 @@ export function takeModelConnectArgs(
     );
   if (args.length)
     throw new Error(`Unexpected argument: ${args[0]}`);
-  return { code, tokenStdin };
+  return { code, tokenStdin, noBrowser };
 }
 
 // ---------------------------------------------------------------------------

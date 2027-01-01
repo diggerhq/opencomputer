@@ -59,11 +59,11 @@ Usage:
   opencomputer connection fetch <service> <path> [--method <m>] [--data <body>] [--header 'Name: value'] [--alias <name>]
   opencomputer connection remove <alias|connection-id> [--service <name>]
   opencomputer model connect claude --code <code> [--token-stdin]
-  opencomputer model connect codex --code <code>
+  opencomputer model connect codex --code <code> [--no-browser]
       connects your Claude or ChatGPT plan to your organization's computer with the
       connect code from the dashboard (Computer → Agent); no login needed. claude runs
       \`claude setup-token\` (or reads its token from stdin with --token-stdin); codex
-      opens a ChatGPT sign-in in your browser
+      opens ChatGPT in your browser. Use --no-browser to print the sign-in URL instead.
   opencomputer computer memory clone [--directory <path>]
   opencomputer computer memory remote
       the organization's memory: what its computer sessions learned, one

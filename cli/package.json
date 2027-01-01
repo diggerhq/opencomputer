@@ -1,6 +1,6 @@
 {
   "name": "@opencomputer/cli",
-  "version": "0.7.24",
+  "version": "0.7.25",
   "description": "The OpenComputer CLI: sign in, connect accounts and models, and manage your organization's computer.",
   "type": "module",
   "bin": {

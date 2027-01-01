@@ -50,7 +50,11 @@ prints and sends it with the code. On macOS and Linux the TUI runs under
 asked. To supply the token yourself, pipe it in:
 `printf %s "$TOKEN" | npx -y @opencomputer/cli@latest model connect claude --code <code> --token-stdin`.
 
-`codex` opens a ChatGPT sign-in in your browser. Each connect is its own
+`codex` opens a ChatGPT sign-in in your browser. Add `--no-browser` to print
+the sign-in URL instead. Leave the command running and open the URL in any
+browser on the same computer.
+
+Each connect is its own
 sign-in; it never reads or reuses `~/.codex/auth.json`, so your own Codex CLI
 stays signed in.
 
