@@ -772,11 +772,13 @@ const docked = (i: Item, working: boolean): i is UserItem =>
 function dock(
   all: Item[],
   working: boolean,
+  read: Record<string, true> = {},
 ): { items: Item[]; waiting: UserItem[] } {
   const items: Item[] = []
   const waiting: UserItem[] = []
   for (const i of all) {
-    if (docked(i, working)) waiting.push(i)
+    if (docked(i, working) && !read[i.key]) waiting.push(i)
+    else if (i.kind === 'user' && read[i.key]) items.push({ ...i, state: undefined, behind: undefined })
     else items.push(i)
   }
   return { items, waiting }
@@ -1088,9 +1090,10 @@ function Transcript(props: {
   const aboveEarlier = crossed && (aboveLog?.hasEarlier ?? true)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
+  const readByAgent = useS((s) => s.readByAgent)
   const { items, waiting } = useMemo(
-    () => dock(convo.items, convo.working),
-    [convo.items, convo.working],
+    () => dock(convo.items, convo.working, readByAgent),
+    [convo.items, convo.working, readByAgent],
   )
   const ref = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
