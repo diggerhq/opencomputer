@@ -6,7 +6,7 @@ import { parse } from "../parse-json.js";
 import { closedOf } from "../bot-state.js";
 import { answerAsk } from "../asks.js";
 import { answerCause } from "../contract.js";
-import { answerNotice, answeredInConversation, closeNeed, needOfThread, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
+import { answerNotice, answeredFromBotCard, answeredInConversation, closeNeed, needOfThread, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { nameOfMember, readSession, type SessionRec } from "../records.js";
 import { conversationFree, conversationOf, isSelf, personKey } from "../conversations.js";
 import { RESUME } from "../schedule-need.js";
@@ -88,7 +88,7 @@ const needAnswer: MutationFn = (tx, p, args) => {
   // person's answer is their turn in their conversation with it, as everything they say to it is (`say`), and the
   // thread that asked is told what it was by the platform. Neither is refused, so the answer is never lost.
   if (p.kind !== "platform" && isSelf(s)) {
-    const said = say(tx, s, p, words, { need, choice: choice?.label ?? null });
+    const said = say(tx, s, p, answerText(choice, words), { need, choice: choice?.label ?? null });
     const who = nameOfMember(tx.sql, p.subject) ?? "A person";
     tx.accept(s.id, { id: turnId, kind: "turn", body: { input: answeredInConversation(need, who, answerText(choice, words)), ifBusy: "queue" }, cause: "platform:reply" });
     return applied({ turnId: said });
@@ -106,11 +106,10 @@ const needAnswer: MutationFn = (tx, p, args) => {
 function say(tx: Tx, s: SessionRec, p: Principal, input: string | null, about: { need: NeedRec; choice: string | null }): string {
   const id = crockfordId("tn", 12);
   if (p.kind !== "platform" && isSelf(s)) {
-    const lines = ["An answer to a need on the bot's own thread, given from its card and delivered here, to this person's conversation:", `The question: ${about.need.what}`];
-    if (about.choice !== null) lines.push(`The choice pressed: ${about.choice}`);
-    if (input !== null) lines.push(`What they typed: ${input}`);
-    // It answers this need and no other: one open in the conversation itself stays open (feed.ts).
-    conversationOf(tx, s, personKey(p.subject), { firstInput: lines.join("\n"), turnId: id, as: p, cause: answerCause(about.need.id) });
+    // Their message is their words alone, as they see it; what it answers is the platform's notice after it, which the
+    // transcript does not draw. It answers this need and no other: one open in the conversation itself stays open (feed.ts).
+    const { s: conv } = conversationOf(tx, s, personKey(p.subject), { firstInput: input ?? "", turnId: id, as: p, cause: answerCause(about.need.id) });
+    tx.accept(conv.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: answeredFromBotCard(about), ifBusy: "steer" }, cause: "platform:reply" });
     return id;
   }
   tx.accept(s.id, { id, kind: "turn", body: { input: input ?? "", ifBusy: "queue" } }, p.kind === "platform" ? undefined : p);

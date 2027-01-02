@@ -218,6 +218,15 @@ export function answerNotice({ need, choice }: CardAnswer, open: readonly NeedRe
   ]);
 }
 
+/** What a person's conversation with a bot hears after their answer to a need on the bot's own thread, which is their message before it. */
+export function answeredFromBotCard({ need, choice }: CardAnswer): string {
+  return notice([
+    "The person's message just before this answers a need raised on the bot's own thread, from its card; it came here, to their conversation with you:",
+    ...listed([need]),
+    choice !== null ? `They pressed the choice "${choice}"; any words after it in their message are theirs.` : "They replied in words.",
+  ]);
+}
+
 /** What a bot's own thread hears of a need it raised before it was one: the answer, which the person gave as their message in their conversation with it (design 028 4.1). */
 export function answeredInConversation(need: NeedRec, who: string, answer: string): string {
   return notice([`${who} answered this need from its card. Their answer is their message in their conversation with you, and it is this:`, ...listed([need]), answer]);
