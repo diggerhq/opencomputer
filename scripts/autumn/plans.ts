@@ -410,6 +410,7 @@ export const plans = [
 	}),
 	// $600 per always-on machine per month, on the plan's invoice (work 224).
 	plan({
+		internalId: "prod_3OJEUp646b7iPYY6nvHkJrIHPrJ",
 		planId: "always_on_machine",
 		name: "always_on_machine",
 		addOn: true,

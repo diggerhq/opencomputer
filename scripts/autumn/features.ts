@@ -96,6 +96,7 @@ export const features = [
 	// while awake, from prepaid credits. Tracked in micro-dollars (api-edge
 	// machine_usage.ts holds the $0.03 rate), so the rate changes without a push.
 	feature({
+		internalId: "fe_3OJEUnI3hMAmvPY8zsaobBWTqFC",
 		name: "Burst machine minutes (micro-dollars)",
 		type: "metered",
 		consumable: true,
@@ -105,6 +106,7 @@ export const features = [
 	// balance is how many the org pays for, set by the always_on_machine
 	// add-on's prepaid quantity.
 	feature({
+		internalId: "fe_3OJEUq32UaBiCKRZakP5qTEmQ3J",
 		name: "Always-on machines",
 		type: "metered",
 		consumable: false,
