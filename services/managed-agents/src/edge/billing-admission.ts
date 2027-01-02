@@ -62,6 +62,11 @@ export interface ManagedAgentBillingService {
    * machine spend under `capUsd`. Absent from billing services that predate extra machines: no machine wakes.
    */
   machinesAdmission?(orgID: string, capUsd: number): Promise<CiOverflowBillingAdmission>;
+  /**
+   * Work 224 step 5: sets the always-on machines the organization pays for ($600 each a month) to `count`, charging
+   * the card on file for more. `paid` is the count paid for after the call. Absent: none can be bought.
+   */
+  alwaysOnMachines?(orgID: string, count: number): Promise<{ ok: boolean; paid: number; reason?: string }>;
 }
 
 export interface AutonomousBillingEnv {

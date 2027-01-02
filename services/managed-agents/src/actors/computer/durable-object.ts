@@ -1139,7 +1139,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** Org's list of the organization's machines (work 224), for `machinesNow`. An Org that cannot say keeps the last list. */
   private async readMachines(): Promise<void> {
     try {
-      this.put("machines", JSON.stringify(await this.actors.org().machines()));
+      const list = await this.actors.org().machines();
+      this.put("machines", JSON.stringify(list));
+      // An always-on machine (step 5) is kept awake by machinesCheck: looked at now, unless a look is already due.
+      if (list.some((m) => m.kind === "alwaysOn")) await this.scheduleMachinesCheck(Date.now());
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.machines_read_failed", org: this.accountId(), message: errorText(error) }));
     }
@@ -3230,6 +3233,25 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
   }
 
+  /** machinesCheck at `at`, unless a nearer one is already due. */
+  private async scheduleMachinesCheck(at: number): Promise<void> {
+    const due = [...this.ctx.storage.sql.exec<{ at: number }>("SELECT at FROM alarms WHERE purpose = 'machines'")][0]?.at;
+    if (due === undefined || due > at) await this.schedule("machines", at);
+  }
+
+  /** An always-on machine whose host is not connected: woken, once per MACHINE_WAKE_DEBOUNCE_MS. Paid flat, so billing is not asked. */
+  private async keepAwake(machine: string): Promise<void> {
+    const key = `machineWanted:${machine}`;
+    if (Date.now() - Number(this.setting(key) ?? 0) < MACHINE_WAKE_DEBOUNCE_MS) return;
+    this.put(key, String(Date.now()));
+    try {
+      const woke = await this.actors.computer(machine).wakeMachine();
+      console.log(JSON.stringify({ level: "info", event: "computer.machine_waking", org: this.accountId(), machine, kind: "alwaysOn", woke }));
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.machine_wake_failed", org: this.accountId(), machine, message: errorText(error) }));
+    }
+  }
+
   /** Why billing refuses an extra machine's minutes now (no credits, cap reached, no billing to ask); undefined when it pays for them. */
   private async machinesRefused(): Promise<string | undefined> {
     const billing = this.env.OPENCOMPUTER_BILLING;
@@ -3266,8 +3288,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private async machinesCheck(): Promise<void> {
     if (this.extraMachine()) return;
     const hosts = this.extraHosts();
-    if (!hosts.length) return;
-    const listed = new Map((this.machinesNow() ?? []).map((m) => [m.id, m]));
+    const all = this.machinesNow() ?? [];
+    // Always-on machines (step 5) are paid flat monthly before Org counts them (http/api/settings-patch.ts): one whose
+    // host is not connected is woken, with no credits asked, and looked at again until it is.
+    const alwaysOn = all.filter((m) => m.kind === "alwaysOn" && m.id !== null);
+    for (const m of alwaysOn) if (!m.awake) this.ctx.waitUntil(this.keepAwake(m.id!));
+    if (!hosts.length && !alwaysOn.length) return;
+    const listed = new Map(all.map((m) => [m.id, m]));
     const now = Date.now();
     let refused: string | undefined | null = null;
     let next = now + MACHINES_CHECK_MS;
@@ -3545,8 +3572,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.sendOn(ws, welcome);
     this.markWelcomed(ws);
     // Its sleep is looked at from now on (machinesCheck); a nearer look already due stays.
-    const due = [...this.ctx.storage.sql.exec<{ at: number }>("SELECT at FROM alarms WHERE purpose = 'machines'")][0]?.at;
-    if (due === undefined || due > Date.now() + MACHINES_CHECK_MS) await this.schedule("machines", Date.now() + MACHINES_CHECK_MS);
+    await this.scheduleMachinesCheck(Date.now() + MACHINES_CHECK_MS);
     this.api.onHello(event.journals, hostFeatures(ws).includes("journal-retired") ? (frame) => this.hostOf(machine) === ws && this.sendOn(ws, frame) : undefined);
     if (!(await this.hostStartsOver(ws, event.sessions ?? [], machine))) return;
     await this.access.models.helloed((event.sessions ?? []).map((report) => report.key)).catch((error) =>

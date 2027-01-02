@@ -26,6 +26,8 @@ export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } f
 export { areFeedTypes } from "./bot-feed.js";
 export { conversationId, isClientKey, personKey, slackKey } from "./conversations.js";
 export { isMember } from "./who-may.js";
+/** What admins may set for extra machines, checked before billing is asked (work 224, http/api/settings-patch.ts). */
+export { checkMachinesPatch } from "./machines.js";
 
 /** The mutation table: the API's `/work` routes match it (org/mutations/table.ts, which the SDK copies). */
 export { EDGE_MUTATIONS, matchMutation, type MutationArgs, type MutationName, type MutationValues } from "./mutations/table.js";
