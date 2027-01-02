@@ -12,6 +12,14 @@ Override it only with `--api-url` or `OPENCOMPUTER_API_URL`. All commands
 accept `--json`; mutations accept `--idempotency-key <stable-retry-key>`.
 Run `opencomputer --help` for every command.
 
+## Shell completions
+
+```bash
+opencomputer completion zsh  > "${fpath[1]}/_opencomputer"
+opencomputer completion bash > ~/.local/share/bash-completion/completions/opencomputer
+opencomputer completion fish > ~/.config/fish/completions/opencomputer.fish
+```
+
 ## Connected accounts
 
 Connect Google (Gmail, Calendar, Drive, Sheets) and Linear accounts, then grant

@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 
 import { runCommand, type GlobalOptions } from "./commands.js";
+import { runCompletion } from "./completion.js";
 import { structuredError } from "./errors.js";
 
 const VERSION = String(
@@ -83,6 +84,8 @@ Usage:
       the organization's API keys members without their own subscription run on:
       anthropic for Claude Code threads, openai for Codex threads. Admins only;
       the key is read hidden (or piped with --value-stdin) and only its last four is shown
+  opencomputer completion bash|zsh|fish
+      print a shell completion script; no API key needed
 
 Global options:
   --api-url <url>   OpenComputer API (default: https://app.opencomputer.dev)
@@ -100,6 +103,12 @@ async function main(): Promise<void> {
     process.stdout.write(`${VERSION}\n`);
     return;
   }
+  // Offline: no API client, no key. `completion --help` is this command's
+  // usage, not the full CLI help.
+  if (args[0] === "completion") {
+    runCompletion(args.slice(1));
+    return;
+  }
   if (!args.length || takeFlag(args, "--help")) {
     help();
     return;
@@ -113,6 +122,10 @@ async function main(): Promise<void> {
   const command = args.shift();
   if (!command) {
     help();
+    return;
+  }
+  if (command === "completion") {
+    runCompletion(args);
     return;
   }
   await runCommand(command, args, globals);
