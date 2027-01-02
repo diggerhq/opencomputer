@@ -110,3 +110,39 @@ export function daysUnpaid(haltedAt: number, now: number): number {
 export function unpaidWarning(origin: string): string {
   return `:warning: Your organization's computer has been paused for 6 days because billing stopped it. Tomorrow it shuts down; your threads stay and pick up where they left off on a fresh computer once billing is sorted at ${origin}/billing.`;
 }
+
+// Extra machines (work 224, design 036). An always-on machine never sleeps.
+// A burst machine sleeps after 15 idle minutes, and at once (between turns)
+// once the money to keep it awake is refused. Before it sleeps its host puts
+// every thread in the thread mirror (`capture`); a machine whose capture failed
+// never sleeps, since its disk may hold the only copy of a thread. Sleep is a
+// park: the VM goes, the disks stay a day.
+
+export const BURST_IDLE_MS = 15 * 60_000;
+/** How long after a failed or unanswered capture to try again. */
+export const CAPTURE_RETRY_MS = 15 * 60_000;
+
+export interface ExtraParkingInput {
+  /** The machine's kind in the organization's list (machines.ts): `unused` is a machine past the counts, asleep for good once idle. */
+  kind: "alwaysOn" | "burst" | "unused";
+  state: string;
+  hostConnected: boolean;
+  busySessions: number;
+  lastActivityAt: number;
+  now: number;
+  /** Billing refuses the minutes (no credits, cap reached). */
+  refused?: boolean;
+}
+
+/** `capture`: ask the host to capture, and sleep on a clean answer. Otherwise when to look again (null: nothing until something changes). */
+export function extraParking(input: ExtraParkingInput): { capture: boolean; recheckAt: number | null } {
+  if (input.state !== "ready") return { capture: false, recheckAt: null };
+  if (input.kind === "alwaysOn") return { capture: false, recheckAt: input.now + BURST_IDLE_MS };
+  // Statuses are trusted only from a connected host, and only it can capture.
+  if (!input.hostConnected) return { capture: false, recheckAt: input.now + BURST_IDLE_MS };
+  if (input.busySessions > 0) return { capture: false, recheckAt: input.now + (input.refused ? TRIAL_RECHECK_MS : BURST_IDLE_MS) };
+  if (input.refused || input.kind === "unused") return { capture: true, recheckAt: null };
+  const idleUntil = input.lastActivityAt + BURST_IDLE_MS;
+  if (input.now >= idleUntil) return { capture: true, recheckAt: null };
+  return { capture: false, recheckAt: idleUntil };
+}

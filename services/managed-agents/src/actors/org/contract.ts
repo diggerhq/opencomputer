@@ -618,6 +618,7 @@ export interface OrgRpc {
   ciSettings(): Promise<OrgCiSettings>;
   /** Work 224: every machine of the organization, the first one first. */
   machines(): Promise<OrgMachine[]>;
+  machinesSettings(): Promise<OrgMachinesSettings>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */
   isAdmin(member: string): Promise<boolean>;
   repository(p: Principal): Promise<Repository | null>;

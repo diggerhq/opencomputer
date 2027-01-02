@@ -80,7 +80,7 @@ import { type Sql, sqlOf } from "../../durable/sql.js";
 import { turnIdFor } from "../../ids/slack-ids.js";
 import { surfaceIdFor } from "../../ids/surface-ids.js";
 import { claimThreadWriter } from "../thread-writer/contract.js";
-import { liveOf, logOf, orgOf, slackOf, threadWriterOf } from "../addresses.js";
+import { computerOf, liveOf, logOf, orgOf, slackOf, threadWriterOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
 import type { GitHubTokenMint, MintedRepository } from "../../protocol.js";
@@ -141,7 +141,7 @@ import {
 } from "../../edge/automation-repository.js";
 import { memoryRepositoryCredential, threadMirrorCredential } from "../../edge/memory-repository.js";
 import { codeStorageConfigurationFromEnv } from "../../edge/template-service.js";
-import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
+import { CAPTURE_RETRY_MS, daysUnpaid, extraParking, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { EXTRA_MACHINE_HEADER, POOL_OBJECT, isExtraMachine, isPoolId } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
@@ -355,7 +355,7 @@ const DEFINITION_RECHECK_MS = 60_000;
 /** What an agent may do, reading only: `workflows` has no such level. */
 const READ_GITHUB_PERMISSIONS: typeof AGENT_GITHUB_PERMISSIONS = Object.fromEntries(Object.keys(AGENT_GITHUB_PERMISSIONS).filter((name) => name !== "workflows").map((name) => [name, "read" as const]));
 
-type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback" | "org-codex";
+type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback" | "org-codex" | "machines";
 
 /** How soon a refused `Org.acceptMachine` is tried again. */
 const MACHINE_RETRY_MS = 30_000;
@@ -382,6 +382,13 @@ const MODEL_KEY_PROVISION_INTERVAL_MS = 10 * 60_000;
 export const ASSIGN_ACK_MS = 3 * 60_000;
 /** How long after a token GitHub did not end it is asked again. */
 const REVOKE_AGAIN_MS = 60_000;
+/** Work 224: one wake asked per machine in this long; the wake itself takes about 20 seconds. */
+const MACHINE_WAKE_DEBOUNCE_MS = 2 * 60_000;
+/** How often the first machine looks at its extras' hosts for one to put to sleep. */
+const MACHINES_CHECK_MS = 5 * 60_000;
+/** How long an unanswered `capture` is waited for before it is asked again. */
+const CAPTURE_WAIT_MS = 10 * 60_000;
+
 /** How often an organization's object reminds the pool to look at itself. */
 const POOL_KICK_INTERVAL_MS = 5 * 60_000;
 
@@ -396,6 +403,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     slack: () => slackOf(this.env, this.accountId()),
     live: () => liveOf(this.env, this.accountId()),
     threadWriter: (id: string) => threadWriterOf(this.env, id),
+    /** Another of the organization's machines' Computer (work 224), by its `mc_` id. */
+    computer: (machine: string) => computerOf(this.env, machine),
   };
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
@@ -775,7 +784,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       closeHost: (code, reason) => this.socket()?.close(code, reason),
       wake: () => this.wakeForApi(),
       machines: () => this.machinesNow(),
-      wantMachine: (machine) => console.log(JSON.stringify({ level: "info", event: "computer.machine_wanted", org: this.accountId(), machine })),
+      wantMachine: (machine) => this.ctx.waitUntil(this.wantMachine(machine)),
       computerStatus: () => this.apiComputerStatus(),
       subscriptionOf: async (member) => {
         const user = this.userOf(member);
@@ -1382,6 +1391,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       dial: () => this.dialCheck(),
       fallback: () => this.fallbackRecovered(),
       "org-codex": () => this.access.orgCodex?.expire(),
+      machines: () => this.machinesCheck(),
     };
     // Periodic, idempotent and unordered against the queue: run after it, off the alarm's path.
     const apart: Partial<Record<AlarmPurpose, () => unknown>> = { billing: () => this.billingTick(), size: () => this.reconcileSize() };
@@ -1681,6 +1691,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   private async idleCheck(): Promise<void> {
+    // An extra machine (work 224) sleeps only when the first machine's Computer, which holds its host, has had every
+    // thread on it captured (machinesCheck): never on its own clock, which cannot see its sessions or its host.
+    if (this.extraMachine()) return;
     const row = this.lifecycle.row();
     // Self-managed VMs (work 105) never park: the operator stops and starts them.
     if (!row || selfManagedVms(this.env)) return;
@@ -3106,6 +3119,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       // Work 168: oc-ci's answer to a `ci-*` request (ci-link.ts).
       case "ci-result":
         return this.ci.answered(event);
+      // Work 224: an extra machine's host answered `capture`.
+      case "captured":
+        return this.captured(ws, event);
       // Work 077: the model proxy's answers and reports, relayed by the host.
       case "probed":
         return this.access.models.probed(event.id, event.result, event.error);
@@ -3181,6 +3197,132 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (this.ctx.getWebSockets().some((socket) => socket !== ws && socket.readyState === WebSocket.OPEN && this.machineOf(socket) === machine)) return;
     this.billing.closeAll("host_disconnected", Date.now(), (key) => this.hostMachineOfKey(key) === machine);
     await this.scheduleBilling();
+  }
+
+  // ------------------------------------------------------------------ extra machines wake and sleep (work 224)
+
+  /**
+   * Placement wants a sleeping burst machine (spread.ts `wake`). It wakes only when billing says the organization's
+   * prepaid credits pay for its minutes under the month's cap: with no billing to ask, or no credits, it stays asleep
+   * and the thread waits for a machine that is up. Asked once per machine in MACHINE_WAKE_DEBOUNCE_MS.
+   */
+  private async wantMachine(machine: string): Promise<void> {
+    const org = this.accountId();
+    const key = `machineWanted:${machine}`;
+    if (Date.now() - Number(this.setting(key) ?? 0) < MACHINE_WAKE_DEBOUNCE_MS) return;
+    this.put(key, String(Date.now()));
+    try {
+      const refused = await this.machinesRefused();
+      if (refused) {
+        console.log(JSON.stringify({ level: "info", event: "computer.machine_refused", org, machine, reason: refused }));
+        return;
+      }
+      const woke = await this.actors.computer(machine).wakeMachine();
+      console.log(JSON.stringify({ level: "info", event: "computer.machine_waking", org, machine, woke }));
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.machine_wake_failed", org, machine, message: errorText(error) }));
+    }
+  }
+
+  /** Why billing refuses an extra machine's minutes now (no credits, cap reached, no billing to ask); undefined when it pays for them. */
+  private async machinesRefused(): Promise<string | undefined> {
+    const billing = this.env.OPENCOMPUTER_BILLING;
+    if (!billing?.machinesAdmission) return "billing_unavailable";
+    try {
+      const { capUsd } = await this.actors.org().machinesSettings();
+      const admission = await billing.machinesAdmission(this.accountId(), capUsd);
+      return admission.allowed ? undefined : (admission.reason ?? "refused");
+    } catch (error) {
+      return `billing_error: ${errorText(error)}`;
+    }
+  }
+
+  /** Extra machine only: its VM is made, or woken from its disks. */
+  async wakeMachine(): Promise<boolean> {
+    if (!this.extraMachine()) throw new Error("not an extra machine");
+    const state = this.lifecycle.row()?.state;
+    if (state && state !== "parked" && state !== "parking" && state !== "deleted" && state !== "failed") return true;
+    const reply = await this.ensureComputer(this.accountId());
+    return reply.status < 400;
+  }
+
+  /** Extra machine only: parks a ready VM (the first machine's Computer asks once its host captured every thread). */
+  async sleepMachine(): Promise<boolean> {
+    if (!this.extraMachine()) throw new Error("not an extra machine");
+    return this.lifecycle.park();
+  }
+
+  /**
+   * The first machine's look at its extras' hosts, every few minutes while any is connected: a burst machine idle
+   * 15 minutes, or any machine billing no longer pays for once its turns end, is asked to capture (extraParking).
+   * Only a host that advertises `capture` is asked; one that does not never sleeps.
+   */
+  private async machinesCheck(): Promise<void> {
+    if (this.extraMachine()) return;
+    const hosts = this.extraHosts();
+    if (!hosts.length) return;
+    const listed = new Map((this.machinesNow() ?? []).map((m) => [m.id, m]));
+    const now = Date.now();
+    let refused: string | undefined | null = null;
+    let next = now + MACHINES_CHECK_MS;
+    for (const ws of hosts) {
+      const machine = this.machineOf(ws)!;
+      const m = listed.get(machine);
+      const kind = m?.kind === "alwaysOn" || m?.kind === "burst" ? m.kind : "unused";
+      if (kind !== "alwaysOn" && refused === null) refused = await this.machinesRefused();
+      const decision = extraParking({
+        kind,
+        state: "ready",
+        hostConnected: true,
+        busySessions: m?.busy ?? 0,
+        lastActivityAt: this.machineActivity(machine, ws),
+        now,
+        refused: refused !== null && refused !== undefined,
+      });
+      if (decision.recheckAt !== null) next = Math.min(next, Math.max(decision.recheckAt, now + 60_000));
+      if (!decision.capture) continue;
+      const asked = this.setting(`captureAsked:${machine}`);
+      if (asked && now - Number(asked.split(":")[0]) < CAPTURE_WAIT_MS) continue;
+      if (!hostFeatures(ws).includes("capture")) {
+        console.warn(JSON.stringify({ level: "warn", event: "computer.capture_unsupported", org: this.accountId(), machine }));
+        continue;
+      }
+      const id = `${now}:${crypto.randomUUID()}`;
+      this.put(`captureAsked:${machine}`, id);
+      console.log(JSON.stringify({ level: "info", event: "computer.capture_asked", org: this.accountId(), machine, kind, ...(refused ? { refused } : {}) }));
+      this.reply(ws, { t: "capture", id });
+    }
+    await this.schedule("machines", next);
+  }
+
+  /**
+   * A host's answer to `capture`. Every thread captured and the machine still idle: it sleeps. Anything not captured:
+   * it stays awake (its disk may hold the only copy of a thread) and is asked again in CAPTURE_RETRY_MS.
+   */
+  private async captured(ws: WebSocket, event: Extract<CalvinHostToGateway, { t: "captured" }>): Promise<void> {
+    const machine = this.machineOf(ws);
+    if (machine === null) return;
+    const key = `captureAsked:${machine}`;
+    if (this.setting(key) !== event.id) return;
+    this.ctx.storage.sql.exec("DELETE FROM settings WHERE key = ?", key);
+    const org = this.accountId();
+    const not = Array.isArray(event.not) ? event.not.filter((n): n is string => typeof n === "string") : ["an answer this gateway does not read"];
+    if (not.length) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.capture_failed", org, machine, not: not.slice(0, 20) }));
+      this.put(key, `${Date.now() + CAPTURE_RETRY_MS - CAPTURE_WAIT_MS}:retry`);
+      return;
+    }
+    const busy = (this.machinesNow() ?? []).find((m) => m.id === machine)?.busy ?? 0;
+    if (busy > 0) return;
+    const slept = await this.actors.computer(machine).sleepMachine();
+    console.log(JSON.stringify({ level: "info", event: "computer.machine_sleeping", org, machine, slept }));
+  }
+
+  /** When an extra machine last did anything: its sessions' last change, or its host's connection (a machine just woken). */
+  private machineActivity(machine: string, ws: WebSocket): number {
+    const last = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MAX(updated_at) AS at FROM sessions WHERE host_machine = ?", machine)][0]?.at ?? 0;
+    const connectedAt = (ws.deserializeAttachment() as HostAttachment | null)?.connectedAt ?? 0;
+    return Math.max(last, connectedAt);
   }
 
   /** The extra machine a session's runner is on (work 224), by its runner key; null: the first machine. */
@@ -3396,6 +3538,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.api.runnersAre(event.sessions ?? [], machine);
     this.sendOn(ws, welcome);
     this.markWelcomed(ws);
+    // Its sleep is looked at from now on (machinesCheck); a nearer look already due stays.
+    const due = [...this.ctx.storage.sql.exec<{ at: number }>("SELECT at FROM alarms WHERE purpose = 'machines'")][0]?.at;
+    if (due === undefined || due > Date.now() + MACHINES_CHECK_MS) await this.schedule("machines", Date.now() + MACHINES_CHECK_MS);
     this.api.onHello(event.journals, hostFeatures(ws).includes("journal-retired") ? (frame) => this.hostOf(machine) === ws && this.sendOn(ws, frame) : undefined);
     if (!(await this.hostStartsOver(ws, event.sessions ?? [], machine))) return;
     await this.access.models.helloed((event.sessions ?? []).map((report) => report.key)).catch((error) =>

@@ -205,6 +205,23 @@ export function sandboxHost(d: SandboxHostDeps) {
       pass();
       return setInterval(pass, Math.min(5 * 60_000, Math.max(1000, (d.sweepAgeMs ?? SWEEP_AGE_MS) / 2))).unref();
     },
+    /**
+     * Work 224: the machine is about to sleep, and a thread may resume on another. Every thread here is put in the
+     * thread mirror as it is now (snapshots.verify, the toolchain's too); `not` says why each one that is not is not.
+     * The gateway sleeps the machine only when `not` is empty.
+     */
+    async capture(): Promise<{ not: string[] }> {
+      const not: string[] = [];
+      for (const r of records.all()) {
+        // A runner still up between turns is captured as its last turn left it; the gateway asks only when none is busy.
+        const why = await (async () => {
+          const used = await artifacts.lastUsed(r);
+          return (await snapshots.verify(r, used)) ?? toolchains.verify(r);
+        })().catch((e) => `not verified: ${(e as Error)?.message ?? e}`);
+        if (why) not.push(`${r.key} (${r.person}): ${why}`);
+      }
+      return { not };
+    },
     /** Where a session's terminal and files are (api-host `sandbox`): from its record, never from what a runner said. */
     async place(spec: SessionSpec): Promise<SandboxPlace | undefined> {
       const r = records.find(spec);

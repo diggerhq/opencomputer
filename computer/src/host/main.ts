@@ -377,7 +377,7 @@ const link = gatewayLink({
   url: () => identity.gatewayUrl,
   token: () => identity.token,
   // `published-bots` only with containers: nothing else keeps a bot's session from what is a person's (start-session.ts).
-  hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover', 'typed-input', 'journal-retired', ...(sandbox ? ['published-bots'] : [])], hostId: identity.hostId, version: VERSION,
+  hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover', 'typed-input', 'journal-retired', ...(sandbox ? ['published-bots', 'capture'] : [])], hostId: identity.hostId, version: VERSION,
     sessions: [...runners.values()].flatMap((r) => (r.report ? [gatewayReport(r.report)] : [])), profiles: subs.profiles(), journals: api.journals() }),
   message: (m) => void onGateway(m).catch((e) => log.error('gateway message', m.t, e)),
   closed: (code) => (tokens.unlinked(), void updateOnClose(code, HOST_RUN)),
@@ -461,6 +461,12 @@ async function onGateway(m: GatewayToHost) {
         ? await call(r, { t: 'ask', method: 'delivery.drain', body: { generation: m.generation } }).then((x) => x as DrainState, (e) => unknown(e?.message ?? String(e)))
         : unknown('no runner');
       return toGateway({ t: 'delivery-drained', ...of, ...state });
+    }
+    case 'capture': {
+      // Work 224: before the machine sleeps. Without sandboxes no thread is mirrored, so none is said to be.
+      const { not } = sandbox ? await sandbox.capture().catch((e) => ({ not: [`capture failed: ${e?.message ?? e}`] })) : { not: ['this host keeps no thread mirror'] };
+      if (not.length) log.warn(`capture: ${not.length} thread(s) not in the thread mirror: ${not.join('; ')}`);
+      return toGateway({ t: 'captured', id: m.id, not });
     }
     case 'refresh-clones':
       // Someone is typing a new thread's first message: their clones are fetched now, not once it is sent.

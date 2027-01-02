@@ -100,6 +100,8 @@ export type CalvinGatewayToHost =
    * arrives at the organization's object.
    */
   | { t: "assign"; organizationId: string; hostToken: string; gatewayUrl: string }
+  /** Work 224: the machine is about to sleep; the host puts every thread in the thread mirror and answers `captured`. Only to a host with the `capture` feature. */
+  | { t: "capture"; id: string }
   | CalvinGatewayToHostV4
   | CalvinGatewayToHostV5
   | CalvinGatewayToHostCi;
@@ -119,6 +121,8 @@ export type CalvinHostToGateway =
       profiles?: ModelProfile[];
     }
   | { t: "session"; report: CalvinSessionReport }
+  /** Work 224: answers `capture`. `not`: each thread that is not in the thread mirror, and why; empty when all are. */
+  | { t: "captured"; id: string; not: string[] }
   | { t: "workspace"; status: unknown }
   /** `/data`'s size and free space, every 5 minutes (work 071): the disk grows near capacity (disk-growth.ts). */
   | { t: "disk"; totalBytes: number; freeBytes: number }
