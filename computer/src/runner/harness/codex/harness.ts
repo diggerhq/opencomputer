@@ -39,7 +39,7 @@ import {
 } from '../types.js';
 import type { PeerCheck } from '../../peer.js';
 import type { Naming } from '../title.js';
-import { type Wire, AppServer, TIMED_OUT } from './app-server.js';
+import { type AppServerExit, type Wire, AppServer, TIMED_OUT } from './app-server.js';
 import { codexHome, configToml, PROVIDER, spawnEnv, writeHome } from './config.js';
 import { codexPids, loopback } from './loopback.js';
 import { Mailbox } from './mailbox.js';
@@ -81,6 +81,8 @@ export interface CodexOptions {
   version: string;
   /** A request of ours failed: its method and code (telemetry). */
   rpcFailed?(method: string, code: number): void;
+  /** The app-server exited: how, and what it said last (telemetry). */
+  harnessExited?(e: AppServerExit): void;
   /** The loopback refused a peer, or was slow to attest one (telemetry). */
   peerChecked?(c: PeerCheck): void;
 }
@@ -213,6 +215,7 @@ export class CodexHarness implements Harness {
         this.exited(why);
       },
       onFailed: o.rpcFailed,
+      onExit: o.harnessExited,
     }));
     if (srv.pid) codexPids.add(srv.pid);
     const t1 = performance.now();

@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type Wire, AppServer, EXITED, RpcError } from './app-server.js';
+import { type AppServerExit, type Wire, AppServer, EXITED, RpcError } from './app-server.js';
 
 let dir: string;
 beforeEach(() => {
@@ -35,6 +35,7 @@ function server(body: string, onRequest: (m: string, p: Wire, id: Wire) => Promi
   const notes: [string, Wire][] = [];
   const failed: [string, number][] = [];
   let closed: string | undefined;
+  const exits: AppServerExit[] = [];
   const srv = new AppServer({
     bin: script(body),
     args: [],
@@ -44,8 +45,9 @@ function server(body: string, onRequest: (m: string, p: Wire, id: Wire) => Promi
     onRequest,
     onClose: (why) => (closed = why),
     onFailed: (m, c) => failed.push([m, c]),
+    onExit: (e) => exits.push(e),
   });
-  return { srv, notes, failed, closed: () => closed };
+  return { srv, notes, failed, exits, closed: () => closed };
 }
 
 describe('AppServer', () => {
@@ -99,6 +101,21 @@ describe('AppServer', () => {
     expect(failed.map(([m]) => m)).toEqual(['bad', 'die', 'after']);
     await vi.waitFor(() => expect(closed()).toBe('exit 2'));
     expect(srv.alive).toBe(false);
+  });
+
+  it('reports how the child went: its exit code, what it left unanswered and its last notification; a kill as stopping', async () => {
+    const { srv, exits, closed } = server(`function on(m) { send({ method: 'turn/started', params: {} }); setTimeout(() => process.exit(101), 10); }`);
+    await expect(srv.request('turn/start', {})).rejects.toMatchObject({ code: EXITED });
+    await vi.waitFor(() => expect(closed()).toBe('exit 101'));
+    expect(exits).toHaveLength(1);
+    expect(exits[0]).toMatchObject({ code: 101, stopping: false, pending: 1, lastMethod: 'turn/started' });
+    expect(exits[0].sinceLastMs).toBeGreaterThanOrEqual(0);
+    expect(exits[0].signal).toBeUndefined();
+
+    const k = server(`function on() {}`);
+    k.srv.kill();
+    await vi.waitFor(() => expect(k.closed()).toBe('SIGTERM'));
+    expect(k.exits).toEqual([{ signal: 'SIGTERM', stopping: true, pending: 0, lastMethod: undefined, sinceLastMs: undefined }]);
   });
 
   it("kill ends what the child spawned too: the signal goes to the child's process group", async () => {
