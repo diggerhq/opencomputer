@@ -57,6 +57,8 @@ interface Delivery {
 }
 
 const SEEN_TRACES = 500;
+/** A Codex JSON-RPC method as telemetry takes it: `turn/start` → `turn.start` (a `/` reads as a path and is refused). */
+const dotted = (method: string) => method.replaceAll('/', '.');
 const PART_EVENT = { names: 'names.resolved', intro: 'intro.posted', attachments: 'attachments.fetched', held: 'attachments.held' } as const;
 
 export class TurnEvents {
@@ -174,7 +176,21 @@ export class TurnEvents {
 
   /** A JSON-RPC request to the harness failed (Codex): which, and its code. */
   rpcFailed(method: string, code: number) {
-    this.t.emit('harness.rpc_failed', { ...(this.turn ? this.fields(this.turn) : {}), data: { method, error_code: code } });
+    this.t.emit('harness.rpc_failed', { ...(this.turn ? this.fields(this.turn) : {}), data: { method: dotted(method), error_code: code } });
+  }
+
+  /** Codex's app-server exited: its exit code or signal, whether we stopped it, and its last notification. */
+  harnessExited(e: { code?: number; signal?: string; other?: string; stopping: boolean; pending: number; lastMethod?: string; sinceLastMs?: number }) {
+    const data = {
+      ...(e.code !== undefined ? { exit_code: e.code } : {}),
+      ...(e.signal ? { signal: e.signal } : {}),
+      ...(e.other ? { other: e.other.startsWith('spawn failed') ? 'spawn_failed' : e.other } : {}),
+      stopping: e.stopping,
+      pending: e.pending,
+      ...(e.lastMethod ? { last_method: dotted(e.lastMethod) } : {}),
+      ...(e.sinceLastMs !== undefined ? { since_last_ms: e.sinceLastMs } : {}),
+    };
+    this.t.emit('harness.exited', { ...(this.turn ? this.fields(this.turn) : {}), data });
   }
 
   /** Codex's loopback refused a peer, or took over 5 ms to attest one (loopback.ts). */

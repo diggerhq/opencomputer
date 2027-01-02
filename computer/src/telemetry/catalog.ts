@@ -250,6 +250,10 @@ export const CATALOG = {
   'harness.started': runner('resume', 'mcp_servers', 'claimed', 'parked_ms', 'harness_version', 'spawn_ms', 'initialize_ms', 'thread_ms'),
   // A JSON-RPC request to the harness failed (Codex's app-server): its `method` and `error_code`, never the message.
   'harness.rpc_failed': runner('method', 'error_code'),
+  // Codex's app-server exited: `exit_code` or `signal` (`other`: spawn_failed, closed), `stopping` when we asked it to,
+  // `pending` our requests it left unanswered, `last_method` its last notification and `since_last_ms` before the exit.
+  // Methods are Codex's with `/` as `.` (turn.completed).
+  'harness.exited': runner('exit_code', 'signal', 'other', 'stopping', 'pending', 'last_method', 'since_last_ms'),
   // Codex's loopback (work 082) refused a peer (`ok` false, `code`: not_loopback, no_socket, no_cgroup, unreadable,
   // not_held), or took over 5 ms to attest one; `pids`/`fds` it read; `duration_ms` the check. Not every check: one per request.
   'harness.peer_check': runner('ok', 'code', 'pids', 'fds'),

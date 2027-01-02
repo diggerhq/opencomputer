@@ -65,8 +65,25 @@ export interface AppServerOptions {
   onClose(why: string): void;
   /** A request of ours failed (telemetry; never content). */
   onFailed?(method: string, code: number): void;
+  /** The child is gone (telemetry; never content): called once, just before `onClose`. */
+  onExit?(e: AppServerExit): void;
   /** A single line longer than this is a protocol failure (the child is killed). */
   maxLine?: number;
+}
+
+/** How the child went: its exit code or signal, whether we asked it to stop, and what it said last. */
+export interface AppServerExit {
+  code?: number;
+  signal?: string;
+  /** `spawn failed`, or `closed` when its pipes closed with no exit seen. */
+  other?: string;
+  /** `kill` asked it to stop. */
+  stopping: boolean;
+  /** Our requests it had not answered. */
+  pending: number;
+  /** Its last notification's method, and how long before the exit it came. */
+  lastMethod?: string;
+  sinceLastMs?: number;
 }
 
 const MAX_LINE = 64 * 1024 * 1024;
@@ -84,6 +101,9 @@ export class AppServer {
   private closed = false;
   private errTail = '';
   private stopping = false;
+  private exit?: Omit<AppServerExit, 'lastMethod' | 'sinceLastMs'>;
+  private lastMethod?: string;
+  private lastAt?: number;
   readonly pid?: number;
 
   constructor(private o: AppServerOptions) {
@@ -99,7 +119,7 @@ export class AppServer {
     this.child.stdout!.setEncoding('utf8').on('data', (c: string) => this.data(c));
     this.child.stderr!.setEncoding('utf8').on('data', (c: string) => this.stderr(c));
     this.child.stdin!.on('error', () => {}); // EPIPE after an exit: the exit handler reports it
-    this.child.on('exit', (code, signal) => this.exited(signal ?? `exit ${code}`));
+    this.child.on('exit', (code, signal) => this.exited(signal ?? `exit ${code}`, signal ? { signal } : { code: code ?? undefined }));
     // 'error' is a failed spawn only when there is no pid; after a spawn it is a failed kill or
     // signal, and the child's own exit (or `close`) still reports it.
     this.child.on('error', (e) =>
@@ -167,9 +187,10 @@ export class AppServer {
     return new RpcError(code, message, method);
   }
 
-  private exited(why: string) {
+  private exited(why: string, how: { code?: number; signal?: string; other?: string } = { other: why }) {
     if (this.gone) return;
     this.gone = why;
+    this.exit = { ...how, stopping: this.stopping, pending: this.pending.size };
     live.delete(this);
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
@@ -181,6 +202,12 @@ export class AppServer {
   private close() {
     if (this.closed) return;
     this.closed = true;
+    const exit = this.exit ?? { other: 'closed', stopping: this.stopping, pending: this.pending.size };
+    try {
+      this.o.onExit?.({ ...exit, lastMethod: this.lastMethod, sinceLastMs: this.lastAt === undefined ? undefined : Math.round(performance.now() - this.lastAt) });
+    } catch (e) {
+      log.error('codex: onExit', e);
+    }
     this.o.onClose(this.gone ?? 'closed');
   }
 
@@ -216,6 +243,7 @@ export class AppServer {
     if (typeof m !== 'object' || m === null) return void log.warn(`codex: not a message: ${line.slice(0, 200)}`);
     if (m.method !== undefined && m.id !== undefined) return this.serve(m.id, m.method, m.params);
     if (m.method !== undefined) {
+      (this.lastMethod = m.method), (this.lastAt = performance.now());
       try {
         this.o.onNotification(m.method, m.params);
       } catch (e) {

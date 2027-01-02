@@ -318,6 +318,7 @@ async function codexFor(b: Bound): Promise<HarnessKind | undefined> {
       defaults: [TIERS.codex.default, TIERS.claude.default],
       version: spec.version,
       rpcFailed: (method, code) => turns.rpcFailed(method, code),
+      harnessExited: (e) => turns.harnessExited(e),
       peerChecked: (c) => turns.peerChecked(c),
     },
     specView(b).storage.codex,
