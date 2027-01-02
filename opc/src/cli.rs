@@ -228,6 +228,8 @@ pub enum Command {
     Ls(LsArgs),
     /// Print a session's history and exit
     Log(LogArgs),
+    /// Print a session as Markdown and exit
+    Transcript(TranscriptArgs),
     /// Send a message and return when it is accepted
     Send(SendArgs),
     /// Wait for a session, a turn, or several
@@ -286,6 +288,7 @@ impl Command {
             Command::A(_) => "a",
             Command::Ls(_) => "ls",
             Command::Log(_) => "log",
+            Command::Transcript(_) => "transcript",
             Command::Send(_) => "send",
             Command::Wait(_) => "wait",
             Command::Watch(_) => "watch",
@@ -423,6 +426,17 @@ pub struct LogArgs {
     pub types: Vec<String>,
     #[command(flatten)]
     pub output: Output,
+}
+
+#[derive(Debug, Args)]
+pub struct TranscriptArgs {
+    #[arg(value_name = "ID")]
+    pub id: Option<String>,
+    #[command(flatten)]
+    pub session: SessionOpt,
+    /// Include tool calls and extra session metadata
+    #[arg(long)]
+    pub details: bool,
 }
 
 #[derive(Debug, Args)]
@@ -864,7 +878,7 @@ pub enum CompletionShell {
 
 /// Every command name, including aliases.
 pub const COMMANDS: &[&str] = &[
-    "new", "a", "attach", "ls", "list", "log", "send", "wait", "watch", "interrupt", "ask", "subagents", "rename", "archive", "unarchive",
+    "new", "a", "attach", "ls", "list", "log", "transcript", "send", "wait", "watch", "interrupt", "ask", "subagents", "rename", "archive", "unarchive",
     "open", "diff", "push", "pull", "shell", "login", "logout", "whoami", "doctor", "schema", "help", "completion",
 ];
 

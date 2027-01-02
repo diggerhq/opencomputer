@@ -478,6 +478,61 @@ fn log_json_events_validate() {
 }
 
 #[test]
+fn transcript_prints_markdown() {
+    let fake = Fake::start();
+    let o = run(&fake, &["-p", "--title", "handoff", "--output-format", "json", "reply hello there"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let sid = o.json()["sessionId"].as_str().unwrap().to_string();
+    let o = run(&fake, &["transcript", &sid]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.starts_with("# handoff\n"), "{}", o.stdout);
+    assert!(o.stdout.contains(&format!("Session: `{sid}`")), "{}", o.stdout);
+    assert!(o.stdout.contains("## User"), "{}", o.stdout);
+    assert!(o.stdout.contains("reply hello there"), "{}", o.stdout);
+    assert!(o.stdout.contains("## Computer"), "{}", o.stdout);
+    assert!(o.stdout.contains("hello there"), "{}", o.stdout);
+    assert!(!o.stdout.contains("<details>"), "{}", o.stdout);
+}
+
+#[test]
+fn transcript_details_includes_tool_calls() {
+    let fake = Fake::start();
+    let o = run(&fake, &["-p", "--output-format", "json", "tool"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let sid = o.json()["sessionId"].as_str().unwrap().to_string();
+    let plain = run(&fake, &["transcript", &sid]);
+    assert_eq!(plain.code, 0, "{}", plain.stderr);
+    assert!(plain.stdout.contains("tool done"), "{}", plain.stdout);
+    assert!(!plain.stdout.contains("<details>"), "{}", plain.stdout);
+    let det = run(&fake, &["transcript", &sid, "--details"]);
+    assert_eq!(det.code, 0, "{}", det.stderr);
+    assert!(det.stdout.contains("<details>"), "{}", det.stdout);
+    assert!(det.stdout.contains("<summary>echo hi</summary>"), "{}", det.stdout);
+    assert!(det.stdout.contains("echo hi"), "{}", det.stdout);
+    assert!(det.stdout.contains("tool done"), "{}", det.stdout);
+}
+
+#[test]
+fn transcript_dash_is_the_last_session() {
+    let fake = Fake::start();
+    let o = run(&fake, &["-p", "--output-format", "json", "reply from last"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let sid = o.json()["sessionId"].as_str().unwrap().to_string();
+    let o = run(&fake, &["transcript", "-"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.contains(&format!("Session: `{sid}`")), "{}", o.stdout);
+    assert!(o.stdout.contains("from last"), "{}", o.stdout);
+}
+
+#[test]
+fn transcript_unknown_session_is_a_usage_error() {
+    let fake = Fake::start();
+    let o = run(&fake, &["transcript", "cs_0000000000000000"]);
+    assert_eq!(o.code, 2, "{}", o.stderr);
+    assert!(o.stderr.contains("session_not_found") || o.stderr.contains("no session") || o.stderr.contains("cs_0000000000000000"), "{}", o.stderr);
+}
+
+#[test]
 fn rename_and_archive() {
     let fake = Fake::start();
     let sid = fake.seed_session(Seed::new("old"));
