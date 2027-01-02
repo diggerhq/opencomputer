@@ -310,7 +310,7 @@ export function defaultLabel(kind: OrgFallbackKind, position: number): string {
  */
 export function observedFallbackHealth(
   kind: OrgFallbackKind,
-  observed: { status?: number; headers?: Record<string, string> },
+  observed: { status?: number; headers?: Record<string, string>; body?: string },
   now: number,
   provider: OrgKeyProvider = "anthropic",
 ): { status: "limited"; until: number } | { status: "invalid" } | { status: "refresh" } | undefined {
@@ -319,7 +319,27 @@ export function observedFallbackHealth(
   if (observed.status !== 429) return undefined;
   const h = observed.headers ?? {};
   if (kind === "subscription" && !chatgpt && h["anthropic-ratelimit-unified-status"]?.trim().toLowerCase() !== "rejected") return undefined;
-  return { status: "limited", until: limitedUntil(h, now) };
+  const until = limitedUntil(h, now);
+  // ChatGPT names no reset in its headers: its body does (`error.resets_at`), often days away for a weekly limit.
+  const resets = chatgpt ? chatgptResetsAt(observed.body, now) : undefined;
+  return { status: "limited", until: resets !== undefined && resets > until ? resets : until };
+}
+
+/** When a ChatGPT usage limit resets, from the 429's body (`error.resets_at` in seconds, or `resets_in_seconds`). */
+function chatgptResetsAt(body: string | undefined, now: number): number | undefined {
+  let error: unknown;
+  try {
+    error = (JSON.parse(body ?? "") as { error?: unknown })?.error;
+  } catch {
+    return undefined; // not JSON, or cut short
+  }
+  if (!error || typeof error !== "object") return undefined;
+  const e = error as { resets_at?: unknown; resets_in_seconds?: unknown };
+  const at = Number(e.resets_at);
+  if (e.resets_at !== null && e.resets_at !== "" && Number.isFinite(at) && at * 1000 > now) return at * 1000;
+  const inS = Number(e.resets_in_seconds);
+  if (e.resets_in_seconds !== null && e.resets_in_seconds !== "" && Number.isFinite(inS) && inS > 0) return now + inS * 1000;
+  return undefined;
 }
 
 /** `retry-after` (seconds or a date), else the latest reset the rate-limit headers name, else a default. */

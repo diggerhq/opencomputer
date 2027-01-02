@@ -213,6 +213,17 @@ describe("observedFallbackHealth", () => {
     expect(observedFallbackHealth("subscription", { status: 401 }, NOW, "openai")).toEqual({ status: "refresh" });
     expect(observedFallbackHealth("subscription", { status: 429, headers: { "retry-after": "90" } }, NOW, "openai")).toEqual({ status: "limited", until: NOW + 90_000 });
     expect(observedFallbackHealth("subscription", { status: 429 }, NOW, "openai")).toEqual({ status: "limited", until: NOW + DEFAULT_FALLBACK_LIMIT_MS });
+    // Its body names when a usage limit resets (a weekly one, days away), later than any header says.
+    const weekly = NOW + 6 * 86_400_000;
+    const body = (error: object) => JSON.stringify({ type: "error", status: 429, error: { type: "usage_limit_reached", plan_type: "pro", ...error } });
+    expect(observedFallbackHealth("subscription", { status: 429, body: body({ resets_at: weekly / 1000 }) }, NOW, "openai")).toEqual({ status: "limited", until: weekly });
+    expect(observedFallbackHealth("subscription", { status: 429, headers: { "retry-after": "90" }, body: body({ resets_at: weekly / 1000 }) }, NOW, "openai")).toEqual({ status: "limited", until: weekly });
+    expect(observedFallbackHealth("subscription", { status: 429, body: body({ resets_in_seconds: 7200 }) }, NOW, "openai")).toEqual({ status: "limited", until: NOW + 7_200_000 });
+    // A reset already past, or a body cut short, falls back to the headers.
+    expect(observedFallbackHealth("subscription", { status: 429, body: body({ resets_at: NOW / 1000 - 60 }) }, NOW, "openai")).toEqual({ status: "limited", until: NOW + DEFAULT_FALLBACK_LIMIT_MS });
+    expect(observedFallbackHealth("subscription", { status: 429, body: body({ resets_at: weekly / 1000 }).slice(0, 40) }, NOW, "openai")).toEqual({ status: "limited", until: NOW + DEFAULT_FALLBACK_LIMIT_MS });
+    // An Anthropic key's body is not read.
+    expect(observedFallbackHealth("api_key", { status: 429, body: body({ resets_at: weekly / 1000 }) }, NOW)).toEqual({ status: "limited", until: NOW + DEFAULT_FALLBACK_LIMIT_MS });
     // An OpenAI key's 401 is still final.
     expect(observedFallbackHealth("api_key", { status: 401 }, NOW, "openai")).toEqual({ status: "invalid" });
   });
