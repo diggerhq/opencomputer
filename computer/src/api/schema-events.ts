@@ -142,7 +142,7 @@ export const EVENT_DATA = {
   }),
   'model.rate_limited': Schema.Struct({ model: NullString, retryAfterMs: Schema.NullOr(Count), attempt: Count }),
   'runtime.starting': Schema.Struct({ phase: open(['computer', 'agent']) }),
-  'runtime.connected': Schema.Struct({ warm: Schema.Boolean, resumed: Schema.Boolean, durationMs: Schema.NullOr(Count) }),
+  'runtime.connected': Schema.Struct({ warm: Schema.Boolean, resumed: Schema.Boolean, durationMs: Schema.NullOr(Count), machine: Schema.optionalKey(Count) }),
   'runtime.suspended': Schema.Struct({ reason: open(['idle', 'requested', 'lost']) }),
   'files.pushed': Schema.Struct({ path: Schema.String, files: Count, bytes: Count, replaced: Schema.Boolean }),
   'terminal.opened': Schema.Struct({ terminalId: Schema.String, command: NullString }),

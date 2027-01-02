@@ -105,6 +105,8 @@ export interface SessionSpec9 {
   harness?: Harness9;
   /** Selects a restricted session's tools. Absent: a thread like any other. */
   role?: SessionRole9;
+  /** Work 224: which of the organization's machines the runner is on, 1 the first. Absent: it has one machine. */
+  machine?: number;
 }
 
 /** How the live runner delivers, which a new spec does not change. It proves nothing about what is still on its way to Slack: that is `DrainState` (frames.ts). */

@@ -589,7 +589,16 @@ export class ComputerSessionsApi {
     // A bot's folder is its id's and no other, also for a thread that ran as a person's until the bot answered in it.
     const owner = { ...person, dir: row.bot ? person.dir : row.ownerDir ?? person.dir };
     const origin = common.kind === "thread" ? { type: "slack" } : { type: row.originType, ...(row.originClient ? { client: row.originClient } : {}) };
-    return { ...common, origin, owner };
+    const machine = this.machineNumber(row.sessionId);
+    return { ...common, origin, owner, ...(machine ? { machine } : {}) };
+  }
+
+  /** The number of the machine the session's runner is on (work 224), which its `runtime.connected` records; undefined with one machine. */
+  private machineNumber(sessionId: string): number | undefined {
+    const machines = this.deps.machines?.();
+    if (!machines) return undefined;
+    const at = [...this.deps.sql.exec<{ m: string | null }>("SELECT host_machine AS m FROM sessions WHERE session_id = ?", sessionId)][0]?.m ?? null;
+    return machines.find((m) => m.id === at)?.n;
   }
 
   // ---------------------------------------------------------------- operations
