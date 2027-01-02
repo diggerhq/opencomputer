@@ -30,6 +30,8 @@ export const FEATURES_9 = [
   'published-bots',
   /** Host only: can stop replaying an idle journal superseded by a new session on its thread. */
   'journal-retired',
+  /** Host only (work 224): answers `capture`. A machine whose host does not is never put to sleep. */
+  'capture',
 ] as const;
 
 // ---------------------------------------------------------------- people, secrets, tokens
@@ -324,11 +326,13 @@ export type UnchangedToHost =
   | { t: 'ci-status'; id: string }
   | { t: 'ci-drain'; id: string; cancel?: boolean }
   /** Whether CI is on here. */
-  | { t: 'ci-marker'; enabled: boolean };
+  | { t: 'ci-marker'; enabled: boolean }
+  /** Work 224: the machine is about to sleep. Put every thread here in the thread mirror; answered by one `captured` of this `id`. */
+  | { t: 'capture'; id: string };
 
 export const UNCHANGED_TO_HOST = [
   'previews', 'previewed', 'assign', 'refresh-clones', 'token', 'secret-asked', 'connection-asked', 'model-request',
-  'watch', 'block', 'journal-ack', 'journal-retired', 'epoch', 'access', 'revoked', 'ci-assign', 'ci-status', 'ci-drain', 'ci-marker',
+  'watch', 'block', 'journal-ack', 'journal-retired', 'epoch', 'access', 'revoked', 'ci-assign', 'ci-status', 'ci-drain', 'ci-marker', 'capture',
 ] as const satisfies ReadonlyArray<UnchangedToHost['t']>;
 
 export type GatewayToHost9 =
@@ -437,10 +441,12 @@ export type UnchangedToGateway =
   /** The latest of a session's running subagents, at most once a second. Never journaled. */
   | { t: 'subagent-progress'; sessionId: string; epoch: number; progress: Array<{ subagentId: string; activity: string | null; toolCalls: number; tokens: number }> }
   /** `code`: oc-ci's refusal (`full`, `duplicate`, `draining`, …), or `unavailable` when it is not reachable. */
-  | { t: 'ci-result'; id: string; ok: boolean; code?: string; error?: string; index?: number; status?: CiStatus9; drained?: boolean };
+  | { t: 'ci-result'; id: string; ok: boolean; code?: string; error?: string; index?: number; status?: CiStatus9; drained?: boolean }
+  /** Answers `capture`: `not`, why each thread that is not in the thread mirror as it is now is not; empty when all are. */
+  | { t: 'captured'; id: string; not: string[] };
 
 export const UNCHANGED_TO_GATEWAY = [
-  'workspace', 'disk', 'model-response', 'started', 'api-result', 'journal', 'subagent-progress', 'ci-result',
+  'workspace', 'disk', 'model-response', 'started', 'api-result', 'journal', 'subagent-progress', 'ci-result', 'captured',
 ] as const satisfies ReadonlyArray<UnchangedToGateway['t']>;
 
 export type HostToGateway9 =

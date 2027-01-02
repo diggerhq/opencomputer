@@ -58,7 +58,7 @@ async function mainOf(org: string): Promise<Stub> {
 }
 
 /** A host dialing as `machine` through the edge, and saying hello. */
-async function connect(machine: string, headers: Record<string, string> = {}) {
+async function connect(machine: string, headers: Record<string, string> = {}, features: string[] = []) {
   const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${machine}`, { headers: { ...headers, upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, machine)}` } });
   const socket = upgraded.webSocket!;
   socket.accept();
@@ -66,7 +66,7 @@ async function connect(machine: string, headers: Record<string, string> = {}) {
   const state = { socket, frames, closed: false, next: (t: string) => until(() => frames.find((f) => f.t === t), (f) => f !== undefined, t) };
   socket.addEventListener("message", (event) => void frames.push(JSON.parse(String(event.data))));
   socket.addEventListener("close", () => void (state.closed = true));
-  socket.send(JSON.stringify({ t: "hello", protocol: 9, hostId: machine, version: "test", sessions: [], features: [] }));
+  socket.send(JSON.stringify({ t: "hello", protocol: 9, hostId: machine, version: "test", sessions: [], features }));
   return state;
 }
 
@@ -199,6 +199,91 @@ describe("an extra machine's Computer (work 224)", () => {
     await until(() => other.frames, (f) => f.length > 0, "frame");
     expect(other.frames[0]).toMatchObject({ t: "connection-granted", sessionId: "cs_000000000000n002" });
     first.socket.close();
+    other.socket.close();
+  });
+
+  it("wakes a burst machine only when billing pays for it, and puts one to sleep only once its host captured every thread", async () => {
+    const org = "org-extra-7";
+    const { machine } = await extra(org);
+    const main = await mainOf(org);
+    const first = await connect(org);
+    await first.next("welcome");
+    const other = await connect(machine, {}, ["capture"]);
+    await other.next("welcome");
+    const woke: string[] = [];
+    const slept: string[] = [];
+    let admission = { allowed: false, reason: "insufficient_credits", spentUsd: 0 };
+    await inside(main, (instance) => {
+      instance.put("machines", JSON.stringify([
+        { id: org, n: 1, kind: "main", state: null },
+        { id: machine, n: 2, kind: "burst", state: null },
+      ]));
+      instance.actors.org = () => ({ forHost: async () => ({ sessions: [], admins: [], knowledge: null }), machinesSettings: async () => ({ alwaysOn: 0, burst: 2, capUsd: 50 }) });
+      instance.actors.computer = (m: string) => ({ wakeMachine: async () => (woke.push(m), true), sleepMachine: async () => (slept.push(m), true) });
+    });
+    // No billing to ask: no machine wakes.
+    await inside(main, (instance) => instance.wantMachine(machine));
+    expect(woke).toEqual([]);
+    const billing = { checkAdmission: async () => ({}), machinesAdmission: async () => admission };
+    await inside(main, (instance) => {
+      instance.env = { ...instance.env, OPENCOMPUTER_BILLING: billing };
+      instance.ctx.storage.sql.exec("DELETE FROM settings WHERE key LIKE 'machineWanted:%'");
+    });
+    // No credits: still none.
+    await inside(main, (instance) => instance.wantMachine(machine));
+    expect(woke).toEqual([]);
+    admission = { allowed: true, reason: null as unknown as string, spentUsd: 0 };
+    await inside(main, (instance) => instance.ctx.storage.sql.exec("DELETE FROM settings WHERE key LIKE 'machineWanted:%'"));
+    await inside(main, (instance) => instance.wantMachine(machine));
+    expect(woke).toEqual([machine]);
+    // Asked again within two minutes: one wake is enough.
+    await inside(main, (instance) => instance.wantMachine(machine));
+    expect(woke).toEqual([machine]);
+
+    // Just connected and paid for: it stays awake.
+    await inside(main, (instance) => instance.machinesCheck());
+    expect(other.frames.some((f) => f.t === "capture")).toBe(false);
+    // Billing refuses and nothing runs there: the host is asked to capture.
+    admission = { allowed: false, reason: "cap_reached", spentUsd: 50 };
+    await inside(main, (instance) => instance.machinesCheck());
+    const asked = await other.next("capture");
+    // A thread not captured: the machine stays awake, and is not asked again at once.
+    other.frames.length = 0;
+    other.socket.send(JSON.stringify({ t: "captured", id: asked.id, not: ["alice/t1: not pushed"] }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(slept).toEqual([]);
+    await inside(main, (instance) => instance.machinesCheck());
+    expect(other.frames.some((f) => f.t === "capture")).toBe(false);
+    // Asked later, every thread captured: it sleeps. A stale answer counts for nothing.
+    await inside(main, (instance) => instance.ctx.storage.sql.exec("DELETE FROM settings WHERE key LIKE 'captureAsked:%'"));
+    await inside(main, (instance) => instance.machinesCheck());
+    const again = await other.next("capture");
+    other.socket.send(JSON.stringify({ t: "captured", id: asked.id, not: [] }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(slept).toEqual([]);
+    other.socket.send(JSON.stringify({ t: "captured", id: again.id, not: [] }));
+    await until(() => slept, (s) => s.length > 0, "slept");
+    expect(slept).toEqual([machine]);
+    first.socket.close();
+    other.socket.close();
+  });
+
+  it("never puts to sleep a machine whose host cannot capture", async () => {
+    const org = "org-extra-8";
+    const { machine } = await extra(org);
+    const main = await mainOf(org);
+    const other = await connect(machine);
+    await other.next("welcome");
+    await inside(main, (instance) => {
+      instance.put("machines", JSON.stringify([
+        { id: org, n: 1, kind: "main", state: null },
+        { id: machine, n: 2, kind: "unused", state: null },
+      ]));
+      instance.actors.org = () => ({ forHost: async () => ({ sessions: [], admins: [], knowledge: null }), machinesSettings: async () => ({ alwaysOn: 0, burst: 0, capUsd: 50 }) });
+    });
+    await inside(main, (instance) => instance.machinesCheck());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(other.frames.some((f) => f.t === "capture")).toBe(false);
     other.socket.close();
   });
 

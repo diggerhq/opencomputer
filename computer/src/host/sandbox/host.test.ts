@@ -95,4 +95,8 @@ it("binds each bot's token socket to that bot's repositories on GitHub and a liv
   for (const dir of [ONE, TWO]) await housekeeping.keep!({ dir, gitName: '', gitEmail: '' }, new Set());
   expect(existsSync(path.join(state, `${records[1]!.id}.json`))).toBe(false);
   await vi.waitFor(() => expect(listening()).toEqual([true, false]));
+
+  // Work 224: before the machine sleeps every thread is verified as prune verifies it; these have no repository or
+  // history to lose, so each is captured once a snapshot newer than its last use is taken.
+  expect(await host.capture()).toEqual({ not: [] });
 });

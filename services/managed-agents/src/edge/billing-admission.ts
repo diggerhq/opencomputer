@@ -57,6 +57,11 @@ export interface ManagedAgentBillingService {
   ciOverflowAdmission?(orgID: string, capUsd: number): Promise<CiOverflowBillingAdmission>;
   /** This UTC month's CI overflow, for `/ci`. Absent from billing services that predate CI overflow. */
   ciOverflowUsage?(orgID: string): Promise<{ since: string; overflowMinutes: number; overflowCents: number }>;
+  /**
+   * Work 224: whether an extra machine may be awake, billed per minute from prepaid credits, with this month's
+   * machine spend under `capUsd`. Absent from billing services that predate extra machines: no machine wakes.
+   */
+  machinesAdmission?(orgID: string, capUsd: number): Promise<CiOverflowBillingAdmission>;
 }
 
 export interface AutonomousBillingEnv {
