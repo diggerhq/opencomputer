@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { cursor } from "../src/durable/cursor.js";
 import type { Actor } from "../src/api-objects/objects.js";
 import type { SessionLogDurableObject } from "../src/actors/session-log/durable-object.js";
+import { EPOCH_TAIL_MAX_BYTES } from "../src/actors/session-log/contract.js";
 import schema from "../../../computer/schema/session-api.v1.json" with { type: "json" };
 import { member, openLog } from "./session-log-kit.js";
 
@@ -292,6 +293,19 @@ describe("SessionLog recover", () => {
     expect(later!.tail.map((e) => e.seq)).toEqual([3, 4, 5]);
     expect((later!.tail[2]!.data as { big: string }).big).toHaveLength(9_000);
     expect(await log.stub.epochTail({ ...log.identity, organizationId: "org_other" })).toBeNull();
+  });
+
+  it("cuts the epoch tail at EPOCH_TAIL_MAX_BYTES of data, keeping lastSeq, like the count cap", async () => {
+    const log = await open();
+    const result = await log.stub.recover({ ...log.identity, epoch: 1, at: "2026-10-26T10:00:00.000Z" });
+    if (!result.ok) throw new Error("refused");
+    const first = result.ack + 1;
+    const big = "z".repeat(Math.floor(EPOCH_TAIL_MAX_BYTES / 3));
+    await log.stub.append(log.identity, 1, [0, 1, 2, 3].map((i) => log.ev(first + i, "x.y", null, { big })));
+    const tail = await log.stub.epochTail(log.identity);
+    expect(tail).toMatchObject({ epoch: 1, startSeq: result.tail.startSeq, lastSeq: first + 3 });
+    // The recovery's events and the first two big ones fit; the third would pass the cap.
+    expect(tail!.tail.map((e) => e.seq)).toEqual([...result.tail.tail.map((e) => e.seq), first, first + 1]);
   });
 });
 

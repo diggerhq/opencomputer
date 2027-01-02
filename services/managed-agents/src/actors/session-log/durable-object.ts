@@ -68,6 +68,7 @@ import {
   type AsksPage,
   type AsksQuery,
   EPOCH_TAIL_MAX,
+  EPOCH_TAIL_MAX_BYTES,
   type EpochTail,
   type EventsPage,
   type EventsQuery,
@@ -155,6 +156,8 @@ export const INLINE_DATA_BYTES = 8 * 1024;
 const SYNC_SPILL_BYTES = 1024 * 1024;
 export const UNAVAILABLE_RETRY_AFTER_MS = 500;
 const EVENTS_DEFAULT_LIMIT = 100;
+/** The events `tailOf` reads and inflates at once. */
+const TAIL_PAGE = 100;
 const EVENTS_MAX_LIMIT = 500;
 /** The events one push to Live carries when appends join in it: a page of a read. Each is inline (`INLINE_DATA_BYTES` of data at most), which bounds what is kept for the call. */
 export const PUSH_EVENTS_MOST = EVENTS_MAX_LIMIT;
@@ -1089,13 +1092,36 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     });
   }
 
-  /** The current epoch's events, `epochStartSeq..ack`, verbatim (EPOCH_TAIL_MAX at most). */
+  /**
+   * The current epoch's events from `epochStartSeq` on, verbatim: EPOCH_TAIL_MAX at most, and EPOCH_TAIL_MAX_BYTES of
+   * data at most (at least one event). Read a page at a time, so a page's blobs are all that is inflated past the cap.
+   */
   private async tailOf(): Promise<EpochTail> {
     const m = this.meta;
-    const rows = this.sql
-      .exec<EventRow>("SELECT * FROM events WHERE seq >= ? AND seq <= ? ORDER BY seq LIMIT ?", m.epochStartSeq, m.ack, EPOCH_TAIL_MAX)
-      .toArray();
-    return { epoch: m.logEpoch, startSeq: m.epochStartSeq, lastSeq: m.ack, tail: (await this.inflate(rows)).events };
+    const tail: ApiEvent[] = [];
+    let bytes = 0;
+    let next = m.epochStartSeq;
+    let capped = false;
+    while (!capped && tail.length < EPOCH_TAIL_MAX && next <= m.ack) {
+      const rows = this.sql
+        .exec<EventRow>("SELECT * FROM events WHERE seq >= ? AND seq <= ? ORDER BY seq LIMIT ?", next, m.ack, Math.min(TAIL_PAGE, EPOCH_TAIL_MAX - tail.length))
+        .toArray();
+      if (rows.length === 0) break;
+      for (const event of (await this.inflate(rows)).events) {
+        const size = JSON.stringify(event.data ?? null).length;
+        if (tail.length > 0 && bytes + size > EPOCH_TAIL_MAX_BYTES) {
+          capped = true;
+          break;
+        }
+        tail.push(event);
+        bytes += size;
+      }
+      next = rows[rows.length - 1]!.seq + 1;
+    }
+    if (capped) {
+      console.warn(JSON.stringify({ level: "warn", event: "sessionlog.tail_capped", sessionId: m.sessionId, epoch: m.logEpoch, events: tail.length, bytes, startSeq: m.epochStartSeq, lastSeq: m.ack }));
+    }
+    return { epoch: m.logEpoch, startSeq: m.epochStartSeq, lastSeq: m.ack, tail };
   }
 
   async progress(identity: SessionLogIdentity, epoch: number, progress: SubagentProgress[]): Promise<void> {
