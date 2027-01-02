@@ -1502,8 +1502,11 @@ export class ComputerSessionsApi {
    * appends only what it lacks. Frames for the session wait on it.
    */
   private helloEpoch(sessionId: string, epoch: number, lastSeq: number): void {
+    // One tail read at a time (2027-01-02): a host reporting several journals had each tail read at once, and
+    // together they put the Computer past its isolate's memory limit on every hello.
+    const prior = this.helloTails;
     const run: Promise<void> = (async (): Promise<void> => {
-      await null;
+      await prior;
       try {
         const t = await this.log(sessionId).epochTail(this.identity(sessionId));
         if (t && this.v4Host() && (t.epoch > epoch || (t.epoch === epoch && lastSeq < t.lastSeq))) {
@@ -1516,9 +1519,13 @@ export class ComputerSessionsApi {
     })().finally(() => {
       if (this.epochSends.get(sessionId) === run) this.epochSends.delete(sessionId);
     });
+    this.helloTails = run;
     this.epochSends.set(sessionId, run);
     this.deps.waitUntil(run);
   }
+
+  /** The last hello tail read queued (`helloEpoch`): the next waits for it. Never rejects. */
+  private helloTails: Promise<void> = Promise.resolve();
 
   /** The runners a host has as it connects: known before its welcome, as input may follow that at once. Any other session has none. */
   runnersAre(reports: CalvinSessionReport[], machine: string | null = null): void {

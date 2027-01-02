@@ -67,6 +67,12 @@ export interface EpochTail {
 }
 
 export const EPOCH_TAIL_MAX = 1_000;
+/**
+ * And at most this many bytes of event `data` (2027-01-02): a tail of EPOCH_TAIL_MAX events with large blobs inlined
+ * put the Computer past its isolate's memory limit on each hello, so it restarted, the host said hello again, and so on.
+ * Cut like the count cap: the first events of the epoch, at least one, `lastSeq` unchanged (the host takes a short tail).
+ */
+export const EPOCH_TAIL_MAX_BYTES = 4 * 1024 * 1024;
 
 /** `recover`'s answer: an append's, with the new epoch's tail when it went through. */
 export type RecoverResult = { ok: true; ack: number; summary: LogSummary; tail: EpochTail; stats?: AppendStats } | Extract<AppendResult, { ok: false }>;
