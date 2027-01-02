@@ -6,6 +6,7 @@ import {
   KeyRound,
   LockKeyhole,
   Plug,
+  Server,
   Settings,
   Workflow,
 } from 'lucide-react'
@@ -31,6 +32,7 @@ const PAGES = [
   { path: '/computer/secrets', label: 'Secrets', icon: LockKeyhole },
   { path: '/managed-agents/connections', label: 'Connections', icon: Plug },
   { path: '/ci', label: 'CI', icon: Workflow, cloud: true },
+  { path: '/machines', label: 'Machines', icon: Server, cloud: true },
   null,
   { path: '/settings', label: 'Settings & members', icon: Settings },
   { path: '/api-keys', label: 'API keys', icon: KeyRound },

@@ -13,6 +13,7 @@
 import { ApiError } from './errors'
 import { workMock } from './mock-work'
 import { ciMock } from './mock-ci'
+import { machinesMock } from './mock-machines'
 import { connectorsMock } from './mock-connectors'
 
 // Fixed clock so screenshots are deterministic.
@@ -1187,6 +1188,8 @@ function mockFetchNow<T>(path: string, options: RequestInit = {}): T {
   const method = (options.method ?? 'GET').toUpperCase()
   const work = workMock(path, method, options.body)
   if (work !== undefined) return work as T
+  const machines = machinesMock(path, method, options.body)
+  if (machines !== undefined) return machines as T
   const ci = ciMock(path, method, options.body)
   if (ci !== undefined) return ci as T
   const connectors = connectorsMock(path, method, options.body)

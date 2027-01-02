@@ -50,6 +50,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "POST", path: "/tickets", op: "ticket", scope: null },
   // The organization's CI runners (work 168, ci-status.ts): its CiQueue and GitHub runner permission.
   { method: "GET", path: "/ci", op: "ci.get", scope: R, actors: true },
+  // The organization's machines (work 224, machines-status.ts): kinds, states, threads, this month's burst minutes.
+  { method: "GET", path: "/machines", op: "machines.get", scope: R, actors: true },
   // Secret writes: organization and session layers; personal secrets remain unavailable over HTTP.
   { method: "GET", path: "/secrets", op: "secrets.list", scope: R },
   { method: "GET", path: "/secrets/{name}/events", op: "secrets.events", scope: R },

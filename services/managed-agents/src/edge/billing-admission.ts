@@ -71,6 +71,8 @@ export interface ManagedAgentBillingService {
    * billed per minute from prepaid credits. The same minutes again are billed once.
    */
   machineUsage?(orgID: string, usage: { machine: string; wokeAt: number; fromMinute: number; toMinute: number }): Promise<{ ok: boolean; minutes: number; costUsd: number; remaining: number | null }>;
+  /** Work 224 step 7: this UTC month's burst machine minutes and cost, in all and per machine, for the Machines tab. */
+  machinesMonthUsage?(orgID: string): Promise<{ since: string; minutes: number; cents: number; machines?: Array<{ machine: string; minutes: number; cents: number }> }>;
   alwaysOnMachines?(orgID: string, count: number): Promise<{ ok: boolean; paid: number; reason?: string }>;
 }
 

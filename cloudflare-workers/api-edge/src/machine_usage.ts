@@ -47,15 +47,29 @@ export async function machineSpentUsd(db: D1Database, orgID: string, month: stri
   return row?.spent ?? 0;
 }
 
-/** This UTC month's burst machine use, for the Machines tab. */
-export async function machineMonthUsage(db: D1Database, orgID: string, now: number = Date.now()): Promise<{ since: string; minutes: number; cents: number }> {
-  const month = ciMonth(now);
-  const row = await db
-    .prepare(`SELECT COALESCE(SUM(minutes), 0) AS minutes, COALESCE(SUM(cost_usd), 0) AS spent FROM machine_usage WHERE org_id = ?1 AND month = ?2`)
-    .bind(orgID, month)
-    .first<{ minutes: number; spent: number }>();
-  return { since: `${month}-01T00:00:00.000Z`, minutes: row?.minutes ?? 0, cents: Math.round((row?.spent ?? 0) * 100 * 10_000) / 10_000 };
+export interface MachineMonthUsage {
+  since: string;
+  minutes: number;
+  cents: number;
+  machines: Array<{ machine: string; minutes: number; cents: number }>;
 }
+
+/** This UTC month's burst machine use, in all and per machine, for the Machines tab. */
+export async function machineMonthUsage(db: D1Database, orgID: string, now: number = Date.now()): Promise<MachineMonthUsage> {
+  const month = ciMonth(now);
+  const { results } = await db
+    .prepare(
+      `SELECT machine_id AS machine, COALESCE(SUM(minutes), 0) AS minutes, COALESCE(SUM(cost_usd), 0) AS spent FROM machine_usage WHERE org_id = ?1 AND month = ?2 GROUP BY machine_id ORDER BY machine_id`,
+    )
+    .bind(orgID, month)
+    .all<{ machine: string; minutes: number; spent: number }>();
+  const machines = (results ?? []).map((r) => ({ machine: r.machine, minutes: r.minutes, cents: toCents(r.spent) }));
+  const minutes = machines.reduce((sum, m) => sum + m.minutes, 0);
+  const spent = (results ?? []).reduce((sum, r) => sum + r.spent, 0);
+  return { since: `${month}-01T00:00:00.000Z`, minutes, cents: toCents(spent), machines };
+}
+
+const toCents = (usd: number): number => Math.round(usd * 100 * 10_000) / 10_000;
 
 export async function machinesAdmission(env: AutumnEnv, orgID: string, capUsd: number, now: number = Date.now()): Promise<CiOverflowAdmission> {
   const [org, spentUsd, customer] = await Promise.all([
