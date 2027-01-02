@@ -63,7 +63,7 @@ function BillingWarningBannerImpl() {
         {onBilling ? null : (
           <Link
             to={billingActionHref(notice.action, 'warning')}
-            className="font-semibold underline underline-offset-2"
+            className="font-semibold link"
           >
             {BILLING_ACTION_LABELS[notice.action]}
           </Link>
@@ -106,7 +106,7 @@ function HaltModalImpl() {
         />
         <Link
           to="/billing"
-          className="text-muted-foreground hover:text-foreground text-center text-xs underline-offset-2 hover:underline"
+          className="text-muted-foreground hover:text-foreground text-center text-xs link-hover"
         >
           See billing details
         </Link>

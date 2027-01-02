@@ -187,7 +187,7 @@ export function DevicePanel({
               <Pressable
                 key={r.id}
                 type="button"
-                className="hover:text-foreground text-muted-foreground truncate text-left underline-offset-2 hover:underline"
+                className="hover:text-foreground text-muted-foreground truncate text-left link-hover"
                 onClick={() => void surface.openResult(r)}
               >
                 {resultTitle(r)}

@@ -1110,7 +1110,7 @@ function InvoicesTab() {
             href={inv.hostedUrl}
             target="_blank"
             rel="noreferrer"
-            className="text-foreground text-sm font-medium underline underline-offset-4"
+            className="text-foreground text-sm font-medium link"
           >
             View
           </a>

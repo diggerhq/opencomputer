@@ -366,7 +366,7 @@ function RepositoryList({
         <Pressable
           type="button"
           onClick={onRefresh}
-          className="text-foreground underline underline-offset-4"
+          className="text-foreground link"
         >
           Try again
         </Pressable>
@@ -540,7 +540,7 @@ function AccessLink({
       href={installation.settingsUrl}
       target="_blank"
       rel="noreferrer"
-      className="text-foreground/80 hover:text-foreground inline-flex items-center gap-0.5 underline-offset-4 hover:underline"
+      className="text-foreground/80 hover:text-foreground inline-flex items-center gap-0.5 link-hover"
     >
       {children}
       <ExternalLink className="size-3" aria-hidden />

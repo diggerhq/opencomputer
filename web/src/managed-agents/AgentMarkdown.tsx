@@ -125,7 +125,7 @@ function Anchor({ children, ...props }: ComponentProps<'a'>) {
   const link = useContext(MarkdownLinkContext)
   const plain = (
     <a
-      className="underline decoration-current/40 underline-offset-3 transition-colors hover:decoration-current"
+      className="link"
       target="_blank"
       rel="noreferrer"
       {...props}

@@ -129,7 +129,7 @@ export default function DeferredAction() {
           </p>
           <Link
             to="/"
-            className="text-foreground text-sm underline underline-offset-4"
+            className="text-foreground text-sm link"
           >
             Go to dashboard
           </Link>
@@ -148,7 +148,7 @@ export default function DeferredAction() {
             </Button>
             <Link
               to="/"
-              className="text-muted-foreground text-sm underline underline-offset-4"
+              className="text-muted-foreground text-sm link"
             >
               Go to dashboard
             </Link>

@@ -82,7 +82,7 @@ function Status({ r }: { r: RouteView }) {
             <span className="text-muted-foreground">
               {asks ? 'Send to ' : r.started ? (r.from && to?.parent === r.from ? 'New thread under this: ' : 'New thread: ') : 'Went to '}
             </span>
-            <span className="font-medium underline-offset-2 hover:underline">{to?.title || 'a thread'}</span>
+            <span className="font-medium link-hover">{to?.title || 'a thread'}</span>
             {asks && <span className="text-muted-foreground">?</span>}
           </Pressable>
           <div className="text-muted-foreground">

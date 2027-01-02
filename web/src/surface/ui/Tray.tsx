@@ -41,7 +41,7 @@ import { Tip } from './Tip'
 
 // ---- text ----
 
-const LINK = 'text-foreground decoration-border hover:decoration-current focus-visible:focus-ring rounded-sm underline underline-offset-3 outline-none text-left'
+const LINK = 'text-foreground focus-visible:focus-ring rounded-sm outline-none text-left'
 
 function useLinked(href: string | null) {
   const surface = useSurface()
@@ -60,11 +60,12 @@ function useLinked(href: string | null) {
   return { thread, result, open }
 }
 
-function Link({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
+// A name in a row is underlined only on hover; a link in a sentence always.
+function Link({ href, children, hover }: { href: string; children: ReactNode; hover?: boolean }) {
   const { open } = useLinked(href)
   if (!open) return <>{children}</>
   return (
-    <Pressable type="button" className={cn(LINK, className)} onClick={open}>
+    <Pressable type="button" className={cn(LINK, hover ? 'link-hover' : 'link')} onClick={open}>
       {children}
     </Pressable>
   )
@@ -116,7 +117,7 @@ function SummaryRow({ row, states, last }: { row: Row; states: boolean; last: bo
       {/* Pinned to the first column: a row without a state leaves its third cell empty, and dense flow would pull the next row's name into it. */}
       <span className={cn('text-foreground min-w-0 break-words @min-[481px]:col-start-1', !state && '@max-[480px]:col-span-2')}>
         {row.href ? (
-          <Link href={row.href} className="decoration-transparent">
+          <Link href={row.href} hover>
             {plain(row.name ?? '')}
           </Link>
         ) : (

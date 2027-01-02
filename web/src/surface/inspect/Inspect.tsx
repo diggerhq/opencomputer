@@ -459,7 +459,7 @@ function Thread({
             <span key={p.id}>
               <Pressable
                 type="button"
-                className="text-muted-foreground hover:text-strong underline-offset-2 hover:underline"
+                className="text-muted-foreground hover:text-strong link-hover"
                 onClick={() =>
                   go({ thread: p.id, tab: route.tab, seq: null, call: null })
                 }
@@ -1250,7 +1250,7 @@ function Link({
   return (
     <Pressable
       type="button"
-      className="text-live underline-offset-2 hover:underline"
+      className="text-live link-hover"
       onClick={onClick}
     >
       {children}

@@ -68,7 +68,7 @@ export function SlackInstallLink({
         onClick?.()
         install.mutate()
       }}
-      className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex min-h-9 items-center gap-1.5 text-sm underline underline-offset-4 transition-colors disabled:opacity-60"
+      className="text-foreground inline-flex min-h-9 items-center gap-1.5 text-sm disabled:opacity-60 link"
     >
       {pending ? <Spinner size={12} /> : null}
       {label}

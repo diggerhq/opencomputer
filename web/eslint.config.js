@@ -140,6 +140,11 @@ export default tseslint.config(
               message: 'A one-off colour: use a colour from src/index.css.',
             },
             {
+              pattern: '^(.*:)?(underline|no-underline|underline-offset-.+|decoration-.+)$',
+              message:
+                'A text link has two looks in src/index.css: link (underlined, for a sentence or a form) and link-hover (underlined on hover, for a name in a row).',
+            },
+            {
               pattern: '^(.*:)?animate-spin$',
               message:
                 'Use Spinner (src/components/ui/spinner.tsx), or Loading (src/components/loading.tsx) where content is on its way.',

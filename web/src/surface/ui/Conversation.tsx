@@ -75,7 +75,7 @@ const places = new Map<
 const WARN = 'text-status-pending'
 const GROUP = 'max-w-180 divide-y overflow-hidden rounded-lg border bg-card'
 const LINK =
-  'text-foreground hover:decoration-muted-foreground underline underline-offset-2'
+  'text-foreground link'
 
 const dayOf = (iso: string) => new Date(iso).toDateString()
 
@@ -693,7 +693,7 @@ function SentFrom({ turn, text }: { turn: string; text: string }) {
   if (!from || text.includes(`/t/${from}`)) return null
   return (
     <Pressable type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
-      From <span className="underline underline-offset-2">{title || 'another thread'}</span>
+      From <span className="link">{title || 'another thread'}</span>
     </Pressable>
   )
 }
