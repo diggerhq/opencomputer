@@ -56,7 +56,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import { cn } from '@/lib/utils'
-import { useTransientFlag } from '@/lib/use-transient-flag'
+import { useCopy } from '@/lib/use-copy'
 import { PixelScene } from './pixel-scene'
 import { AuthContext } from '@/hooks/useAuth'
 import { addManagedGitHubConnection } from './api'
@@ -1390,19 +1390,17 @@ function TerminalPreview() {
 }
 
 function AskItem({ ask }: { ask: string }) {
-  const [copied, markCopied] = useTransientFlag(1500)
+  const [copied, copy] = useCopy(
+    `@OpenComputer ${ask}`,
+    undefined,
+    "Couldn't copy.",
+  )
   return (
     <li>
       <Pressable
         type="button"
         className="group hover:bg-muted/60 focus-visible:ring-ring/50 -mx-2 flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-3"
-        onClick={() => {
-          // navigator.clipboard is missing outside secure contexts.
-          Promise.resolve()
-            .then(() => navigator.clipboard.writeText(`@OpenComputer ${ask}`))
-            .then(markCopied)
-            .catch((error: unknown) => notifyError("Couldn't copy.", error))
-        }}
+        onClick={copy}
       >
         <span className="text-foreground flex-1">
           {ask.charAt(0).toUpperCase() + ask.slice(1)}

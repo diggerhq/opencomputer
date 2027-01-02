@@ -4,7 +4,7 @@ import { Input } from '@/components/form'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { notifyError } from '@/lib/errors'
+import { useCopy } from '@/lib/use-copy'
 import { useTransientFlag } from '@/lib/use-transient-flag'
 import { cn } from '@/lib/utils'
 
@@ -143,18 +143,9 @@ export function CopyAction({
   value: string
   label?: string
 }) {
-  const [copied, markCopied] = useTransientFlag(1500)
+  const [copied, copy] = useCopy(value)
   return (
-    <SettingsAction
-      type="button"
-      onClick={() =>
-        void navigator.clipboard
-          .writeText(value)
-          .then(markCopied, (e) =>
-            notifyError("Couldn't copy to clipboard.", e),
-          )
-      }
-    >
+    <SettingsAction type="button" onClick={copy}>
       {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
       {copied ? 'Copied' : label}
     </SettingsAction>
