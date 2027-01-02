@@ -300,6 +300,12 @@ export class TurnEvents {
     this.t.emit('prompt.withheld', { ...(turn ? this.fields(turn) : {}), data: { words, where } });
   }
 
+  /** The session's Slack thread refused `calls` writes in a row for a reason that cannot heal by itself: no more are sent (slack-reach.ts). */
+  surfaceGone(g: { code: string; method: string; calls: number }) {
+    const turn = this.turn ?? this.closing[0];
+    this.t.emit('surface.gone', { ...(turn ? this.fields(turn) : {}), outcome: 'failed', error_type: 'surface_error', error_code: g.code, data: { method: g.method, calls: g.calls } });
+  }
+
   /** Every frontend call, with its own duration; its `event_id` is the operation's id: visible writes are what the person saw and when. */
   surfaceCall(c: SurfaceCall) {
     const turn = this.turn ?? this.closing[0];
