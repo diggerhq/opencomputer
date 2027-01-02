@@ -52,6 +52,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "GET", path: "/ci", op: "ci.get", scope: R, actors: true },
   // The organization's machines (work 224, machines-status.ts): kinds, states, threads, this month's burst minutes.
   { method: "GET", path: "/machines", op: "machines.get", scope: R, actors: true },
+  // What buying `count` always-on machines would charge, before Save buys them (machines-status.ts): admins only.
+  { method: "GET", path: "/machines/always-on-preview", op: "machines.preview", scope: R, actors: true },
   // Secret writes: organization and session layers; personal secrets remain unavailable over HTTP.
   { method: "GET", path: "/secrets", op: "secrets.list", scope: R },
   { method: "GET", path: "/secrets/{name}/events", op: "secrets.events", scope: R },

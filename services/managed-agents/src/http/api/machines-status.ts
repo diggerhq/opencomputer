@@ -10,6 +10,8 @@
 //   (machine_usage.ts).
 
 import { computerOf, orgOf, type ActorEnv } from "../../actors/addresses.js";
+import { isMember } from "../../actors/org/contract.js";
+import { MAX_ALWAYS_ON } from "../../actors/org/machines.js";
 import type { Principal } from "../../auth/principal.js";
 import type { ManagedAgentBillingService } from "../../edge/billing-admission.js";
 import type { Reply } from "./reply.js";
@@ -45,4 +47,22 @@ export async function machinesStatus(env: MachinesStatusEnv, p: Principal, out: 
     settings,
     prices: MACHINE_PRICES,
   });
+}
+
+/**
+ * `GET /computer/machines/always-on-preview?count=N`: what Save would charge for `count` always-on machines, asked of
+ * billing without buying (api-edge always_on.ts previewAlwaysOnMachines), so the Machines tab can say it first. Admins
+ * only, like the change itself. `nowUsd` is charged now, prorated (negative: credited); `monthlyUsd` from `renewsAt`.
+ */
+export async function alwaysOnPreview(env: MachinesStatusEnv, p: Principal, query: URLSearchParams, out: Reply): Promise<Response> {
+  if (!(isMember(p) && p.admin)) return out.error(403, "admin_required", "Only an admin can buy always-on machines.");
+  const raw = query.get("count") ?? "";
+  const count = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isInteger(count) || count > MAX_ALWAYS_ON) return out.error(400, "invalid_request", `count is a whole number from 0 to ${MAX_ALWAYS_ON}.`, { field: "count" });
+  const billing = env.OPENCOMPUTER_BILLING;
+  if (!billing?.alwaysOnPreview) return out.error(402, "billing_unavailable", "Always-on machines cannot be bought here yet.");
+  const preview = await billing.alwaysOnPreview(p.org, count).catch(() => null);
+  if (!preview?.ok) return out.error(502, "billing_error", "Billing could not say what this costs; try again.");
+  const { paid, nowUsd, monthlyUsd, renewsAt } = preview;
+  return out.send(200, { preview: { count, paid, nowUsd, monthlyUsd, renewsAt: renewsAt === null ? null : new Date(renewsAt).toISOString() } });
 }

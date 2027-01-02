@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/api/errors'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Input } from '@/components/form'
 import { PageHeader } from '@/components/page-header'
 import {
@@ -24,7 +25,10 @@ import {
   getMachines,
   machinesKeys,
   parseAlwaysOn,
+  previewAlwaysOn,
   putMachinesSettings,
+  alwaysOnConfirmText,
+  type AlwaysOnPreview,
   type Machine,
   type MachinesSettings,
   type MachinesStatus,
@@ -181,6 +185,17 @@ function SettingsPanel({ status }: { status: MachinesStatus }) {
   const [alwaysOnDraft, setAlwaysOnDraft] = useState<string | null>(null)
   const [capDraft, setCapDraft] = useState<string | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
+  // What Save would charge, shown to confirm before the always-on count is bought.
+  const [confirming, setConfirming] = useState<AlwaysOnPreview | null>(null)
+  const preview = useMutation({
+    mutationFn: previewAlwaysOn,
+    onSuccess: (p) => {
+      setRefused(null)
+      setConfirming(p)
+    },
+    onError: (error) =>
+      notifyError("Couldn't get the price of always-on machines.", error),
+  })
   const save = useMutation({
     mutationFn: putMachinesSettings,
     onSuccess: (next) => {
@@ -193,14 +208,16 @@ function SettingsPanel({ status }: { status: MachinesStatus }) {
       setAlwaysOnDraft(null)
       setCapDraft(null)
       setRefused(null)
+      setConfirming(null)
     },
     onError: (error) => {
+      setConfirming(null)
       if (error instanceof ApiError && error.status === 402)
         setRefused(error.message)
       else notifyError("Couldn't save the machine settings.", error)
     },
   })
-  const disabled = !canManage || save.isPending
+  const disabled = !canManage || save.isPending || preview.isPending
   const change = (patch: Partial<MachinesSettings>) =>
     save.mutate({ ...settings, ...patch })
 
@@ -227,7 +244,7 @@ function SettingsPanel({ status }: { status: MachinesStatus }) {
             <Button
               size="sm"
               disabled={alwaysOn === null || disabled}
-              onClick={() => alwaysOn !== null && change({ alwaysOn })}
+              onClick={() => alwaysOn !== null && preview.mutate(alwaysOn)}
             >
               Save
             </Button>
@@ -248,6 +265,13 @@ function SettingsPanel({ status }: { status: MachinesStatus }) {
             beyond the main one, {usd(alwaysOnMonthlyUsd)} a month each
           </span>
         </div>
+        <ConfirmDialog
+          open={confirming !== null}
+          onOpenChange={(open) => !open && setConfirming(null)}
+          pending={save.isPending}
+          {...(confirming ? alwaysOnConfirmText(confirming) : { title: '' })}
+          onConfirm={() => confirming && change({ alwaysOn: confirming.count })}
+        />
         {refused ? (
           <p role="alert" className="text-destructive mt-1.5">
             {refused}{' '}

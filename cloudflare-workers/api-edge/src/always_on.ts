@@ -66,3 +66,53 @@ export async function setAlwaysOnMachines(env: AutumnApiEnv & { OPENCOMPUTER_DB:
     return { ok: false, paid, reason: "billing_error" };
   }
 }
+
+export interface AlwaysOnPreview {
+  ok: boolean;
+  /** Always-on machines paid for now. */
+  paid: number;
+  /** The count previewed. */
+  count: number;
+  /** Charged to the card now, prorated to the period's end (negative: credited). 0 for a count of 0 (runs to the end). */
+  nowUsd: number;
+  /** Charged each month from `renewsAt` for `count` machines. */
+  monthlyUsd: number;
+  /** When the period ends and the monthly charge renews, in ms; null when Autumn does not say. */
+  renewsAt: number | null;
+  /** When refused: "billing_error". */
+  reason?: string;
+}
+
+const PREVIEW_API_VERSION = "2.8.0";
+
+/**
+ * What `setAlwaysOnMachines(count)` would charge, without charging: Autumn's billing.preview_attach (none paid yet) or
+ * billing.preview_update (a quantity change), for the Machines page to confirm before it buys. A count of 0 cancels at
+ * the period's end (setAlwaysOnMachines), so nothing is charged or credited now.
+ */
+export async function previewAlwaysOnMachines(env: AutumnApiEnv, orgID: string, count: number): Promise<AlwaysOnPreview> {
+  if (!Number.isInteger(count) || count < 0) throw new Error("count is a whole number");
+  const customer = await getAutumnCustomer(env, orgID);
+  const paid = paidAlwaysOn(customer);
+  const monthlyUsd = count * ALWAYS_ON_MONTHLY_USD;
+  if (count === paid) return { ok: true, paid, count, nowUsd: 0, monthlyUsd, renewsAt: null };
+  const base = env.AUTUMN_BASE_URL || DEFAULT_BASE_URL;
+  const op = paid === 0 ? "billing.preview_attach" : "billing.preview_update";
+  // The quantity to preview: for 0, the current one (nothing changes now), only to learn when the period ends.
+  const quantity = count === 0 ? paid : count;
+  try {
+    const resp = await fetch(`${base}/${op}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.AUTUMN_SECRET_KEY}`, "content-type": "application/json", "x-api-version": PREVIEW_API_VERSION },
+      body: JSON.stringify({ customer_id: orgID, plan_id: ALWAYS_ON_PLAN_ID, feature_quantities: [{ feature_id: ALWAYS_ON_FEATURE_ID, quantity }] }),
+    });
+    if (!resp.ok) throw new Error(`autumn ${op} ${resp.status}: ${await resp.text()}`);
+    const d = (await resp.json()) as { total?: number; line_items?: Array<{ plan_id?: string; period?: { end?: number } }>; next_cycle?: { starts_at?: number } | null };
+    const renewsAt = d.next_cycle?.starts_at ?? d.line_items?.find((l) => l.plan_id === ALWAYS_ON_PLAN_ID)?.period?.end ?? null;
+    const nowUsd = count === 0 ? 0 : Math.round((d.total ?? 0) * 100) / 100;
+    return { ok: true, paid, count, nowUsd, monthlyUsd, renewsAt: typeof renewsAt === "number" ? renewsAt : null };
+  } catch (error) {
+    console.error(JSON.stringify({ level: "error", event: "billing.always_on_preview_failed", org: orgID, count, message: String((error as Error)?.message ?? error) }));
+    return { ok: false, paid, count, nowUsd: 0, monthlyUsd, renewsAt: null, reason: "billing_error" };
+  }
+}

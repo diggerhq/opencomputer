@@ -87,6 +87,12 @@
       "scope": "sessions:read"
     },
     {
+      "name": "machines.preview",
+      "method": "GET",
+      "path": "/machines/always-on-preview",
+      "scope": "sessions:read"
+    },
+    {
       "name": "secrets.list",
       "method": "GET",
       "path": "/secrets",

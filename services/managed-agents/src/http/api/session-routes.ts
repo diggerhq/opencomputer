@@ -11,7 +11,7 @@ import { firstTurnId, isId, isSessionId, mintId } from "../../ids/session-ids.js
 import { slackChannelPost, slackPost, tellTrack } from "./agent-posts.js";
 import { ciStatus } from "./ci-status.js";
 import { patchSettings } from "./settings-patch.js";
-import { machinesStatus } from "./machines-status.js";
+import { alwaysOnPreview, machinesStatus } from "./machines-status.js";
 import { voiceEnd, voiceToken, type VoiceEnv } from "./voice.js";
 import { endSessionDevices, startDevice, stopDevice, stopDeviceResult, stopSessionDevices, type DevicesEnv } from "./devices.js";
 import { resultMerge, resultRevert, seedPull } from "./result-merge.js";
@@ -165,6 +165,8 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       return ciStatus(env, p, out);
     case "machines.get":
       return machinesStatus(env, p, out);
+    case "machines.preview":
+      return alwaysOnPreview(env, p, query, out);
     case "settings.patch": {
       const parsed = await bodyOf(request);
       if ("error" in parsed) return out.error(...parsed.error);

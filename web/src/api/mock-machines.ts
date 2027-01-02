@@ -7,6 +7,7 @@ import { ApiError } from './errors'
 
 const STATUS = '/managed-agents/computer/machines'
 const SETTINGS = '/managed-agents/computer/settings'
+const PREVIEW = '/managed-agents/computer/machines/always-on-preview'
 
 function scenario() {
   return typeof window === 'undefined'
@@ -89,6 +90,22 @@ export function machinesMock(
 ): unknown {
   const [pathname] = path.split('?')
   if (pathname === STATUS) return method === 'GET' ? status() : undefined
+  if (pathname === PREVIEW && method === 'GET') {
+    // A period that renews in 27 days of 30, as Autumn prorates it.
+    const count = Number(new URLSearchParams(path.split('?')[1]).get('count'))
+    const paid = settings().alwaysOn
+    const renewsAt = new Date(Date.now() + 27 * 86_400_000)
+    return {
+      preview: {
+        count,
+        paid,
+        nowUsd:
+          count === 0 ? 0 : Math.round((count - paid) * 600 * 0.9 * 100) / 100,
+        monthlyUsd: count * 600,
+        renewsAt: renewsAt.toISOString(),
+      },
+    }
+  }
   if (pathname !== SETTINGS || method !== 'PATCH') return undefined
   const body = JSON.parse(typeof input === 'string' ? input : '{}') as {
     machines?: Settings
