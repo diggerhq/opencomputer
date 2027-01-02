@@ -200,13 +200,13 @@ describe("a bot's conversations", () => {
       // It answers that need alone: one open in the conversation is not closed by it (feed.ts reads the cause).
       expect((theirs[0]![1] as unknown as { cause?: string }).cause).toBe(`answer:${need.id}`);
       const told = turns.filter((c) => c[2].kind === "platform");
-      expect(theirs.map((c) => c[1].body.input)).toEqual([
-        "An answer to a need on the bot's own thread, given from its card and delivered here, to this person's conversation:\nThe question: Ship it?\nThe choice pressed: Yes\nWhat they typed: On Friday",
-      ]);
-      expect(told).toHaveLength(1);
-      expect(told[0]![1].body.input).toContain("Ship it?");
-      expect(told[0]![1].body.input).toContain("Yes");
-      expect(told[0]![1].body.input).toContain("On Friday");
+      // Their message is their words alone, as they see it in their conversation; the platform's notice after it says what it answers.
+      expect(theirs.map((c) => c[1].body.input)).toEqual(["Yes\n\nOn Friday"]);
+      expect(told).toHaveLength(2);
+      expect(told.map((c) => (c[1] as { cause?: string }).cause)).toEqual(["platform:reply", "platform:reply"]);
+      const notices = told.map((c) => c[1].body.input);
+      expect(notices.every((t) => t.startsWith("<platform-notice>") && t.includes("Ship it?") && t.includes("Yes"))).toBe(true);
+      expect(notices.some((t) => t.includes("On Friday"))).toBe(true);
       // The same when the answer is what starts their conversation: its first turn carries the cause.
       sql.exec("DELETE FROM session WHERE id = ?", conversationId(BOT, personKey("usr_a")));
       fakes.calls.length = 0;
