@@ -10,30 +10,26 @@ agent runtime meter plus the Pro and Max plans. Even when a rollout changes
 only agent-session billing, existing resources must remain declared so the CLI
 does not propose deleting or archiving them.
 
-To create or reconcile a sandbox catalog:
+The catalog is written for atmn 2: `autumn.config.ts` wires together
+`features.ts`, `plans.ts` and `rewards.ts`. atmn 1.x can no longer read
+Autumn's API, so don't downgrade.
+
+`atmn push` without `--yes` only previews: it prints the diff against the live
+catalog and applies nothing. Always preview first and check the diff lists
+only what you meant to change.
 
 ```sh
 npm ci
-AUTUMN_SECRET_KEY=<sandbox-key> npm run push:sandbox
-```
-
-The command targets Autumn's sandbox environment by default. Review the diff
-printed by the CLI before confirming it. Do not add the production flag when
-configuring a development environment.
-
-After pushing the catalog, configure the API edge with the same sandbox key and
-the signing secret for a webhook targeting `/webhooks/autumn`.
-
-To preview and reconcile the production catalog, use an Autumn production key
-and keep the first push interactive:
-
-```sh
-npm ci
+AUTUMN_SECRET_KEY=<sandbox-key> npm run preview:sandbox   # sandbox diff
 AUTUMN_PROD_SECRET_KEY=<production-key> npm run preview:prod
-AUTUMN_PROD_SECRET_KEY=<production-key> npm run push:prod
+AUTUMN_PROD_SECRET_KEY=<production-key> npm run push:prod  # applies
 ```
 
-The `--prod` flag selects Autumn's production environment. Review the complete
-diff and verify the connected Stripe account before confirming the push. Do not
-use `--yes` for the first production reconciliation. The deployed API edge uses
-the same production key under its runtime secret name `AUTUMN_SECRET_KEY`.
+The production key needs the `organisation:read` scope (the billing key has
+it). To refresh these files from the live catalog, run `npm run pull:prod`;
+it overwrites them, so commit first and review the diff.
+
+After pushing a sandbox catalog, configure the API edge with the same sandbox
+key and the signing secret for a webhook targeting `/webhooks/autumn`. The
+deployed API edge uses the production key under its runtime secret name
+`AUTUMN_SECRET_KEY`.
