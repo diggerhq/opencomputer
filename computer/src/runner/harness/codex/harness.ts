@@ -244,8 +244,10 @@ export class CodexHarness implements Harness {
     let thread: string | undefined;
     if (spec.resume) {
       // Not this harness's (a Claude session id) or gone: a new thread, as a Claude session with no transcript starts over (claude/resume.ts).
+      // `excludeTurns`: only the id is read. With the turns, a long thread's answer is one line over MAX_LINE (app-server.ts),
+      // and the app-server is killed on every resume (Tirol, 2027-01-02: each turn ended "agent process ended").
       thread = await srv
-        .request<{ thread: { id: string } }>('thread/resume', { threadId: spec.resume, ...common })
+        .request<{ thread: { id: string } }>('thread/resume', { threadId: spec.resume, excludeTurns: true, ...common })
         .then((r) => r.thread.id)
         .catch((e) => void log.warn(`codex: thread ${spec.resume} not resumed (${e.message}); starting a new one`));
       resumed = !!thread;
