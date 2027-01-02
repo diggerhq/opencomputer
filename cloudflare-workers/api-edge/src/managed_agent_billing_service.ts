@@ -2,7 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { selfHealHalt, type AutumnEnv } from "./autumn_webhook";
 import { machineMonthUsage, machinesAdmission, machineUsage, type MachineUsage, type MachineUsageReply } from "./machine_usage";
-import { setAlwaysOnMachines, type AlwaysOnReply } from "./always_on";
+import { previewAlwaysOnMachines, setAlwaysOnMachines, type AlwaysOnPreview, type AlwaysOnReply } from "./always_on";
 import { ciOverflowAdmission, ciOverflowMonthUsage, type CiOverflowAdmission } from "./ci_usage";
 import {
   getManagedAgentBillingAdmission,
@@ -30,6 +30,11 @@ export class ManagedAgentBillingService extends WorkerEntrypoint<AutumnEnv> {
   /** Work 224: sets the always-on machines paid for (the `always_on_machine` add-on's quantity) to `count`. */
   async alwaysOnMachines(orgID: string, count: number): Promise<AlwaysOnReply> {
     return setAlwaysOnMachines(this.env, orgID, count);
+  }
+
+  /** Work 224: what `alwaysOnMachines(count)` would charge now and monthly, without charging. */
+  async alwaysOnPreview(orgID: string, count: number): Promise<AlwaysOnPreview> {
+    return previewAlwaysOnMachines(this.env, orgID, count);
   }
 
   /** Work 224 step 6: whether a burst machine may be awake: not halted, prepaid credits, this month's machine spend under `capUsd`. */

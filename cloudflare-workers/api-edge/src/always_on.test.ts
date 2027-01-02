@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { paidAlwaysOn, setAlwaysOnMachines } from "./always_on";
+import { paidAlwaysOn, previewAlwaysOnMachines, setAlwaysOnMachines } from "./always_on";
 
 function db(halted = 0) {
   return {
@@ -65,5 +65,23 @@ describe("always-on machines (work 224 step 5)", () => {
     vi.stubGlobal("fetch", async (url: string) => (String(url).includes("/customers/") ? Response.json(customer(1)) : new Response("boom", { status: 500 })));
     vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(setAlwaysOnMachines(env(), "org_1", 2)).resolves.toEqual({ ok: false, paid: 1, reason: "billing_error" });
+  });
+  it("previews a first purchase with preview_attach and a change with preview_update, charging nothing", async () => {
+    const preview = { total: 533.8811, line_items: [{ plan_id: "always_on_machine", period: { end: 1801240365000 } }], next_cycle: { starts_at: 1801240365000 } };
+    let calls = autumn(0, preview);
+    await expect(previewAlwaysOnMachines(env(), "org_1", 1)).resolves.toEqual({ ok: true, paid: 0, count: 1, nowUsd: 533.88, monthlyUsd: 600, renewsAt: 1801240365000 });
+    expect(calls.find((c) => c.url.endsWith("/billing.preview_attach"))?.body).toEqual({ customer_id: "org_1", plan_id: "always_on_machine", feature_quantities: [{ feature_id: "always_on_machines", quantity: 1 }] });
+    calls = autumn(2, { ...preview, total: -533.8811 });
+    await expect(previewAlwaysOnMachines(env(), "org_1", 1)).resolves.toMatchObject({ ok: true, paid: 2, nowUsd: -533.88, monthlyUsd: 600 });
+    expect(calls.some((c) => c.url.endsWith("/billing.preview_update"))).toBe(true);
+    expect(calls.some((c) => /\/(attach|cancel)$/.test(c.url))).toBe(false);
+  });
+
+  it("previews 0 as nothing now, running to the period's end, and a failure as a refusal", async () => {
+    autumn(1, { total: -533.88, next_cycle: { starts_at: 1801240365000 } });
+    await expect(previewAlwaysOnMachines(env(), "org_1", 0)).resolves.toEqual({ ok: true, paid: 1, count: 0, nowUsd: 0, monthlyUsd: 0, renewsAt: 1801240365000 });
+    vi.stubGlobal("fetch", async (url: string) => (String(url).includes("/customers/") ? Response.json(customer(1)) : new Response("boom", { status: 500 })));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(previewAlwaysOnMachines(env(), "org_1", 2)).resolves.toMatchObject({ ok: false, paid: 1, reason: "billing_error" });
   });
 });

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { apiFetch } from '@/api/client'
+import { formatCiUsd } from '@/lib/ci'
 
 // An organization's machines (serverless-agents-ws work 224, design 036): the
 // first machine, always-on machines (flat monthly) and burst machines (per
@@ -92,6 +93,65 @@ export async function putMachinesSettings(
   return r.settings.machines ?? machines
 }
 
+export const alwaysOnPreviewSchema = z.looseObject({
+  count: z.number(),
+  /** Always-on machines paid for now. */
+  paid: z.number(),
+  /** Charged to the card now, prorated to `renewsAt`; negative is a credit. */
+  nowUsd: z.number(),
+  /** Charged each month from `renewsAt`, for `count` machines. */
+  monthlyUsd: z.number(),
+  renewsAt: z.string().nullable(),
+})
+export type AlwaysOnPreview = z.infer<typeof alwaysOnPreviewSchema>
+
+/** Admins only. What saving `count` always-on machines would charge; charges nothing. */
+export async function previewAlwaysOn(count: number): Promise<AlwaysOnPreview> {
+  const r = await apiFetch(
+    `/managed-agents/computer/machines/always-on-preview?count=${count}`,
+    undefined,
+    z.looseObject({ preview: alwaysOnPreviewSchema }),
+    '/api',
+  )
+  return r.preview
+}
+
 export const machinesKeys = {
   status: (org: string) => ['machines', org, 'status'] as const,
+}
+
+const renewal = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+})
+const usd = (dollars: number) => formatCiUsd(dollars * 100)
+const machinesText = (n: number) => (n === 1 ? '1 machine' : `${n} machines`)
+
+/** What the confirm step says for a previewed always-on change. */
+export function alwaysOnConfirmText(p: AlwaysOnPreview): {
+  title: string
+  description: string
+  confirmLabel: string
+} {
+  const until = p.renewsAt ? renewal.format(new Date(p.renewsAt)) : null
+  const then = until ? `From ${until}` : 'Then'
+  const monthly = `${then}, ${usd(p.monthlyUsd)} a month for ${machinesText(p.count)}.`
+  if (p.count === 0)
+    return {
+      title: 'Stop always-on machines?',
+      description: `Nothing is charged or credited now: what you paid covers ${until ? `until ${until}` : 'this period'}, and nothing is charged after that.`,
+      confirmLabel: 'Stop',
+    }
+  if (p.count > p.paid)
+    return {
+      title: `Buy ${p.count - p.paid === 1 ? 'an always-on machine' : `${p.count - p.paid} always-on machines`}?`,
+      description: `${usd(p.nowUsd)} will be charged to your card now, for the rest of this period${until ? ` (to ${until})` : ''}. ${monthly}`,
+      confirmLabel: `Pay ${usd(p.nowUsd)}`,
+    }
+  return {
+    title: `Go down to ${p.count} always-on ${p.count === 1 ? 'machine' : 'machines'}?`,
+    description: `${usd(Math.abs(p.nowUsd))} will be credited for the rest of this period${until ? ` (to ${until})` : ''}. ${monthly}`,
+    confirmLabel: 'Confirm',
+  }
 }

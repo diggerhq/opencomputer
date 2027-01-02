@@ -74,6 +74,8 @@ export interface ManagedAgentBillingService {
   /** Work 224 step 7: this UTC month's burst machine minutes and cost, in all and per machine, for the Machines tab. */
   machinesMonthUsage?(orgID: string): Promise<{ since: string; minutes: number; cents: number; machines?: Array<{ machine: string; minutes: number; cents: number }> }>;
   alwaysOnMachines?(orgID: string, count: number): Promise<{ ok: boolean; paid: number; reason?: string }>;
+  /** Work 224: what `alwaysOnMachines(count)` would charge now (negative: credit) and monthly from `renewsAt`, without charging. */
+  alwaysOnPreview?(orgID: string, count: number): Promise<{ ok: boolean; paid: number; count: number; nowUsd: number; monthlyUsd: number; renewsAt: number | null; reason?: string }>;
 }
 
 export interface AutonomousBillingEnv {

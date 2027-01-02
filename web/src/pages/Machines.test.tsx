@@ -16,6 +16,7 @@ vi.mock('@/api/client', async (importOriginal) => ({
 const api = vi.hoisted(() => ({
   getMachines: vi.fn(),
   putMachinesSettings: vi.fn(),
+  previewAlwaysOn: vi.fn(),
 }))
 vi.mock('@/managed-agents/machines-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/managed-agents/machines-api')>()),
@@ -23,6 +24,7 @@ vi.mock('@/managed-agents/machines-api', async (importOriginal) => ({
 }))
 
 const { default: Machines } = await import('./Machines')
+const { alwaysOnConfirmText } = await import('@/managed-agents/machines-api')
 
 const billing = (creditsRemainingCents: number) => ({
   creditsRemainingCents,
@@ -102,6 +104,15 @@ beforeEach(() => {
   api.putMachinesSettings.mockImplementation((next: unknown) =>
     Promise.resolve(next),
   )
+  api.previewAlwaysOn.mockImplementation((count: number) =>
+    Promise.resolve({
+      count,
+      paid: 1,
+      nowUsd: (count - 1) * 533.88,
+      monthlyUsd: count * 600,
+      renewsAt: '2027-01-29T02:32:45.000Z',
+    }),
+  )
 })
 
 afterEach(() => {
@@ -148,8 +159,9 @@ function type(input: HTMLInputElement, value: string) {
   })
 }
 
+// The confirm step is a dialog, portaled to the body.
 const button = (text: string) =>
-  [...container.querySelectorAll('button')].find(
+  [...document.body.querySelectorAll('button')].find(
     (b) => b.textContent?.trim() === text,
   )!
 
@@ -194,6 +206,8 @@ describe('Machines page (work 224)', () => {
     type(container.querySelector<HTMLInputElement>('#machines-always-on')!, '3')
     act(() => button('Save').click())
     await flush()
+    act(() => button('Pay $1,067.76').click())
+    await flush()
     expect(api.putMachinesSettings.mock.calls[0][0]).toEqual({
       alwaysOn: 3,
       burst: 2,
@@ -201,6 +215,62 @@ describe('Machines page (work 224)', () => {
     })
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       'Add a card',
+    )
+  })
+
+  it('shows what an always-on change charges, and buys nothing until confirmed', async () => {
+    await render()
+    type(container.querySelector<HTMLInputElement>('#machines-always-on')!, '2')
+    act(() => button('Save').click())
+    await flush()
+    expect(api.previewAlwaysOn.mock.calls[0][0]).toBe(2)
+    expect(api.putMachinesSettings).not.toHaveBeenCalled()
+    const dialog = document.body.querySelector('[role="alertdialog"]')
+    expect(dialog?.textContent).toContain('Buy an always-on machine?')
+    expect(dialog?.textContent).toContain(
+      '$533.88 will be charged to your card now, for the rest of this period (to Jan 29). From Jan 29, $1,200 a month for 2 machines.',
+    )
+    act(() => button('Cancel').click())
+    await flush()
+    expect(api.putMachinesSettings).not.toHaveBeenCalled()
+    act(() => button('Save').click())
+    await flush()
+    act(() => button('Pay $533.88').click())
+    await flush()
+    expect(api.putMachinesSettings.mock.calls[0][0]).toEqual({
+      alwaysOn: 2,
+      burst: 2,
+      capUsd: 50,
+    })
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
+  })
+
+  it('says a lower count is credited and 0 runs to the end of the period', () => {
+    const renewsAt = '2027-01-29T02:32:45.000Z'
+    expect(
+      alwaysOnConfirmText({
+        count: 1,
+        paid: 2,
+        nowUsd: -533.88,
+        monthlyUsd: 600,
+        renewsAt,
+      }),
+    ).toEqual({
+      title: 'Go down to 1 always-on machine?',
+      description:
+        '$533.88 will be credited for the rest of this period (to Jan 29). From Jan 29, $600 a month for 1 machine.',
+      confirmLabel: 'Confirm',
+    })
+    expect(
+      alwaysOnConfirmText({
+        count: 0,
+        paid: 1,
+        nowUsd: 0,
+        monthlyUsd: 0,
+        renewsAt,
+      }).description,
+    ).toBe(
+      'Nothing is charged or credited now: what you paid covers until Jan 29, and nothing is charged after that.',
     )
   })
 

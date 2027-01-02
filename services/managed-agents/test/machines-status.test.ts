@@ -2,7 +2,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
-import { machinesStatus } from "../src/http/api/machines-status.js";
+import { alwaysOnPreview, machinesStatus } from "../src/http/api/machines-status.js";
 import { patchSettings } from "../src/http/api/settings-patch.js";
 import { Reply } from "../src/http/api/reply.js";
 
@@ -46,5 +46,25 @@ describe("the Machines tab (work 224 step 7)", () => {
     expect(body.prices).toEqual({ alwaysOnMonthlyUsd: 600, burstMinuteUsd: 0.03 });
     // Without billing, zeros stand.
     expect(first.usage).toMatchObject({ minutes: 0, spentUsd: 0, capUsd: 40 });
+  });
+});
+
+describe("the always-on preview (work 224)", () => {
+  it("says what Save would charge, for admins only, charging nothing", async () => {
+    const asked: number[] = [];
+    const billing = {
+      checkAdmission: async () => ({}) as never,
+      alwaysOnPreview: async (_org: string, count: number) => (asked.push(count), { ok: true, paid: 1, count, nowUsd: 533.88, monthlyUsd: count * 600, renewsAt: Date.UTC(2027, 0, 29) }),
+    };
+    const e = { ...env, OPENCOMPUTER_BILLING: billing } as never;
+    const q = (count: string) => new URLSearchParams({ count });
+    const ok = await alwaysOnPreview(e, member("org-prev-1"), q("2"), new Reply("r"));
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ preview: { count: 2, paid: 1, nowUsd: 533.88, monthlyUsd: 1200, renewsAt: "2027-01-29T00:00:00.000Z" } });
+    expect((await alwaysOnPreview(e, { ...member("org-prev-1"), admin: false }, q("2"), new Reply("r"))).status).toBe(403);
+    for (const bad of ["-1", "1.5", "x", "17"]) expect((await alwaysOnPreview(e, member("org-prev-1"), q(bad), new Reply("r"))).status).toBe(400);
+    const down = { ...env, OPENCOMPUTER_BILLING: { ...billing, alwaysOnPreview: async () => ({ ok: false, paid: 1, count: 2, nowUsd: 0, monthlyUsd: 1200, renewsAt: null, reason: "billing_error" }) } } as never;
+    expect((await alwaysOnPreview(down, member("org-prev-1"), q("2"), new Reply("r"))).status).toBe(502);
+    expect(asked).toEqual([2]);
   });
 });

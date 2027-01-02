@@ -72,6 +72,7 @@ const ROUTES: [op: string, method: string, path: string][] = [
   ["settings.patch", "PATCH", "/settings"],
   ["ci.get", "GET", "/ci"],
   ["machines.get", "GET", "/machines"],
+  ["machines.preview", "GET", "/machines/always-on-preview"],
   ["slack.post", "POST", "/slack/threads/C1:1.2/messages"],
   ["slack.post_channel", "POST", "/slack/channels/C1/messages"],
   ["work.threads", "GET", "/work/threads"],
