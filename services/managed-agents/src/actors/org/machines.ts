@@ -81,11 +81,17 @@ export function checkMachinesPatch(value: unknown): Reply<{ patch: AdminPart }> 
   return { ok: true, patch: { alwaysOn: p.alwaysOn, burst: p.burst, capUsd: p.capUsd } };
 }
 
-/** Stores a checked admin value; makes the extras it names that are not there yet. */
+/**
+ * Stores a checked admin value; makes the extras it names that are not there yet. A change to the numbers owes
+ * `Computer.changed`: the first machine keeps Org's list of machines (Computer.readMachines) and wakes an always-on
+ * one only once its list says so.
+ */
 export function applyMachinesPatch(sql: Sql, now: number, patch: AdminPart): OrgMachinesSettings {
-  const next = { ...machinesSettings(sql), ...patch };
+  const before = machinesSettings(sql);
+  const next = { ...before, ...patch };
   store(sql, next);
   ensureExtras(sql, now, next.alwaysOn + next.burst);
+  if (next.alwaysOn !== before.alwaysOn || next.burst !== before.burst) owed.add(sql, { group: "changed", key: "changed:org", call: "Computer.changed", body: {} });
   return next;
 }
 

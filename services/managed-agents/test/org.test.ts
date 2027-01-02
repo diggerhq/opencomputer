@@ -346,9 +346,17 @@ describe("Org: session access (spec 36.2)", () => {
       await org.setSettings(admin, { ci: { enabled: true, overflow: true, overflowCapUsd: 50 } });
       await org.drain();
       expect(fakes.calls.filter((c) => c[0] === "Computer.changedOn").map((c) => c[1]).sort()).toEqual(["machines", ...extras].sort());
-      // Lowering a number keeps the extras, unused.
+      // Lowering a number keeps the extras, unused; a change to the numbers reaches the first machine, which keeps the list.
+      fakes.calls.length = 0;
       await org.setSettings(admin, { machines: { alwaysOn: 1, burst: 0, capUsd: 80 } });
+      await org.drain();
       expect((await org.machines()).map((m) => m.kind)).toEqual(["main", "alwaysOn", "unused", "unused"]);
+      expect(fakes.calls.filter((c) => c[0] === "Computer.changedOn").map((c) => c[1])).toContain("machines");
+      // The cap alone changes no machine's kind: nothing is owed.
+      fakes.calls.length = 0;
+      await org.setSettings(admin, { machines: { alwaysOn: 1, burst: 0, capUsd: 90 } });
+      await org.drain();
+      expect(fakes.calls.filter((c) => c[0] === "Computer.changed")).toEqual([]);
     });
   });
 
