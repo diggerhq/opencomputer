@@ -222,6 +222,7 @@ describe('CodexHarness', () => {
     await ready(s);
     const sent = s.received().filter((m) => /^thread\/(start|resume)$/.test(m.method));
     expect(sent.map((m) => m.method)).toEqual(['thread/resume', 'thread/start']);
+    expect(sent[0].params).toMatchObject({ threadId: 'gone', excludeTurns: true }); // a long thread's turns would be a line over the cap
     for (const m of sent) expect(m.params.config).toMatchObject({ 'mcp_servers.connectors.url': 'http://127.0.0.1:1/x', 'mcp_servers.connectors.enabled': true, 'mcp_servers.connectors.default_tools_approval_mode': 'prompt' });
   });
 
