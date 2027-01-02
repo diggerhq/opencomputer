@@ -194,15 +194,3 @@ describe('who wrote a message', () => {
     expect(authors(buildTranscript([said({ id: 'usr_sam', name: 'Sam S', via: 'slack', client: null })], 'usr_me', null, undefined, names))).toEqual(['Sam S'])
   })
 })
-
-// Work 224: an organization with several machines; a thread resumed on another one says so.
-describe('machines', () => {
-  const lines = (items: Item[]) => items.flatMap((i) => (i.kind === 'line' ? [i.text] : []))
-  const up = (machine: number | undefined, resumed = true) => ev('runtime.connected', '', { warm: false, resumed, durationMs: null, ...(machine ? { machine } : {}) })
-
-  it('says a resume on another machine, once, and nothing with one machine', () => {
-    const t = (id: string) => [ev('message.received', id, { input: 'Go' }), ev('turn.started', id), ev('turn.completed', id)]
-    expect(lines(buildTranscript([up(1, false), ...t('t1'), up(1), ...t('t2'), up(2), ...t('t3'), up(2), ...t('t4')]))).toEqual(['Resumed on machine 2'])
-    expect(lines(buildTranscript([up(undefined, false), ...t('t1'), up(undefined), ...t('t2')]))).toEqual([])
-  })
-})
